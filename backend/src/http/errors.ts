@@ -205,7 +205,9 @@ export const ERROR_CODES = [
  *     up; never its text), billing_no_customer (409, the portal for an
  *     account that never checked out), billing_grant_seats (409, POST
  *     /teams/:id/plan/seats on a staff grant, whose seats change by a new
- *     grant; Phase 5).
+ *     grant; Phase 5), billing_overdue (409, a checkout beside a subscription
+ *     lapsed past the dunning limit, which the provider still bills: pay it
+ *     from Manage billing; 425).
  *   team_plan_not_cancelled (503): DELETE /teams/:id when the team's paid
  *     plan couldn't be ended at the payment provider (it failed, no provider
  *     that can cancel is set up, or a checkout landed a subscription the
@@ -270,6 +272,7 @@ export const MACHINE_ERROR_CODES = [
 	'billing_provider_error',
 	'billing_no_customer',
 	'billing_grant_seats',
+	'billing_overdue',
 	'team_plan_not_cancelled',
 	'email_unverified',
 	'email_disposable',

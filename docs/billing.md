@@ -665,9 +665,18 @@ past due" setting after the retries) would keep its paid plan for ever.
   cancels it. Deleting the account cancels it at the provider like a live
   one (`cancelOnDelete.ts`), a B2B invoice is still refused beside it, and
   the billing report counts it as paid.
+- **No second subscription beside it (425).** Checkout answers `409
+  billing_overdue` while the account holds a lapsed subscription
+  (`app_billing_has_lapsed`, the account's person or a team admin only):
+  before 425 a lapsed account read as Free and could buy a new
+  subscription while Stripe still billed the old one, and paying the old
+  invoice then met the new plan as a `conflict`, charged twice. The person
+  pays it from Manage billing, or the delete ends it and checkout opens
+  again.
 - Tests: `billing/dunningPrice.db.test.ts` (through the mock webhook): kept a
-  day short of the limit, lapsed past it, kept lapsed, lifted by a payment,
-  cancelled by a delete, worker only.
+  day short of the limit, lapsed past it, kept lapsed, a checkout refused
+  beside it (425), lifted by a payment, cancelled by a delete (checkout open
+  again), worker only.
 
 ### Price check
 
@@ -684,9 +693,12 @@ price ids to match; the amount, currency and interval are the check.
   base price plus each seat past `seats_included` at the extra-seat price,
   the sum 335's invoice check uses), in the plan's currency, with no
   discount; or, for a subscription already held on the same plan and
-  interval, the total accepted before (`subscription.price_minor`), so a
-  list price raised by a later migration never strands a subscriber on the
-  old one. A seat change at an old price then needs the operator.
+  interval and the same seats, the total accepted before
+  (`subscription.price_minor`), so a list price raised by a later migration
+  never strands a subscriber on the old one. A seat change at an old price
+  then needs the operator: before 425 the kept price ignored the seats, so a
+  Team's `seats_included` edited in the dashboard at the same total applied
+  as more seats for the old price.
 - Anything else is a **`conflict`**: nothing written to the subscription, a
   `200`, a warn line ([§ The route](#the-route)), and a row in the
   owner-only `billing_conflict` (406): the account, the provider's
@@ -739,7 +751,9 @@ price ids to match; the amount, currency and interval are the check.
   why kept (an unknown id and a second resolve refused), the purge keeping open rows,
   `water_app` reading none; a dashboard price, another currency and
   a coupon refused, new or held; the plan's price applied; a price accepted
-  before kept; Team's extra seats summed; an ended status applied.
+  before kept, but not for more seats at the same total (425); Team's extra
+  seats summed; an ended status applied; an older event delivered after a
+  newer refused one `stale`, the conflict left open (425).
 
 ### Event order
 
@@ -756,6 +770,12 @@ applied to it (`subscription.last_event_at`):
 - An update with no `eventCreated` (or `null`), as the mock and `manual`
   providers send, applies in arrival order as before 327 and leaves the time
   unchanged. A malformed one (not ISO 8601 with an offset) is `invalid`.
+- An update older than a refused event still open for its subscription (a
+  [price conflict](#price-check), whose time 425 keeps as
+  `billing_conflict.event_created`) is `stale` too: the conflict writes
+  nothing, so before 425 an older event delivered after it (a checkout's
+  creation at the plan's price behind a coupon added seconds later) applied
+  in its place and marked the newer refusal resolved.
 - A delete is never stale: it is the provider's last word, and a late live
   update after it is already a `conflict`.
 - A delete that arrives before anything else about its subscription (a
