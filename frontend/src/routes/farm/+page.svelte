@@ -55,9 +55,12 @@
 		incomplete = false;
 		try {
 			const projects = await api.projects.list();
+			// A reload since (Try again) owns the page now: this load's list, landing or failure must not land on it.
+			if (gen !== generation) return;
 			const mine = projects.filter((p) => p.role === 'farmer');
 			hasOther = projects.length > mine.length;
 			const indexes = await Promise.allSettled(mine.map((p) => api.farm.index(p.id)));
+			if (gen !== generation) return;
 			// A project the farmer just lost (403/404) is left out; any other failure
 			// with nothing to show is the error state, not "no farm linked".
 			const failure = indexes.find((r) => r.status === 'rejected' && classify(r.reason) !== 'removed');
@@ -126,6 +129,7 @@
 				})
 			);
 		} catch (e) {
+			if (gen !== generation) return;
 			failed = { offline: classify(e) === 'offline', attempts: ++failures };
 		}
 	}
