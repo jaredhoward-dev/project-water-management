@@ -502,7 +502,7 @@ function planCategories(rule: DroughtRestrictionRule | null, input: ModelInput, 
 			};
 		}
 		// No rule: the review triggers' bands (§2.15a), from the years known before the decision date, fullest first.
-		const samples = reviewStorageHistory(input, baseRun, reviewDate).filter((x) => toEpochDay(x.date) <= s.from);
+		const samples = reviewStorageHistory(input, baseRun, reviewDate, s.decisionDate);
 		const cap = farmDams(input).reduce((a, n) => a + damCapacityOn(n, day), 0);
 		const { bands, warnings: w } = storageBands(tercileEdges(samples), cap);
 		warnings.push(...w.map((x) => `${reviewDate}: ${x}`));

@@ -82,7 +82,7 @@ export type OutlookExclusionReason =
 	| 'outsideRecord'
 	/** A day of its stretch has no rain from any source in the base run. */
 	| 'missingRain'
-	/** It is the season itself (left out by default; list it to include it, e.g. a hindcast check). */
+	/** It is the season itself, or its stretch overlaps the season (left out by default; list it to include it, e.g. a hindcast check). */
 	| 'theSeason'
 	/** Listed twice. */
 	| 'duplicate'
@@ -109,7 +109,7 @@ function finalRain(run: OutlookBaseRun): number[] {
 /**
  * The analogue years for a season. `years` absent: every water year whose
  * stretch (season.ts) lies inside the base run with rain on every day,
- * except the season's own. `years` given: those, in the order given, the
+ * except the season's own and any whose stretch overlaps the season. `years` given: those, in the order given, the
  * season's own allowed. Each one left out is listed with its reason.
  */
 export function outlookAnalogues(baseRun: OutlookBaseRun, season: OutlookSeason, years?: readonly number[]): { analogues: OutlookAnalogue[]; excluded: OutlookExcluded[] } {
@@ -134,7 +134,10 @@ export function outlookAnalogues(baseRun: OutlookBaseRun, season: OutlookSeason,
 			// A stretch wholly outside the record isn't a candidate at all.
 			if (toEpochDay(a.to) < r0 || toEpochDay(a.from) > r1) continue;
 			const why = check(wy);
-			if (why === null && wy !== own) analogues.push(a);
+			// The season's own, or one whose stretch overlaps the season (a 366-day season with no 29 February
+			// reaches the next year's first day): its weather would be the season's own days (ER-NEW-H4b).
+			const overlaps = toEpochDay(a.from) <= s.to && toEpochDay(a.to) >= s.from;
+			if (why === null && wy !== own && !overlaps) analogues.push(a);
 			else excluded.push({ waterYear: wy, reason: why ?? 'theSeason' });
 		}
 	} else {
@@ -627,7 +630,9 @@ export interface OutlookLevelResult {
 	/** Mean season demand (farms + other users), m³: how the levels are ranked for the planning figure. */
 	meanDemandM3: number | null;
 	seasonEndStorageM3: OutlookStat | null;
+	/** Across the years with demand (supplied ÷ demand); null below OUTLOOK_MIN_YEARS of them. */
 	demandMet: OutlookStat | null;
+	/** The same for the other water users. */
 	userDemandMet: OutlookStat | null;
 	/** The ewr share (months met, or days below) across the years. */
 	ewr: OutlookStat | null;
@@ -809,10 +814,16 @@ export function runOutlookMemberRun(
 	return { member: outlookMember(output, m.input.model, season, analogue, siteNodeId), output, problems: [] };
 }
 
+/**
+ * Median and 10th–90th percentiles of `values`, null and non-finite left out;
+ * null unless `enough` and at least OUTLOOK_MIN_YEARS values are left (a year
+ * with no demand has no share of demand met, and percentiles over the few
+ * years that had demand would be set by one or two of them; ER-NEW-H4).
+ */
 function stat(values: readonly (number | null)[], enough: boolean): OutlookStat | null {
 	if (!enough) return null;
 	const v = Float64Array.from(values.filter((x): x is number => x !== null && Number.isFinite(x))).sort();
-	if (!v.length) return null;
+	if (v.length < OUTLOOK_MIN_YEARS) return null;
 	return { p10: quantileSorted(v, 10)!, p50: quantileSorted(v, 50)!, p90: quantileSorted(v, 90)! };
 }
 

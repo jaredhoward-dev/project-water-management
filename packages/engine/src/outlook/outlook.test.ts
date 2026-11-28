@@ -139,6 +139,18 @@ describe('analogue years', () => {
 		expect(excluded).toEqual([{ waterYear: 2012, reason: 'theSeason' }]);
 	});
 
+	it('by default leaves out an analogue whose stretch overlaps the season, not only the season’s own (ER-NEW-H4b)', () => {
+		// 366 days with no 29 February: analogue 2005/06 runs 2005-10-01 … 2006-10-01, the season's first day.
+		const long = { decisionDate: '2006-10-01', seasonEnd: '2007-10-01' };
+		const { analogues, excluded } = outlookAnalogues(base, long);
+		const s = resolveSeason(long);
+		for (const a of analogues) expect(toEpochDay(a.to) < s.from || toEpochDay(a.from) > s.to).toBe(true);
+		expect(excluded).toContainEqual({ waterYear: 2005, reason: 'theSeason' });
+		expect(excluded).toContainEqual({ waterYear: 2006, reason: 'theSeason' });
+		// Listed by hand, it is allowed, as the season's own is.
+		expect(outlookAnalogues(base, long, [2005]).analogues.map((a) => a.waterYear)).toEqual([2005]);
+	});
+
 	it('lists a stretch the record only partly holds, and one with a day of no rain', () => {
 		const cut = { ...base, startDate: '2000-12-01', days: base.days - 61, series: base.series.map((s) => ({ ...s, values: s.values.slice(61) })) };
 		const holed = { ...cut, series: cut.series.map((s) => (s.key === 'rain_final' ? { ...s, values: s.values.map((v, t) => (fromEpochDay(toEpochDay(cut.startDate) + t) === '2005-11-11' ? NaN : v)) } : s)) };
@@ -398,6 +410,41 @@ describe('summariseOutlook', () => {
 		const o = summariseOutlook(summary([{ id: 'x', label: 'x', problems: [], members: years(10).map((w) => member(w, { seasonEndStorageM3: null, demandM3: 0, suppliedM3: 0, demandMet: null })) }]));
 		expect(o.levels[0]!.seasonEndStorageM3).toBeNull();
 		expect(o.levels[0]!.demandMet).toBeNull();
+	});
+
+	it('gives no percentiles of the share of demand met over fewer than OUTLOOK_MIN_YEARS years with demand (ER-NEW-H4)', () => {
+		// 12 analogue years, demand in only 3 of them (a short winter season): the other 9 have no share of demand met,
+		// so a 10th–90th percentile would be set by 3 years, as the per-farm statistic already refuses.
+		const n = OUTLOOK_MIN_YEARS + 2;
+		const few = (i: number) => i < 3;
+		const o = summariseOutlook(
+			summary([
+				{
+					id: 'x',
+					label: 'x',
+					problems: [],
+					members: years(n).map((w, i) =>
+						member(w, {
+							demandM3: few(i) ? 100 : 0,
+							suppliedM3: few(i) ? 40 + 10 * i : 0,
+							demandMet: few(i) ? (40 + 10 * i) / 100 : null,
+							userDemandM3: few(i) ? 10 : 0,
+							userSuppliedM3: few(i) ? 5 : 0,
+							userDemandMet: few(i) ? 0.5 : null
+						})
+					)
+				}
+			])
+		);
+		const l = o.levels[0]!;
+		expect(l.enoughYears).toBe(true);
+		expect(l.demandMet).toBeNull();
+		expect(l.userDemandMet).toBeNull();
+		// At the minimum, the statistic is there.
+		const enough = summariseOutlook(
+			summary([{ id: 'x', label: 'x', problems: [], members: years(n).map((w, i) => member(w, i < OUTLOOK_MIN_YEARS ? {} : { demandM3: 0, suppliedM3: 0, demandMet: null })) }])
+		);
+		expect(enough.levels[0]!.demandMet).toEqual({ p10: 1, p50: 1, p90: 1 });
 	});
 
 	describe('the planning figure (share O6, confirmed by the client)', () => {

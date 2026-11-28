@@ -10376,7 +10376,10 @@ it never changes a run's results.
   are **held out**. For each record, `coverage` counts the held-out
   observations inside that day's 5–95 % band of the kept members' simulated
   outflow (`bandCoverage`); below **70 %** it warns that the band is too
-  narrow to trust.
+  narrow to trust. A record with no scored day before the split (one that
+  starts late) can't judge a member, so every member judged on it would
+  fail on skill (ER-NEW-H4d): by default it is not varied (a note says
+  why); asked for in `records`, the request is refused naming it.
 - **Bands** (`band`, `summariseEnsemble`): the 5th, 50th and 95th percentiles
   (linear, type 7) of the kept members, **none with fewer than 30 kept**
   (`MIN_BAND_MEMBERS`; the coverage statistic is withheld too). Banded:
@@ -13631,7 +13634,10 @@ year), and season day i takes the stretch's day i. So:
 By default (`outlookAnalogues`) every water year whose stretch lies wholly
 inside the base run, with rain from some source on every day, is an
 analogue, except the season's own year (`theSeason`: in a hindcast it is
-the answer). One the record holds only in part is listed as
+the answer) and any year whose stretch overlaps the season (also
+`theSeason`: a 366-day season with no 29 February reaches the next year's
+first day, so the year before's stretch would end on the season's own
+decision date; ER-NEW-H4b). One the record holds only in part is listed as
 `outsideRecord`, one with a rainless day as `missingRain`. A list of years
 can be given instead (the season's own allowed: that is how the test
 checks the method reproduces the base run).
@@ -13722,7 +13728,11 @@ percentiles across the analogue years (linear, type 7, as §2.10e), with
 `nYears`, the years met in full, and every year's values. With fewer than
 `OUTLOOK_MIN_YEARS` = 10 analogue years (**judgement**, pending the
 hydrologist) the percentiles and the planning figure are null and a warning
-says so; the years are still returned.
+says so; the years are still returned. The share of demand met leaves out a
+year with no demand (it has no share), so its percentiles also need
+`OUTLOOK_MIN_YEARS` years with demand, else they are null, as each farm's
+own (ER-NEW-H4: before, a short season with demand in only a few analogue
+years gave a 10th–90th band set by those few).
 
 **The planning figure.** The levels are ranked by their mean season demand
 (farms + users, highest first, ties in the order given), not by their
@@ -13873,8 +13883,11 @@ above the capacity, repeated or not a number is left out with a warning;
 an edge at the capacity makes a top band of full dams only. By default
 the edges are the **terciles** (33⅓ and 66⅔ percentiles, type 7) of the
 base run's total storage at the end of the day before the review date's
-month and day, in every year the run holds it (`reviewStorageHistory`,
-the analogues' day mapping: 29 February is 28 February in a common year):
+month and day, in every year the run holds it up to the decision date
+(the review date without one; a base run that reaches further, a hindcast,
+lends no later year, ER-NEW-H4c; the lowest band's floor likewise)
+(`reviewStorageHistory`, the analogues' day mapping: 29 February is
+28 February in a common year):
 three bands as S3's table has, and terciles because that is how SAWS
 states a seasonal forecast (below / near / above normal, design §2
 finding 3); a **judgement** following that convention, pending the

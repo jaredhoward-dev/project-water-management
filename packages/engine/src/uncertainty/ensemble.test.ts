@@ -137,6 +137,26 @@ describe('Latin hypercube sample', () => {
 	});
 });
 
+describe('ensembleContext: a record with no day to judge a member on (ER-NEW-H4d)', () => {
+	it('leaves out, refuses or throws on a record whose observed days all fall after the split, instead of rejecting every member judged on it', () => {
+		const input = synthetic({ years: 4 });
+		const logger = input.series.flow_logger_m3s!;
+		// The logger starts in the last quarter of the record: every scored day is after the gauge record's midpoint.
+		const late = { ...input, series: { ...input.series, flow_logger_m3s: { ...logger, values: logger.values.map((v, t) => (t < logger.values.length * 0.8 ? null : v)) } } };
+		// By default it is left out, with a note, so the ensemble still runs on the gauge record.
+		const { options, notes } = resolveEnsembleOptions(late, { members: 40 });
+		expect(options.records).toEqual(['flow_observed_m3s']);
+		expect(notes.some((n) => /logger record is not varied: it has no observed day before/.test(n))).toBe(true);
+		expect(() => ensembleContext(late, options)).not.toThrow();
+		// Asked for, it is refused when the ensemble is started, with words a user can act on.
+		expect(() => resolveEnsembleOptions(late, { members: 40, records: ['flow_observed_m3s', 'flow_logger_m3s'] })).toThrow(/logger record has no observed day before .* to judge a member on/);
+		// Options resolved on the whole record and run on the late one: the context refuses it rather than rejecting every member judged on it.
+		const both = resolveEnsembleOptions(input, { members: 40 }).options;
+		expect(both.records).toEqual(['flow_observed_m3s', 'flow_logger_m3s']);
+		expect(() => ensembleContext(late, both)).toThrow(/logger record has no observed day before .* to judge a member on/);
+	});
+});
+
 describe('resolveEnsembleOptions', () => {
 	const input = synthetic({ years: 4 });
 
