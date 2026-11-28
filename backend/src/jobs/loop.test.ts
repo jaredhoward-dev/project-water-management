@@ -70,8 +70,8 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-async function start(tick: () => Promise<void>, listen = fakeListen().listen) {
-	loop = await startWorkerLoop({ pollMs: POLL, tick, listen, log: (m) => logs.push(m) });
+async function start(tick: () => Promise<void>, listen = fakeListen().listen, stableMs?: number) {
+	loop = await startWorkerLoop({ pollMs: POLL, tick, listen, stableMs, log: (m) => logs.push(m) });
 	return loop;
 }
 
@@ -201,28 +201,56 @@ describe('the worker loop: the listener', () => {
 		expect(logs.filter((m) => m.startsWith('job listener lost its connection'))).toHaveLength(1);
 	});
 
-	it('the delay goes back to 5 s once a reconnect succeeds, and stops doubling at 60 s', async () => {
-		const f = fakeListen();
-		await start(async () => {}, f.listen);
-		f.latest().handlers.onLost(new Error('drop'));
-		await vi.advanceTimersByTimeAsync(5000);
-		expect(f.listen).toHaveBeenCalledTimes(2); // reconnected
-		f.latest().handlers.onLost(new Error('drop again'));
-		await vi.advanceTimersByTimeAsync(5000);
-		expect(f.listen).toHaveBeenCalledTimes(3); // 5 s again, not 10
-
-		f.failNext(10);
-		f.latest().handlers.onLost(new Error('long outage'));
+	/** The seconds between listen attempts over the next `seconds`, sampled each second. */
+	async function attemptGaps(f: ReturnType<typeof fakeListen>, seconds: number, onConnect?: () => void) {
 		const gaps: number[] = [];
 		let at = 0;
-		for (let s = 1; s <= 400; s++) {
+		for (let s = 1; s <= seconds; s++) {
 			const calls = f.listen.mock.calls.length;
+			const conns = f.connections.length;
 			await vi.advanceTimersByTimeAsync(1000);
 			if (f.listen.mock.calls.length > calls) {
 				gaps.push(s - at);
 				at = s;
 			}
+			if (onConnect && f.connections.length > conns) onConnect();
 		}
+		return gaps;
+	}
+
+	it('a listener that connects and drops at once backs off 5, 10, 20 … s, not 5 s forever', async () => {
+		const f = fakeListen();
+		await start(async () => {}, f.listen);
+		const dropAtOnce = () => f.latest().handlers.onLost(new Error('dropped right after LISTEN'));
+		dropAtOnce();
+		const gaps = await attemptGaps(f, 400, dropAtOnce);
+		expect(gaps.slice(0, 7)).toEqual([5, 10, 20, 40, 60, 60, 60]);
+	});
+
+	it('the delay goes back to 5 s once a listener has stayed up for stableMs, not before', async () => {
+		const f = fakeListen();
+		await start(async () => {}, f.listen, 30_000);
+		f.latest().handlers.onLost(new Error('drop'));
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(f.listen).toHaveBeenCalledTimes(2); // reconnected after 5 s; the next delay is 10 s
+		await vi.advanceTimersByTimeAsync(29_999);
+		f.latest().handlers.onLost(new Error('drop just short of stable'));
+		await vi.advanceTimersByTimeAsync(9999);
+		expect(f.listen).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(f.listen).toHaveBeenCalledTimes(3); // 10 s: not reset
+		await vi.advanceTimersByTimeAsync(30_000); // up for the whole stable period
+		f.latest().handlers.onLost(new Error('drop after a stable spell'));
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(f.listen).toHaveBeenCalledTimes(4); // 5 s again
+	});
+
+	it('an outage of failed connects backs off and stops doubling at 60 s', async () => {
+		const f = fakeListen();
+		await start(async () => {}, f.listen);
+		f.failNext(10);
+		f.latest().handlers.onLost(new Error('long outage'));
+		const gaps = await attemptGaps(f, 400);
 		expect(gaps.slice(0, 7)).toEqual([5, 10, 20, 40, 60, 60, 60]);
 	});
 
@@ -267,6 +295,28 @@ describe('the worker loop: stopping', () => {
 		await l.stop();
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(f.listen).toHaveBeenCalledTimes(1);
+		loop = undefined;
+	});
+
+	it('a connect that fails while stop() runs schedules no retry and logs none', async () => {
+		let reject: (e: Error) => void = () => {};
+		let calls = 0;
+		const listen = vi.fn(async (): Promise<JobListener> => {
+			calls++;
+			if (calls === 1) throw new Error('refused');
+			return new Promise<JobListener>((_, r) => (reject = r));
+		});
+		const l = await start(async () => {}, listen);
+		await vi.advanceTimersByTimeAsync(5000); // the retry is now connecting
+		expect(listen).toHaveBeenCalledTimes(2);
+		const stopping = l.stop();
+		reject(new Error('refused again'));
+		await stopping;
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(listen).toHaveBeenCalledTimes(2);
+		const last = logs[logs.length - 1]!;
+		expect(last).toBe('job listener could not connect; not retrying, the worker is stopping: refused again');
+		expect(logs.filter((m) => m.includes('retrying in'))).toHaveLength(1); // only the first, real retry
 		loop = undefined;
 	});
 

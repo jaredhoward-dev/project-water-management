@@ -11,8 +11,10 @@
 //   - The poll (every pollMs) runs whatever the listener is doing, so a lost
 //     listener only delays a job to the next poll.
 //   - A listener that can't connect, or drops, is reconnected after a delay
-//     that doubles from retryMs up to maxRetryMs, back to retryMs once one
-//     connects.
+//     that doubles from retryMs up to maxRetryMs. The delay goes back to
+//     retryMs only once a listener has stayed connected for stableMs (60 s),
+//     so one that connects and drops at once backs off like one that can't
+//     connect, instead of reconnecting every retryMs forever.
 //   - stop() stops the poll and any reconnect, waits for the running tick,
 //     and closes the listener (one still connecting too).
 
@@ -46,6 +48,8 @@ export interface WorkerLoopOptions {
 	/** The first reconnect delay (5 s), doubled on each failure up to maxRetryMs (60 s). */
 	retryMs?: number;
 	maxRetryMs?: number;
+	/** How long a listener must stay connected before the reconnect delay goes back to retryMs (60 s). */
+	stableMs?: number;
 	timers?: LoopTimers;
 	log?: (message: string) => void;
 }
@@ -71,6 +75,7 @@ export async function startWorkerLoop(opts: WorkerLoopOptions): Promise<WorkerLo
 	const log = opts.log ?? ((m: string) => console.error(m));
 	const retryMs = opts.retryMs ?? 5000;
 	const maxRetryMs = Math.max(opts.maxRetryMs ?? 60_000, retryMs);
+	const stableMs = opts.stableMs ?? 60_000;
 
 	let stopping = false;
 	let ticking: Promise<void> | undefined;
@@ -100,7 +105,13 @@ export async function startWorkerLoop(opts: WorkerLoopOptions): Promise<WorkerLo
 	let listener: JobListener | undefined;
 	let connecting: Promise<void> | undefined;
 	let retry: unknown;
+	let stable: unknown;
 	let delay = retryMs;
+
+	const clearStable = () => {
+		if (stable !== undefined) timers.clearTimeout(stable);
+		stable = undefined;
+	};
 
 	const scheduleRetry = () => {
 		if (stopping || retry !== undefined) return;
@@ -120,7 +131,10 @@ export async function startWorkerLoop(opts: WorkerLoopOptions): Promise<WorkerLo
 		const onLost = (err: Error) => {
 			if (lost || stopping) return;
 			lost = true;
-			if (listener === opened) listener = undefined;
+			if (listener === opened) {
+				listener = undefined;
+				clearStable();
+			}
 			void opened?.close().catch(() => {});
 			const ms = scheduleRetry();
 			log(`job listener lost its connection; polling until it reconnects (in ${(ms ?? delay) / 1000} s): ${err.message}`);
@@ -128,8 +142,13 @@ export async function startWorkerLoop(opts: WorkerLoopOptions): Promise<WorkerLo
 		try {
 			opened = await opts.listen({ onNotify: wake, onLost });
 		} catch (err) {
+			const reason = (err as Error)?.message ?? String(err);
+			if (stopping) {
+				log(`job listener could not connect; not retrying, the worker is stopping: ${reason}`);
+				return;
+			}
 			const ms = scheduleRetry();
-			log(`job listener could not connect; retrying in ${(ms ?? delay) / 1000} s: ${(err as Error)?.message ?? String(err)}`);
+			log(`job listener could not connect; retrying in ${(ms ?? delay) / 1000} s: ${reason}`);
 			return;
 		}
 		if (stopping || lost) {
@@ -137,7 +156,12 @@ export async function startWorkerLoop(opts: WorkerLoopOptions): Promise<WorkerLo
 			return;
 		}
 		listener = opened;
-		delay = retryMs;
+		clearStable();
+		const current = opened;
+		stable = timers.setTimeout(() => {
+			stable = undefined;
+			if (listener === current) delay = retryMs;
+		}, stableMs);
 	};
 
 	connecting = listen();
@@ -154,6 +178,7 @@ export async function startWorkerLoop(opts: WorkerLoopOptions): Promise<WorkerLo
 			timers.clearInterval(poll);
 			if (retry !== undefined) timers.clearTimeout(retry);
 			retry = undefined;
+			clearStable();
 			await connecting;
 			await ticking;
 			await listener?.close().catch(() => {});

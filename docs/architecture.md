@@ -813,7 +813,9 @@ alerts plug in as a further kind.
     tick run exactly one more after it; a tick that throws is logged and the
     loop goes on; a listener that can't connect or drops is reconnected
     after 5 s, doubling to at most 60 s while it keeps failing, and the poll
-    runs throughout.
+    runs throughout. The delay goes back to 5 s only after a listener has
+    stayed connected for 60 s, so one that connects and drops at once backs
+    off too; a connect that fails while the worker stops schedules no retry.
   - `memory`, for tests: the enqueueing request runs the tick inline.
   - `sqs`, production: the API sends a wake message to the `jobs` queue,
     which triggers the worker Lambda; an EventBridge schedule also ticks it
