@@ -960,6 +960,11 @@ describe('the outlet EWR rows name the daily EWR the runs were judged by (ER-NEW
 			expect(basis, id).toMatch(/Desktop Reserve Model percentile tables \(total Reserve flows\)/);
 		}
 		for (const row of r.rows.filter((x) => x.id === 'ewrBelowWorks' && x.basis)) expect(row.basis).not.toMatch(/pragmatic/i);
+		expect(r.servedWhileFailing.sites.length).toBeGreaterThan(0);
+		// § 4's served-while-failing sites name it too, and the combined row's basis no longer says pragmatic.
+		for (const site of r.servedWhileFailing.sites.filter((x) => x.isOutlet || x.basis !== 'the Reserve rule table’s daily requirement'))
+			expect(site.basis).toBe('the daily EWR from the Desktop Reserve Model percentile tables (total Reserve flows)');
+		expect(COMBINED_BASIS).not.toMatch(/pragmatic EWR at the outlet/);
 	});
 
 	it('says the TAB flows, and the flows without high flows', () => {

@@ -988,7 +988,7 @@ export interface EvidenceCumulativeApplication {
 	 * variation's, 227/228), a submitted application's own. Absent from a document before evidence-20.
 	 */
 	terms?: 'applied' | 'licensed';
-	/** Its days below the pragmatic EWR at the outlet minus the baseline's. */
+	/** Its days below the daily EWR at the outlet minus the baseline's. */
 	ewrDays: number | null;
 	/** Its Reserve months met at the outlet minus the baseline's, percentage points; null without a rule table at the outlet. */
 	reservePp: number | null;
@@ -1050,7 +1050,7 @@ export interface EvidenceCombinedApplication {
 	outcome: string | null;
 	/** This report's own application. */
 	isThis: boolean;
-	/** Days below the pragmatic EWR at the outlet, its change alone; null without an assessment. */
+	/** Days below the daily EWR at the outlet, its change alone; null without an assessment. */
 	ewrDays: number | null;
 	/** Reserve months met at the outlet, its change alone; null without an assessment or a rule table at the outlet. */
 	reserveMonths: number | null;
@@ -1068,7 +1068,7 @@ export interface EvidenceCombined {
 	assessment: { id: string; name: string; createdAt: string; createdBy: string | null; engineVersion: string | null } | null;
 	conflicts: string[];
 	problems: string[];
-	/** Days below the pragmatic EWR at the outlet; null when not assessed. */
+	/** Days below the daily EWR at the outlet; null when not assessed. */
 	ewrDays: EvidenceCombinedMeasure | null;
 	/** Reserve months met at the outlet; null when not assessed or without a rule table at the outlet. */
 	reserveMonths: EvidenceCombinedMeasure | null;

@@ -86,6 +86,56 @@ describe('assessDailyEwrMonths: hand-worked months', () => {
 	});
 });
 
+describe('assessDailyEwrMonths: months not assessed break a run and never count as met', () => {
+	// 2001-01-01 … 2001-04-30: January to April, all whole; every month short (0 flow against 100 a day).
+	const start = '2001-01-01';
+	const days = toEpochDay('2001-04-30') - toEpochDay(start) + 1;
+	const at = (iso: string) => toEpochDay(iso) - toEpochDay(start);
+	const short = () => ({ ewr: new Array<number>(days).fill(100), sim: new Array<number>(days).fill(0) });
+
+	it('four short months in a row are a run of four (the control)', () => {
+		const { ewr, sim } = short();
+		expect(assessDailyEwrMonths(start, days, ewr, sim).longestNotMetRun).toBe(4);
+	});
+
+	it('a month left out by a forecast tail starting inside it splits the run (ER-NEW-H8)', () => {
+		const { ewr, sim } = short();
+		// The tail starts on 10 February: January is history, February straddles (left out), March and April are tail.
+		const r = assessDailyEwrMonths(start, days, ewr, sim, at('2001-02-10'));
+		expect(r.months).toBe(3);
+		expect(r.longestNotMetRun).toBe(2);
+	});
+
+	it('a day whose EWR is not a number leaves its month unassessed, not met (ER-NEW-H8)', () => {
+		const { ewr, sim } = short();
+		// February: met on its sums apart from one unknown requirement.
+		for (let t = at('2001-02-01'); t < at('2001-03-01'); t++) sim[t] = 200;
+		ewr[at('2001-02-14')] = NaN;
+		const r = assessDailyEwrMonths(start, days, ewr, sim);
+		expect(r.months).toBe(3);
+		expect(r.met).toBe(0);
+		expect(r.unassessedMonths).toBe(1);
+		expect(r.zeroRequirementMonths).toBe(0);
+		expect(r.byMonth.find((m) => m.month === 2)!.years).toBe(0);
+		// January and March aren't adjacent once February is out.
+		expect(r.longestNotMetRun).toBe(2);
+	});
+
+	it('a day whose simulated flow is not a number leaves its month unassessed too', () => {
+		const { ewr, sim } = short();
+		sim[at('2001-03-03')] = Number.POSITIVE_INFINITY;
+		const r = assessDailyEwrMonths(start, days, ewr, sim);
+		expect(r.months).toBe(3);
+		expect(r.unassessedMonths).toBe(1);
+		expect(r.byMonth.find((m) => m.month === 3)!.years).toBe(0);
+	});
+
+	it('every value a number: nothing unassessed', () => {
+		const { ewr, sim } = short();
+		expect(assessDailyEwrMonths(start, days, ewr, sim).unassessedMonths).toBe(0);
+	});
+});
+
 describe('assessDailyEwrMonths: invariants on random series', () => {
 	it('more flow never loses a month; the EWR itself as the flow meets every month', () => {
 		const rng = new Rng(4242);
