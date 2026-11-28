@@ -7,7 +7,8 @@
 	// "Who can see my farm" loads the people by name when first opened
 	// (GET …/access, §10.2); if that fails it falls back to who, by role.
 	import type { FarmView } from '@water-management/engine';
-	import { api, type FarmAccessPerson } from '#lib/api/index.js';
+	import { api } from '#lib/api/index.js';
+	import { FarmAccessList } from './accessList.svelte.js';
 	import { t } from '#lib/i18n/locale.svelte.js';
 	import { accessLine, outletLine, positionLine, privacy, staleUntil, whoCanSee } from './cards';
 	import { farmToday } from './numbers';
@@ -15,19 +16,19 @@
 
 	let { view }: { view: FarmView } = $props();
 	let open = $state(false);
-	let people = $state<FarmAccessPerson[] | null>(null);
-	let failed = $state(false);
+	// Keyed by the farm: the card isn't remounted on a move to another unit (accessList.svelte.ts).
+	const access = new FarmAccessList((p, n) => api.farm.access(p, n));
+	// Opened, or moved to another unit while open: load that farm's list (a failure shows the roles-only list
+	// and whoCanSee().failed). Closed: only drop another farm's list.
+	$effect(() => {
+		const [p, n] = [view.project.id, view.farm.nodeId];
+		if (open) void access.load(p, n);
+		else access.show(p, n);
+	});
 	const who = $derived(whoCanSee());
 
-	async function toggle() {
+	function toggle() {
 		open = !open;
-		if (!open || people) return;
-		failed = false;
-		try {
-			people = await api.farm.access(view.project.id, view.farm.nodeId);
-		} catch {
-			failed = true; // shown: the roles-only list and whoCanSee().failed
-		}
 	}
 </script>
 
@@ -43,11 +44,11 @@
 		{who.heading}
 	</button>
 	<div id="who-can-see" class="who" hidden={!open}>
-		{#if people}
+		{#if access.people}
 			<ul>
-				{#each people as p, i (i)}<li>{accessLine(p)}</li>{/each}
+				{#each access.people as p, i (i)}<li>{accessLine(p)}</li>{/each}
 			</ul>
-		{:else if failed}
+		{:else if access.failed}
 			<ul>
 				{#each who.people as p (p)}<li>{p}</li>{/each}
 			</ul>

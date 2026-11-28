@@ -31,22 +31,13 @@
 	import { withParam, withoutParam } from '#lib/workspace/overlays.js';
 	import { seriesPickHref } from '#lib/nav/tabUrl.js';
 	import {
-		agreementOptions,
 		checkSeries,
-		locationCalibrationSettings,
-		doubleMass,
 		doubleMassCheck,
 		fromEpochDay,
 		isGapFillKind,
-		observedAgreement,
-		recordFlowFlags,
 		resolveFlowGapFill,
-		resolveQualityFlags,
-		rainVsChirps,
-		rainVsChirpsCheck,
 		resolveDataQuality,
 		resolveChirpsFitPeriod,
-		resolveZeroRain,
 		resolveGapRain,
 		SERIES_KINDS,
 		toEpochDay,
@@ -96,6 +87,7 @@
 	} from './groups';
 	import { coverageBins, coverageStats, daysBetween, mergePreview, type Daily } from './coverage';
 	import { perValues } from './perValues';
+	import { chartDerived } from './chartDerived';
 	import { agoText } from '#lib/format/age.js';
 	import AgreementTable from './AgreementTable.svelte';
 	import CoverageStrip from './CoverageStrip.svelte';
@@ -110,9 +102,7 @@
 	import { dataSpan, freshness, freshnessOrder, STALE_DAYS } from './freshness';
 	import { seriesListLoader, seriesValuesLoader } from './seriesLoads';
 	import type { Latest } from '#lib/api/latest.js';
-	import { zeroRainShading } from './zeroRain';
-	import { flowFillShading } from './flowFill';
-	import { flowFlagLanes, lanesLooksNote } from '#lib/calibration/flowFlags.js';
+	import { lanesLooksNote } from '#lib/calibration/flowFlags.js';
 	import { dataAnchor, dataNavGroups, retiredDataAnchor } from './sections';
 	import { viewPeriod } from './viewPeriod';
 	import { foldList } from '#lib/components/common/fold.js';
@@ -391,6 +381,8 @@
 	const statsOf = perValues(coverageStats);
 	const binsOf = perValues(coverageBins);
 	const checksOf = perValues((v: Daily, kind: SeriesKind, limits: typeof dq, chirps: Daily | null) => checkSeries(kind, v, limits, chirps));
+	// The per-chart tables below (shading, flow fill, flag lanes, agreement, double mass), likewise once per record (chartDerived.ts).
+	const memo = chartDerived();
 	const stats = $derived(
 		Object.fromEntries(list.map((s) => [s.id, values[s.id] ? statsOf(values[s.id]!, s.kind) : null]))
 	);
@@ -407,8 +399,7 @@
 		const v = values[viewing.id];
 		const h = first('rain_chirps_mm');
 		// The CHIRPS fit period too (engine ≥ 0.29.0): accumulations are judged with each range's factors, as a run judges them.
-		const fit = { fitPeriod: resolveChirpsFitPeriod(settings?.chirpsFitPeriod, []), dq };
-		return v ? zeroRainShading(v, resolveZeroRain(zeroRainRuns, []), (h && values[h.id]) || null, settings?.chirpsBiasCorrection ?? 'monthly', fit) : null;
+		return v ? memo.shading(v, (h && values[h.id]) || null, zeroRainRuns, settings?.chirpsBiasCorrection, settings?.chirpsFitPeriod, dq) : null;
 	});
 
 	// Days a run fills in an observed flow record (settings.flowGapFill, engine ≥ 1.23.0), shaded on the record
@@ -417,11 +408,10 @@
 		if (!viewing || !isGapFillKind(viewing.kind) || viewing.id !== first(viewing.kind)?.id) return null;
 		const v = values[viewing.id];
 		if (!v) return null;
-		const fill = resolveFlowGapFill(settings?.flowGapFill);
-		const donorKind = fill[viewing.kind]?.donor;
+		const donorKind = resolveFlowGapFill(settings?.flowGapFill)[viewing.kind]?.donor;
 		const d = donorKind ? first(donorKind) : undefined;
 		// The low-flow periods' high readings anchor nothing and are out of the donor's ratio and the clamp, as in a run (issue #567).
-		return flowFillShading(viewing.kind, v, fill, (d && values[d.id]) || null, resolveQualityFlags(settings?.qualityFlags).lowFlowPeriods);
+		return memo.flowShading(v, viewing.kind, settings?.flowGapFill, (d && values[d.id]) || null, settings?.qualityFlags);
 	});
 
 	// The per-day quality flags of a flow record Fit automatically can score (CR-18, engine ≥ 1.48.0): the classes it
@@ -436,18 +426,7 @@
 		const v = values[viewing.id];
 		if (!v) return [];
 		// A gauge location's own suspect-day rule and river-stop months (its row), over the outlet's other flags.
-		const here = sited && locSettings ? locationCalibrationSettings(locSettings, sited) : settings;
-		const qualityFlags = resolveQualityFlags(here?.qualityFlags);
-		const flags = recordFlowFlags({
-			kind,
-			series: v,
-			start: toEpochDay(v.startDate),
-			days: v.values.length,
-			settings: { qualityFlags, dataQuality: dq },
-			siteNodeId: sited,
-			flowFill: flowShading ? { [kind]: flowShading } : null
-		});
-		return flowFlagLanes(flags, v.startDate, qualityFlags);
+		return memo.flagLanes(v, kind, sited, locSettings, settings, dq, flowShading);
 	});
 
 	// The controls that save on change (CHIRPS product, where measured, source): each says Saving…, Saved or why
@@ -549,7 +528,7 @@
 		const l = first('flow_logger_m3s');
 		const vo = o && values[o.id];
 		const vl = l && values[l.id];
-		return vo && vl ? observedAgreement({ flow_observed_m3s: vo, flow_logger_m3s: vl }, agreementOptions(dq)) : null;
+		return vo && vl ? memo.agreement(vo, vl, dq) : null;
 	});
 
 	// Catchment rain vs CHIRPS, when both exist: water years far below CHIRPS (zeros that are really missing data?).
@@ -558,7 +537,7 @@
 		const h = first('rain_chirps_mm');
 		const vc = c && values[c.id];
 		const vh = h && values[h.id];
-		const check = vc && vh ? rainVsChirpsCheck(rainVsChirps({ rain_catchment_mm: vc, rain_chirps_mm: vh }, dq)) : null;
+		const check = vc && vh ? memo.lowVsChirps(vc, vh, dq) : null;
 		return check ? { id: `${c!.id}-${check.check}`, series: c!, check } : null;
 	});
 
@@ -568,7 +547,7 @@
 		const h = first('rain_chirps_mm');
 		const vc = c && values[c.id];
 		const vh = h && values[h.id];
-		return vc && vh ? { series: c!, result: doubleMass({ rain_catchment_mm: vc, rain_chirps_mm: vh }, resolveZeroRain(zeroRainRuns, []), dq) } : null;
+		return vc && vh ? { series: c!, result: memo.doubleMass(vc, vh, zeroRainRuns, dq) } : null;
 	});
 	// The gap-filling product (engine ≥ 1.101.0, settings.gapRain): the products panel, and the preview's days as a run fills them.
 	const gapRain = $derived(resolveGapRain(settings?.gapRain, []));

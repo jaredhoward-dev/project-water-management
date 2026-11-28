@@ -494,7 +494,13 @@ out of order:
   page and its older pages share one sequencer, so neither an older page
   nor another project's first page lands over the newer first page;
 - the share page's link (`routes/share`) and the evidence pack and verify
-  pages' lookups.
+  pages' lookups;
+- the farm view: its alert card (`FarmAlerts`, through `latestCall`), so a
+  late answer or failure for the catchment left behind never shows or clears
+  this one's alert; the river card's "who can see" list
+  (`components/farm/accessList.svelte.ts`), keyed by the farm because the card
+  isn't remounted on a move to another unit; and the "Your hydrological
+  units" list, whose every step checks it is still the latest load.
 
 A picked file's read has its own guard (`files/latest.ts`), and the
 preview and calibration workers stop a superseded request themselves. The

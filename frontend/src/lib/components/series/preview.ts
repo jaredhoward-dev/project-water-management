@@ -38,6 +38,7 @@ import {
 import { dayPrefix, fmtNum } from '#lib/format/number.js';
 import { seriesKindLabel } from '#lib/series/kinds.js';
 import { firstOutletSeries } from '#lib/series/pick.js';
+import { perValues } from './perValues';
 import type { Daily } from './coverage';
 import type { AreaRainLines, UnitChainLines } from './derivedRain';
 import { asksStation } from './station';
@@ -225,6 +226,16 @@ function buildDerivedByDate(list: readonly SeriesMeta[], valuesById: Readonly<Re
 }
 
 /**
+ * A series' quality flags under the project's data-quality limits (engine ≥ 1.20.0, as a run applies them), or null
+ * for a kind the engine doesn't check. Worked out once per values object, kind and `settings.dataQuality` (perValues):
+ * the preview dialog, open while the tab loads, rebuilds its rows as each series' values arrive, and ran every
+ * series' flags again on each arrival, O(N²) passes over the records (docs/ui.md § Series tab performance).
+ */
+export const rowFlagsOf = perValues((d: Daily, kind: string, dataQuality: ProjectSettings['dataQuality']) =>
+	(SERIES_KINDS as readonly string[]).includes(kind) ? seriesRowFlags(kind as SeriesKind, d, resolveDataQuality(dataQuality)) : null
+);
+
+/**
  * One row per day across the union of every series in `list` that has loaded
  * values (min start to max end), joining each series' own value + quality
  * flags (engine `seriesRowFlags` — the same rules `checkSeries` reports, not
@@ -243,13 +254,9 @@ export function buildPreviewRows(list: readonly SeriesMeta[], valuesById: Readon
 		maxDay = Math.max(maxDay, d0 + d.values.length - 1);
 	}
 
-	// The project's data-quality limits (engine ≥ 1.20.0), as a run applies them.
-	const dq = resolveDataQuality(settings.dataQuality);
+	// Each series' flags, once per values object (rowFlagsOf): the dialog rebuilds the rows as each series arrives.
 	const flagsById = new Map<string, ReturnType<typeof seriesRowFlags> | null>();
-	for (const s of withData) {
-		const d = valuesById[s.id]!;
-		flagsById.set(s.id, (SERIES_KINDS as readonly string[]).includes(s.kind) ? seriesRowFlags(s.kind as SeriesKind, d, dq) : null);
-	}
+	for (const s of withData) flagsById.set(s.id, rowFlagsOf(valuesById[s.id]!, s.kind, settings.dataQuality));
 
 	const derivedByDate = buildDerivedByDate(list, valuesById, settings, extra);
 	const exclusions = exclusionRanges(settings.calibrationExclusions ?? []);
