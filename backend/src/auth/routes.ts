@@ -92,14 +92,15 @@ const isCheckViolation = (err: unknown) => (err as { code?: string } | null)?.co
 export async function checkPasswordAgain(c: Context<AuthEnv>, route: LoginFailureRoute, typed: string): Promise<{ email: string; locale: Locale | null; passwordHash: string }> {
 	const userId = c.get('userId');
 	// Counted in its own transaction before the password check, as in login.
-	const { lockedSeconds, row } = await withUser(userId, async (db) => {
+	const { lockedSeconds, row, device } = await withUser(userId, async (db) => {
 		const { rows } = await db.query<{ email: string; locale: Locale | null; password_hash: string; sessions_revoked_at: Date | null }>(
 			'SELECT email, locale, password_hash, sessions_revoked_at FROM app_user WHERE id = $1',
 			[userId]
 		);
 		const row = rows[0];
-		if (!row) return { lockedSeconds: 0, row: undefined };
-		return { lockedSeconds: await countAttempt(db, row.email, trustedDevice(c, row.email, row.sessions_revoked_at)), row };
+		if (!row) return { lockedSeconds: 0, row: undefined, device: null };
+		const device = trustedDevice(c, row.email, row.sessions_revoked_at);
+		return { lockedSeconds: await countAttempt(db, row.email, device), row, device };
 	});
 	if (!row) throw ApiError.coded(401, 'not_signed_in', 'not signed in');
 	if (lockedSeconds > 0) {
@@ -111,6 +112,9 @@ export async function checkPasswordAgain(c: Context<AuthEnv>, route: LoginFailur
 		logLoginFailed(route, 'bad_password');
 		throw ApiError.coded(403, 'wrong_current_password', 'your current password is wrong');
 	}
+	// A right password clears the record it was counted on, as at sign-in: otherwise every right one counted as a
+	// failure, and the fifth (asking for an address change again, say) locked the owner's own sign-in.
+	await withUser(userId, (db) => attemptSucceeded(db, row.email, device));
 	return { email: row.email, locale: row.locale, passwordHash: row.password_hash };
 }
 

@@ -66,6 +66,11 @@ personal information under POPIA (see [plan.md questions](./plan.md#questions-fo
   doubles it (2, 4, 8 … minutes), capped at 15. While locked, login answers
   `429` with `Retry-After` and doesn't check the password. A correct password
   or a password reset clears the count; a day without attempts forgets it.
+  The signed-in checks of the current password (changing the address or
+  password, adding a factor, deleting the account) count on the same record
+  and a right one clears it too, so asking for an address change again and
+  again never locks the owner's own sign-in (`auth/email-change.db.test.ts`
+  "a right current password is no failed attempt").
   It is keyed by the typed address, not the account, so an address with no
   account locks exactly the same way and the lockout reveals nothing about
   which accounts exist. Attempts are counted *before* the password check under
