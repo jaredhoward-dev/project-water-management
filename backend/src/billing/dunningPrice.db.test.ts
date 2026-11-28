@@ -108,6 +108,12 @@ describe('405 (#927): the dunning limit', () => {
 		expect(await planOf(owner)).toBe('free');
 	});
 
+	it('a lapsed subscription blocks a new checkout (Stripe still bills it): pay it, not a second subscription (425)', async () => {
+		const res = await owner.call('POST', '/account/plan/checkout', { plan: 'pro', interval: 'month' });
+		expect(res.status).toBe(409);
+		expect(res.body.code).toBe('billing_overdue');
+	});
+
 	it('a payment (active) lifts it at once and clears the clock', async () => {
 		expect(await post(event('subscription-updated', account, { sub: ref, created: t0 + 180 }))).toBe('applied');
 		expect(await sub(ref)).toMatchObject({ status: 'active', past_due_since: null });
@@ -121,6 +127,8 @@ describe('405 (#927): the dunning limit', () => {
 		expect((await sub(ref))!.status).toBe('lapsed');
 		expect(await post(event('subscription-deleted', account, { sub: ref, created: t0 + 300 }))).toBe('applied');
 		expect((await sub(ref))!.status).toBe('canceled');
+		// Positive control: once Stripe has ended it, a checkout goes through.
+		expect((await owner.call('POST', '/account/plan/checkout', { plan: 'pro', interval: 'month' })).status).toBe(200);
 	});
 
 	it('only the worker runs the pass, and never with a limit under a day', async () => {

@@ -18,7 +18,8 @@
 --      update older than an open refusal for its ref is `stale`. A delete is
 --      still never stale.
 --
--- app_billing_apply is redefined from 406 (its latest); nothing else changes.
+-- app_billing_apply is redefined from 406 (its latest); 3. below adds
+-- app_billing_has_lapsed for checkout.
 
 ALTER TABLE billing_conflict ADD COLUMN event_created timestamptz;
 COMMENT ON COLUMN billing_conflict.event_created IS
@@ -429,3 +430,23 @@ CREATE OR REPLACE FUNCTION app_billing_apply(p_provider text, p_event_id text, p
 		RETURN v_outcome;
 	END
 	$$;
+
+-- 3. A lapsed subscription (405: past_due past the dunning limit) reads as no plan, so checkout let its account buy
+--    a second subscription while the provider still billed the first (Stripe holds it and its open invoices); a
+--    payment on the old one then met the new one as a conflict, and the customer paid twice. Checkout
+--    (billing/routes.ts) now asks this first and answers 409 billing_overdue. For the account's person or a team
+--    admin only (app_billing_account_readable), as app_billing_live_subscription_ref (333); NULL to anyone else.
+CREATE FUNCTION app_billing_has_lapsed(p_account uuid) RETURNS boolean
+	LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public
+	AS $$
+	BEGIN
+		IF NOT app_billing_account_readable(p_account) THEN
+			RETURN NULL;
+		END IF;
+		RETURN EXISTS (SELECT 1 FROM subscription WHERE billing_account_id = p_account AND status = 'lapsed');
+	END
+	$$;
+REVOKE ALL ON FUNCTION app_billing_has_lapsed(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_billing_has_lapsed(uuid) TO water_app;
+COMMENT ON FUNCTION app_billing_has_lapsed(uuid) IS
+	'Whether the account holds a subscription lapsed past the dunning limit (405), for its person or a team admin only; checkout refuses beside one (425).';

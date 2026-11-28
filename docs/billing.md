@@ -665,9 +665,18 @@ past due" setting after the retries) would keep its paid plan for ever.
   cancels it. Deleting the account cancels it at the provider like a live
   one (`cancelOnDelete.ts`), a B2B invoice is still refused beside it, and
   the billing report counts it as paid.
+- **No second subscription beside it (425).** Checkout answers `409
+  billing_overdue` while the account holds a lapsed subscription
+  (`app_billing_has_lapsed`, the account's person or a team admin only):
+  before 425 a lapsed account read as Free and could buy a new
+  subscription while Stripe still billed the old one, and paying the old
+  invoice then met the new plan as a `conflict`, charged twice. The person
+  pays it from Manage billing, or the delete ends it and checkout opens
+  again.
 - Tests: `billing/dunningPrice.db.test.ts` (through the mock webhook): kept a
-  day short of the limit, lapsed past it, kept lapsed, lifted by a payment,
-  cancelled by a delete, worker only.
+  day short of the limit, lapsed past it, kept lapsed, a checkout refused
+  beside it (425), lifted by a payment, cancelled by a delete (checkout open
+  again), worker only.
 
 ### Price check
 
