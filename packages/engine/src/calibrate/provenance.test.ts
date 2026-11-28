@@ -814,6 +814,10 @@ describe('fit record', () => {
 		expect(et0FitWindow(grown, et1.through)!.values).toHaveLength(730);
 		expect(et0FitWindow(grown, '2012-09-30')).toBeNull();
 		expect(fitScoredThrough(report())).toBe('2014-09-30');
+		// The fit on every observed day (CR-19) reaches flagged days after the last scored one: its score reads their PE
+		// too, so the fingerprint runs through them (round 4 H3), and a change there flags the record.
+		expect(fitScoredThrough(report({ fitAllDays: period('2012-10-01', '2015-03-31', 0.5) }))).toBe('2015-03-31');
+		expect(fitScoredThrough(report({ fitAllDays: null }))).toBe('2014-09-30');
 		// Nothing to compare: the caller doesn't know the series, or the record predates tracking it.
 		expect(fitRecordStatus(s, rec).et0DailyChanged).toBe(false);
 		expect(fitRecordStatus(s, fitRecordFromReport(report(), { ...ctx, settings: { ...ctx.settings, pe: monthly } as never }), { et0Daily: et1 }).et0DailyChanged).toBe(false);

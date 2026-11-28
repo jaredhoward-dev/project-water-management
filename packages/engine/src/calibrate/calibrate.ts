@@ -1218,6 +1218,12 @@ interface CalibrationSetup {
 function setupCalibration(input: ModelInput, opts: CalibrateOptions): CalibrationSetup {
 	const objective = opts.objective ?? 'kgePrime';
 	const bounds = opts.bounds ?? 'wide';
+	// A number of runs, before any model run (round 4 H3): NaN starts planned no full fit and the report crashed reading
+	// the best of none, and an infinite budget never ended. Small positive budgets still rise to 10, starts cap at
+	// MAX_STARTS.
+	if (opts.starts !== undefined && !(Number.isFinite(opts.starts) && opts.starts >= 1)) throw new Error(`starts must be a whole number from 1 to ${MAX_STARTS}, not ${opts.starts}`);
+	if (opts.budget !== undefined && !(Number.isFinite(opts.budget) && opts.budget > 0)) throw new Error(`the budget must be a positive number of model runs, not ${opts.budget}`);
+	if (opts.seed !== undefined && !Number.isFinite(opts.seed)) throw new Error(`the seed must be a finite number, not ${opts.seed}`);
 	const budget = Math.max(10, Math.floor(opts.budget ?? 1500));
 	const seed = opts.seed ?? 1;
 	const starts = fitStarts(opts.starts);
