@@ -7689,7 +7689,7 @@ at). Only the actionable warnings are coded so far:
 | Rain stations (§2.4i) | `rain.station.noRecord`, `.unreliable`, `.unreliableInvalid`; `rain.station.zeroRun.*`, `rain.station.accumulation.*` | `station`, … | `set-share`; the checks `set-rain` |
 | A unit's own gauge (§2.4h) | `rain.unitGauge.zeroRun.*`, `rain.unitGauge.accumulation.*`, `rain.unitGauge.unreliable`; `rain.unit.catchmentFallback` | `unit`, … | `set-rain`; the fallback `set-unit-rain` |
 | Calibration (§2.10, §2.10k) | `calibration.noObserved`, `.allExcluded`, `.noValuesInWindow`, `.noValuesInPeriod`, `.windowReversed`, `.flowKindMissing`, `.defaultGaugePick`, `.site.unusable`, `.site.noRecord`, `.site.notTicked` (engine 1.110.0: the headline pointer isn't a ticked location) | `kind`, `site`, `name`, … | `set-record` (no values in the period: `set-period`) |
-| Calibration locations (§2.10n) | `calibration.zone.notList`, `.noGauge`, `.duplicate`, `.badParams`, `.unusable`, `.unfitted`, `.assignStale`, `.noneTicked`; `.siteOnlyElsewhere`, `.restNearest` (notes) | `node`, `reason`, `name`, `gauges`; `units`, `zones`; `unit`, `target`; `records` | `set-record` (not fitted: `set-fit`) |
+| Calibration locations (§2.10n) | `calibration.zone.notList`, `.noGauge`, `.duplicate`, `.badParams`, `.windowReversed`, `.unusable`, `.unfitted`, `.assignStale`, `.noneTicked`; `.siteOnlyElsewhere`, `.restNearest` (notes) | `node`, `reason`, `name`, `gauges`, `start`, `end`; `units`, `zones`; `unit`, `target`; `records` | `set-record` (not fitted: `set-fit`) |
 | The map (issue #646 F6, `mapAreas.ts`) | `map.areaFromEarlierOutline`: a unit's area is from an earlier outline of its polygon on the map (`ModelInput.mapAreas`, set by the backend's `runs/execute.ts` `staleMapAreas`; only this warning reads it, and the run's stored input keeps it for a reproduction). Not for a unit whose area in the run isn't the model's (a scenario set it) | `unit`, `modelKm2`, `mapKm2` | none: the Map's Checks (the Warnings page links there) |
 
 Not coded on purpose: the EWR-split note and the retired flow-share method's
@@ -11558,6 +11558,12 @@ are recorded in engine-audit.md **CZ2**, pending the client's hydrologist.
   exclusions, flags, parameters and fit record); readers of the outlet
   *record* (ratings, gap fill, low-flow periods, the outlet EWR test) keep
   reading the top level.
+- A row's window reads as the top level's (ER-NEW-H3): a date that isn't a
+  real calendar day (2001-02-30, year 0000) is no bound, and a window that
+  ends before it starts scores the row's whole record, warned
+  (`calibration.zone.windowReversed`), in the run's statistics and the fit
+  alike. Before, the impossible day failed the run, and the reversed window
+  scored no day and refused the fit.
 - **`unitParamsFrom`** (`{ unitId: locationNodeId }`, the issue's option 2,
   "similar units"): a land unit runs on the named location's parameters even
   when it isn't upstream of it. The target is a gauge's node id or the

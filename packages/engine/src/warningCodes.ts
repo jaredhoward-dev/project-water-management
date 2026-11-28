@@ -122,6 +122,8 @@ export const WARNING_CODES = {
 	'calibration.zone.noGauge': { setting: 'set-record', group: 'check' },
 	'calibration.zone.duplicate': { setting: 'set-record', group: 'check' },
 	'calibration.zone.badParams': { setting: 'set-record', group: 'check' },
+	// A ticked row's calibration window that ends before it starts ({ node, start, end }): its whole record is scored.
+	'calibration.zone.windowReversed': { setting: 'set-record', group: 'check' },
 	'calibration.zone.unusable': { setting: 'set-record', group: 'check' },
 	'calibration.zone.unfitted': { setting: 'set-fit', group: 'check' },
 	'calibration.zone.siteOnlyElsewhere': { setting: 'set-record', group: 'note' },

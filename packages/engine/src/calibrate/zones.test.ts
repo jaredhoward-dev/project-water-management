@@ -351,6 +351,28 @@ describe('the stepwise fit', () => {
 	});
 });
 
+describe('a location row’s window, read as the top level’s (round 4 H3, ER-NEW-H3)', () => {
+	it('a reversed window scores the whole record, warned, in the run and the fit alike', () => {
+		const reversed = withZones(network(), [zone('H', { gr4j: TRUTH_H, calibrationStart: '1994-09-30', calibrationEnd: '1991-10-01' })]);
+		const open = withZones(network(), [zone('H', { gr4j: TRUTH_H })]);
+		const statsAt = (input: ModelInput) => runModel(input).summary.calibrationZones!.find((z) => z.siteNodeId === 'H')!;
+		// The top level's reversed window has always read as none (prepare.ts): the gauge's row now reads the same.
+		expect(statsAt(reversed).days).toBe(statsAt(open).days);
+		expect(statsAt(reversed).days).toBeGreaterThan(1000);
+		const { summary } = runModel(reversed);
+		expect(summary.warningCodes!.find((c) => c.code === 'calibration.zone.windowReversed')!.params).toEqual({ node: 'H', start: '1994-09-30', end: '1991-10-01' });
+		// The fit at the row scores the whole record too, as the run's statistics do, instead of refusing for no days.
+		expect(prepareCalibration(reversed, [], undefined, 'H').scoredDays.length).toBe(prepareCalibration(open, [], undefined, 'H').scoredDays.length);
+	});
+
+	it('an impossible day is no bound, as at the top level, instead of failing the run', () => {
+		const warnings: string[] = [];
+		const [z] = sanitizeCalibrationZones([{ nodeId: 'H', enabled: true, calibrationStart: '1991-02-30', calibrationEnd: '0000-01-01' }], warnings);
+		expect([z!.calibrationStart, z!.calibrationEnd]).toEqual([null, null]);
+		expect(() => runModel(withZones(network(), [zone('H', { gr4j: TRUTH_H, calibrationStart: '1991-02-30' })]))).not.toThrow();
+	});
+});
+
 describe('the zone warnings’ codes (Warnings page, issue #611)', () => {
 	/** The run's coded zone warnings as [code, params], after checking each one's text is exactly one of its warnings. */
 	const zoneCodes = (input: ModelInput): [string, unknown][] => {
