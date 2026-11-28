@@ -801,7 +801,13 @@ alerts plug in as a further kind.
     (`pnpm dev:run:worker`, or `pnpm dev:full` with the app) ticks every
     `JOB_POLL_SECONDS` (15) and at once on `LISTEN job_queued`, which the
     table's insert trigger NOTIFYs at commit. Postgres only; no AWS, no
-    LocalStack. `pnpm dev:jobs:tick` runs one tick and exits.
+    LocalStack. `pnpm dev:jobs:tick` runs one tick and exits. The loop
+    itself is `jobs/loop.ts` (`startWorkerLoop`, tested with fake timers in
+    `loop.test.ts`): one tick at a time, and any number of wake-ups during a
+    tick run exactly one more after it; a tick that throws is logged and the
+    loop goes on; a listener that can't connect or drops is reconnected
+    after 5 s, doubling to at most 60 s while it keeps failing, and the poll
+    runs throughout.
   - `memory`, for tests: the enqueueing request runs the tick inline.
   - `sqs`, production: the API sends a wake message to the `jobs` queue,
     which triggers the worker Lambda; an EventBridge schedule also ticks it
