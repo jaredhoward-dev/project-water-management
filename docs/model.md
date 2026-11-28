@@ -10376,10 +10376,10 @@ it never changes a run's results.
   are **held out**. For each record, `coverage` counts the held-out
   observations inside that day's 5–95 % band of the kept members' simulated
   outflow (`bandCoverage`); below **70 %** it warns that the band is too
-  narrow to trust. A record varied with no scored day before the split
-  (one that starts late) is refused with an error naming it: every member
-  judged on it would fail on skill (ER-NEW-H4d); leave it out of the
-  records varied.
+  narrow to trust. A record with no scored day before the split (one that
+  starts late) can't judge a member, so every member judged on it would
+  fail on skill (ER-NEW-H4d): by default it is not varied (a note says
+  why); asked for in `records`, the request is refused naming it.
 - **Bands** (`band`, `summariseEnsemble`): the 5th, 50th and 95th percentiles
   (linear, type 7) of the kept members, **none with fewer than 30 kept**
   (`MIN_BAND_MEMBERS`; the coverage statistic is withheld too). Banded:
