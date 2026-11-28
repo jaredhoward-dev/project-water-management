@@ -575,6 +575,7 @@
 	let dataSettings = $state.raw<DataInput['settings']>(null);
 	let dataFeeds = $state.raw<DataFeed[] | null>(null);
 	let dataSeries = $state.raw<DataSeries[] | null>(null);
+	let dataApanGrid = $state.raw<boolean | null>(null);
 	/** Read again after anything on this tab changes them; following a link to another tab remounts the Map, which reads them afresh. */
 	// Latest wins (startDataLoad.ts): a read from before the last change never sets the list back.
 	const readStartData = startDataLoader();
@@ -585,6 +586,7 @@
 		dataSettings = r.value.settings;
 		dataFeeds = r.value.feeds;
 		dataSeries = r.value.series;
+		dataApanGrid = r.value.apanGrid ?? null;
 	}
 	$effect(() => {
 		if (startedData) untrack(() => void loadStartData());
@@ -602,6 +604,7 @@
 					runs,
 					owner: role === 'owner',
 					boundaryAreaM2: boundary?.areaM2 ?? null,
+					apanGrid: dataApanGrid,
 					// Values read over an outline redrawn since (issue #646 F7/F8): their items read Started until proposed again.
 					stale: staleValues(features, nodes, data?.accepted)
 				})
