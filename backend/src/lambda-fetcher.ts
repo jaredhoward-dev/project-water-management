@@ -193,7 +193,7 @@ export function failureDetail(error: string): string | null {
 const FetchEnvelope = z.object({ v: z.literal(1), type: z.literal('fetch'), fetchJobId: z.string().uuid(), feedId: z.string().uuid(), feedVersion: z.string().max(40) });
 
 function envelope(body: string): z.output<typeof FetchEnvelope> | null {
-	if (body.length > MAX_MESSAGE_BYTES) return null;
+	if (Buffer.byteLength(body, 'utf8') > MAX_MESSAGE_BYTES) return null;
 	try {
 		const m = FetchEnvelope.safeParse(JSON.parse(body));
 		return m.success ? m.data : null;

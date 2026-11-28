@@ -1,7 +1,7 @@
 import { FARMER_NOTICE_VERSION, LEGAL_VERSION } from '@water-management/engine/legal';
 import bcrypt from 'bcryptjs';
 import { describe, expect, it } from 'vitest';
-import { anon, app, asOwner, lastMailTo, signUp, tokenIn } from '../__tests__/helpers.js';
+import { anon, app, asOwner, lastMailTo, mailCount, signUp, tokenIn } from '../__tests__/helpers.js';
 import { withUser } from '../db/tx.js';
 import { parseArgon2, PASSWORD_PARAMS } from './password.js';
 import { SESSION_COOKIE, signSession } from './session.js';
@@ -75,6 +75,32 @@ describe('auth', () => {
 		expect((await u.call('GET', '/auth/me')).status).toBe(200);
 	});
 
+	it('changing the address and a refused account deletion upgrade a legacy bcrypt hash too (positive control: a wrong password doesn’t)', async () => {
+		const shared = 'correct horse battery staple '.repeat(3);
+		const legacy = async (name: string) => {
+			const u = await signUp(name);
+			await asOwner('UPDATE app_user SET password_hash = $2 WHERE id = $1', [u.id, await bcrypt.hash(`${shared}one`, 4)]);
+			const hashOf = async () => (await asOwner('SELECT password_hash FROM app_user WHERE id = $1', [u.id]))[0].password_hash as string;
+			return { u, hashOf };
+		};
+		const mover = await legacy('LegacyMover');
+		expect((await mover.u.call('POST', '/auth/change-email', { newEmail: `m-${crypto.randomUUID()}@x.io`, currentPassword: 'wrong horse' })).status).toBe(403);
+		expect(await mover.hashOf()).toMatch(/^\$2[aby]\$/);
+		expect((await mover.u.call('POST', '/auth/change-email', { newEmail: `m-${crypto.randomUUID()}@x.io`, currentPassword: `${shared}one` })).status).toBe(202);
+		expect(parseArgon2(await mover.hashOf())?.params).toEqual(PASSWORD_PARAMS);
+		expect((await app.request('/auth/login', json({ email: mover.u.email, password: `${shared}two` }))).status).toBe(401);
+		// The only owner of a project can't delete the account (409), but the right password still upgraded the hash.
+		const holder = await legacy('LegacyHolder');
+		expect((await holder.u.call('POST', '/projects', { name: 'Held' })).status).toBe(201);
+		expect((await holder.u.call('DELETE', '/auth/me', { password: `${shared}one` })).status).toBe(409);
+		expect(parseArgon2(await holder.hashOf())?.params).toEqual(PASSWORD_PARAMS);
+		expect((await holder.u.call('GET', '/auth/me')).status).toBe(200);
+		// Changing the password from a legacy hash still works (the upgrade doesn't trip its "changed elsewhere" check).
+		const changer = await legacy('LegacyChanger');
+		expect((await changer.u.call('POST', '/auth/change-password', { currentPassword: `${shared}one`, newPassword: 'a new long password' })).status).toBe(200);
+		expect((await app.request('/auth/login', json({ email: changer.u.email, password: 'a new long password' }))).status).toBe(200);
+	});
+
 	// Sign-up (issue #57): the account is made and a confirmation link mailed,
 	// but nobody is signed in until the address is confirmed.
 	it('a sign-up signs nobody in: it mails a confirmation link and answers 202', async () => {
@@ -138,9 +164,12 @@ describe('auth', () => {
 		const invitedAddress = `invited-${crypto.randomUUID()}@x.io`;
 		const token = await invite(invitedAddress);
 		expect((await app.request('/auth/register', json({ email: invitedAddress, password: 'longenough', displayName: 'X', acceptTerms: LEGAL_VERSION }))).status).toBe(202);
+		const mailsBefore = mailCount(invitedAddress);
 		const told = await reg(invitedAddress, token);
 		expect(told.status).toBe(409);
 		expect(((await told.json()) as { code: string }).code).toBe('account_exists');
+		// The 409 is the answer: no "you already have an account" email beside it.
+		expect(mailCount(invitedAddress)).toBe(mailsBefore);
 	});
 
 	it('a taken but never-confirmed address gets a fresh confirmation link', async () => {

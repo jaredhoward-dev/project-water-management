@@ -26,7 +26,7 @@ import { erasePendingReportPdfs, type ReportPdfErasureResult } from '../reports/
 import { purgeReports, type ReportScheduleResult, scheduleDueReports } from '../reports/schedule.js';
 import { describeFailure, JOB_ERROR_MAX, JobError, JobRelease, JOB_CANCELLED, LeaseLostError, SUPERSEDED_NOTE } from './errors.js';
 import { handlers as builtInHandlers } from './handlers/index.js';
-import { claimJobs, type DeadReason, finishJob, finishJobOutcome, type JobStatus, nextJobDueSeconds, purgeJobs, queueStats, type QueueStats } from './queue.js';
+import { claimJobs, type DeadReason, type ReapedJob, reapExpiredJobs, finishJob, finishJobOutcome, type JobStatus, nextJobDueSeconds, purgeJobs, queueStats, type QueueStats } from './queue.js';
 import type { ClaimedJob, HandlerRegistry, JobHandler } from './registry.js';
 import { logEvent } from '../logging/logEvent.js';
 import { type MfaResetTickResult, runMfaResets } from '../auth/mfaReset.js';
@@ -126,6 +126,15 @@ async function afterDead(job: ClaimedJob, handler: JobHandler<unknown> | undefin
 	}
 	// What waited on it records its death (an assessment_yield job's assessment fails, 297).
 	if (handler?.onDead) await afterDeath(job, handler);
+}
+
+/**
+ * A job the reap killed after its lease ran out (421): logged by its reason as afterDead does, a failure being a dead
+ * letter (job_dead, the owners' job_dead check). Its handler's onDead isn't run (no worker holds it, and its payload's
+ * waiters are recorded by the tick's sweeps, 301 and 302).
+ */
+async function afterExpired(r: ReapedJob): Promise<void> {
+	await afterDead({ id: r.id, projectId: r.projectId, kind: r.kind, attempts: r.attempts } as ClaimedJob, undefined, r.deadReason);
 }
 
 /** A dead job's handler's onDead, as the acting user, after the death is recorded; a failure is logged, never thrown. */
@@ -303,6 +312,10 @@ export interface TickResult {
 	subscriptionsLapsed: number;
 	/** The billing sweeps that failed this tick (logged billing_tick_step_failed; tried again next tick), by step name. Empty when all ran. */
 	billingFailed: BillingStep[];
+	/** The purges that failed this tick (logged tick_purge_step_failed; tried again next tick), by step name. Empty when all ran. */
+	purgeFailed: PurgeStep[];
+	/** The tick's other global steps that failed (logged tick_step_failed; tried again next tick), by step name. Empty when all ran. */
+	stepsFailed: TickStep[];
 	claimed: number;
 	done: number;
 	failed: number;
@@ -310,6 +323,11 @@ export interface TickResult {
 	lost: number;
 	/** Handed back to the queue for a later tick, their attempt given back (JobRelease). */
 	released: number;
+	/**
+	 * Running jobs whose lease ran out (their worker died or timed out) with no attempts left, or with a cancel
+	 * pending, now dead (421 app_reap_expired_jobs), each logged by its reason as a death in runJob is (afterDead).
+	 */
+	expired: number;
 	/** How long the tick waited for jobs to come due (TickOptions.waitDueMs). */
 	waitedMs: number;
 	/**
@@ -389,6 +407,79 @@ async function billingStep(result: TickResult, step: BillingStep, sql: string, p
 	}
 }
 
+/** The tick's retention purges, by the name their failure is logged under. */
+export type PurgeStep =
+	| 'jobs'
+	| 'invites'
+	| 'deleted_notes'
+	| 'erasure_log'
+	| 'assistant'
+	| 'billing_events'
+	| 'pack_notices'
+	| 'erratum_notices'
+	| 'reports'
+	| 'report_pdfs'
+	| 'alerts'
+	| 'alert_answers';
+
+/**
+ * One purge, isolated as billingStep isolates a billing sweep: each runs in its own transaction (its `run` opens it),
+ * and a failure (a broken function, a lock timeout) is logged as `tick_purge_step_failed` with the step and
+ * safeError's name and SQLSTATE only, recorded in `result.purgeFailed`, and answered with `fallback`, so the jobs,
+ * feeds and alerts after it still run. Every purge is idempotent and tries again next tick.
+ */
+async function purgeStep<T>(result: TickResult, step: PurgeStep, run: () => Promise<T>, fallback: T): Promise<T> {
+	try {
+		return await run();
+	} catch (err) {
+		logEvent('error', { event: 'tick_purge_step_failed', step, ...safeError(err) });
+		result.purgeFailed.push(step);
+		return fallback;
+	}
+}
+
+/**
+ * The tick's global steps besides the purges and billing sweeps, by the name their failure is logged under: the
+ * schedules before the jobs, the sweeps after them, and the sends. Not the claim loop (a tick that can't claim has
+ * failed, and worker-errors pages) nor the queue stats at the end (a backlog metric of 0 in place of a failure would
+ * hide the backlog alarm); the mirror, DWS, dams and ET ticks never throw.
+ */
+export type TickStep =
+	| 'feeds_schedule'
+	| 'report_schedule'
+	| 'alert_schedule'
+	| 'fail_stopped_assessments'
+	| 'fail_stopped_pack_reproductions'
+	| 'alert_send'
+	| 'pack_notice_send'
+	| 'erratum_sweep'
+	| 'erratum_notice_send'
+	| 'licence_record_notices'
+	| 'mfa_resets'
+	| 'renewal_notices'
+	| 'plan_notices';
+
+/**
+ * One of those steps, isolated as purgeStep isolates a purge: a failure is logged as `tick_step_failed` with the step
+ * and safeError's name and SQLSTATE only, recorded in `result.stepsFailed`, and answered with `fallback`, so the steps
+ * after it still run. Its own metric and alarm (TickStepsFailed, tick-step-failed), on a 15-minute window: before, a
+ * throw here failed the invocation and worker-errors paged at once, and a send or schedule that stops is urgent.
+ */
+async function tickStep<T>(result: TickResult, step: TickStep, run: () => Promise<T>, fallback: T): Promise<T> {
+	try {
+		return await run();
+	} catch (err) {
+		logEvent('error', { event: 'tick_step_failed', step, ...safeError(err) });
+		result.stepsFailed.push(step);
+		return fallback;
+	}
+}
+
+/** A function answering one count (`SELECT app_…(…) AS n`), in its own transaction. */
+function countSql(sql: string, params: unknown[] = []): () => Promise<number> {
+	return () => withoutUser(async (db) => (await db.query<{ n: number }>(sql, params)).rows[0]?.n ?? 0);
+}
+
 export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 	const started = Date.now();
 	const maxJobs = o.maxJobs ?? envInt(process.env.JOB_MAX_PER_TICK, 25);
@@ -407,12 +498,15 @@ export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 		catchmentsPaused: 0,
 		subscriptionsLapsed: 0,
 		billingFailed: [],
+		purgeFailed: [],
+		stepsFailed: [],
 		claimed: 0,
 		done: 0,
 		failed: 0,
 		dead: 0,
 		lost: 0,
 		released: 0,
+		expired: 0,
 		waitedMs: 0,
 		assessmentsFailed: 0,
 		packReproductionsFailed: 0,
@@ -425,19 +519,28 @@ export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 		renewalNotices: { queued: 0, sent: 0, skipped: 0, failed: 0 },
 		planNotices: { queued: 0, sent: 0, skipped: 0, failed: 0 }
 	};
-	result.purged = await withoutUser((db) => purgeJobs(db));
-	result.invitesPurged = await withoutUser((db) => purgeInvites(db));
-	result.notesPurged = await withoutUser(
-		async (db) => (await db.query<{ n: number }>('SELECT app_purge_deleted_notes(make_interval(days => $1)) AS n', [DELETED_NOTE_RETENTION_DAYS])).rows[0]?.n ?? 0
+	// The purges: each in its own transaction, and never throws (purgeStep), so one that fails every tick is logged
+	// (tick_purge_step_failed) and tried next tick while the billing sweeps, feeds, alerts and jobs below still run.
+	result.purged = await purgeStep(result, 'jobs', () => withoutUser((db) => purgeJobs(db)), 0);
+	result.invitesPurged = await purgeStep(result, 'invites', () => withoutUser((db) => purgeInvites(db)), 0);
+	result.notesPurged = await purgeStep(
+		result,
+		'deleted_notes',
+		countSql('SELECT app_purge_deleted_notes(make_interval(days => $1)) AS n', [DELETED_NOTE_RETENTION_DAYS]),
+		0
 	);
-	result.erasuresPurged = await withoutUser(
-		async (db) => (await db.query<{ n: number }>('SELECT app_purge_erasure_log(make_interval(days => $1)) AS n', [ERASURE_LOG_RETENTION_DAYS])).rows[0]?.n ?? 0
+	result.erasuresPurged = await purgeStep(
+		result,
+		'erasure_log',
+		countSql('SELECT app_purge_erasure_log(make_interval(days => $1)) AS n', [ERASURE_LOG_RETENTION_DAYS]),
+		0
 	);
-	result.assistantPurged = await withoutUser(
-		async (db) => (await db.query<{ n: number }>('SELECT app_purge_assistant($1) AS n', [ASSISTANT_USAGE_RETENTION_MONTHS])).rows[0]?.n ?? 0
-	);
-	result.billingEventsPurged = await withoutUser(
-		async (db) => (await db.query<{ n: number }>('SELECT app_purge_billing_events(make_interval(days => $1)) AS n', [BILLING_EVENT_RETENTION_DAYS])).rows[0]?.n ?? 0
+	result.assistantPurged = await purgeStep(result, 'assistant', countSql('SELECT app_purge_assistant($1) AS n', [ASSISTANT_USAGE_RETENTION_MONTHS]), 0);
+	result.billingEventsPurged = await purgeStep(
+		result,
+		'billing_events',
+		countSql('SELECT app_purge_billing_events(make_interval(days => $1)) AS n', [BILLING_EVENT_RETENTION_DAYS]),
+		0
 	);
 	// The billing sweeps (330, 342, 405, 408, 341): each in its own transaction, and never throws, so one that fails is
 	// logged (billing_tick_step_failed) and tried next tick while the feeds, alerts and jobs below still run.
@@ -453,8 +556,8 @@ export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 	// After the expiry: an account that lost its paid plan starts its 14-day grace (only while billing is enforced, 409),
 	// and past it its live catchments beyond Free's are paused, or resumed once it is back on a plan or within Free (341).
 	result.catchmentsPaused = (await billingStep(result, 'plan_pause', 'SELECT app_plan_pause_tick() AS n')) ?? 0;
-	const noticesPurged = await purgePackNotices();
-	const erratumPurged = await purgeErratumNotices();
+	const noticesPurged = await purgeStep(result, 'pack_notices', () => purgePackNotices(), 0);
+	const erratumPurged = await purgeStep(result, 'erratum_notices', () => purgeErratumNotices(), 0);
 	if (o.feeds !== false) {
 		// Never throws: a revision that can't be applied now is logged and tried next tick.
 		result.mirror = await runMirrorTick();
@@ -464,23 +567,34 @@ export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 		result.dams = await runDamsTick();
 		// Observed actual ET: publish each unit's parcels, load what the WaPOR pass fetched (issue #623); never throws.
 		result.et = await runEtTick();
-		result.feeds = await scheduleDueFeeds({ all: o.allFeeds, projectIds: o.projectIds });
+		result.feeds = await tickStep(result, 'feeds_schedule', () => scheduleDueFeeds({ all: o.allFeeds, projectIds: o.projectIds }), { queued: 0, refused: 0 });
 	}
-	if (o.reports !== false) result.reports = { purged: await purgeReports(), pdfsErased: await erasePendingReportPdfs(), ...(await scheduleDueReports()) };
+	if (o.reports !== false) {
+		const purged = await purgeStep(result, 'reports', () => purgeReports(), 0);
+		const pdfsErased = await purgeStep(result, 'report_pdfs', () => erasePendingReportPdfs(), { removed: 0, failed: 0 });
+		result.reports = { purged, pdfsErased, ...(await tickStep(result, 'report_schedule', () => scheduleDueReports(), { queued: 0, skipped: 0, failed: 0 })) };
+	}
 	let alertsScheduled = 0;
 	let alertsPurged = 0;
 	if (o.alerts !== false) {
-		alertsPurged = await withoutUser(async (db) => (await db.query<{ n: number }>('SELECT app_purge_alerts(make_interval(days => $1)) AS n', [ALERT_RETENTION_DAYS])).rows[0]?.n ?? 0);
+		alertsPurged = await purgeStep(result, 'alerts', countSql('SELECT app_purge_alerts(make_interval(days => $1)) AS n', [ALERT_RETENTION_DAYS]), 0);
 		// "Was this useful?" rows: unanswered 30 days, answers 365 (151_alert_feedback).
-		alertsPurged += await withoutUser(async (db) => (await db.query<{ n: number }>('SELECT app_purge_alert_answers() AS n')).rows[0]?.n ?? 0);
-		alertsScheduled = await withoutUser(
-			async (db) => (await db.query<{ n: number }>(`SELECT app_alert_schedule(NULL, interval '${ALERT_CHECK_GAP}', 100) AS n`)).rows[0]?.n ?? 0
-		);
+		alertsPurged += await purgeStep(result, 'alert_answers', countSql('SELECT app_purge_alert_answers() AS n'), 0);
+		alertsScheduled = await tickStep(result, 'alert_schedule', countSql(`SELECT app_alert_schedule(NULL, interval '${ALERT_CHECK_GAP}', 100) AS n`), 0);
 	}
 	// One at a time, so a job's lease starts when it does, not when a batch was claimed.
 	while (result.claimed < maxJobs && Date.now() - started < budgetMs) {
-		const [job] = await withoutUser((db) => claimJobs(db, 1, leaseSeconds, o.projectIds));
+		// The reap first, in the claim's transaction (one now()), so no job dies of an expired lease unheard.
+		const { reaped, job } = await withoutUser(async (db) => {
+			const reaped = await reapExpiredJobs(db, o.projectIds);
+			const [job] = await claimJobs(db, 1, leaseSeconds, o.projectIds);
+			return { reaped, job };
+		});
+		for (const r of reaped) await afterExpired(r);
+		result.expired += reaped.length;
 		if (!job) {
+			// The deaths just reaped may have queued their project's job_dead check: claim once more to run it now.
+			if (reaped.length > 0) continue;
 			// Nothing due: wait for a job coming due soon, if there's time for it, else the tick is done.
 			const wait = await dueWait(o.waitDueMs ?? 0, started + budgetMs, o.projectIds);
 			if (wait === null) break;
@@ -493,30 +607,31 @@ export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 	}
 	// After the jobs (a claim may have killed one whose lease ran out): an assessment whose yield job stopped where
 	// neither its onDead nor a sibling could record it is stored as failed (301). Global, like the purges.
-	result.assessmentsFailed = await withoutUser(
-		async (db) => (await db.query<{ n: number }>('SELECT app_fail_stopped_assessments() AS n')).rows[0]?.n ?? 0
-	);
+	result.assessmentsFailed = await tickStep(result, 'fail_stopped_assessments', countSql('SELECT app_fail_stopped_assessments() AS n'), 0);
 	// Likewise a pack's server re-run whose part job stopped without its result (302).
-	result.packReproductionsFailed = await withoutUser(
-		async (db) => (await db.query<{ n: number }>('SELECT app_fail_stopped_pack_reproductions() AS n')).rows[0]?.n ?? 0
-	);
+	result.packReproductionsFailed = await tickStep(result, 'fail_stopped_pack_reproductions', countSql('SELECT app_fail_stopped_pack_reproductions() AS n'), 0);
 	// After the jobs, so every delivery an alert_eval queued is sent once it committed.
-	result.alerts = { scheduled: alertsScheduled, purged: alertsPurged, ...(await sendAlerts()) };
+	result.alerts = { ...result.alerts, scheduled: alertsScheduled, purged: alertsPurged, ...(await tickStep(result, 'alert_send', () => sendAlerts(), null)) };
 	// Queued by the issue or withdraw route itself (no job), so sent every tick; global like the alert sends.
-	result.packNotices = { purged: noticesPurged, ...(await sendPackNotices()) };
+	result.packNotices = { ...result.packNotices, purged: noticesPurged, ...(await tickStep(result, 'pack_notice_send', () => sendPackNotices(), null)) };
 	// A new erratum (a deploy that adds a row to docs/engine-errata.md) is swept once, after the jobs so a sweep that
 	// fails can't hold them up; an unchanged list costs a lookup per erratum. Its notices go out in the same tick.
-	const erratumQueued = await sweepErrata();
-	result.erratumNotices = { purged: erratumPurged, queued: erratumQueued, ...(await sendErratumNotices()) };
+	const erratumQueued = await tickStep(result, 'erratum_sweep', () => sweepErrata(), 0);
+	result.erratumNotices = {
+		...result.erratumNotices,
+		purged: erratumPurged,
+		queued: erratumQueued,
+		...(await tickStep(result, 'erratum_notice_send', () => sendErratumNotices(), null))
+	};
 	// A licence record's review is due, or its closing date passed (161): asked, never deleted.
-	result.licenceRecords = await sendLicenceRecordNotices();
+	result.licenceRecords = await tickStep(result, 'licence_record_notices', () => sendLicenceRecordNotices(), result.licenceRecords);
 	// A reset of a lost second factor whose 3-day wait is over is completed here, and a waiting one's daily reminder sent.
-	result.mfaResets = await runMfaResets();
+	result.mfaResets = await tickStep(result, 'mfa_resets', () => runMfaResets(), result.mfaResets);
 	// A person's yearly plan 60 business days from its end (CPA s14): queued once per period, sent as its recipient.
-	result.renewalNotices = await runRenewalNotices();
+	result.renewalNotices = await tickStep(result, 'renewal_notices', () => runRenewalNotices(), result.renewalNotices);
 	// The owners told when a lapse's grace starts and when its pause lands (enforced only), and 3 days before a reverse
 	// trial ends (346): once each per recipient, built as them. After the pause sweep above, so a pause is told this tick.
-	result.planNotices = await runPlanNotices();
+	result.planNotices = await tickStep(result, 'plan_notices', () => runPlanNotices(), result.planNotices);
 	result.stats = await withoutUser(queueStats);
 	return result;
 }

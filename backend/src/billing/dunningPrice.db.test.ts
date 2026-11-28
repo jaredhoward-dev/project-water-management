@@ -108,6 +108,12 @@ describe('405 (#927): the dunning limit', () => {
 		expect(await planOf(owner)).toBe('free');
 	});
 
+	it('a lapsed subscription blocks a new checkout (Stripe still bills it): pay it, not a second subscription (425)', async () => {
+		const res = await owner.call('POST', '/account/plan/checkout', { plan: 'pro', interval: 'month' });
+		expect(res.status).toBe(409);
+		expect(res.body.code).toBe('billing_overdue');
+	});
+
 	it('a payment (active) lifts it at once and clears the clock', async () => {
 		expect(await post(event('subscription-updated', account, { sub: ref, created: t0 + 180 }))).toBe('applied');
 		expect(await sub(ref)).toMatchObject({ status: 'active', past_due_since: null });
@@ -121,6 +127,8 @@ describe('405 (#927): the dunning limit', () => {
 		expect((await sub(ref))!.status).toBe('lapsed');
 		expect(await post(event('subscription-deleted', account, { sub: ref, created: t0 + 300 }))).toBe('applied');
 		expect((await sub(ref))!.status).toBe('canceled');
+		// Positive control: once Stripe has ended it, a checkout goes through.
+		expect((await owner.call('POST', '/account/plan/checkout', { plan: 'pro', interval: 'month' })).status).toBe(200);
 	});
 
 	it('only the worker runs the pass, and never with a limit under a day', async () => {
@@ -298,5 +306,94 @@ describe('406: the operator resolves a conflict by hand (pnpm dev:billing:confli
 			(e: { code?: string }) => String(e.code)
 		);
 		expect(code).toBe('42501');
+	});
+});
+
+describe('425: the price check holds its ground against seats and arrival order', () => {
+	const t0 = Math.floor(Date.now() / 1000) - 7200;
+	const seatsOf = async (ref: string) =>
+		((await asOwner('SELECT seats FROM subscription WHERE provider = $1 AND external_ref = $2', ['mock', ref])) as { seats: number }[])[0]?.seats;
+
+	it('a price accepted before is kept only for the seats it bought: more seats at the old total is a conflict', async () => {
+		const u = await signUp('PriceSeats');
+		const acc = (await u.call('GET', '/account/plan')).body.account.id as string;
+		const ref = `sub_px_seats_${run}`;
+		const team = (p: Patch, included?: string) => {
+			const body = event('subscription-team-seats', acc, p).replaceAll('sub_synthetic_team_0001', ref);
+			return included === undefined ? body : body.replace('"seats_included":"3"', `"seats_included":"${included}"`);
+		};
+		expect(await post(team({ sub: ref, created: t0 }))).toBe('applied');
+		expect(await seatsOf(ref)).toBe(5);
+		// The same total (249 900 + 2 × 49 900) with seats_included edited to 10 in the dashboard: 12 seats for 5's price.
+		expect(await post(team({ sub: ref, created: t0 + 10 }, '10'))).toBe('conflict');
+		expect(await seatsOf(ref)).toBe(5);
+		// Positive control: the same seats at the price accepted before still apply.
+		expect(await post(team({ sub: ref, created: t0 + 20 }))).toBe('applied');
+	});
+
+	it('an older event that arrives after a newer refused one is stale: it neither grants the plan nor resolves the conflict', async () => {
+		const u = await signUp('PriceOrder');
+		const acc = (await u.call('GET', '/account/plan')).body.account.id as string;
+		const ref = `sub_px_order_${run}`;
+		// Stripe delivers the coupon (created later) before the subscription's creation at the plan's price.
+		expect(await post(event('subscription-pro-coupon', acc, { sub: ref, created: t0 + 5 }))).toBe('conflict');
+		expect(await post(event('subscription-pro-priced', acc, { sub: ref, created: t0 }))).toBe('stale');
+		expect(await sub(ref)).toBeUndefined();
+		expect(await planOf(u)).toBe('free');
+		const open = (await asOwner(`SELECT 1 FROM billing_conflict WHERE provider = 'mock' AND external_ref = $1 AND resolved_at IS NULL`, [ref])) as unknown[];
+		expect(open).toHaveLength(1);
+		// Positive control: a newer event at the plan's price applies and resolves it.
+		expect(await post(event('subscription-pro-priced', acc, { sub: ref, created: t0 + 6 }))).toBe('applied');
+		expect(await planOf(u)).toBe('pro');
+	});
+});
+
+describe('433: a lapsed subscription on the plan page, and a paused trial ends', () => {
+	const t0 = Math.floor(Date.now() / 1000) - 5400;
+
+	it('GET …/plan keeps the plan Free and returns the lapsed subscription as its own field', async () => {
+		const u = await signUp('LapsedPage');
+		const acc = (await u.call('GET', '/account/plan')).body.account.id as string;
+		const ref = `sub_lapsed_page_${run}`;
+		expect(await post(event('subscription-updated', acc, { sub: ref, created: t0 }))).toBe('applied');
+		// Positive control: nothing lapsed while it is live.
+		expect((await u.call('GET', '/account/plan')).body.lapsed).toBeNull();
+		expect(await post(event('subscription-past-due', acc, { sub: ref, created: t0 + 60 }))).toBe('applied');
+		await overdueFor(ref, DUNNING_GRACE_DAYS + 1);
+		await tick();
+		const body = (await u.call('GET', '/account/plan')).body;
+		expect(body.plan.code).toBe('free');
+		expect(body.subscription).toBeNull();
+		expect(body.lapsed).toMatchObject({ status: 'lapsed', planCode: 'pro', seats: 1 });
+		expect(typeof body.lapsed.pastDueSince).toBe('string');
+	});
+
+	it('a provider trial paused for want of a payment method stops being live, and a resume revives it', async () => {
+		const u = await signUp('PausedTrial');
+		const acc = (await u.call('GET', '/account/plan')).body.account.id as string;
+		const ref = `sub_paused_${run}`;
+		expect(await post(event('subscription-created', acc, { sub: ref, created: t0 }))).toBe('applied');
+		expect(await post(event('subscription-created', acc, { sub: ref, created: t0 + 120 }))).toBe('applied');
+		expect(await planOf(u)).toBe('pro');
+		// A pause older than the newest event applied, delivered late, is stale (positive control for the order).
+		expect(await post(event('subscription-created', acc, { sub: ref, created: t0 + 60, status: 'paused' }))).toBe('stale');
+		expect(await planOf(u)).toBe('pro');
+		expect(await post(event('subscription-created', acc, { sub: ref, created: t0 + 180, status: 'paused' }))).toBe('applied');
+		expect((await sub(ref))!.status).toBe('lapsed');
+		expect(await planOf(u)).toBe('free');
+		// Stripe still holds it: a checkout is refused beside it (425), and a resume (active) revives it.
+		expect((await u.call('POST', '/account/plan/checkout', { plan: 'pro', interval: 'month' })).status).toBe(409);
+		expect(await post(event('subscription-updated', acc, { sub: ref, created: t0 + 240 }))).toBe('applied');
+		expect(await planOf(u)).toBe('pro');
+	});
+
+	it('a pending event for a subscription not held, or held but not trialing, is only recorded', async () => {
+		const u = await signUp('PausedOther');
+		const acc = (await u.call('GET', '/account/plan')).body.account.id as string;
+		const ref = `sub_paused_other_${run}`;
+		expect(await post(event('subscription-created', acc, { sub: ref, created: t0, status: 'incomplete' }))).toBe('recorded');
+		expect(await post(event('subscription-updated', acc, { sub: ref, created: t0 + 10 }))).toBe('applied');
+		expect(await post(event('subscription-updated', acc, { sub: ref, created: t0 + 20, status: 'paused' }))).toBe('recorded');
+		expect((await sub(ref))!.status).toBe('active');
 	});
 });

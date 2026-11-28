@@ -1,6 +1,6 @@
 // The EWR page's months-met panel for the daily EWR in use (engine 1.116.0, docs/model.md §2.9h).
 import { describe, expect, it } from 'vitest';
-import { dailyMonthsMissing, dailyMonthsVerdict, rateClass, zeroRequirementText } from './dailyMonths';
+import { dailyMonthsMissing, dailyMonthsVerdict, rateClass, unassessedText, zeroRequirementText } from './dailyMonths';
 
 describe('dailyMonthsVerdict', () => {
 	it('says met in every, none, or how many of the complete months', () => {
@@ -33,5 +33,14 @@ describe('dailyMonthsMissing', () => {
 describe('rateClass', () => {
 	it('all met, at least 80 %, fewer, or none', () => {
 		expect([null, 1, 0.8, 0.79].map(rateClass)).toEqual(['none', 'good', 'ok', 'bad']);
+	});
+});
+
+describe('unassessedText (ER-46)', () => {
+	it('says how many months were left out for a missing value, and nothing when none or on an older run', () => {
+		expect(unassessedText({ unassessedMonths: 1 })).toBe('1 complete month was not assessed: a day had no EWR or outflow value. It is left out of the months above, never counted as met.');
+		expect(unassessedText({ unassessedMonths: 3 })).toMatch(/^3 complete months were not assessed: .* They are left out/);
+		expect(unassessedText({ unassessedMonths: 0 })).toBeNull();
+		expect(unassessedText({})).toBeNull();
 	});
 });

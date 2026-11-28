@@ -103,7 +103,7 @@ export interface JobHandler<P = unknown> {
 	 * acting user, with the stored payload as `payload` parsed (skipped when it doesn't parse): for a kind whose
 	 * death leaves something else waiting on it, to record that (`assessment_yield` fails its assessment, 297; `pack_reproduce_part` its pack's re-run, 302).
 	 * Best effort: a throw is logged, never recorded on the job. Not called for a job the claim killed after its
-	 * lease ran out with no attempts left (app_claim_jobs, in SQL), nor for one superseded by a newer job.
+	 * lease ran out with no attempts left (421 app_reap_expired_jobs, in SQL; the tick logs it, jobs/runner.ts afterExpired), nor for one superseded by a newer job.
 	 */
 	onDead?(ctx: { db: Db; job: Readonly<ClaimedJob>; payload: P }): Promise<void>;
 }

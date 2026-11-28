@@ -529,11 +529,11 @@ export interface Et0DailyFingerprint extends ApanDailyFingerprint {
 }
 
 /**
- * The last day a fit scored, of the fit and of its validation tests (every
- * `end` of their scored periods): what a daily reference ET fingerprint runs
- * through (Et0DailyFingerprint).
+ * The last day a fit scored, of the fit, its validation tests and its score on
+ * every observed day (fitAllDays; every `end` of their scored periods): what a
+ * daily reference ET fingerprint runs through (Et0DailyFingerprint).
  */
-export function fitScoredThrough(r: Pick<CalibrationReport, 'fit' | 'splitSample' | 'differential' | 'independentRecord'>): string {
+export function fitScoredThrough(r: Pick<CalibrationReport, 'fit' | 'splitSample' | 'differential' | 'independentRecord'> & Partial<Pick<CalibrationReport, 'fitAllDays'>>): string {
 	let last = r.fit.end;
 	const walk = (v: unknown, depth: number) => {
 		if (!v || typeof v !== 'object' || depth > 4) return;
@@ -541,7 +541,8 @@ export function fitScoredThrough(r: Pick<CalibrationReport, 'fit' | 'splitSample
 		if (typeof o.end === 'string' && typeof o.start === 'string' && o.end > last && /^\d{4}-\d{2}-\d{2}$/.test(o.end)) last = o.end;
 		for (const x of Object.values(o)) walk(x, depth + 1);
 	};
-	walk([r.splitSample, r.differential, r.independentRecord], 0);
+	// The fit on every observed day (CR-19) too: its score reads flagged days after the last scored one (round 4 H3).
+	walk([r.splitSample, r.differential, r.independentRecord, r.fitAllDays ?? null], 0);
 	return last;
 }
 

@@ -5,7 +5,7 @@
 // and the stored ensembles, by the same definitions the compare page and the
 // ensemble use (G14): nothing here re-runs the model.
 import { evidenceRegionalPrior } from './regionalPrior';
-import { chosenReserveGrid, resolveEwrDailySource } from '../reserve/dailySource';
+import { chosenReserveGrid, EWR_RESERVE_TABLE_LABELS, resolveEwrDailySource, type OutletEwrInfo } from '../reserve/dailySource';
 import {
 	allocationStatus,
 	DEFAULT_ALLOCATION_TOLERANCE,
@@ -30,7 +30,7 @@ import type { NetworkNode, ProjectModel, RunSummary } from '../project';
 import { canonicalJson } from '../manifest';
 import type { CumulativeReport } from '../scenario/cumulative';
 import { demandSourceShares, type DemandSourceShare } from '../network/demandSources';
-import { declaredRuleError, declaredRuleMismatches, type DeclaredUncertaintyRule } from '../uncertainty/options';
+import { declaredRuleError, declaredRuleMismatches, type DeclaredRuleScope, type DeclaredUncertaintyRule } from '../uncertainty/options';
 import { ENGINE_VERSION, ENSEMBLE_MEASURES_SINCE } from '../version';
 import { licenceImpactSection } from './impact';
 import { authorisedUnavailable } from './authorised';
@@ -88,6 +88,21 @@ const DAYS_PER_YEAR = 365.25;
 /** The two EWRs a report measures against, said the same way everywhere (persona E: "label each measure's basis"). */
 export const BASIS_PRAGMATIC = 'Pragmatic EWR: the daily requirement the app curtails to, at the outlet';
 export const basisReserve = (source: string) => `Reserve rule table (${source}): assurance rules, complete months`;
+/**
+ * The daily outlet EWR a run was judged by, in words (ER-46): the pragmatic EWR, or, with
+ * settings.ewrDailySource (§2.9f, summary.catchment.outletEwr), the Desktop Reserve Model table it read.
+ */
+function dailyEwrWords(info: OutletEwrInfo | undefined): string | null {
+	if (!info) return null;
+	return info.method === 'tab'
+		? 'Desktop Reserve Model TAB monthly flows'
+		: `Desktop Reserve Model percentile tables (${EWR_RESERVE_TABLE_LABELS[info.reserveTable ?? 'total']})`;
+}
+/** The outlet rows' basis: BASIS_PRAGMATIC, or the DRM table the runs' daily EWR came from (the baseline's; the application's when only it has one). */
+export function basisDaily(b: EvidenceRunInput, a: EvidenceRunInput | null): string {
+	const words = dailyEwrWords(b.summary.catchment?.outletEwr ?? a?.summary.catchment?.outletEwr);
+	return words ? `${words}: the daily requirement the app curtails to, at the outlet` : BASIS_PRAGMATIC;
+}
 
 /** What a band is, and isn't (D-U3): printed beside every rule. */
 export const BAND_FOOTNOTE =
@@ -126,12 +141,21 @@ const fitVersion = (run: EvidenceRunInput): string | null => ((headlineFitRecord
  * ensemble on the baseline that followed the declared rule. Not the newest or
  * the kindest: with the seed drawn by the database, citing the first one
  * leaves nothing to re-roll. Every other start is listed in the ledger.
+ * `scope` (EvidenceInput.declaredScope, ER-38): the rule's rain sources and
+ * records on the baseline run, so an ensemble that narrowed them isn't cited.
  */
-export function citedEnsemble(rows: readonly EvidenceEnsembleInput[], rule: DeclaredUncertaintyRule | null): EvidenceEnsembleInput | null {
+export function citedEnsemble(rows: readonly EvidenceEnsembleInput[], rule: DeclaredUncertaintyRule | null, scope?: DeclaredRuleScope | null): EvidenceEnsembleInput | null {
 	if (!rule) return null;
-	const ok = rows.filter((r) => r.baselineId === null && r.status === 'complete' && r.summary && declaredRuleMismatches(rule, r.options).length === 0);
+	const ok = rows.filter((r) => r.baselineId === null && r.status === 'complete' && r.summary && declaredRuleMismatches(rule, r.options, scope).length === 0);
 	return oldestFirst(ok)[0] ?? null;
 }
+
+/**
+ * The ensemble a report on `input` cites: citedEnsemble with the rule's scope, and none when the scope couldn't be
+ * worked out (declaredScopeUnavailable, ER-38): the rule can't then be checked, so nothing is cited as following it.
+ */
+const citedOf = (input: Pick<EvidenceInput, 'ensembles' | 'declaredScope' | 'declaredScopeUnavailable'>, rule: DeclaredUncertaintyRule | null) =>
+	rule && input.declaredScopeUnavailable ? null : citedEnsemble(input.ensembles.baseline, rule, input.declaredScope);
 
 /** The paired ensemble on the application that re-ran the cited one: the first complete one. */
 export function citedPaired(rows: readonly EvidenceEnsembleInput[], cited: EvidenceEnsembleInput | null): EvidenceEnsembleInput | null {
@@ -333,7 +357,7 @@ export function evidenceChecks(input: EvidenceInput): EvidenceCheck[] {
 		blocksIssue: true,
 		fix: 'An editor declares the rule under Model settings → Evidence, runs the model again and nominates that run.'
 	});
-	const cited = citedEnsemble(input.ensembles.baseline, rule);
+	const cited = citedOf(input, rule);
 	add({
 		id: 'citedEnsemble',
 		label: 'An ensemble on the declared rule is cited',
@@ -342,10 +366,15 @@ export function evidenceChecks(input: EvidenceInput): EvidenceCheck[] {
 			? `Ensemble ${short(cited.id)}, started ${day(cited.createdAt)}: ${cited.accepted ?? 0} of ${cited.members + 1} sets kept.`
 			: !rule
 				? 'Nothing can be cited without a declared rule.'
-				: `None of the ${input.ensembles.baseline.filter((e) => e.baselineId === null).length} ensembles on the baseline is complete and on the declared rule.`,
+				: input.declaredScopeUnavailable
+					? `The declared rule can’t be checked on the baseline (${input.declaredScopeUnavailable}), so no ensemble is cited.`
+					: `None of the ${input.ensembles.baseline.filter((e) => e.baselineId === null).length} ensembles on the baseline is complete and on the declared rule.`,
 		refuses: false,
 		blocksIssue: true,
-		fix: 'Start an ensemble on the declared rule on the baseline (Runs › Uncertainty) and let it complete.'
+		fix:
+			rule && input.declaredScopeUnavailable
+				? 'The baseline run’s inputs no longer load as it ran: run the model again, nominate that run, and start an ensemble on the declared rule on it.'
+				: 'Start an ensemble on the declared rule on the baseline (Runs › Uncertainty) and let it complete.'
 	});
 	if (a) {
 		const paired = citedPaired(input.ensembles.paired, cited);
@@ -424,7 +453,7 @@ export function evidenceReport(input: EvidenceInput): EvidenceReport {
 	const a = input.application;
 	const checks = evidenceChecks(input);
 	const rule = declaredRuleOf(b);
-	const cited = citedEnsemble(input.ensembles.baseline, rule);
+	const cited = citedOf(input, rule);
 	const pairedRow = a ? citedPaired(input.ensembles.paired, cited) : null;
 	const paired = pairedRow?.paired ?? null;
 	const baseSum = cited?.summary ?? null;
@@ -445,7 +474,7 @@ export function evidenceReport(input: EvidenceInput): EvidenceReport {
 			seed: e.seed,
 			members: e.members,
 			accepted: e.accepted,
-			departsFromDeclared: rule ? declaredRuleMismatches(rule, e.options) : [],
+			departsFromDeclared: rule ? declaredRuleMismatches(rule, e.options, input.declaredScope) : [],
 			cited: e.id === cited?.id
 		}));
 
@@ -701,13 +730,13 @@ function changeRows(input: EvidenceInput, paired: PairedSummary | null, allocati
 		});
 	}
 
-	// C11: days below the pragmatic EWR at the outlet.
+	// C11: days below the daily EWR at the outlet (the pragmatic EWR, or its DRM table, ER-46).
 	const da = b.summary.catchment.ewrDaysNotMet;
 	const db = a?.summary.catchment.ewrDaysNotMet ?? null;
 	rows.push({
 		id: 'ewrDays',
 		label: 'Days below the EWR',
-		basis: BASIS_PRAGMATIC,
+		basis: basisDaily(b, a),
 		subject: null,
 		unit: 'days',
 		higherIsWorse: true,
@@ -724,7 +753,7 @@ function changeRows(input: EvidenceInput, paired: PairedSummary | null, allocati
 	rows.push({
 		id: 'shortfall',
 		label: 'Volume short of the EWR, whole run',
-		basis: BASIS_PRAGMATIC,
+		basis: basisDaily(b, a),
 		subject: null,
 		unit: 'Mm³',
 		higherIsWorse: true,
@@ -1109,10 +1138,10 @@ export function firstSiteBelow(nodes: readonly Pick<NetworkNode, 'id' | 'kind' |
 	return null;
 }
 
-const siteBasis = (basis: 'pragmatic' | 'ruleTable' | undefined) =>
+const siteBasis = (basis: 'pragmatic' | 'ruleTable' | undefined, daily: string | null = null) =>
 	basis === 'ruleTable'
 		? 'The site’s Reserve rule-table requirement, day by day (the EWR charge follows it), every day of the run'
-		: 'The site’s pragmatic EWR (its catchment’s share), every day of the run';
+		: `The site’s ${daily ? `share of the daily EWR from the ${daily}` : 'pragmatic EWR (its catchment’s share)'}, every day of the run`;
 
 /**
  * One row per EWR site that is the first below one of the application's
@@ -1152,7 +1181,7 @@ function worksRows(a: NonNullable<EvidenceInput['application']>, b: EvidenceRunI
 		rows.push({
 			id: 'ewrBelowWorks',
 			label: 'Days below the EWR, first site below the works',
-			basis: siteBasis(sb?.basis ?? sa?.basis),
+			basis: siteBasis(sb?.basis ?? sa?.basis, dailyEwrWords(b.summary.catchment?.outletEwr ?? a.summary.catchment?.outletEwr)),
 			subject: `${names.get(key) ?? key}, below ${works(ids)}`,
 			unit: 'days',
 			higherIsWorse: true,
@@ -1224,7 +1253,7 @@ export const CUMULATIVE_NONE = 'None: no other submitted or approved application
 
 /** What page 1's combined row is (evidence-11, finding C26): one run of every application together, never a sum. */
 export const COMBINED_BASIS =
-	'Days below the pragmatic EWR at the outlet: this application and every other submitted or approved one on this baseline, run together (a cumulative assessment, WP-3.11)';
+	'Days below the daily EWR at the outlet (the pragmatic EWR, or the Desktop Reserve Model table the days row above names): this application and every other submitted or approved one on this baseline, run together (a cumulative assessment, WP-3.11)';
 export const COMBINED_LABEL = 'This and the other applications on this baseline, together';
 export const COMBINED_NO_BAND = 'no band: one combined run, not an ensemble';
 export const COMBINED_NONE = 'None: no other submitted or approved application on this baseline is visible to the account that built this report.';
@@ -1235,7 +1264,7 @@ export const COMBINED_PENDING = 'Not assessed yet: an assessment of these applic
 export const COMBINED_NOT_RUN = (n: number) =>
 	`Not assessed: these ${n} applications have not been assessed together on this baseline with their current ops. An editor runs Applications › Assess together with them, and the report reads that assessment.`;
 export const COMBINED_ONE = 'Not combined: one application on this baseline; its own run is in the table above.';
-export const COMBINED_NO_OUTLET = 'Not assessed: the assessment has no pragmatic EWR at the outlet.';
+export const COMBINED_NO_OUTLET = 'Not assessed: the assessment has no daily EWR at the outlet.';
 /** Page 1 names at most this many; § 4 lists every one, so the row stays one row high (G6). */
 const COMBINED_NAMED = 3;
 
@@ -1683,6 +1712,7 @@ function userRows(b: EvidenceRunInput, a: EvidenceInput['application'], paired: 
  * are listed with 0, so the table shows who was checked.
  */
 function servedSection(b: EvidenceRunInput, a: EvidenceInput['application']): EvidenceServedWhileFailing {
+	const daily = dailyEwrWords(b.summary.catchment?.outletEwr ?? a?.summary.catchment?.outletEwr);
 	const la = b.summary.servedWhileEwrFails;
 	const lb = a ? a.summary.servedWhileEwrFails : null;
 	if (!la) return { notAssessed: beforeMeasures(a ? 'the baseline was' : 'the run was'), sites: [] };
@@ -1706,7 +1736,7 @@ function servedSection(b: EvidenceRunInput, a: EvidenceInput['application']): Ev
 				key: sa.nodeId ?? 'outlet',
 				name: sa.name,
 				isOutlet: sa.nodeId === null,
-				basis: sa.basis === 'ruleTable' ? 'the Reserve rule table’s daily requirement' : 'the pragmatic EWR',
+				basis: sa.basis === 'ruleTable' ? 'the Reserve rule table’s daily requirement' : daily ? `the daily EWR from the ${daily}` : 'the pragmatic EWR',
 				daysNotMetA: sa.daysNotMet,
 				daysNotMetB: a ? (sb?.daysNotMet ?? null) : null,
 				units

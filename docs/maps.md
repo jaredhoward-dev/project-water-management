@@ -605,6 +605,10 @@ below: [Shapefiles and KML](#shapefiles-and-kml)); the server
 parses and checks it (`backend/src/geo/geojson.ts`), whatever the browser
 did, and refuses the whole file on any problem, listing them per feature:
 
+- **UTF-8 text**: a picked GeoJSON is read as UTF-8 (or UTF-16 by its
+  BOM); other bytes are refused in the browser before anything is sent,
+  never guessed as a code page ([ui.md § Text files people
+  load](./ui.md#text-files-people-load)).
 - **WGS84 longitude/latitude only** (RFC 7946). A `crs` member naming
   anything else, or any coordinate outside ±180 / ±90 (a projected file: a Lo
   zone, UTM), is refused with "reproject it to WGS84 (EPSG:4326)". Nothing is
@@ -740,7 +744,9 @@ a file is picked, never with the Map.
   PolyLine, Polygon or MultiPoint (their Z and M forms too; MultiPatch is
   refused), a polygon's clockwise rings its outer rings and each
   anticlockwise one a hole of the smallest outer ring holding it; its `.dbf` gives the
-  properties (decoded with the `.cpg`'s code page), and a `NAME`,
+  properties (decoded with the `.cpg`'s code page; with no `.cpg`, UTF-8
+  when its records are, else Windows-1252, the ANSI code page ArcGIS
+  writes), and a `NAME`,
   `Description` and the like are copied to the lowercase key the server
   reads. Each layer is **reprojected to WGS84 from its `.prj`** with proj4
   (`upload/projection.ts`): a Hartebeesthoek94 **Lo zone** (EPSG:2046–2055,
@@ -759,7 +765,10 @@ a file is picked, never with the Map.
 - **KML / KMZ** (`upload/kml.ts`): each placemark's name, description and
   ExtendedData (`Data` and `SimpleData`) become its properties; a
   placemark with no shape is left out and counted. A KMZ's `doc.kml` (else
-  its shallowest `.kml`) is read.
+  its shallowest `.kml`) is read. The text is decoded as XML says: its BOM,
+  else the encoding its `<?xml?>` line declares (a `windows-1252` KML keeps
+  its “ö”), else UTF-8; a file that breaks that encoding is refused
+  ([ui.md § Text files people load](./ui.md#text-files-people-load)).
 - **Made to fit the GeoJSON checks** (`upload/normalize.ts`): a third
   coordinate (an altitude, a PolygonZ's z) is dropped; a MultiGeometry
   becomes one MultiPolygon of its polygons and one MultiLineString of its
@@ -958,7 +967,10 @@ someone takes it again. These checks say so:
   hashes, since its features are the same outlines.
 - **The rest of the catchment's area** (F8): the unit Start made beside
   units' boundaries has no outline; its area is the boundary less the units
-  as the boundary stood. After the boundary's area changes, while the rest
+  as the boundary stood, and none when that is 1 % of the catchment or less
+  (the odd cells between a delineated boundary's polygon and the DEM cells of
+  the Sub-catchments inside it: no land of its own, and with no outline no
+  rain could be read for it; `start.ts REST_SLIVER`). After the boundary's area changes, while the rest
   still has the area Start gave it, the check gives the figure now (the
   boundary less the other units' areas) and links the Network to type it.
   Read from the applied Start proposal (`stale.ts restOfCatchment`; an
@@ -989,7 +1001,10 @@ someone takes it again. These checks say so:
   typed by hand, saved before lookups were recorded, looked up at typed
   coordinates, or whose code was typed over since (the lookup's code isn't
   the reference's) records nothing to compare, so it is never flagged: the
-  check doesn't guess which quaternary the boundary lies in now.
+  check doesn't guess which quaternary the boundary lies in now. A project
+  copy moves the lookup's feature to the copied boundary or gauge
+  (`copyMap.ts remapWr2012Lookup`), so the copy isn't flagged for it; a
+  project document carries no map, so an imported one is.
 
 Not built here: re-proposing every unit's area at once without an
 elevation model (Divide's area half), and weighting WR2012 over every
@@ -1210,8 +1225,15 @@ boundary itself rather than over a box around it.
     refuses a unit whose new series would sort ahead of its own record;
   - where a record exists, the feed reads from its first day (no earlier than
     1981), with `rnl` when that is before 1998 (`sat` begins then), never
-    only the last 60 days; the owner can change the product and the start
-    date;
+    only the last 60 days; with no such record but the units' own CHIRPS
+    feeds attached (Rain for each unit: `rnl` from 1981, which the 1991–2020
+    MAP period needs), it reads what they read, their product from their
+    earliest first day (`fromBoundary.ts unitFeedReads`), so a model started
+    from the map, which attaches the units' feeds first, gets a boundary
+    record over the same years rather than two months beside them (round 4:
+    the 60-day default predated the units' feeds and served no run); with
+    neither, `sat` and the last 60 days; the owner can change the product
+    and the start date;
   - **Replace** it instead (a choice in the proposal): the feed points at the
     record as a confirmed replacement, backfills the whole record from its
     first day into a stage (`feed_stage`), and swaps it in once complete, as
@@ -1278,9 +1300,11 @@ boundary itself rather than over a box around it.
 - **The engine is unchanged.** The cells only change which CHIRPS values the
   feed averages into its series; runs read the series as before.
 - **Local-first.** With `FEED_SOURCE=fixtures` the synthetic CHIRPS and
-  CHIRPS-GEFS files cover 21.0–25.4° E, 20.0–34.0° S (the invented 8 × 6 grid
+  CHIRPS-GEFS files cover 20.5–25.4° E, 20.0–34.0° S (the invented 8 × 6 grid
   repeated around it, with no sea), so a feed over the seeded Sandspruit
-  boundary fetches offline (`boundaryCells.test.ts`, `fromBoundary.db.test.ts`).
+  boundary fetches offline (`boundaryCells.test.ts`, `fromBoundary.db.test.ts`),
+  and so do the feeds Start from the map creates over the synthetic DEM's
+  catchment (20.6–20.9° E; `e2e/tests/map-to-report.spec.ts`).
 
 The rain feed's licence (CHIRPS) is in [§ Sources](#sources).
 
@@ -2294,7 +2318,9 @@ in [design/start-from-map.md](./design/start-from-map.md); the screen in
   gauge in the network*; any of them *not in the model*; the outlet is a
   gauge or the boundary's own), the proposal (each value ticked on its own:
   the unit's area, what it drains into, the rest of the catchment as a
-  unit), and data and the first run (below). The points step makes units'
+  unit; when the units' boundaries cover the catchment, the rest is 0 km²
+  with no outline, its card says so and **Tick every value** leaves it out,
+  `startFlow.ts restIsEmpty`, so no 0 km² unit is made), and data and the first run (below). The points step makes units'
   boundaries too: **Draw a unit's boundary** (an *other* area) and
   **Sub-catchments, one per click** (with a DEM) sit beside Place a point,
   and the sheet comes back once the area or the pieces are saved (#646
@@ -2329,7 +2355,14 @@ in [design/start-from-map.md](./design/start-from-map.md); the screen in
   needs is marked; the catchment's MAP, the WR2012 check, the cultivated
   area, the EWR and the units' areas are optional (a stand-in or a check),
   and so is the calibration while the outlet has no observed record and
-  nothing is fitted (there is nothing to fit to). The list
+  nothing is fitted (there is nothing to fit to). Rain from the boundary is
+  optional too once every land unit has its own CHIRPS feed (no run reads
+  it then: GR4J runs on each unit's own rain), and its line says so. The
+  Evaporation line asks the server which evaporation grids are loaded while
+  the A-pan row is unset (`startDataLoad.ts`): with no A-pan grid it says
+  plainly that the A-pan has to be typed on Demand, since Evaporation from
+  the map's reference ET grid proposes GR4J's monthly PE, not the A-pan (it
+  stays offered beside it). The list
   outlives the sheet: once it is closed, the Map's **Getting started** pill
   shows the same items, each with its link, and links back to the data
   step, until every item a run needs is done. An editor's lines say the
@@ -2595,7 +2628,11 @@ in [design/start-from-map.md](./design/start-from-map.md); the screen in
   area holds it keeps that area until its own boundary is redrawn or a
   smaller area typed, the proposal warns when the new boundary overlaps a
   unit's area on the map ("… is a new unit, and its boundary overlaps …’s
-  area on the map. That unit keeps its area …", `newUnitOverlaps`), and the
+  area on the map. That unit keeps its area …", `newUnitOverlaps`): any
+  land in both counts, measured by the upload checks' intersection sweep,
+  not only one area inside the other, while a neighbour sharing an edge, or
+  a digitising sliver along it (under 0.1 % of the smaller area), doesn't
+  (`areasOverlap`), and the
   sheet's overlap sentence counts the typed areas kept; the rest of the
   catchment is proposed without it. Pieces from Sub-catchments don't
   overlap this way: a later Save redraws the saved piece it takes land from
@@ -3743,7 +3780,10 @@ the box's status region name the layer too ("Loading the CCWR MAP…").
   with a value, keyed by the cell's south-west indices, like the evaporation
   grid. `pnpm import:map-grid` loads one, as the schema owner, replacing its
   dataset: with no argument the committed synthetic grid (invented rainfall
-  over region Z; `pnpm run setup` loads it), else `<grid.asc> --dataset <label>
+  on 0.01° cells over region Z and over the synthetic DEM's catchment from
+  20.5° E, so Start from the map proposes each unit's MAP offline; `pnpm
+  gen:map-grid-fixture` writes it, `backend/scripts/map-grid-fixture.ts`;
+  `pnpm run setup` loads it), else `<grid.asc> --dataset <label>
   --source "<product, author, year>" [--version …] [--attribution …]
   [--bbox w,s,e,n]`, an ESRI ASCII grid in WGS84 degrees (`gdal_translate
   -of AAIGrid`; a grid on the Cape datum, as the Atlas's is, is reprojected

@@ -223,7 +223,7 @@ export const reportRoutes = new Hono<AuthEnv>()
 		});
 		if (view.status !== 'done') throw new ApiError(409, 'the PDF is not ready');
 		// The bucket's lifecycle deletes PDFs at REPORT_RETENTION_DAYS, a day before the row goes: say so, rather than redirect to S3's error.
-		if (view.finishedAt && Date.now() - new Date(view.finishedAt).getTime() > REPORT_RETENTION_DAYS * 86_400_000) throw new ApiError(404, `the PDF has expired: PDFs are kept for ${REPORT_RETENTION_DAYS} days`);
+		if (view.expired) throw new ApiError(404, `the PDF has expired: PDFs are kept for ${REPORT_RETENTION_DAYS} days`);
 		const url = await downloadUrl(view.key, reportFileName(name, localDate(new Date(view.finishedAt ?? Date.now()), timeZone)));
 		c.header('Cache-Control', 'no-store');
 		c.header('Referrer-Policy', 'no-referrer');

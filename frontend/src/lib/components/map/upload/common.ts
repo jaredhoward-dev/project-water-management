@@ -1,6 +1,7 @@
 // The upload's conversion refusals (a KML, a KMZ or a zipped shapefile read
 // in the browser; docs/maps.md § Uploads): a message the sheet shows as it
 // is, plain and specific, so the file can be fixed.
+import { TextFileError } from '#lib/files/decode.js';
 export class UploadRefused extends Error {}
 
 /** The largest KML, KMZ or zip the browser reads (the GeoJSON it makes must still fit the server's 5 MB). */
@@ -20,3 +21,13 @@ export interface Converted {
 
 /** "1 placemark", "3 records". */
 export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The file's text by `decode`, its TextFileError as the sheet's refusal. */
+export function decoded(decode: (bytes: Uint8Array) => string, bytes: Uint8Array): string {
+	try {
+		return decode(bytes);
+	} catch (e) {
+		if (e instanceof TextFileError) throw new UploadRefused(e.message);
+		throw e;
+	}
+}

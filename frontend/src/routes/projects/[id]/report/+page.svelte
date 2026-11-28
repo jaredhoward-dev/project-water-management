@@ -31,7 +31,7 @@
 	import { resolve } from '$app/paths';
 	import { guardedGoto } from '#lib/nav/leaveGuard.js';
 	import { page } from '$app/state';
-	import { fdcPercentileTable, REPORT_FOOTER, toEpochDay, type NetworkNode, type ProjectModel, type SeriesMeta } from '@water-management/engine';
+	import { fdcPercentileTable, REPORT_FOOTER, type NetworkNode, type ProjectModel, type SeriesMeta } from '@water-management/engine';
 	import { fdcReportDays, fdcReportRows } from '#lib/components/report/fdc.js';
 	import type { ImpactSeries } from '#lib/components/report/impactSeries.js';
 	import { reportLoader } from '#lib/components/report/reportLoad.js';
@@ -63,7 +63,7 @@
 	import { printedPage } from '#lib/components/report/printedPage.svelte.js';
 	import AssurancePanel from '#lib/components/reliability/AssurancePanel.svelte';
 	import { noticeLanguages, restrictionSummary } from '#lib/components/runs/publication.js';
-	import { disclaimerSection, forecastNote, isReportReady, readFirst, reportCharts, reportRunName, reportSections, reportStamp, reportTimeZone } from '#lib/components/report/sections.js';
+	import { disclaimerSection, forecastNote, isReportReady, readFirst, reportCharts, reportPeriod, reportRunName, reportSections, reportStamp, reportTimeZone } from '#lib/components/report/sections.js';
 	import EwrAssurancePanel from '#lib/components/runs/EwrAssurancePanel.svelte';
 	import { EWR_RULE_CAPTION, ewrChartCaption, ewrChartSeries, hydrographSeries, observedCaption, type CatchmentFlows, type ObservedSources } from '#lib/components/runs/flowSeries.js';
 	import { toDisplayUnit } from '#lib/components/runs/results.js';
@@ -209,7 +209,9 @@
 			run ? { startDate: (flows.simulated ?? flows.natural)?.startDate ?? run.startDate, forecastFrom: run.summary.forecast?.from ?? null } : undefined
 		)
 	);
-	const days = $derived(run ? toEpochDay(run.endDate) - toEpochDay(run.startDate) + 1 : 0);
+	// The cover's period counts every day; the summary figures' "of N days" only the record (a forecast run's history, issue #51).
+	const period = $derived(run ? reportPeriod(run) : { days: 0, summaryDays: 0, summaryEnd: '' });
+	const days = $derived(period.days);
 	const farmNames = $derived(Object.fromEntries(nodes.map((n) => [n.id, n.name])));
 	const nodeOrder = $derived(new Map(nodes.map((n) => [n.id, n.sortOrder] as [string, number])));
 	// Every moment on the page is on the project's clock (issue #878), as the evidence report and the server PDF date theirs.
@@ -479,9 +481,9 @@
 					{:else if s.id === 'farms'}
 						<!-- The model checks' calibration items link to that run on Calibration (issue #586 round 3): a report link
 						     is absolute, since the report is its own route; the warnings keep their places as plain words. -->
-						<RunSummaryView {summary} {days} headline={project!.settings.ewrHeadline ?? null} calibrationHref={(hash) => resolve(`projects/${projectId}${calibrationHref(run?.id ?? null, hash)}`)}>
+						<RunSummaryView {summary} days={period.summaryDays} headline={project!.settings.ewrHeadline ?? null} calibrationHref={(hash) => resolve(`projects/${projectId}${calibrationHref(run?.id ?? null, hash)}`)}>
 							{#snippet units()}
-								<UnitResultsTable farms={summary.farms ?? []} {days} {nodeOrder} />
+								<UnitResultsTable farms={summary.farms ?? []} days={period.summaryDays} {nodeOrder} startDate={run?.startDate} endDate={period.summaryEnd} />
 								<!-- The land-cover, groundwater, demand-object and other-user tables: on Hydrological units in the workspace (issue #137), here in their old place. -->
 								{#if summary.droughtRestriction}
 									<!-- The drought restriction rule's tables (engine ≥ 1.54.0, WP-3.8). -->

@@ -59,6 +59,14 @@ describe('fetchWindow (station_api)', () => {
 		expect(w.end).toBe('2026-03-09');
 	});
 
+	it('covers a rain day fewer a request when the URL writes times (the hour either side has to fit the limit)', () => {
+		const c = config({ startDate: '2020-01-01', maxDaysPerRequest: 10, urlTimeFormat: 'epoch_s' });
+		expect(win(c, null)).toEqual({ start: '2020-01-01', end: addDays('2020-01-01', 9 * STATION_MAX_REQUESTS - 1) });
+		const r = (end: string) => FetchRequestSchema.safeParse({ source: 'station_api', config: c, start: '2020-01-01', end, today: TODAY, feedId: FEED, credential: null }).success;
+		expect(r(addDays('2020-01-01', 9 * STATION_MAX_REQUESTS - 1))).toBe(true);
+		expect(r(addDays('2020-01-01', 9 * STATION_MAX_REQUESTS))).toBe(false);
+	});
+
 	it('keeps the startDate as a floor, and asks a startDate after the last day for that one day only', () => {
 		expect(win(config({ startDate: '2026-03-05' }), '2026-03-06').start).toBe('2026-03-05');
 		expect(win(config({ startDate: '2026-04-01' }), null)).toEqual({ start: '2026-04-01', end: '2026-04-01' });

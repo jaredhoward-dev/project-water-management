@@ -1,6 +1,6 @@
 // The local job worker (JOB_TRANSPORT=inprocess, the default):
 //
-//   pnpm dev:run:worker    loop: a tick every JOB_POLL_SECONDS (15), and at
+//   pnpm dev:run:worker    loop (loop.ts): a tick every JOB_POLL_SECONDS (15), and at
 //                          once when LISTEN job_queued fires (the job
 //                          table's insert trigger NOTIFYs at commit); a tick
 //                          waits for a job coming due before the next poll
@@ -31,6 +31,7 @@ loadDevEnv();
 import pg from 'pg';
 import { closePool } from '../db/pool.js';
 import { projectArgs } from './args.js';
+import { type JobListener, type ListenHandlers, startWorkerLoop } from './loop.js';
 import { envInt, runTick, type TickResult } from './runner.js';
 
 const summary = (r: TickResult) =>
@@ -66,68 +67,50 @@ if (process.argv.includes('--once')) {
 
 async function loop(): Promise<void> {
 	const pollMs = envInt(process.env.JOB_POLL_SECONDS, 15) * 1000;
-	let stopping = false;
-	let ticking: Promise<void> | undefined;
-	let again = false;
-
-	// One tick at a time; a wake-up during a tick runs another right after.
-	const tick = () => {
-		if (stopping) return;
-		if (ticking) {
-			again = true;
-			return;
-		}
+	const worker = await startWorkerLoop({
+		pollMs,
 		// Waits for a job coming due before the next poll, as the worker Lambda does (a backfill's next window, 5 s on).
-		ticking = runTick({ waitDueMs: pollMs })
-			.then((r) => {
-				if (r.claimed || r.alerts?.sent || r.alerts?.failed) console.log(summary(r));
-			})
-			.catch((err) => console.error('job tick failed:', (err as Error).message))
-			.finally(() => {
-				ticking = undefined;
-				if (again) {
-					again = false;
-					tick();
-				}
-			});
-	};
-
-	let listener: pg.Client | undefined;
-	const listen = async () => {
-		if (stopping) return;
-		const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
-		client.on('notification', tick);
-		client.on('error', (err) => {
-			console.error('job listener lost its connection; polling until it reconnects:', err.message);
-			listener = undefined;
-			client.end().catch(() => {});
-			setTimeout(() => void listen(), 5000);
-		});
-		try {
-			await client.connect();
-			await client.query('LISTEN job_queued');
-			listener = client;
-		} catch (err) {
-			console.error('job listener could not connect; retrying:', (err as Error).message);
-			client.end().catch(() => {});
-			setTimeout(() => void listen(), 5000);
-		}
-	};
-
-	await listen();
-	const timer = setInterval(tick, pollMs);
-	tick();
+		tick: async () => {
+			const r = await runTick({ waitDueMs: pollMs });
+			if (r.claimed || r.alerts?.sent || r.alerts?.failed) console.log(summary(r));
+		},
+		listen: pgListener
+	});
 	console.log(`Job worker running (JOB_TRANSPORT=inprocess): polling every ${pollMs / 1000} s and on LISTEN job_queued`);
 
+	let stopping = false;
 	const stop = async () => {
 		if (stopping) return;
 		stopping = true;
-		clearInterval(timer);
-		await ticking;
-		await listener?.end().catch(() => {});
+		await worker.stop();
 		await closePool();
 		process.exit(0);
 	};
 	process.on('SIGINT', () => void stop());
 	process.on('SIGTERM', () => void stop());
+}
+
+/** LISTEN job_queued on a connection of its own (loop.ts ListenerFactory). */
+async function pgListener({ onNotify, onLost }: ListenHandlers): Promise<JobListener> {
+	const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+	// Until LISTEN is in place a failure rejects connect() or query() below; after it, it is a lost listener.
+	// pg can emit 'error' and then 'end' for one drop; the loop acts on the first.
+	let open = false;
+	client.on('notification', onNotify);
+	client.on('error', (err) => open && onLost(err));
+	client.on('end', () => open && onLost(new Error('the connection ended')));
+	try {
+		await client.connect();
+		await client.query('LISTEN job_queued');
+	} catch (err) {
+		client.end().catch(() => {});
+		throw err;
+	}
+	open = true;
+	return {
+		close: () => {
+			open = false;
+			return client.end();
+		}
+	};
 }

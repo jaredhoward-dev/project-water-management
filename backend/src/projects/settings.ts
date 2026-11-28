@@ -120,7 +120,7 @@ import { ResponsibleAuthorityPatch } from './authoritySettings.js';
 import { checkEwrHeadline, EwrHeadlinePatch } from './ewrHeadlineSettings.js';
 import { ReferenceGaugePatch } from './referenceGaugeSettings.js';
 import { checkRainStations, checkUnitChirpsDrivers, RainStations, remapRainStations } from './rainStationSettings.js';
-import { checkFlowMissing } from './flowMissingSettings.js';
+import { checkFlowMissing, remapForcingIds } from './flowMissingSettings.js';
 import { localDate } from './timeZone.js';
 
 type Json = Record<string, unknown>;
@@ -281,6 +281,9 @@ function remapFitRecordNodes(r: Json, ids: ReadonlyMap<string, string>): Json {
 		if (Array.isArray(z.borrowed)) z.borrowed = map(z.borrowed);
 		out.zone = z;
 	}
+	// Its forcing's fingerprints name units (the per-unit rain's, each unit's A-pan): they follow too, or the copy's fit
+	// would read "Forcing changed since fit".
+	if (isObj(out.forcing)) out.forcing = remapForcingIds(out.forcing, ids);
 	return out;
 }
 

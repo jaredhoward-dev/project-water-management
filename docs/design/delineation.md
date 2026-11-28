@@ -293,7 +293,10 @@ All in `backend/src/delineation/`, pure functions over typed arrays
    river reach was cut there with no channel matching it). The sea is data (elevation 0 or
    below), not no data. The cells beside no data are edges like the
    window's border (`flow.ts` `edgeMask`, `NO_DATA_EDGE`): water leaves
-   there only where that is the lowest way out. Until `delineate-6` no
+   there only where that is the lowest way out. A cell on the window's
+   border beside no data counts as the data's edge (refused), not the
+   window's (grown past), whichever of the two `edgeMask` reads first
+   (round 4: one read after the hole was marked border only). Until `delineate-6` no
    data flooded as lower than any elevation (RichDEM's convention, for a
    DEM whose no data is the sea), so every cell beside it drained into it,
    no catchment could reach it, and the refusal never fired: at 29.92° E,

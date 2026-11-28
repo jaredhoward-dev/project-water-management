@@ -749,7 +749,8 @@ Applied 2026-10-04 (minimal tier), and tested plan-only with mocked providers in
   arrivals, the worker heartbeat, RDS free storage, CloudFront 5xx, API
   Lambda errors and throttles (`lambda-throttles`: the API at its reserved
   concurrency, issue #541), `unhandled_error`, `mail_send_failed`,
-  `run_stamp_drift` and `client_error`, 15 alarm metrics; 18 once `ingest_image_tag` is set, with the data mirror's
+  `run_stamp_drift`, `client_error`, `billing-tick-failed` (§ Billing
+  alarms), `purge-tick-failed` and `tick-step-failed` (§ Background jobs), 18 alarm metrics; 21 once `ingest_image_tag` is set, with the data mirror's
   two freshness alarms and `mirror-backfill-failed` (§ The data mirror),
   and one more with `billing_provider = "stripe"`, `billing-orphan-failed`
   (§ Billing alarms).
@@ -1406,6 +1407,33 @@ runs in production as `JOB_TRANSPORT=sqs` (infra/jobs.tf):
   (a metric filter on the worker's `job_dead` log line; a cancelled or
   superseded job logs `job_cancelled` or `job_superseded` instead). A project with the
   `job_dead` alert on also emails its owners ([§ Alert emails](#alert-emails)).
+  `purge-tick-failed` (`infra/alarms.tf`, essential tier) pages on a retention
+  purge (`purgeStep` in `backend/src/jobs/runner.ts`) that failed in each
+  of three hours running (the embedded metric `PurgeStepsFailed`; `Sum > 0`
+  for three 1-hour periods, slower than `billing-tick-failed`'s 15 minutes
+  because retention runs in days). A failing purge no longer stops the
+  tick, so jobs, feeds and alerts go on, but personal information it should
+  delete (deleted notes, assistant usage, alerts) stays past its retention
+  while it fails. Search the worker's log group for `event =
+  tick_purge_step_failed`: `step` names the purge (`jobs`, `invites`,
+  `deleted_notes`, `erasure_log`, `assistant`, `billing_events`,
+  `pack_notices`, `erratum_notices`, `reports`, `report_pdfs`, `alerts`,
+  `alert_answers`) and `code` its SQLSTATE (the message is never logged). A
+  lock timeout (`55P03`) that persists points at a long transaction on that
+  table; anything else is a bug in its SQL function, fixed by a migration
+  and a backend release. It clears on the first hour with every purge run.
+  `tick-step-failed` (`infra/alarms.tf`, essential tier) does the same for
+  the tick's other global steps (`tickStep`): `Sum > 0` of `TickStepsFailed`
+  for three 5-minute periods, the pace `worker-errors` paged at when such a
+  throw failed the whole invocation. Search for `event = tick_step_failed`;
+  `step` is one of `feeds_schedule`, `report_schedule`, `alert_schedule`,
+  `fail_stopped_assessments`, `fail_stopped_pack_reproductions`,
+  `alert_send`, `pack_notice_send`, `erratum_sweep`, `erratum_notice_send`,
+  `licence_record_notices`, `mfa_resets`, `renewal_notices`,
+  `plan_notices`. While one fails, that schedule queues nothing or those
+  emails wait in their queue; the rest of the tick goes on. The claim loop
+  and the closing queue stats are not isolated: a failure there still fails
+  the invocation (`worker-errors`).
   On a first deploy the worker is Terraform's stub, which throws on every
   tick until the first backend release: `worker-errors` goes to ALARM (and
   emails) within minutes of the apply, but the heartbeat stays OK (a failed
@@ -3590,7 +3618,23 @@ secret is involved: both switches are plain variables in
    BILLING_ENFORCED](./billing.md#billing_enforced)). Read the billing report
    first (`billing-admin.yml`, `billing-report`) for the accounts already past
    a limit, and grant or email them before the switch ([billing.md § Staff
-   grants](./billing.md#staff-grants)). No grace clock runs in shadow mode,
+   grants](./billing.md#staff-grants)). Check, in that report:
+   - **Accounts past Free's live catchments with no live plan.** Each
+     `plan ended, no grace yet` line is an account that gets its grace email
+     at the first tick after the switch and pauses that many catchments 14
+     days later (a staff grant or a trial that ended in shadow mode); grant
+     the ones that should keep everything. Each `never had a plan` line pauses
+     nothing, but can't switch a further catchment live once it is on.
+   - **Teams over their paid editor seats.** They keep every member's access,
+     but no one can be made an editor (`402 plan_limit`) until they buy seats
+     or make editors viewers. `since before it was recorded` is a team that
+     went over before the seat marker existed.
+   - **The verified-email gate** has no line before the switch (it counts
+     only refusals): a Free member with an unconfirmed or temporary-mail
+     address keeps the feeds already on, but is refused a new feed and the
+     assistant (`403 email_unverified` / `email_disposable`), worded in the
+     panel, not on the Plan page.
+   Rehearsed end to end by `backend/src/billing/turnOn.db.test.ts`. No grace clock runs in shadow mode,
    so nothing needs resetting: an account whose plan already ended past
    Free's live catchments starts its 14-day grace, with its grace email, at
    the first worker tick after the switch, and nothing pauses before those
@@ -3620,7 +3664,10 @@ secret is involved: both switches are plain variables in
 5. **Check it.** `GET /api/account/plan` (signed in, from the browser's
    network tab) answers `"enforced": true`; with the trial, a newly verified
    test account's plan answers its reverse trial (`subscription.reverseTrial`
-   true), and the next billing report counts the trial.
+   true), and the next billing report counts the trial. After the first
+   tick (5 minutes), the report's `plan ended, no grace yet` lines have become
+   `in its grace since …, pauses N from <date>`, and each of those owners
+   has one grace email in `billing_notice` (kind `grace`, status `sent`).
 
 To turn either off: set it back to `false` (the trial first, or both
 together) and apply; with the trial, `gh variable delete
@@ -3763,7 +3810,7 @@ and configuration set as every other email ([§ Email](#email-amazon-ses)).
   | `APP_ENCRYPTION_KEY` | The sops key `app_encryption_key` (32+ alphanumeric characters), in the API's runtime secret. Seals two-step sign-in's TOTP secrets (AES-256-GCM, `auth/secretBox.ts`); the API refuses a missing, short or `dev-only-` value at cold start. Rotate only if it leaked ([§ Runbooks](#runbooks) 15) |
   | `MFA_REQUIRED` | Unset (or `true`). The API and worker refuse `false` at cold start: in production, publishing to farmers, licence decisions and evidence packs always need two-step sign-in, and owners' and team admins' actions do where a project or team requires it (`auth/stepUp.ts`, 204_mfa_opt_in) |
   | `ALERTS_TOKEN_SECRET` | The sops key `alerts_token_secret` (32+ alphanumeric characters), in the worker's runtime secret (not its environment, not Terraform state). Signs the one-click unsubscribe links and the "Was this useful?" links (151). Only the worker has it; the API Lambda checks a link by its hash. Rotating it (a new sops value, applied through `tf.sh`, [§ Rotating a secret](#rotating-a-secret)) breaks the unsubscribe link in every alert already sent ("Manage your alerts" still works), so rotate only if it leaked |
-  | `ALERTS_ENABLED` | `var.alerts_enabled` (default `true`): **the kill switch**. `false` stops every alert email and drops those waiting; alerts are still evaluated and shown in the app |
+  | `ALERTS_ENABLED` | `var.alerts_enabled` (default `true`): **the kill switch**. `false` (or `0`, `off`, `no`, any case) stops every alert email and drops those waiting; alerts are still evaluated and shown in the app |
   | `ALERTS_DAILY_CAP` | `5`: immediate alert emails per person per day (06:00 to 06:00 in the project's time zone, South Africa's by default) before the rest wait for the 06:00 digest |
   | `SITE_URL` | also the base of the RFC 8058 one-click address, `SITE_URL/api/alerts/unsubscribe` (CloudFront's `/api/*`; `API_PUBLIC_URL` overrides it, which only local dev needs) |
 

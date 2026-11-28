@@ -24,10 +24,11 @@
 //
 // The grids are encoded as real LZW GeoTIFFs in the CHC layout
 // (sources/tiff-write.ts), so fixtures exercise the same reader as
-// production. Each file covers the fixture's `cover` (21.0–25.4° E, 20.0–34.0° S),
+// production. Each file covers the fixture's `cover` (20.5–25.4° E, 20.0–34.0° S),
 // the invented 8 × 6 grid repeated around it, so a feed over a seeded
-// example's synthetic catchment (backend/scripts/examples/map.ts) reads rain
-// offline. DE Africa's STAC search and its WOfS scenes are answered by
+// example's synthetic catchment (backend/scripts/examples/map.ts) or over the
+// synthetic DEM's (20.6–20.9° E, src/delineation/fixture.ts: the feeds Start
+// from the map creates) reads rain offline. DE Africa's STAC search and its WOfS scenes are answered by
 // dams/observed/wofs/fixtures.ts (wofs-sample.json), its Sentinel-2 scenes from
 // dams/observed/sentinel/fixtures.ts (s2-sample.json), FAO's WaPOR v3 dekads by
 // water-use/observed/fixtures.ts (wapor-sample.json), and NOAA CPC's ONI and

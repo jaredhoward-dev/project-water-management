@@ -17,6 +17,7 @@
 		"./methodology": "./src/liability/methodology-text.generated.ts",
 		"./plans": "./src/plans.ts",
 		"./provenance": "./src/seriesProvenance.ts",
+		"./retention": "./src/retention.ts",
 		"./sentinel-credit": "./src/evidence/sentinelCredit.ts",
 		"./station-format": "./src/stationFormat.ts",
 		"./testing": "./src/testing/index.ts",

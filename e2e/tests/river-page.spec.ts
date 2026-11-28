@@ -7,6 +7,7 @@
 import type { Page } from '@playwright/test';
 import { addMember, createProject, createRun, putModel, sampleModel, updateSettings } from '../support/api.ts';
 import { expectNoViolations } from '../support/a11y.ts';
+import { answerConfirm } from '../support/confirm.ts';
 import { API_URL } from '../support/env.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { openRiver, riverTile, riverTiles, seedRiverProject } from '../support/river.ts';
@@ -378,6 +379,11 @@ test('another run: the page stays, marked busy, while its record loads, then swa
 	await expect(body).toHaveAttribute('aria-busy', 'true');
 	await expect(body).toHaveAttribute('data-run', newest);
 	await expect(account).toBeInViewport();
+	// Said in words (a status line in the header), not by dimming: the run before's text keeps its full contrast
+	// (WCAG 1.4.3); only the inert tools' controls dim.
+	await expect(page.getByTestId('river-busy')).toContainText('loading its record');
+	await expect(page.getByRole('heading', { name: 'How sure, and what if' })).toHaveCSS('opacity', '1');
+	await expect(page.locator('section.tools')).toHaveCSS('opacity', '1');
 	await expect(riverTiles(page)).toHaveCount(2);
 	expect(Math.abs((await onScreen()) - seen)).toBeLessThanOrEqual(1);
 	// The tools are the newest run's, not the first's the header now names: inert until the swap, so none of their
@@ -390,6 +396,7 @@ test('another run: the page stays, marked busy, while its record loads, then swa
 	release();
 	await expect(body).toHaveAttribute('data-run', first);
 	await expect(body).toHaveAttribute('aria-busy', 'false');
+	await expect(page.getByTestId('river-busy')).toHaveText('');
 	await expect(page.getByTestId('river-context')).toContainText('First');
 	// The first run: nothing before it, so no change line (the newest run's would be stale).
 	await expect(riverTile(page, 'ewr')).not.toContainText('vs previous run');
@@ -410,6 +417,39 @@ test('another run: the page stays, marked busy, while its record loads, then swa
 	await expect(riverTiles(page)).toHaveCount(0);
 	await expect(page.locator('#res-water-account')).toHaveCount(0);
 	await expect(page.locator('#res-ewr')).toHaveCount(0);
+});
+
+test('another run picked over a field it can’t take: Stay keeps the run, and the Run menu says the run still shown', async ({ page, owner }) => {
+	void owner;
+	await page.setViewportSize({ width: 1440, height: 960 });
+	const id = await seedRiverProject(page.request, 'River stay');
+	const first = await createRun(page.request, id, 'First');
+	const newest = await createRun(page.request, id, 'Newest');
+	await openRiver(page, id);
+	const body = page.getByTestId('river-body');
+	await expect(body).toHaveAttribute('data-run', newest);
+	// A monthly plan's month holding text it can't take: picking another run would drop it, so the leave guard asks.
+	const outlook = page.getByTestId('seasonal-outlook');
+	await outlook.getByRole('button', { name: 'Run…' }).click();
+	await outlook.getByRole('checkbox', { name: 'Add a monthly plan' }).check();
+	const jan = outlook.getByLabel('Jan (%)');
+	await jan.fill('lots');
+	await jan.blur();
+	await expect(jan).toHaveAttribute('aria-invalid', 'true');
+	const runMenu = page.getByLabel('Run', { exact: true });
+	await runMenu.selectOption(first);
+	await answerConfirm(page, false, 'Leave without saving?');
+	// Stay: the page, the URL and the menu all still the newest run (nav/runPick.ts settleSelect).
+	await expect(body).toHaveAttribute('data-run', newest);
+	await expect(page).not.toHaveURL(new RegExp(`[?&]run=${first}`));
+	await expect(runMenu).toHaveValue(newest);
+	await expect(jan).toHaveValue('lots');
+	// Leave: the run picked, named by the menu and the URL.
+	await runMenu.selectOption(first);
+	await answerConfirm(page, true, 'Leave without saving?');
+	await expect(body).toHaveAttribute('data-run', first);
+	await expect(page).toHaveURL(new RegExp(`[?&]run=${first}`));
+	await expect(runMenu).toHaveValue(first);
 });
 
 test('Runs & results links here for its run, and an old link to a moved panel lands on it here', async ({ page, owner }) => {

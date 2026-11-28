@@ -1305,6 +1305,16 @@ Each step is in the project's history: `pack.drafted`, `pack.issued`,
 `pack.superseded`, `pack.withdrawn`, `pack.deleted`, and `signoff.created`
 naming the pack.
 
+**Two changes at once.** Every route that changes a pack locks its row
+first, in a statement of its own, and only then reads it, so a route that
+waited for another transaction (an issue, a withdrawal, a sign-off) decides
+from what that one committed: a withdrawal that waited for an issue is
+recorded as withdrawn from `issued`, a second withdrawal is "already
+withdrawn" and keeps the first reason, and a delete that waited for a
+sign-off keeps the signed draft. The database guards (`evidence_pack_guard`,
+`signoff_pack_draft`, `evidence_pack_one_issued`) refuse any move off the
+diagram either way. Tests: `backend/src/evidence/pack-lock-race.db.test.ts`.
+
 ## Signing
 
 `167_signers`; licensing positions item 9 (provisional position,
@@ -1482,7 +1492,12 @@ the pack prints:
   ([engine-errata.md](./engine-errata.md), `errataFor`) over the runs'
   engines, less the recorded ids, in the list's order. The manifest, its
   hash and `errata` never change: an erratum added to engine-errata.md
-  after issue shows here, apart and marked "found since issue";
+  after issue shows here, apart and marked "found since issue". In the
+  report itself, the validation statement lists the document's own recorded
+  errata (B.1's, word for word, `recordedStatementErrata`), never the site's
+  catalogue, and the pack page's ones found since under "Errata found since
+  this pack was issued" (or "… this draft was made"), so one document never
+  shows two lists (`liability/ValidationStatement.svelte`);
 - `signers` `[{ fullName, registrationBody, registrationCategory,
   registrationField, registrationNo, signedAt, kind, registrationCheck,
   statementVersion, earlierStatement }]`, every sign-off of the pack, in the
@@ -1696,7 +1711,23 @@ The folded mix a restricted viewer reads isn't checked: it counts holders by
 219's salted keys, which never leave the server. It exits 0 when every check passes, 1 when any fails (naming what differs:
 the summary's paths, the daily outputs), and 2 on a usage error. A run made
 with another engine version is expected to differ: the output says which
-engine to check out. Tests: `packages/engine/src/evidence/bundle.test.ts`
+engine to check out.
+
+**What it states as fact.** The first line names the pack (`Evidence pack
+<code>, version N`, its manifest hash) only once `files` and `manifest`
+pass: until then `bundle.json`'s pack and engines are only what the bundle
+claims. A bundle that fails `archive`, `files`, `manifest` or `structure`
+opens with *Reproduction bundle <file> could not be checked: <why>, so the
+pack bundle.json names is not shown*, and `--json` gives `pack: null` and
+`engine.runs: []` (engine `checkPackBundle`; the runs' engines it reports
+are the checked manifest's, never `bundle.json`'s). Without `--expect` the
+manifest hash is only the one the bundle names for itself, so a passing
+check adds *Not compared with the verify lookup* and how to compare it;
+`--json` carries `expectManifestSha256` (null without it). Every line it
+prints has control characters and bidirectional overrides escaped
+(`\u001b`), since check details quote run ids and labels from the bundle.
+`--no-run` exits 0 on a bundle whose files and manifest check, saying it
+was not re-run: only a run without it shows the bundle reproduces. Tests: `packages/engine/src/evidence/bundle.test.ts`
 (round trip, determinism, and each tampering beside a positive control; the
 combined row's assessment: a member op tampered with or without its hash,
 a stored row, a background input, a missing assessment, an older bundle),

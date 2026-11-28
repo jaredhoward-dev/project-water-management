@@ -99,7 +99,7 @@ test('a new project starts guided, from its map: delineate, the units, the propo
 	await expect(page.getByTestId('start-review').getByTestId('start-unit')).toHaveCount(2);
 	await startSheet(page).getByTestId('start-tick-all').click();
 	await startSheet(page).getByTestId('start-apply').click();
-	await answerConfirm(page, true, 'The empty model gets 4 hydrological units');
+	await answerConfirm(page, true, 'The empty model gets 3 hydrological units');
 
 	// 4. The data to-do list, past the network: the planted areas of the first unit, the EWR, the run and its calibration.
 	await expect(page.getByTestId('start-sheet')).toHaveAttribute('data-step', 'data');

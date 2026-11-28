@@ -152,6 +152,13 @@ export async function readMfaChallenge(c: Context): Promise<MfaChallenge | null>
 	return challenge;
 }
 
+/** Sign out a sign-in left at the code step (POST /auth/logout): its id is recorded until it would expire, so a copy of the cookie stops working too. No live challenge: nothing to do. */
+export async function revokeMfaChallenge(c: Context): Promise<void> {
+	const challenge = await readMfaChallenge(c);
+	if (!challenge) return;
+	await withUser(challenge.userId, (db) => db.query('SELECT app_revoke_session($1, to_timestamp($2))', [challenge.jti, challenge.expiresAt]));
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface Session {

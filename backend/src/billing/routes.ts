@@ -97,6 +97,11 @@ async function checkout(c: Context<AuthEnv>, resolve: (db: Db) => Promise<string
 	// Access first, so a stranger meets 404 whatever the provider.
 	const state = await withUser(c.get('userId'), async (db) => {
 		const s = await accountState(db, await resolve(db));
+		// 425: a subscription lapsed past the dunning limit (405) reads as no plan, but the provider still bills it.
+		if (s) {
+			const { rows } = await db.query<{ lapsed: boolean | null }>('SELECT app_billing_has_lapsed($1) AS lapsed', [s.id]);
+			if (rows[0]?.lapsed === true) throw ApiError.coded(409, 'billing_overdue', 'this account has a lapsed subscription the provider still holds (overdue, or a paused trial); settle, resume or cancel it from Manage billing rather than starting another');
+		}
 		if (!s?.plan.subscription) return s && { ...s, liveProvider: null };
 		const { rows } = await db.query<{ ref: { provider?: string } | null }>('SELECT app_billing_live_subscription_ref($1) AS ref', [s.id]);
 		return { ...s, liveProvider: rows[0]?.ref?.provider ?? null };

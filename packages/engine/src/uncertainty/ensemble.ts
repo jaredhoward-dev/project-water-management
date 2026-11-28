@@ -47,6 +47,7 @@ import { defaultScale, latinHypercube, pickUnit, scaleUnit } from './sample';
 import {
 	CHIRPS_ONLY_MIN_COVERAGE,
 	COVERAGE_WARNING,
+	declaredRuleRequest,
 	ENSEMBLE_DEFAULTS,
 	ENSEMBLE_MEMBERS_MAX,
 	ENSEMBLE_MEMBERS_MIN,
@@ -59,6 +60,8 @@ import {
 	REJECT_LABELS,
 	WR2012_LEVELS,
 	type AcceptanceThresholds,
+	type DeclaredRuleScope,
+	type DeclaredUncertaintyRule,
 	type EnsembleDimension,
 	type EnsembleRequest,
 	type RainSource,
@@ -309,7 +312,7 @@ const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 
 const isNum = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 
 /** The observed records with enough scored days to judge a member on (≥ 30, as calibration needs), primary first. */
-function usableRecords(input: ModelInput, run: PreparedRun, model: RunoffModelId): CalibrationFlowKind[] {
+function usableRecords(input: ModelInput, run: PreparedRun, model: RunoffModelId): { kind: CalibrationFlowKind; scored: Int32Array }[] {
 	// The records at the headline location (engine 1.110.0, issue #659; the calibration site's from 1.41.0): the
 	// outlet's, or an inner gauge's.
 	const hs = headlineCalibrationSettings(run.settings, input.model.nodes);
@@ -320,12 +323,11 @@ function usableRecords(input: ModelInput, run: PreparedRun, model: RunoffModelId
 	const primary = wanted && kinds.includes(wanted) ? wanted : kinds[0];
 	kinds.sort((a, b) => (a === primary ? -1 : b === primary ? 1 : 0));
 	const norm = normalizedInput(input);
-	return kinds.filter((k) => {
+	return kinds.flatMap((k) => {
 		try {
-			prepareCalibration(withLocationFlowKind(norm, site, k), [], model);
-			return true;
+			return [{ kind: k, scored: prepareCalibration(withLocationFlowKind(norm, site, k), [], model).scoredDays }];
 		} catch {
-			return false;
+			return [];
 		}
 	});
 }
@@ -395,15 +397,28 @@ export function resolveEnsembleOptions(input: ModelInput, req: EnsembleRequest =
 	else if (!chirps.input) notes.push(`CHIRPS alone is not one of the rain sources: ${chirps.reason}.`);
 	for (const g of gaps) if (!g.input) notes.push(`${GAP_LABEL[g.source]} alone is not one of the rain sources: ${g.reason}.`);
 
-	const availableRecords = usableRecords(input, run, model);
+	const usable = usableRecords(input, run, model);
+	const availableRecords = usable.map((u) => u.kind);
 	if (!availableRecords.length) {
 		throw new Error('an uncertainty ensemble needs an observed flow record (gauge or logger) with at least 30 days inside the calibration window');
 	}
 	const wanted = req.records ?? availableRecords;
 	const badRecord = wanted.filter((k) => !availableRecords.includes(k));
 	if (badRecord.length) throw new Error(`not a usable observed record here: ${badRecord.join(', ')}`);
-	const records = availableRecords.filter((k) => wanted.includes(k));
+	let records = availableRecords.filter((k) => wanted.includes(k));
 	if (!records.length) throw new Error('choose at least one observed record');
+	// A record with no scored day before the split (the first record's median scored day) can't judge a member
+	// (ER-44): left out of the default with a note, refused when asked for.
+	const scoredOf = (k: CalibrationFlowKind) => usable.find((u) => u.kind === k)!.scored;
+	const first = scoredOf(records[0]!);
+	const split = first[Math.floor(first.length / 2)]!;
+	const late = records.filter((k) => !scoredOf(k).some((t) => t < split));
+	if (late.length) {
+		const day = fromEpochDay(run.start + split);
+		if (req.records) throw new Error(`the ${late.map((k) => RECORD_LABELS[k]).join(' and ')} has no observed day before ${day} (the first held-out day) to judge a member on: leave it out of the records varied`);
+		records = records.filter((k) => !late.includes(k));
+		notes.push(`The ${late.map((k) => RECORD_LABELS[k]).join(' and ')} is not varied: it has no observed day before ${day}, the first held-out day, to judge a member on.`);
+	}
 	if (availableRecords.length < 2) notes.push(`The observed record is not varied: the project has one usable record (the ${RECORD_LABELS[records[0]!]}).`);
 
 	const t = { ...ENSEMBLE_DEFAULTS.thresholds, ...(fit ? { objective: fit.objective } : {}), ...(req.thresholds ?? {}) };
@@ -442,6 +457,21 @@ export function resolveEnsembleOptions(input: ModelInput, req: EnsembleRequest =
 		},
 		notes
 	};
+}
+
+/**
+ * The rain sources and records the declared rule's ensemble varies on `input`
+ * (the baseline run's inputs): the rule's request resolved there (ER-38,
+ * declaredRuleMismatches' scope). Null when the run can't resolve it (an
+ * ensemble couldn't run on it either).
+ */
+export function declaredRuleScope(input: ModelInput, rule: DeclaredUncertaintyRule): DeclaredRuleScope | null {
+	try {
+		const { options } = resolveEnsembleOptions(input, { ...declaredRuleRequest(rule), seed: 0 });
+		return { rainSources: options.rainSources, records: options.records };
+	} catch {
+		return null;
+	}
 }
 
 /** The members an ensemble runs: member 0 (the project's own) then the Latin hypercube. Deterministic for the options. */
@@ -543,11 +573,18 @@ export function ensembleContext(input: ModelInput, options: ResolvedEnsembleOpti
 	if (scoring) {
 		const probs = options.records.map((k) => ({ k, pb: prepareCalibration(withLocationFlowKind(normalizedInput(base), site, k), [], options.model) }));
 		const primary = probs[0]!.pb.scoredDays;
+		// A clear error, not an undefined split that keeps no day anywhere (ER-44).
+		if (!primary.length) throw new Error(`the ${RECORD_LABELS[probs[0]!.k]} has no scored day to judge a member on`);
 		split = primary[Math.floor(primary.length / 2)]!;
 		const d0 = run.start;
 		for (const { k, pb } of probs) {
 			const accept = pb.scoredDays.filter((t) => t < split);
 			const held = pb.scoredDays.filter((t) => t >= split);
+			// Every member judged on a record with no day before the split would fail on skill, silently (ER-44).
+			if (!accept.length)
+				throw new Error(
+					`the ${RECORD_LABELS[k]} has no observed day before ${fromEpochDay(d0 + split)} (the first held-out day) to judge a member on: leave it out of the records varied, or extend it`
+				);
 			records.set(k, { observed: pb.observed, accept, acceptYears: Int32Array.from(accept, (t) => waterYearOf(d0 + t)), held, censor: pb.censor ?? null });
 		}
 	}

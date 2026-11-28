@@ -34,7 +34,8 @@
 	import { runDetail, type RunDetail } from '#lib/components/runs/cache.js';
 	import { supplyHref } from '#lib/components/supply/links.js';
 	import { fillHeader } from '#lib/components/workspace/headerSlot.svelte.js';
-	import { landOnAnchor } from '#lib/help/anchor.js';
+	import { hashId, landOnAnchor } from '#lib/help/anchor.js';
+	import { runLanding, settleSelect } from '#lib/nav/runPick.js';
 	import type { ModelEditor } from '#lib/model/editor.svelte.js';
 	import LicenceImpactOutput from './LicenceImpactOutput.svelte';
 	import { isOutputAnchor, OUTPUT_ANCHORS, outputNavGroups, shareState } from './outputs';
@@ -66,12 +67,13 @@
 	const pick = $derived(pickRiverRun(runs, page.url.searchParams.get('run')));
 	const ordered = $derived([...(runs ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
 
-	// A run picked is a new history entry, so Back returns to the run before.
-	function choose(id: string) {
+	// A run picked is a new history entry, so Back returns to the run before. A pick the leave guard stops (Stay)
+	// puts the menu back on the run still shown (nav/runPick.ts settleSelect).
+	function choose(select: HTMLSelectElement) {
 		const url = new URL(page.url.href);
-		url.searchParams.set('run', id);
+		url.searchParams.set('run', select.value);
 		url.hash = '';
-		guardedGoto(url, { reset: false });
+		void settleSelect(select, guardedGoto(url, { reset: false }), () => pick?.run.id);
 	}
 
 	// --- the run's record, through the run pages' cache. The one on screen stays (busy) until the next is in. ---
@@ -115,22 +117,30 @@
 	let matrixPanel = $state<ReturnType<typeof OutcomeMatrixPanel> | undefined>();
 	const farmNames = $derived(Object.fromEntries(editor.model.nodes.map((n) => [n.id, n.name])));
 
-	// --- a link to one of the sections (`#out-matrix`): land once the run's record has drawn them (help/anchor.ts). ---
-	let landed = false;
-	let release = () => {};
+	// --- a link to one of the sections (`#out-matrix`): land once the picked run's record has drawn them
+	// (help/anchor.ts), for each run shown, so a link that picks another run too (the licence impact's
+	// `?run=…#out-licence`) lands on the new run's section, not the one the run before had (nav/runPick.ts). ---
 	let destroyed = false;
-	$effect(() => {
-		if (!shown || landed) return;
-		landed = true;
-		const hash = untrack(() => page.url.hash.slice(1));
-		if (!isOutputAnchor(hash)) return;
+	const landing = runLanding((hash) => {
+		if (!isOutputAnchor(hash)) return () => {};
+		let gone = false;
+		let release = () => {};
 		tick().then(() => {
-			if (!destroyed) release = landOnAnchor(hash);
+			if (!destroyed && !gone) release = landOnAnchor(hash);
 		});
+		return () => {
+			gone = true;
+			release();
+		};
+	});
+	$effect(() => {
+		if (!shown || busy) return;
+		const runId = shown.run.id;
+		untrack(() => landing.shown(runId, hashId(page.url.hash)));
 	});
 	onDestroy(() => {
 		destroyed = true;
-		release();
+		landing.stop();
 	});
 
 	$effect(() => fillHeader({ context: headerContext, actions: headerActions }));
@@ -138,13 +148,14 @@
 
 {#snippet headerContext()}
 	<span>The planning outputs for one run: irrigation the catchment supports, share the pain, the outcome matrix, the seasonal outlook and the licence impact.</span>
+	<span role="status" data-testid="outputs-busy">{#if busy}Loading the run picked; the run before’s outputs stay below until it is in…{/if}</span>
 {/snippet}
 {#snippet headerActions()}
 	{#if pick}
 		<!-- As EWR's picker: the name is for screen readers beside the title, and shows over the select in a phone's More actions list. -->
 		<label class="run-pick">
 			<span class="visually-hidden">Run</span>
-			<select aria-label="Run" value={pick.run.id} onchange={(e) => choose(e.currentTarget.value)}>
+			<select aria-label="Run" value={pick.run.id} onchange={(e) => choose(e.currentTarget)}>
 				{#each ordered as r, i (r.id)}<option value={r.id}>{runOptionLabel(r, (iso) => fmtWhen(iso), i === 0)}</option>{/each}
 			</select>
 		</label>
@@ -275,7 +286,8 @@
 	.outputs[aria-busy='true'] {
 		cursor: progress;
 	}
-	.sections[inert] {
+	/* Only the controls dim (an inactive control is exempt from WCAG 1.4.3); the outputs' text keeps its full contrast. */
+	.sections[inert] :global(:is(button, input, select, textarea, .btn)) {
 		opacity: 0.55;
 	}
 	.run-pick select {

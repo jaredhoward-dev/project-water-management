@@ -4748,7 +4748,13 @@ export interface RunSummary {
 		 */
 		runoffCoefficient?: number | null;
 		ewrDaysNotMet: number;
+		/** ewrDaysNotMet ÷ the assessed days (all days, unless some were unassessed). */
 		ewrFractionDaysNotMet: number;
+		/**
+		 * Days the outlet test couldn't judge: the EWR or the simulated outflow
+		 * wasn't a finite number (ER-46). Never counted met; absent when none.
+		 */
+		ewrDaysUnassessed?: number;
 		/**
 		 * Where the daily EWR at the outlet came from when it isn't the
 		 * pragmatic EWR (engine ≥ 1.77.0, settings.ewrDailySource): the method,

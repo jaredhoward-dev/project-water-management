@@ -19,6 +19,7 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { guardedGoto } from '#lib/nav/leaveGuard.js';
+	import { settleSelect } from '#lib/nav/runPick.js';
 	import { page } from '$app/state';
 	import { api, hasRole, type Role, type RunMeta } from '#lib/api/index.js';
 	import { toEpochDay } from '@water-management/engine';
@@ -114,12 +115,14 @@
 	const pickedGone = $derived(!!picked && !!list && !list.some((r) => r.id === picked));
 
 	/** A run picked here is a step in history, as on Runs & results, so Back returns to the run before. */
-	function choose(id: string) {
+	function choose(id: string): Promise<void> | undefined {
 		const url = new URL(page.url.href);
 		url.searchParams.set('run', id);
 		if (url.search === page.url.search) return;
-		void guardedGoto(url, { reset: false });
+		return guardedGoto(url, { reset: false });
 	}
+	/** The menu's pick: one the leave guard stops (Stay) puts the menu back on the run still shown (nav/runPick.ts). */
+	const chooseFrom = (select: HTMLSelectElement) => void settleSelect(select, choose(select.value), () => run?.id);
 
 	// --- the run's details, through Runs' cache ---
 	// The details on screen. Another run picked keeps them there, marked busy, until the next run's are in, so the
@@ -322,7 +325,7 @@
 		<div class="run-row">
 			{#if list.length > 1}
 				<label class="run-pick" for="cal-run">Run</label>
-				<select id="cal-run" value={run.id} onchange={(e) => choose(e.currentTarget.value)}>
+				<select id="cal-run" value={run.id} onchange={(e) => chooseFrom(e.currentTarget)}>
 					{#each list as r, i (r.id)}<option value={r.id}>{runOptionLabel(r, (iso) => fmtWhen(iso), i === 0)}</option>{/each}
 				</select>
 			{:else}
@@ -332,7 +335,9 @@
 		</div>
 		<p class="muted small run-line">
 			{#if list.length > 1}<span class="whole-name">{name(run)}{' · '}</span>{/if}{fmtDay(run.startDate)} – {fmtDay(run.endDate)} ({fmtNum(runDays(run))} days) · ran {fmtWhen(run.createdAt)} by {run.createdBy ??
-				FORMER_MEMBER} · engine {run.engineVersion}
+				FORMER_MEMBER} · engine {run.engineVersion}<span class="busy-note" role="status" data-testid="calibration-run-busy"
+				>{#if busy}{' · '}loading its details; the run before’s stay below until they are in…{/if}</span
+			>
 		</p>
 		{#if calWarnings}
 			<p class="small warn-line" data-testid="calibration-to-warnings">
@@ -368,7 +373,7 @@
 					}}>Try again</button
 				>
 			{:else if list[0] && list[0].id !== run.id}
-				<button type="button" class="btn btn-sm" onclick={() => choose(list[0]!.id)}>Show the newest run</button>
+				<button type="button" class="btn btn-sm" onclick={() => void choose(list[0]!.id)}>Show the newest run</button>
 			{/if}
 		</div>
 	{:else if detail}
@@ -464,7 +469,9 @@
 	.retry-line:focus {
 		outline: none;
 	}
+	/* Another run's details are loading: the run before's stay readable at full contrast (no dimming, WCAG 1.4.3);
+	   the run line says so (busy-note) and the region is aria-busy. */
 	.results[aria-busy='true'] {
-		opacity: 0.7;
+		cursor: progress;
 	}
 </style>

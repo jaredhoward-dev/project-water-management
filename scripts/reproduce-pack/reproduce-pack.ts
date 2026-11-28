@@ -27,7 +27,10 @@
 // evidence-26) is checked against the manifest, its input against the
 // baseline's with its ops, its page-1 cells read from its run's summary
 // against its stored results (`alternative:<n>`), and re-run
-// (`reproduce:alternative:<n>`). --no-run stops before the re-run. Exits 0 when everything matches, 1 on any mismatch, 2 on a usage
+// (`reproduce:alternative:<n>`). --no-run stops before the re-run. The pack is
+// named only once the files and manifest check (until then bundle.json's
+// claim isn't shown), and without --expect the output says the hash wasn't
+// compared with the verify lookup. Output escapes control characters. Exits 0 when everything matches, 1 on any mismatch, 2 on a usage
 // error or an unreadable file. --json prints the checks as JSON instead.
 //
 // Run through the backend's tsx (root package.json `reproduce:pack`); a
@@ -66,16 +69,44 @@ export function parseArgs(argv: readonly string[]): ReproduceArgs | { error: str
 	return out;
 }
 
-/** The result for a person: each check, then the verdict. */
-export function formatResult(r: BundleCheckResult, file: string): string {
+/**
+ * Text from the bundle (a check's detail quotes run ids, labels, hashes it claims) as it may reach a terminal:
+ * control characters and bidirectional overrides escaped, so a hostile bundle can't rewrite the lines above it
+ * or print a verdict of its own.
+ */
+export const printable = (s: string) =>
+	s.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/** Why a bundle's pack couldn't be confirmed, from the first check that stopped it. */
+const UNCHECKED: Record<string, string> = {
+	archive: "its archive or bundle.json can't be read (archive check below)",
+	files: "a file doesn't match its SHA-256 in bundle.json",
+	manifest: "its manifest isn't the pack's (manifest check below)",
+	structure: 'it is malformed (structure check below)'
+};
+
+/**
+ * The result for a person: which pack (only once checked), each check, then the verdict. `expect` is the
+ * --expect hash, if given: without it the manifest hash is only the one the bundle names for itself.
+ */
+export function formatResult(r: BundleCheckResult, file: string, expect: string | null = null): string {
 	const lines: string[] = [];
-	lines.push(r.pack ? `Evidence pack ${r.pack.shortCode}, version ${r.pack.version} (manifest SHA-256 ${r.pack.manifestSha256})` : `Reproduction bundle ${file}`);
+	if (r.pack) lines.push(`Evidence pack ${r.pack.shortCode}, version ${r.pack.version} (manifest SHA-256 ${r.pack.manifestSha256})`);
+	else {
+		// bundle.json's pack is a claim until its files and manifest check: never printed as which pack this is.
+		const stop = r.checks.find((c) => !c.ok && c.id in UNCHECKED);
+		lines.push(stop ? `Reproduction bundle ${file} could not be checked: ${UNCHECKED[stop.id]}, so the pack bundle.json names is not shown.` : `Reproduction bundle ${file}`);
+	}
 	const width = Math.max(...r.checks.map((c) => c.id.length));
 	for (const c of r.checks) lines.push(`  ${c.ok ? 'ok  ' : 'FAIL'}  ${c.id.padEnd(width)}  ${c.detail}`);
 	const other = [...new Set(r.engine.runs)].filter((v) => v !== r.engine.here);
 	if (other.length) lines.push(`Note: the runs were made with engine ${other.join(', ')}; this checkout is engine ${r.engine.here}. Check out that engine (README.md) to re-run them.`);
 	if (r.headline === 'older') lines.push('Note: headline not included (older pack): the board against full authorised use on page 1 is not re-run; the runs above are.');
 	if (r.combined === 'older') lines.push('Note: combined row not included (older bundle): the cumulative assessment § 4’s combined row reads is not in this bundle, so that row is not re-run; the runs above are.');
+	if (r.pack && !expect)
+		lines.push(
+			`Not compared with the verify lookup: the bundle is consistent with itself, but only --expect <manifest hash from /verify/${r.pack.shortCode}> (or matching that short code against the one printed on the pack) shows it is the pack you were given.`
+		);
 	const failed = r.checks.filter((c) => !c.ok).length;
 	const reran = r.checks.some((c) => c.id.startsWith('reproduce:'));
 	const alternatives = r.checks.filter((c) => /^reproduce:alternative:\d+$/.test(c.id)).length;
@@ -93,7 +124,7 @@ export function formatResult(r: BundleCheckResult, file: string): string {
 				: 'Checked: every file matches its hash and the manifest (not re-run: --no-run).'
 			: `NOT reproduced: ${failed} check${failed === 1 ? '' : 's'} failed.`
 	);
-	return lines.join('\n');
+	return lines.map(printable).join('\n');
 }
 
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
@@ -114,7 +145,12 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv = pro
 		return 2;
 	}
 	const result = await checkPackBundle(bytes, { hash: sha256, rerun: args.rerun, ...(args.expect ? { expectManifestSha256: args.expect } : {}) });
-	write(args.json ? `${JSON.stringify({ file: path, bundleSha256: sha256(bytes), ...result }, null, 2)}\n` : `${formatResult(result, path)}\nBundle SHA-256: ${sha256(bytes)}\n`);
+	// --json: `pack` is null unless checked (as in the text), and `expectManifestSha256` says whether it was held to the verify lookup's hash.
+	write(
+		args.json
+			? `${JSON.stringify({ file: path, bundleSha256: sha256(bytes), expectManifestSha256: args.expect, ...result }, null, 2)}\n`
+			: `${formatResult(result, path, args.expect)}\nBundle SHA-256: ${sha256(bytes)}\n`
+	);
 	return result.ok ? 0 : 1;
 }
 

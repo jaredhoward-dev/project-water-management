@@ -17,7 +17,7 @@
 	import { monthName } from '#lib/format/months.js';
 	import { fmtFlow, fmtMm3 } from '#lib/components/runs/ewrAssurance.js';
 	import { dailyEwrName, dailyMonthsHeading } from './notMet';
-	import { dailyMonthsMissing, dailyMonthsVerdict, rateClass, zeroRequirementText } from './dailyMonths';
+	import { dailyMonthsMissing, dailyMonthsVerdict, rateClass, unassessedText, zeroRequirementText } from './dailyMonths';
 	import { placeWords, type UnitChoice } from './unitMonths';
 	import { verdictsOnly } from '#lib/components/runs/withheld.js';
 
@@ -64,6 +64,7 @@
 	const heading = $derived(dailyMonthsHeading(daily));
 	const outlet = $derived(summary.ewrCompliance?.outlet?.name ?? null);
 	const zero = $derived(r ? zeroRequirementText(r) : null);
+	const unassessed = $derived(r ? unassessedText(r) : null);
 
 	// The chart: share of months met per month of the year, on a fixed 0–100 % axis (as the rule tables' panel).
 	// Narrower in compact mode, so a side's half-width column draws the months' names near their full size.
@@ -109,6 +110,7 @@
 			</div>
 		</dl>
 		{#if zero && !compact}<p class="muted small">{zero}</p>{/if}
+		{#if unassessed && !compact}<p class="muted small">{unassessed}</p>{/if}
 
 		<svg viewBox="0 0 {W} {H}" class="bars" role="img" aria-label="Share of months met per month of the year at {place.where} (the table below holds the values)">
 			{#each [0, 0.5, 1] as g (g)}
@@ -132,6 +134,7 @@
 		{#if compact}
 			{@render verdict(r)}
 			{#if zero}<p class="muted small">{zero}</p>{/if}
+			{#if unassessed}<p class="muted small">{unassessed}</p>{/if}
 		{/if}
 
 		{#if compact}

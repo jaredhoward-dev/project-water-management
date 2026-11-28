@@ -494,7 +494,13 @@ out of order:
   page and its older pages share one sequencer, so neither an older page
   nor another project's first page lands over the newer first page;
 - the share page's link (`routes/share`) and the evidence pack and verify
-  pages' lookups.
+  pages' lookups;
+- the farm view: its alert card (`FarmAlerts`, through `latestCall`), so a
+  late answer or failure for the catchment left behind never shows or clears
+  this one's alert; the river card's "who can see" list
+  (`components/farm/accessList.svelte.ts`), keyed by the farm because the card
+  isn't remounted on a move to another unit; and the "Your hydrological
+  units" list, whose every step checks it is still the latest load.
 
 A picked file's read has its own guard (`files/latest.ts`), and the
 preview and calibration workers stop a superseded request themselves. The
@@ -801,7 +807,15 @@ alerts plug in as a further kind.
     (`pnpm dev:run:worker`, or `pnpm dev:full` with the app) ticks every
     `JOB_POLL_SECONDS` (15) and at once on `LISTEN job_queued`, which the
     table's insert trigger NOTIFYs at commit. Postgres only; no AWS, no
-    LocalStack. `pnpm dev:jobs:tick` runs one tick and exits.
+    LocalStack. `pnpm dev:jobs:tick` runs one tick and exits. The loop
+    itself is `jobs/loop.ts` (`startWorkerLoop`, tested with fake timers in
+    `loop.test.ts`): one tick at a time, and any number of wake-ups during a
+    tick run exactly one more after it; a tick that throws is logged and the
+    loop goes on; a listener that can't connect or drops is reconnected
+    after 5 s, doubling to at most 60 s while it keeps failing, and the poll
+    runs throughout. The delay goes back to 5 s only after a listener has
+    stayed connected for 60 s, so one that connects and drops at once backs
+    off too; a connect that fails while the worker stops schedules no retry.
   - `memory`, for tests: the enqueueing request runs the tick inline.
   - `sqs`, production: the API sends a wake message to the `jobs` queue,
     which triggers the worker Lambda; an EventBridge schedule also ticks it
@@ -819,7 +833,12 @@ alerts plug in as a further kind.
   which imports only `calendar.ts`); the same test asserts it.
 - **A tick** (`jobs/runner.ts`) deletes jobs finished more than 30 days ago,
   then claims due jobs one at a time through `app_claim_jobs` (`FOR UPDATE
-  SKIP LOCKED`, a lease) and runs each. With `waitDueMs` (the worker
+  SKIP LOCKED`, a lease) and runs each. Before each claim, in its
+  transaction, `app_reap_expired_jobs` (421) kills the running jobs whose
+  lease ran out with no attempts left (their worker died or timed out each
+  time) or a cancel pending, and the tick logs each death by its reason, so
+  such a dead letter logs `job_dead` (the alarm) and queues its project's
+  job_dead check like any other. With `waitDueMs` (the worker
   Lambda: `WORKER_WAIT_DUE_SECONDS`, 30, `JOB_WAIT_DUE_SECONDS` overrides;
   the local loop: its poll interval), a tick with nothing due asks
   `app_next_job_due` (305) how soon the next queued job comes due and, when
@@ -879,6 +898,23 @@ alerts plug in as a further kind.
   Each tick also purges finished jobs
   after 30 days, settled pack notices and erratum notices after 30, report rows after 8, and invites 90 days past their expiry
   (`app_purge_invites`, 048), and ended second-factor resets after 90 days (`app_mfa_reset_purge`, 205).
+  Each purge (jobs, invites, deleted notes, the erasure log, the assistant's
+  usage, billing events, pack and erratum notices, report rows, deleted
+  reports' PDFs, alerts, alert answers) runs in its own transaction through
+  `purgeStep`, as the billing sweeps run through `billingStep`: one that
+  throws (a broken function, a lock timeout) is logged as
+  `tick_purge_step_failed` with its step and SQLSTATE only, listed in the
+  tick result's `purgeFailed`, and tried next tick, while the rest of the
+  tick (billing sweeps, feeds, report schedule, alerts, jobs, emails) still
+  runs. Before, one purge failing every time stopped every tick. The worker
+  reports the count as `PurgeStepsFailed`, which the `purge-tick-failed`
+  alarm reads. The tick's other global steps (the feed, report and alert
+  schedules, the stopped assessment and pack re-run sweeps, and the alert,
+  notice, licence record, second-factor reset, renewal and plan email
+  sends) run the same way through `tickStep`: `tick_step_failed`,
+  `stepsFailed`, `TickStepsFailed`, the `tick-step-failed` alarm. Only the
+  claim loop and the closing queue stats still fail the tick ([deployment.md
+  § Background jobs](./deployment.md#background-jobs)).
 - **Failure**: the transaction rolls back, and the failure is recorded in a new
   one. Retries back off `2^attempts` minutes; after `max_attempts` (default
   5), or on a failure no retry can fix (bad input, a lost role, no handler),
@@ -1204,11 +1240,21 @@ row names a source, where to read it and the series it merges into:
   - *The window* (`fetch.ts` `stationWindow`): it ends on the newest rain day
     the station can have finished (`stationLastDay`: yesterday in the
     format's zone for daily totals, the last rain day whose end has passed
-    for sub-daily readings, never after UTC today), and the ingest counts a
+    for sub-daily readings, never after UTC today; the engine's
+    `stationLastEndedDay`, the day `stationDays` cuts the written days at, so
+    on a daylight-saving morning the window neither lags a day nor names one
+    that hasn't ended), and the ingest counts a
     feed caught up from the same function, so a caught-up feed queues no
     other fetch. A first fetch starts on `startDate` or 90 days back. A
-    fetch makes at most `STATION_MAX_REQUESTS` (24) requests of
-    `maxDaysPerRequest` (default 31) days, one after another, at most about
+    fetch makes at most `STATION_MAX_REQUESTS` (24) requests, each asking
+    for at most `maxDaysPerRequest` (default 31) days as the provider counts
+    its limit per call, the slack below included: a time-written span's
+    length, a date-written span's dates both ends included. A request whose
+    slack reaches past its rain days (a time-written URL; a date-written
+    sub-daily day ending on the next date) covers one rain day fewer, the
+    next starting the day after it ends (`feeds/stationRequest.ts`
+    `stationDaysPerRequest`), and saving a feed refuses a limit of 1 day that
+    no such request can keep to. Requests go one after another, at most about
     one a second to a host (`hostPacer`, its own pacer, never CHC's). A longer
     backfill walks a window at a time as DWS's does: a window that can't
     reach the end starts the day after the newest day or the last day read
@@ -1227,10 +1273,19 @@ row names a source, where to read it and the series it merges into:
     the 3rd are gaps, never 0 and 9 mm), unless the total didn't change
     across the silence (no rain fell, so the silent days follow
     `noReadingsMeans`). A day of missing readings is never 0 mm, whatever
-    `noReadingsMeans` says. `{end}`
-    written as a time runs an hour past the window's last rain day (an API
-    that reads its end as exclusive would otherwise drop the reading stamped
-    there); readings past the window are ignored.
+    `noReadingsMeans` says. When `urlTimeFormat` writes a time (`iso`,
+    `epoch_s`, `epoch_ms` or a pattern with `HH`), `{start}` asks from an
+    hour before the window's first instant and `{end}` runs an hour past its
+    last (`STATION_TIME_SLACK_MS`): an API that reads either end as exclusive
+    would otherwise drop the reading stamped exactly there (the first
+    interval of readings stamped at their start, at 08:00; a daily total
+    stamped at local midnight; the last interval of readings stamped at their
+    end), and that day would be written short with no gap, over a complete
+    stored day on a re-read, or as 0 mm under `noReadingsMeans: 'zero'`. A
+    running total, whose range already starts an hour early so its first
+    rise has a reading to rise from, asks an hour before that. Readings
+    outside the window's rain days are ignored, so the extra hours write no
+    extra day. A date pattern names the first and last days themselves.
   - *Request volume*: anyone with an account may point a feed at any URL, so
     a backfill's windows chain ten minutes apart
     (`STATION_BACKFILL_NEXT_SECONDS`, not CHIRPS's minute), and after three
@@ -1609,7 +1664,10 @@ row names a source, where to read it and the series it merges into:
   finals 2023–2025 and preliminary days to 2026-02-06, as the synthetic files
   stood on 2026-02-09), which `pnpm gen:mirror-fixture` writes from the same
   synthetic GeoTIFFs `FEED_SOURCE=fixtures` serves, so a read from the copy
-  is the files' value bit for bit (`mirror/readCells.test.ts`). Production
+  is the files' value bit for bit (`mirror/readCells.test.ts`). The files'
+  cover (20.5–25.4° E, 20.0–34.0° S) takes in the synthetic DEM's catchment,
+  so the feeds Start from the map creates there fetch offline too; a cover
+  cell reads its value from the band, so widening the cover writes no chunk. Production
   stays on `chc` until the cutover ([§ Our copy of the rain data](#our-copy-of-the-rain-data)).
 - **The worker reads the copy** (issue #604 R2-C, D3) when `CHIRPS_SOURCE`
   is `mirror` (`mirror/source.ts`: the default in dev, CI and e2e; production

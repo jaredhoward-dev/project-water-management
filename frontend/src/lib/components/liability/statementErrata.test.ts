@@ -3,7 +3,7 @@
 import { ENGINE_ERRATA, validationStatement, type Erratum, type RunSummary } from '@water-management/engine';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
-import { statementErrata } from './statementErrata';
+import { errataSinceHeading, recordedStatementErrata, statementErrata } from './statementErrata';
 import ValidationStatement from './ValidationStatement.svelte';
 
 const erratum = (id: string, over: Partial<Erratum> = {}): Erratum => ({
@@ -83,5 +83,35 @@ describe('ValidationStatement’s errata table', () => {
 		const { body, rows } = table([]);
 		expect(rows).toEqual([]);
 		expect(body).toContain('None recorded for this engine version');
+	});
+});
+
+describe('an evidence document’s statement: the errata frozen into it, and any found since apart', () => {
+	it('lists the document’s recorded errata word for word, never this build’s catalogue', () => {
+		// The site's catalogue words ER-1 differently: the document's own words win.
+		const recorded = [{ ...erratum('ER-1'), summary: 'as the pack recorded it' }];
+		expect(recordedStatementErrata(recorded)).toEqual([{ id: 'ER-1', summary: 'as the pack recorded it', appliesWhen: 'when ER-1 applies', fixedIn: '0.32.0', known: true }]);
+	});
+
+	it('names the separate list by whether the pack is issued', () => {
+		expect(errataSinceHeading(true)).toBe('Errata found since this pack was issued');
+		expect(errataSinceHeading(false)).toBe('Errata found since this draft was made');
+	});
+
+	it('renders one list, the recorded one, with the ones found since under their own heading', () => {
+		const recorded = [{ ...erratum('ER-1'), summary: 'as the pack recorded it' }];
+		const { body } = render(ValidationStatement, {
+			props: { summary: bare, engineVersion: '0.31.0', legacy: false, recordedErrata: recorded, errataSince: { issued: true, errata: [{ id: 'ER-9', summary: 'found later' }] } }
+		});
+		expect(body).toContain('as the pack recorded it');
+		expect(body).not.toContain('what ER-1 gets wrong');
+		expect(body).toContain('Errata found since this pack was issued');
+		expect(body).toMatch(/data-errata-since[\s\S]*ER-9[\s\S]*found later/);
+		// Only in the separate list, never a row of the recorded table.
+		expect(body.match(/<tr[^>]*><th scope="row">ER-9</g)).toBeNull();
+		// Nothing found since: no separate list.
+		const none = render(ValidationStatement, { props: { summary: bare, engineVersion: '0.31.0', legacy: false, recordedErrata: [], errataSince: { issued: true, errata: [] } } }).body;
+		expect(none).not.toContain('data-errata-since');
+		expect(none).toContain('None recorded');
 	});
 });

@@ -140,7 +140,7 @@ resource "aws_sns_topic_policy" "alerts" {
 # Every CloudWatch alarm in this root (here, feeds.tf, jobs.tf, reports.tf,
 # ses.tf) is created per var.alarm_tier. The CloudWatch free tier is 10 alarm
 # metrics shared across the whole AWS Organization, and "full" is ~50 here.
-# "essential" keeps the 16 that catch a client-visible outage or a risk to the
+# "essential" keeps the 18 that catch a client-visible outage or a risk to the
 # account (21 with the assistant on: its errors, throttles, failed charges,
 # failed model calls and hourly token spend): SES reputation (AWS pauses sending past its bounce/complaint
 # limits), dead-lettered work on the jobs, mail-events and feed queues, the
@@ -148,7 +148,10 @@ resource "aws_sns_topic_policy" "alerts" {
 # the API at its reserved concurrency (throttles: saturation, and spend at
 # the cap), mail that failed after the user was told it was sent, a page
 # that crashed in someone's browser (client_error) and a billing sweep that
-# keeps failing (billing_tick_failed: plans that don't expire or pause). A dropped alarm takes
+# keeps failing (billing_tick_failed: plans that don't expire or pause), and a
+# retention purge that keeps failing (purge_tick_failed: personal information
+# kept past its retention), and any other tick step that keeps failing
+# (tick_step_failed: schedules or sends that stopped). A dropped alarm takes
 # its log metric filter with it: a filter with default_value publishes a
 # custom metric, which has its own 10-metric free tier.
 locals {
@@ -780,6 +783,69 @@ resource "aws_cloudwatch_metric_alarm" "billing_tick_failed" {
   statistic           = "Sum"
   threshold           = 0
   alarm_description   = "A billing sweep in the worker's tick has failed for 15 minutes (staff grant or reverse trial expiry, dunning lapse, report refund or the pause after a downgrade). The rest of the tick still runs. Search the worker's log group for event = billing_tick_step_failed: step names the sweep, code its SQLSTATE. docs/deployment.md § Billing alarms."
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+}
+
+# --- Retention purges: a tick's purge that keeps failing --------------------
+# The worker's tick runs the retention purges first (backend/src/jobs/runner.ts
+# purgeStep: finished jobs, lapsed invites, deleted notes, the erasure log,
+# the assistant's usage, billing events, pack and erratum notices, report rows
+# and deleted reports' PDFs, alerts and alert answers). One that throws no
+# longer stops the tick (before, a purge failing every time held up every job,
+# feed and alert): it logs
+#   {"event":"tick_purge_step_failed","step":"erasure_log","error":"DatabaseError","code":"55P03"}
+# (no row, no person) and is tried again next tick. The tick reports how many
+# failed as the embedded metric PurgeStepsFailed (lambda-worker.ts metricLine).
+# Essential tier, like billing_tick_failed: production runs essential, and a
+# purge that never runs keeps personal information past the retention the
+# privacy notice promises (deleted notes, assistant usage, alert rows), which
+# is a risk to the operator, not a cosmetic one. A slower window than
+# billing's: the retention periods are days long, so a purge failing in each
+# of three hours running (36 ticks, so never one passing deadlock) is worth a
+# page and a night of lock contention isn't. docs/deployment.md § Background
+# jobs.
+resource "aws_cloudwatch_metric_alarm" "purge_tick_failed" {
+  count               = local.alarms_essential ? 1 : 0
+  alarm_name          = "${local.project}-purge-tick-failed"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 3
+  metric_name         = "PurgeStepsFailed"
+  namespace           = "${local.project}/Jobs"
+  period              = 3600
+  statistic           = "Sum"
+  threshold           = 0
+  alarm_description   = "A retention purge in the worker's tick has failed in each of three hours running (finished jobs, invites, deleted notes, the erasure log, assistant usage, billing events, pack or erratum notices, reports or their PDFs, alerts or alert answers), so personal information may be kept past its retention. The rest of the tick still runs. Search the worker's log group for event = tick_purge_step_failed: step names the purge, code its SQLSTATE. docs/deployment.md § Background jobs."
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+}
+
+# --- The tick's other global steps: one that keeps failing ------------------
+# Besides the purges and the billing sweeps, the tick runs global steps of its
+# own (backend/src/jobs/runner.ts tickStep): the feed, report and alert
+# schedules, the sweeps after the jobs that fail stopped assessments and pack
+# re-runs, and the alert, pack notice, erratum, licence record, second-factor
+# reset, renewal and plan email sends. One that throws no longer stops the
+# rest of the tick: it logs
+#   {"event":"tick_step_failed","step":"alert_send","error":"DatabaseError","code":"40001"}
+# (no row, no person) and is tried again next tick. Before, a throw failed the
+# invocation and worker-errors paged within minutes, so this keeps that pace:
+# essential tier, Sum > 0 for three 5-minute periods (three ticks running,
+# like billing_tick_failed), since alert emails or schedules that stop are
+# client-visible. The tick reports the count as the embedded metric
+# TickStepsFailed (lambda-worker.ts metricLine). docs/deployment.md
+# § Background jobs.
+resource "aws_cloudwatch_metric_alarm" "tick_step_failed" {
+  count               = local.alarms_essential ? 1 : 0
+  alarm_name          = "${local.project}-tick-step-failed"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 3
+  metric_name         = "TickStepsFailed"
+  namespace           = "${local.project}/Jobs"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 0
+  alarm_description   = "A global step of the worker's tick has failed for 15 minutes (the feed, report or alert schedule, the stopped assessment or pack re-run sweep, or the alert, pack notice, erratum, licence record, second-factor reset, renewal or plan email sends). The rest of the tick still runs. Search the worker's log group for event = tick_step_failed: step names it, code its SQLSTATE. docs/deployment.md § Background jobs."
   alarm_actions       = [aws_sns_topic.alerts.arn]
   treat_missing_data  = "notBreaching"
 }

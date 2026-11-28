@@ -5,7 +5,7 @@ import type { Db } from '../db/tx.js';
 import { enqueueJob, type JobStatus } from '../jobs/queue.js';
 import { reportReadyMail, sitePage } from '../mail/templates.js';
 import { trySendMail } from '../mail/transport.js';
-import { reportKey } from './storage.js';
+import { REPORT_RETENTION_DAYS, reportKey } from './storage.js';
 
 /** A report job is worth a couple of retries (a browser crash), not the default five. */
 export const REPORT_MAX_ATTEMPTS = 3;
@@ -67,6 +67,17 @@ export interface ReportView {
 	emailed: number;
 	/** Printed with each farm's registered volume (218, #523 G1): a viewer kept from them can't download it unless they asked for it. */
 	withVolumes: boolean;
+	/** Done more than REPORT_RETENTION_DAYS ago: the bucket's lifecycle has deleted the PDF, so there is nothing to download (pdfExpired). */
+	expired: boolean;
+}
+
+/**
+ * A finished PDF older than REPORT_RETENTION_DAYS: the bucket's lifecycle
+ * deletes it then, a day before the report row goes, so in that day the
+ * status and the download route both say it has expired (the one rule for both).
+ */
+export function pdfExpired(finishedAt: string | null, now = Date.now()): boolean {
+	return finishedAt !== null && now - new Date(finishedAt).getTime() > REPORT_RETENTION_DAYS * 86_400_000;
 }
 
 export interface ReportRow {
@@ -151,6 +162,7 @@ export async function reportByJob(db: Db, projectId: string, jobId: string): Pro
 					: null,
 		emailed: r.emailTo.length,
 		withVolumes: r.withVolumes,
+		expired: status === 'done' && pdfExpired(r.finishedAt),
 		key: reportKey(r.projectId, r.id),
 		requestedBy: r.requestedBy
 	};

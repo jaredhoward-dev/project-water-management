@@ -197,6 +197,16 @@ describe('a station API feed (issue #784)', () => {
 		expect(JSON.stringify(input.config)).not.toContain('a-long-enough-secret');
 	});
 
+	it('refuses, on save, a limit of 1 day that a request with an hour either side can’t keep to; a stored one still parses', () => {
+		const one = { ...base, urlTimeFormat: 'epoch_s', maxDaysPerRequest: 1 };
+		const r = FeedInput.safeParse({ source: 'station_api', config: one });
+		expect(r.success).toBe(false);
+		expect(r.error?.issues[0]).toMatchObject({ path: ['config', 'maxDaysPerRequest'], message: expect.stringMatching(/more than 1 day/) });
+		expect(StationApiConfig.safeParse(one).success).toBe(true);
+		expect(FeedInput.safeParse({ source: 'station_api', config: { ...base, maxDaysPerRequest: 1 } }).success).toBe(true);
+		expect(FeedInput.safeParse({ source: 'station_api', config: { ...one, maxDaysPerRequest: 2 } }).success).toBe(true);
+	});
+
 	it('refuses a key in the URL, pointing at the key field', () => {
 		for (const k of ['api_key', 'apikey', 'token', 'access_token', 'Key', 'signature']) {
 			expect(issue({ ...base, url: `https://api.example.com/rain?${k}=abc&from={start}` }), k).toMatch(new RegExp(`the URL carries a key \\(${k}=…\\).*key field`));

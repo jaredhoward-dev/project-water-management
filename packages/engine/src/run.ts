@@ -54,7 +54,7 @@ import { verifyRun } from './verify/verify';
 import { compareAllocations, DEFAULT_ALLOCATION_TOLERANCE, type AllocationEntry } from './allocations/compare';
 import { INTAKE_SERIES, intakeTakes } from './allocations/intake';
 import { ALLOCATION_SERIES, inForceOver, limitBoundKind, matchAllocations, outsideMonths, planAllocations, registeredOver, resolveAllocationMode, scaleDemandToAllocation, type AllocationPlan } from './allocations/mode';
-import { ewrCompliance } from './network/ewr';
+import { ewrCompliance, outletEwrDays } from './network/ewr';
 import { ewrAgreement } from './network/ewrAgreement';
 import { calibrationFitStatus, exclusionRanges } from './calibrate/provenance';
 import { calibrationSiteError } from './calibrate/site';
@@ -443,14 +443,9 @@ function runNetworkIn(
 	const observedKind = pickObservedKind(settings.calibrationFlowKind, series, warnings);
 	const observedM3s = observedKind ? aligned(observedKind) : [];
 	const ewrShort = new Float64Array(days);
-	let ewrDaysNotMet = 0;
-	for (let t = 0; t < days; t++) {
-		const d = shortfall(simOutflow[t]!, ewr[t]!, Math.max(simOutflow[t]!, ewr[t]!));
-		if (d < 0) {
-			ewrDaysNotMet++;
-			ewrShort[t] = d;
-		}
-	}
+	// A day whose EWR or outflow isn't finite is unassessed, never met (ER-46, ./network/ewr.ts outletEwrDays).
+	const outletDays = outletEwrDays(simOutflow, ewr, days, ewrShort);
+	const ewrDaysNotMet = outletDays.daysNotMet;
 
 	push(null, 'natural_flow', 'Natural flow', 'm³/day', natural);
 	// Land cover (WP-1.35): the catchment's total reduction, its own series so it is never hidden in calibration.
@@ -1331,7 +1326,8 @@ function runNetworkIn(
 				meanSimulatedOutflowM3Day: mean(simOutflow),
 				runoffCoefficient,
 				ewrDaysNotMet,
-				ewrFractionDaysNotMet: days ? ewrDaysNotMet / days : 0,
+				ewrFractionDaysNotMet: outletDays.fraction,
+				...(outletDays.unassessed ? { ewrDaysUnassessed: outletDays.unassessed } : {}),
 				...(outletEwr ? { outletEwr } : {}),
 				ewrAgreement: ewrObserved,
 				...(ewrAgreementSites.length ? { ewrAgreementSites } : {}),

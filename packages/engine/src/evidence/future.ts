@@ -104,7 +104,7 @@ export interface FutureMeasures {
 	yieldAtAssuranceM3Year: number | null;
 	/** The applicant's annual assurance of supply on the application: water years met ÷ water years, pooled over their units; null without demand. */
 	applicantAssurance: number | null;
-	/** Days below the pragmatic EWR at the outlet, each run, and the application's change. */
+	/** Days below the daily EWR at the outlet, each run, and the application's change. */
 	ewrDaysBaseline: number;
 	ewrDaysApplication: number;
 	ewrDaysChange: number;

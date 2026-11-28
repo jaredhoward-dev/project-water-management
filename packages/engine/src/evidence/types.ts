@@ -21,7 +21,7 @@ import type { Band } from '../uncertainty/bands';
 import type { EnsembleSummary } from '../uncertainty/ensemble';
 import type { LicenceImpact } from '../views/licenceImpact';
 import type { YearClassMethod } from '../views/yearClasses';
-import type { DeclaredUncertaintyRule, OptionChange, ResolvedEnsembleOptions } from '../uncertainty/options';
+import type { DeclaredRuleScope, DeclaredUncertaintyRule, OptionChange, ResolvedEnsembleOptions } from '../uncertainty/options';
 import type { PairedSummary } from '../uncertainty/paired';
 import type { ApplicantPrompts } from './prompts';
 import type { LocalityGeometry, LocalityMapData } from '../geo/localityMap';
@@ -493,6 +493,18 @@ export interface EvidenceInput {
 	baselineEndorsement?: EvidenceEndorsement | null;
 	/** Every ensemble started on the baseline, and every paired ensemble on the application run, newest first. */
 	ensembles: { baseline: EvidenceEnsembleInput[]; paired: EvidenceEnsembleInput[] };
+	/**
+	 * The rain sources and observed records the declared rule's ensemble varies on the baseline run (declaredRuleScope
+	 * of its inputs; engine ≥ 1.123.2, ER-38): an ensemble that narrowed them is not on the rule, so not cited. Null or
+	 * absent when there is no rule or the run's inputs don't resolve it; they are then not compared.
+	 */
+	declaredScope?: DeclaredRuleScope | null;
+	/**
+	 * Why the declared rule's rain sources and records can't be worked out on the baseline run (its inputs no longer
+	 * load, or don't resolve the rule's request; ER-38): the rule can't be checked, so no ensemble is cited and the
+	 * citedEnsemble check says this. Null or absent when the scope was worked out (or there is no rule).
+	 */
+	declaredScopeUnavailable?: string | null;
 	/** diffInputs(baseline, application), with stored values; [] for baseline evidence. */
 	changes: InputChange[];
 	/** Revisions between the previous publication's run and the baseline (C20); null when there is no earlier publication. */
@@ -976,7 +988,7 @@ export interface EvidenceCumulativeApplication {
 	 * variation's, 227/228), a submitted application's own. Absent from a document before evidence-20.
 	 */
 	terms?: 'applied' | 'licensed';
-	/** Its days below the pragmatic EWR at the outlet minus the baseline's. */
+	/** Its days below the daily EWR at the outlet minus the baseline's. */
 	ewrDays: number | null;
 	/** Its Reserve months met at the outlet minus the baseline's, percentage points; null without a rule table at the outlet. */
 	reservePp: number | null;
@@ -1038,7 +1050,7 @@ export interface EvidenceCombinedApplication {
 	outcome: string | null;
 	/** This report's own application. */
 	isThis: boolean;
-	/** Days below the pragmatic EWR at the outlet, its change alone; null without an assessment. */
+	/** Days below the daily EWR at the outlet, its change alone; null without an assessment. */
 	ewrDays: number | null;
 	/** Reserve months met at the outlet, its change alone; null without an assessment or a rule table at the outlet. */
 	reserveMonths: number | null;
@@ -1056,7 +1068,7 @@ export interface EvidenceCombined {
 	assessment: { id: string; name: string; createdAt: string; createdBy: string | null; engineVersion: string | null } | null;
 	conflicts: string[];
 	problems: string[];
-	/** Days below the pragmatic EWR at the outlet; null when not assessed. */
+	/** Days below the daily EWR at the outlet; null when not assessed. */
 	ewrDays: EvidenceCombinedMeasure | null;
 	/** Reserve months met at the outlet; null when not assessed or without a rule table at the outlet. */
 	reserveMonths: EvidenceCombinedMeasure | null;

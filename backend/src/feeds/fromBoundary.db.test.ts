@@ -9,7 +9,7 @@
 // DB test files run one at a time; like feeds.db.test.ts this file removes
 // every feed and feed job after each test, so no other file's tick finds one.
 import { afterEach, describe, expect, it } from 'vitest';
-import { asOwner, signUp } from '../__tests__/helpers.js';
+import { asOwner, node, signUp } from '../__tests__/helpers.js';
 import { runTick } from '../jobs/runner.js';
 
 type User = Awaited<ReturnType<typeof signUp>>;
@@ -96,6 +96,27 @@ describe('the rain feed from the catchment boundary', () => {
 
 		// Applied: the proposal now says so, and offers nothing to do.
 		expect((await owner.call('GET', at(pid))).body.apply).toEqual({ action: 'none', feedId: r.body.feed.id });
+	});
+
+	it('with no catchment record but the units’ own feeds (rnl from 1981), proposes the same history, not the last 60 days', async () => {
+		const { owner, editor, pid } = await setup();
+		const b = await drawBoundary(editor, pid);
+		// A unit's own CHIRPS feed, attached by Rain for each unit (fromUnits.ts: rnl from 1981, sited at the unit).
+		const outlet = node('Outlet', null);
+		const upper = node('Upper', outlet.id);
+		expect((await owner.call('PUT', `/projects/${pid}/model`, { nodes: [outlet, upper], crops: [], cropAreas: [], transfers: [] })).status).toBe(200);
+		const unitArea = await owner.call('POST', `/projects/${pid}/map/features`, { kind: 'farm_parcel', name: 'Upper', nodeId: upper.id, geometry: { type: 'Polygon', coordinates: [ring(21.21, -33.79, 21.27, -33.74)] } });
+		expect(unitArea.status, JSON.stringify(unitArea.body)).toBe(201);
+		const made = await owner.call('POST', `/projects/${pid}/feeds/chirps/from-units`, {});
+		expect(made.status, JSON.stringify(made.body)).toBe(200);
+		expect(made.body.created).toBe(1);
+		const p = (await owner.call('GET', at(pid))).body;
+		expect(p.runSeries).toBeNull();
+		expect(p.apply).toEqual({ action: 'create', targetKind: 'rain_chirps_mm', targetName: '', product: 'rnl', startDate: '1981-01-01' });
+		// Apply takes the same default.
+		const r = await apply(owner, pid, b);
+		expect(r.status, JSON.stringify(r.body)).toBe(201);
+		expect(r.body.feed.config).toMatchObject({ product: 'rnl', startDate: '1981-01-01' });
 	});
 
 	it('a rename doesn’t make the feed’s boundary stale, a same-area reshape does; a mark from before the outline hash goes by the version (followups F7)', async () => {

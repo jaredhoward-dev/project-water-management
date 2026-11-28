@@ -139,9 +139,9 @@ test('an editor starts an empty model from the map: delineate, the units’ boun
 	await expect(page.getByTestId('start-review').getByTestId('start-unit').first().getByTestId('start-tick-area')).toBeChecked();
 	await startSheet(page).getByTestId('start-tick-all').click();
 	await expect(unit.getByTestId('start-tick-area')).toBeChecked();
-	await expect(review.getByTestId('start-tick-rest-area')).toBeChecked();
-	// The boundaries cover the catchment: nothing is left for the rest, which has no outline of its own.
-	await expect(review.getByTestId('start-rest')).toContainText('Area 0.00 km²: the catchment less the units’ boundaries (no outline of its own)');
+	// The boundaries cover the catchment: nothing is left for the rest, so Tick every value leaves it out (no 0 km² unit).
+	await expect(review.getByTestId('start-tick-rest')).not.toBeChecked();
+	await expect(review.getByTestId('start-rest-empty')).toHaveText('The units’ boundaries cover the catchment, so nothing is left for it: Tick every value leaves it out.');
 	// The valley's pan lies in the upper unit, but a boundary keeps its own area: no gross-or-effective choice (start-16).
 	await expect(review.getByTestId('start-area-basis')).toHaveCount(0);
 	await expect(review.getByTestId('start-warnings')).toContainText('Each unit keeps its boundary’s area (start-16): type a smaller one if you model them as non-contributing.');
@@ -149,7 +149,7 @@ test('an editor starts an empty model from the map: delineate, the units’ boun
 	await review.getByLabel('Outflow gauge’s name').fill('Valley weir');
 	await startSheet(page).getByTestId('start-apply').click();
 	const confirm = page.getByRole('alertdialog', { name: 'Apply the ticked values?' });
-	await expect(confirm).toContainText('The empty model gets 4 hydrological units, with 3 areas (a unit’s is its boundary on the map) and 2 drains-into from the proposal.');
+	await expect(confirm).toContainText('The empty model gets 3 hydrological units, with 2 areas (a unit’s is its boundary on the map) and 2 drains-into from the proposal.');
 	await confirm.getByRole('button', { name: 'Apply' }).click();
 
 	// 4. Data and the first run.
@@ -170,13 +170,14 @@ test('an editor starts an empty model from the map: delineate, the units’ boun
 	await startSheet(page).getByRole('link', { name: 'Evaporation', exact: true }).click();
 	await expect(page.getByRole('heading', { level: 2, name: 'Demand' })).toBeFocused();
 
-	// The model: the weir, the two units with their boundaries' areas, and the rest.
+	// The model: the weir and the two units with their boundaries' areas; no rest, since the boundaries cover the catchment.
 	await page.goto(`/projects/${project.id}?tab=network`);
-	for (const name of ['Valley weir', 'Upper unit', 'Lower unit', 'Rest of the catchment']) await expect(page.getByRole('main').getByText(name, { exact: true }).first()).toBeVisible();
-	// The map: each unit's area is its boundary, from the map; the rest's is typed (it has no outline).
+	for (const name of ['Valley weir', 'Upper unit', 'Lower unit']) await expect(page.getByRole('main').getByText(name, { exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('main').getByText('Rest of the catchment', { exact: true })).toHaveCount(0);
+	// The map: each unit's area is its boundary, from the map.
 	await openMap(page, project.id);
 	await expect(page.getByTestId('map-start-open')).toHaveCount(0);
-	await expect(page.getByTestId('map-summary')).toContainText('2 of 3 unit areas from the map');
+	await expect(page.getByTestId('map-summary')).toContainText('2 of 2 unit areas from the map');
 	const listed = await (await page.request.get(`${API_URL}/projects/${project.id}/map/features`)).json();
 	const by = Object.fromEntries(listed.nodes.map((n: { name: string }) => [n.name, n]));
 	expect(by['Upper unit']).toMatchObject({ areaSource: 'map', areaBasis: 'gross', areaFeatureId: upper });

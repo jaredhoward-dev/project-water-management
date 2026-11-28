@@ -42,6 +42,23 @@ describe('allocation wording', () => {
 		expect(waterYearLabel(1999)).toBe('1999/00');
 	});
 
+	it('never says a use just outside the band is the band\'s own percent, and states a band of 12.5 % as set', () => {
+		// 10.4 % above a ±10 % band is outside it: "10 % above (outside the ±10 % band)" contradicts itself.
+		expect(statusSentence({ status: 'over', ratio: 1.104, modelledM3: 1104, registeredM3: 1000 }, 0.1)).toBe(
+			'Modelled use is 10.4 % above the registered volume (outside the ±10 % band).'
+		);
+		expect(statusSentence({ status: 'under', ratio: 0.8996, modelledM3: 899.6, registeredM3: 1000 }, 0.1)).toBe(
+			'Modelled use is 10.04 % below the registered volume (outside the ±10 % band).'
+		);
+		// The band as the band card saves it (emptyBandNote), not rounded to ±13 %.
+		expect(statusSentence({ status: 'over', ratio: 1.13, modelledM3: 1130, registeredM3: 1000 }, 0.125)).toBe(
+			'Modelled use is 13 % above the registered volume (outside the ±12.5 % band).'
+		);
+		expect(statusSentence({ status: 'within', ratio: 1.02, modelledM3: 1020, registeredM3: 1000 }, 0.025)).toBe('Modelled use is within ±2.5 % of the registered volume.');
+		expect(storageSentence({ registeredM3: 100, modelledCapacityM3: 101, differenceM3: 1, status: 'within' }, 0.015)).toMatch(/: within ±1\.5 %\.$/);
+		expect(judgementSentence({ wholeYears: 3, within: 2, outside: 1 }, 0.075)).toBe('Of 3 whole water years, 2 within ±7.5 % of the registered volumes and 1 outside.');
+	});
+
 	it('says an empty band field keeps the saved band, in the field\'s own percent (#670)', () => {
 		expect(emptyBandNote(0.1)).toBe('Left empty, so the comparison keeps the saved band, ±10 %.');
 		expect(emptyBandNote(0.125)).toBe('Left empty, so the comparison keeps the saved band, ±12.5 %.');

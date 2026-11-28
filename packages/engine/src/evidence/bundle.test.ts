@@ -347,6 +347,9 @@ describe('buildPackBundle + checkPackBundle', () => {
 			const r = await checkPackBundle(await rezip(bytes, (f) => f.set('README.md', f.get('README.md') + 'x'), true), { hash });
 			expect(r.ok).toBe(false);
 			expect(failing(r)).toEqual(['files']);
+			// bundle.json hasn't been checked: neither the pack it names nor its runs' engines are reported.
+			expect(r.pack).toBeNull();
+			expect(r.engine.runs).toEqual([]);
 			// Positive control: the same rezip with no change checks clean.
 			expect((await checkPackBundle(await rezip(bytes, () => {}, true), { hash, rerun: false })).ok).toBe(true);
 		});
@@ -361,12 +364,15 @@ describe('buildPackBundle + checkPackBundle', () => {
 			const bytes = (await buildPackBundle(input, hash)).bytes;
 			const r = await checkPackBundle(bytes, { hash, expectManifestSha256: 'a'.repeat(64) });
 			expect(failing(r)).toEqual(['manifest']);
+			expect(r.pack).toBeNull();
+			expect(r.engine.runs).toEqual([]);
 		});
 
 		it('a manifest edited with its hashes fixed: manifest fails (it no longer hashes to the pack’s hash)', async () => {
 			const bytes = (await buildPackBundle(input, hash)).bytes;
 			const r = await checkPackBundle(await rezip(bytes, (f) => f.set('manifest.json', f.get('manifest.json')!.replace('"Catchment"', '"Katchment"'))), { hash });
 			expect(failing(r)).toEqual(['manifest']);
+			expect(r.pack).toBeNull();
 		});
 
 		// The short code is what a reader matches against the code printed on the pack (and what the result's first line

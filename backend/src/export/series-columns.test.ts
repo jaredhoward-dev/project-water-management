@@ -2,7 +2,7 @@ import { RAIN_SOURCE_CODE, type ProjectSettings } from '@water-management/engine
 import { describe, expect, it } from 'vitest';
 import { mergeSettings } from '../projects/settings.js';
 import { dailyCsvLines } from './csv.js';
-import { seriesExportColumns, type ExportSeries, type ReadingRun } from './series-columns.js';
+import { readingRunName, seriesExportColumns, type ExportSeries, type ReadingRun } from './series-columns.js';
 
 const settings = (patch: Partial<ProjectSettings> = {}): ProjectSettings => ({ ...mergeSettings({}), ...patch });
 const csv = (s: ExportSeries, st: ProjectSettings, run: ReadingRun | null) =>
@@ -199,5 +199,15 @@ describe('seriesExportColumns', () => {
 		} finally {
 			process.env.TZ = tz;
 		}
+	});
+});
+
+describe('readingRunName (the run columns\' [run …] tag)', () => {
+	it('names an unlabelled run by its day on the project\'s clock, not UTC\'s (issue #878)', () => {
+		// 22:30 UTC on 26 October is already the 27th in Johannesburg, still the 26th in St John's.
+		const at = '2026-10-26T22:30:00.000Z';
+		expect(readingRunName({ label: '', createdAt: at }, 'Africa/Johannesburg')).toBe('2026-10-27');
+		expect(readingRunName({ label: '', createdAt: at }, 'America/St_Johns')).toBe('2026-10-26');
+		expect(readingRunName({ label: 'Baseline', createdAt: at }, 'Africa/Johannesburg')).toBe('Baseline');
 	});
 });

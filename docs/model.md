@@ -818,7 +818,12 @@ The same sheet also:
   The app offers only the gauge and the logger (engine ≥ 0.10.0, audit P1).
 - Carries the **pragmatic EWR** for the day's month (AF), the **simulated
   outflow** at the outflow gauge (AG), an "EWR not met" flag (AJ = 1 when
-  AG < AF) and the shortfall volume (AK = AG − AF when not met).
+  AG < AF) and the shortfall volume (AK = AG − AF when not met). The app's
+  outlet test (`summary.catchment.ewrDaysNotMet`, `network/ewr.ts`
+  `outletEwrDays`) leaves a day whose EWR or outflow isn't a finite number
+  unassessed (ER-46): never counted met, out of `ewrFractionDaysNotMet`'s
+  days, its `ewr_shortfall` 0, and counted in `ewrDaysUnassessed` (absent when
+  none). Before, such a day failed the comparison and read as met.
 - Reports mean annual runoff and mean daily runoff (all days and summer only)
   for observed and simulated flow.
 
@@ -915,8 +920,9 @@ setting, so run comparison reads it as legacy.
       evaporation, so an all-zero row with a daily record runs.
     - **Fit provenance**: a fit records the series it ran on as
       `forcing.et0Daily`: start, length and SHA-256 of its values **through
-      the last day the fit scored** (`through`, `fitScoredThrough`: the fit's
-      and its validation tests' last day; `et0FitWindow`), not the whole
+      the last day the fit scored** (`through`, `fitScoredThrough`: the fit's,
+      its validation tests' and (round 4) its score on every observed day's
+      (`fitAllDays`, flagged days included) last day; `et0FitWindow`), not the whole
       series. A feed appends a day most days and re-reads its newest weeks,
       so a whole-series fingerprint would mark every fit stale the next day
       though no day it read changed. Changing, adding or removing the days
@@ -1117,7 +1123,9 @@ setting, so run comparison reads it as legacy.
     pan coefficient alone, **refitting** at each value: it runs GR4J at a few
     values (flat 0.60, 0.70, 0.85, and a preset) and reports MAR, Q95 and EWR
     compliance, both with GR4J's parameters held fixed and refitted, scored
-    against the logger record. The script takes any project.json and carries
+    against the logger record at the headline calibration location (a
+    gauge's row under a gauge headline, §2.10n; the refit's parameters go
+    there too). The script takes any project.json and carries
     no client data; a report run against the client catchment
     (`data/client-catchment/`, gitignored) stays local, never committed, per
     the public-repo rule. It refuses a project whose `pe.kind` is
@@ -7689,7 +7697,7 @@ at). Only the actionable warnings are coded so far:
 | Rain stations (§2.4i) | `rain.station.noRecord`, `.unreliable`, `.unreliableInvalid`; `rain.station.zeroRun.*`, `rain.station.accumulation.*` | `station`, … | `set-share`; the checks `set-rain` |
 | A unit's own gauge (§2.4h) | `rain.unitGauge.zeroRun.*`, `rain.unitGauge.accumulation.*`, `rain.unitGauge.unreliable`; `rain.unit.catchmentFallback` | `unit`, … | `set-rain`; the fallback `set-unit-rain` |
 | Calibration (§2.10, §2.10k) | `calibration.noObserved`, `.allExcluded`, `.noValuesInWindow`, `.noValuesInPeriod`, `.windowReversed`, `.flowKindMissing`, `.defaultGaugePick`, `.site.unusable`, `.site.noRecord`, `.site.notTicked` (engine 1.110.0: the headline pointer isn't a ticked location) | `kind`, `site`, `name`, … | `set-record` (no values in the period: `set-period`) |
-| Calibration locations (§2.10n) | `calibration.zone.notList`, `.noGauge`, `.duplicate`, `.badParams`, `.unusable`, `.unfitted`, `.assignStale`, `.noneTicked`; `.siteOnlyElsewhere`, `.restNearest` (notes) | `node`, `reason`, `name`, `gauges`; `units`, `zones`; `unit`, `target`; `records` | `set-record` (not fitted: `set-fit`) |
+| Calibration locations (§2.10n) | `calibration.zone.notList`, `.noGauge`, `.duplicate`, `.badParams`, `.windowReversed`, `.unusable`, `.unfitted`, `.assignStale`, `.noneTicked`; `.siteOnlyElsewhere`, `.restNearest` (notes) | `node`, `reason`, `name`, `gauges`, `start`, `end`; `units`, `zones`; `unit`, `target`; `records` | `set-record` (not fitted: `set-fit`) |
 | The map (issue #646 F6, `mapAreas.ts`) | `map.areaFromEarlierOutline`: a unit's area is from an earlier outline of its polygon on the map (`ModelInput.mapAreas`, set by the backend's `runs/execute.ts` `staleMapAreas`; only this warning reads it, and the run's stored input keeps it for a reproduction). Not for a unit whose area in the run isn't the model's (a scenario set it) | `unit`, `modelKm2`, `mapKm2` | none: the Map's Checks (the Warnings page links there) |
 
 Not coded on purpose: the EWR-split note and the retired flow-share method's
@@ -8744,10 +8752,18 @@ one wholly in the tail is assessed):
 "not met" in the daily test and a rule table's R = 0 month is met in §2.9c;
 `zeroRequirementMonths` counts them, so a screen can say how many of the
 months met asked for nothing rather than let them read as a river that coped.
-A non-finite day counts as 0, as §2.9c sums a month.
+**A month with a day whose EWR or simulated outflow isn't a finite number is
+not assessed** (ER-46): it is left out of `months`, `met`, the deficit and
+`byMonth`, and counted in `unassessedMonths`; the EWR page says how many. It
+used to count the day as 0, which read an unknown requirement as one asking
+nothing and so met it, on the side of abstraction. The Hydrological unit
+picker's months (`ewr/unitMonths.ts`) read a stored null the same way.
 
 The summary: `months`, `met`, `rate` (met ÷ months, null without a month),
-`zeroRequirementMonths`, `longestNotMetRun` (most consecutive months not met),
+`zeroRequirementMonths`, `longestNotMetRun` (most consecutive months not met,
+counting only calendar-adjacent assessed months: a month left out, unassessed
+or straddling a forecast tail's start, ends a run, ER-46),
+`unassessedMonths` (absent on runs before it),
 `deficitM3` (Σ the months' deficits) and `byMonth`, the twelve calendar months
 in water-year order (Oct … Sep), each with `years`, `met`, `rate`,
 `meanRequiredM3s` and `meanSimulatedM3s` (the mean over its months of the
@@ -8761,7 +8777,8 @@ snapshot (§2.16) covers its own complete months, as its other summaries cover
 its own days. A cap or full-allocation run's viewer kept from the registered
 volumes doesn't get it (its mean flows and deficit are volumes; the
 allowlist, security.md § Allocations). Tests: `reserve/dailyMonths.test.ts`
-(hand-worked months, part months, the zero month, a forecast tail, more flow
+(hand-worked months, part months, the zero month, a forecast tail, a month
+left out ending a run, a non-finite day leaving its month unassessed, more flow
 never losing a month on random series, and whole runs on the pragmatic EWR
 and the TAB file; vitest runs under a skewed `TZ`).
 
@@ -9056,7 +9073,10 @@ browser runs it in a Web Worker and a test can pin it. It doesn't change
   Nelder–Mead, which handles bounds and surfaces of 4+ parameters worse.
 - **Multi-start** (`starts`, engine ≥ 0.13.0, calibration research CR-2). The whole-record fit
   runs `starts` times (1–`MAX_STARTS` = 10; the app asks for
-  `DEFAULT_STARTS` = 5), each DDS search from its own seed:
+  `DEFAULT_STARTS` = 5; more are capped at 10, while starts that aren't a
+  number from 1, a budget that isn't a positive number of model runs, or a
+  seed that isn't finite are refused before any model run, round 4), each
+  DDS search from its own seed:
   `startSeed(seed, i) = (seed + i × 1 000 003) mod 2³¹`, so start 0 is the
   seed itself and one start is exactly the single-start fit. The lowest loss
   (penalty included) is kept, first on a tie; the validation fits and the
@@ -9407,7 +9427,13 @@ browser runs it in a Web Worker and a test can pin it. It doesn't change
   PE, as `pnpm pan-sensitivity` refuses it. Each cell runs `calibrate()`
   with validation (split-sample, dry → wet, and the other observed record
   when the project has both, as Fit at import picks it), then `runModel`
-  with the fitted parameters. The Markdown table has, per cell, X1–X4, the
+  with the fitted parameters, put where the fit was made: the headline
+  calibration location's (a gauge's row of `calibrationZones`, or
+  `settings.gr4j` for the outlet's, §2.10n), as automated calibration runs
+  them; `pan-sensitivity`'s refit does the same. (Before round 4, both wrote
+  them into `settings.gr4j` alone, so under a gauge headline the run kept
+  that row's old parameters and the MAR and EWR columns weren't the fit's.)
+  The Markdown table has, per cell, X1–X4, the
   score in the cell's own objective in-sample and on each validation test
   (plus KGE′ in-sample and split-sample for every cell, since scores in
   different objectives don't compare), simulated natural MAR over the whole
@@ -10376,7 +10402,10 @@ it never changes a run's results.
   are **held out**. For each record, `coverage` counts the held-out
   observations inside that day's 5–95 % band of the kept members' simulated
   outflow (`bandCoverage`); below **70 %** it warns that the band is too
-  narrow to trust.
+  narrow to trust. A record with no scored day before the split (one that
+  starts late) can't judge a member, so every member judged on it would
+  fail on skill (ER-44): by default it is not varied (a note says
+  why); asked for in `records`, the request is refused naming it.
 - **Bands** (`band`, `summariseEnsemble`): the 5th, 50th and 95th percentiles
   (linear, type 7) of the kept members, **none with fewer than 30 kept**
   (`MIN_BAND_MEMBERS`; the coverage statistic is withheld too). Banded:
@@ -10470,10 +10499,19 @@ it never changes a run's results.
   `settings.evidenceUncertaintyRule` (members, bounds, pan shift and the
   four thresholds). An evidence report cites the **first** complete, unpaired
   ensemble on its baseline whose resolved options match that rule exactly
-  (`declaredRuleMismatches` empty; seed, records and rain sources are not
-  part of the rule; the parameters varied are, from engine 1.123.0, the
-  model's default free set, so an ensemble started through the API with its own `free`, a narrower
-  band over fewer parameters, departs from the rule as *Parameters varied*),
+  (`declaredRuleMismatches` empty; the seed is not part of the rule; the
+  parameters varied are, from engine 1.123.0, the model's default free set,
+  so an ensemble started through the API with its own `free`, a narrower
+  band over fewer parameters, departs from the rule as *Parameters varied*;
+  and from engine 1.123.2 (ER-38) the rain sources and observed records are
+  the ones the rule's request resolves to on the baseline run, every one it
+  offers (`declaredRuleScope`, which the backend works out from the run's
+  inputs), so one started with fewer departs as *Rain sources* or *Observed
+  records*; when the run's inputs no longer load as it used them, or don't
+  resolve the rule's request, the rule can't be checked, so no ensemble is
+  cited and the *An ensemble on the declared rule is cited* check says why
+  (`declaredScopeUnavailable`; run the model again and start the rule's
+  ensemble on that run),
   and the first complete paired ensemble on it. First,
   not newest or kindest: the database draws each seed, so once one ensemble
   on the rule has completed, starting more changes nothing the report cites,
@@ -11549,6 +11587,12 @@ are recorded in engine-audit.md **CZ2**, pending the client's hydrologist.
   exclusions, flags, parameters and fit record); readers of the outlet
   *record* (ratings, gap fill, low-flow periods, the outlet EWR test) keep
   reading the top level.
+- A row's window reads as the top level's (ER-45): a date that isn't a
+  real calendar day (2001-02-30, year 0000) is no bound, and a window that
+  ends before it starts scores the row's whole record, warned
+  (`calibration.zone.windowReversed`), in the run's statistics and the fit
+  alike. Before, the impossible day failed the run, and the reversed window
+  scored no day and refused the fit.
 - **`unitParamsFrom`** (`{ unitId: locationNodeId }`, the issue's option 2,
   "similar units"): a land unit runs on the named location's parameters even
   when it isn't upstream of it. The target is a gauge's node id or the
@@ -12711,8 +12755,12 @@ the days *D(y)* of *y* inside the run:
   without a dam, a water user and the groundwater side report none. The
   backend reads the two stored columns, so a run of any engine shows the
   line.
-- storage: Σ `storageM3` of the node's allocations, storage-only (s21b)
-  rows included (none when no allocation states one), beside the run's
+- storage: Σ `storageM3` of the node's allocations in force, the most on
+  any one of the run's days, storage-only (s21b) rows included (none when
+  no allocation states one; a dam registered again during the run, a
+  renewal or a raised wall, counts once: engine ≥ 1.123.3, `mostInForce`,
+  before which every row the run overlapped was summed; worked out when the
+  page is read, so no erratum), beside the run's
   `damCapacityM3` for a farm, with the difference *C* − *S* and a status
   banded the same way with *C* for *M* and *S* for *R* (issue #72): **over**
   = a dam larger than the storage registered for it by more than *τ*,
@@ -13618,7 +13666,10 @@ year), and season day i takes the stretch's day i. So:
 By default (`outlookAnalogues`) every water year whose stretch lies wholly
 inside the base run, with rain from some source on every day, is an
 analogue, except the season's own year (`theSeason`: in a hindcast it is
-the answer). One the record holds only in part is listed as
+the answer) and any year whose stretch overlaps the season (also
+`theSeason`: a 366-day season with no 29 February reaches the next year's
+first day, so the year before's stretch would end on the season's own
+decision date; ER-42). One the record holds only in part is listed as
 `outsideRecord`, one with a rainless day as `missingRain`. A list of years
 can be given instead (the season's own allowed: that is how the test
 checks the method reproduces the base run).
@@ -13709,7 +13760,11 @@ percentiles across the analogue years (linear, type 7, as §2.10e), with
 `nYears`, the years met in full, and every year's values. With fewer than
 `OUTLOOK_MIN_YEARS` = 10 analogue years (**judgement**, pending the
 hydrologist) the percentiles and the planning figure are null and a warning
-says so; the years are still returned.
+says so; the years are still returned. The share of demand met leaves out a
+year with no demand (it has no share), so its percentiles also need
+`OUTLOOK_MIN_YEARS` years with demand, else they are null, as each farm's
+own (ER-41: before, a short season with demand in only a few analogue
+years gave a 10th–90th band set by those few).
 
 **The planning figure.** The levels are ranked by their mean season demand
 (farms + users, highest first, ties in the order given), not by their
@@ -13860,8 +13915,11 @@ above the capacity, repeated or not a number is left out with a warning;
 an edge at the capacity makes a top band of full dams only. By default
 the edges are the **terciles** (33⅓ and 66⅔ percentiles, type 7) of the
 base run's total storage at the end of the day before the review date's
-month and day, in every year the run holds it (`reviewStorageHistory`,
-the analogues' day mapping: 29 February is 28 February in a common year):
+month and day, in every year the run holds it up to the decision date
+(the review date without one; a base run that reaches further, a hindcast,
+lends no later year, ER-43; the lowest band's floor likewise)
+(`reviewStorageHistory`, the analogues' day mapping: 29 February is
+28 February in a common year):
 three bands as S3's table has, and terciles because that is how SAWS
 states a seasonal forecast (below / near / above normal, design §2
 finding 3); a **judgement** following that convention, pending the

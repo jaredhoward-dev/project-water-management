@@ -322,7 +322,9 @@ round 5; there is no `<input type="date">` left, whose order is the
 browser's own: 12/30/2021 in a US browser, and `lib/uiPatterns.test.ts`
 refuses one). It is a text field read by `parseDay`: "15 Nov 2021", "15
 November 2021", "15/11/2021", "15.11.2021" and "2021-11-15" all read, never
-month first, and once typing ends it shows the day as "15 Nov 2021". A
+month first and never year 0000 (the engine's `isIsoDate`; Postgres's date
+has no year 0, and the Runs & results report window refuses such a custom
+range however it was built), and once typing ends it shows the day as "15 Nov 2021". A
 blank field's hint is an example, "e.g. 15 Nov 2021", never a bare day,
 which read as a stored one (Settings' blank Simulation start and end both
 seemed to say 15 Nov 2021); where blank means something the field says
@@ -507,6 +509,32 @@ The node table, planted areas and Demands grid still say their layout in
 the dialog's own line, **Paste a shape** says its own in place, and the
 verify page's file check only hashes the file, so they keep their own
 words.
+
+### Text files people load
+
+Every file a person picks is decoded by one module,
+`frontend/src/lib/files/decode.ts`, by its format (File.text() read UTF-8
+only, so a CSV Excel saved on Windows showed “Rösch” as “R�sch”):
+
+- **Table files** (`decodeTextFile`: series, the paste dialogs' files,
+  plantings, farmer lists, EWR tables and DRM `.rul`/`.tab`, allocations;
+  through `files/latest.ts` `latestFileText` where a picker can be
+  re-picked): UTF-8 when the bytes are, UTF-16 by its BOM, else
+  Windows-1252, the code page Excel's “CSV (Comma delimited)” saves in on
+  an English or Afrikaans Windows machine.
+- **JSON and GeoJSON** (`decodeJsonFile`: a project file, a Map GeoJSON):
+  UTF-8, or UTF-16 by its BOM, else refused with “This file isn’t UTF-8
+  text, which a JSON or GeoJSON file must be. Save it again as UTF-8 and
+  load that.” JSON is UTF-8 by its standard (RFC 8259 § 8.1) and every
+  program that writes it does so, so other bytes mean a hand edit in an
+  old editor; guessing a code page would store mangled names silently.
+- **XML** (`decodeXmlFile`: a KML, a KMZ's `.kml`): its BOM, else the
+  encoding its `<?xml?>` line declares, else UTF-8, as the XML spec says;
+  bytes that break it, or an encoding the browser can't read, are refused
+  with a sentence saying so.
+
+A zipped shapefile's `.dbf` follows its `.cpg`, else UTF-8, else
+Windows-1252 ([maps.md § Shapefiles and KML](./maps.md#shapefiles-and-kml)).
 
 ## Landing page
 
@@ -3003,7 +3031,8 @@ turns a project document into a new project through `POST /projects/import`:
 
 1. **Pick** a `.json` file: a project's *Download project (JSON)* or the
    workbook importer's `project.json`. It's read in the browser
-   (`import/projectFile.ts`); a file that isn't JSON, isn't a project document
+   (`import/projectFile.ts`); a file that isn't UTF-8 ([Text files people
+   load](#text-files-people-load)), isn't JSON, isn't a project document
    or is over the 5 MB cap is refused here, before anything is sent. JSON
    that doesn't parse names the line and column where it stops, when the
    browser says (`jsonErrorAt`; Chromium doesn't for a file whose first
@@ -4885,7 +4914,10 @@ map" card) stays the schematic; this is the geography.
   then its name and area, and the same choice; beside the units'
   boundaries "Area …: the catchment less the units’ boundaries (no outline
   of its own)", and "In no unit’s boundary: …" for the dams and pumps it
-  takes); **Tick every value**; **How it was made**
+  takes; when the units' boundaries cover the catchment, "The units’
+  boundaries cover the catchment, so nothing is left for it: Tick every
+  value leaves it out.", and Tick every value leaves its tick off);
+  **Tick every value**; **How it was made**
   (dataset, method, cell size); **Discard** (asks first) and **Apply the ticked values** (disabled, with
   the reason by the names, while a name is empty or used twice),
   which asks first ("The empty model gets 4 hydrological units, with 3 areas (a unit’s is
@@ -4929,7 +4961,12 @@ map" card) stays the schematic; this is the geography.
   list, the series list, the model, the runs), read when the Map opens and
   again after an apply here. Evaporation is done once the monthly A-pan or
   a daily A-pan series is set; until then it reads "A-pan not set: crop
-  demand and dam evaporation are zero" (issue #646 item 5). A unit's rain,
+  demand and dam evaporation are zero" (issue #646 item 5), or, with no
+  A-pan grid loaded on the server, "A-pan not set, and it has to be typed:
+  no A-pan grid is loaded on this server, and Evaporation from the map
+  proposes GR4J’s monthly PE (reference ET), not the A-pan. …". Rain from
+  the boundary turns optional once every land unit has its own CHIRPS feed
+  ("… Every unit reads its own rain, so a run doesn’t need it."). A unit's rain,
   its MAP, a planted area from land cover or the evaporation from the map
   read over an outline redrawn since turns its item back to Started with
   "Changed since: …" (F7, F8; `stale.ts`). For an editor, the feed items
@@ -5923,7 +5960,7 @@ crops only: add a crop first to load into it.
 #477, `crops/ImportPlantingsDialog.svelte`, its own chunk) reads a list of a
 catchment's plantings, potentially hundreds of rows, as a **CSV file**
 (**Load a CSV file**: comma- or semicolon-separated .csv, .tsv or .txt,
-UTF-8, at most 2 MB and 5 000 rows; an Excel workbook is refused with the
+UTF-8 or Excel's Windows-1252 ([Text files people load](#text-files-people-load)), at most 2 MB and 5 000 rows; an Excel workbook is refused with the
 advice to save the sheet as CSV) or as **rows pasted** from a spreadsheet.
 The reader is `crops/plantingsImport.ts` (`planPlantingsImport`), pure and
 tested in `plantingsImport.test.ts`.
@@ -7527,6 +7564,44 @@ that changes over the run) gets "Workbook
 failed: The audit workbook can't recompute *unit* yet: …" naming each, never a
 file whose numbers disagree.
 
+### Series tab performance
+
+The Data tab (`SeriesTab.svelte`) loads each series' values on its own
+request and replaces its `values` map as each one lands. Two things keep
+that from costing more as a project gains series:
+
+- Each record's coverage stats, coverage strip bins and data checks are
+  worked out once per values object (`series/perValues.ts`), not again for
+  every series on every arrival. Loading 30 series of 40 years did that work
+  N(N+1)/2 = 465 times, about 4.5 s of main-thread time; now 30 times, about
+  0.3 s (`perValues.test.ts` counts the passes). The same memo holds the
+  per-chart tables (`series/chartDerived.ts`: the charted rain's zero-rain
+  shading, the charted flow record's gap fill and flag lanes, gauge vs
+  logger agreement, catchment rain vs CHIRPS and the double mass), keyed on
+  the records each reads and the settings it reads, so an unrelated series
+  arriving doesn't run them again (`chartDerived.test.ts`), and the Preview
+  all data dialog's per-series quality flags (`preview.ts` `rowFlagsOf`,
+  keyed on the record and `settings.dataQuality`; `previewFlags.test.ts`).
+- The Preview all data dialog keeps one rows builder for its life
+  (`preview.ts` `previewRowsBuilder`). It runs the derived rain columns
+  (`prepareRun` over the whole record) again only when a record a run reads
+  (the first of each kind, or a gap-filling product's input) or the settings
+  change, the settings compared by content so one edited in place still
+  counts. Each series' cells are made once per values object, and a row's
+  cells only when the row is read: the grid draws only the rows in view, and
+  a filter reads them all. A series arriving while the dialog is open used to
+  rebuild every cell of every row and prepare the run again; now it costs
+  one small object per day and that series' own cells
+  (`previewRows.test.ts` counts the `prepareRun` calls and checks the cells
+  are reused).
+- `LineChart` holds its `series`, `shade`, `lanes` and `band` props through
+  `charts/stableProp.ts`: an inline prop that re-evaluates to the same
+  content keeps its identity, so the chart is not realigned and rebuilt in
+  uPlot. The Data tab's chart rebuilt once per arriving series; now once,
+  and again only when what it draws changes (`stableProp.svelte.test.ts`).
+  This holds for every chart, so a parent passing inline arrays costs a
+  content comparison, not a redraw.
+
 ### Data feeds
 
 On the Data page, after the series and their chart, is **Data feeds**
@@ -7741,7 +7816,7 @@ editors run one now and read the map's proposals, viewers read.
   its whole record is read* (disabled, with the reason, when it can't be
   replaced); while keeping, **Daily product** (rnl / sat) and **Start date**
   (a day field), set to the record's first day and rnl when it starts
-  before 1998, else sat and empty (the last 60 days). The Apply sentence
+  before 1998; with no record, the units' own feeds' product and first day (rnl from 1981) when they are attached, else sat and empty (the last 60 days). The Apply sentence
   follows the choices ("Runs keep reading “…”: the new series sorts after
   it …", or the replacement's backfill and swap). Owners get **Apply**;
   editors read "An owner of the project applies it"; **Close** closes the card. What Apply did, or the
@@ -10745,13 +10820,20 @@ run and lays them out.
   history), beside **Open in Runs & results**. Like the other run pages it is
   in `tabLinks.ts` `RUN_TABS`, so the sidebar carries a run picked elsewhere.
   Another run picked keeps the page on screen, `aria-busy`, its controls
-  inert, until its record is in (through `runs/cache.ts` `runDetail`).
+  inert, until its record is in (through `runs/cache.ts` `runDetail`); a
+  status line in the header (`outputs-busy`) says so in words, and nothing
+  dims but the inert controls. A pick the leave guard stops (**Stay** over a
+  field holding text it can't take) puts the **Run** menu back on the run
+  still shown (`nav/runPick.ts` `settleSelect`, shared by every Run menu:
+  EWR, Dams, Allocations and Calibration's too).
 - **An index at the top** (`common/SectionNav`, one group, *Planning
   outputs*), each link its section's heading word for word. Under it the five
   sections, one card each in one column, in the index's order; on a phone
   they stack the same way. A loaded `#out-…` link lands on its section once
   the run's record is in, focus on its heading (`help/anchor.ts`
-  `landOnAnchor`).
+  `landOnAnchor`), and so does a link that picks another run too (the
+  licence impact's `?run=…#out-licence`), once that run's record is in
+  (`nav/runPick.ts` `runLanding`, which EWR uses too).
 - **The irrigation support and the matrix share one sweep**, as on EWR: the
   matrix reports its sweep through `onview`, and the irrigation board's
   **Run…** opens the matrix's form.
@@ -10783,7 +10865,8 @@ run and lays them out.
 - **No run yet:** one "No run yet" panel and, for editors, **Run the model**.
 - Pinned by `e2e/tests/outputs-page.spec.ts` (the sidebar row, the index
   links, each output with a positive control, the empty states, a viewer, a
-  phone, axe). Its sidebar row fits the 1440 × 960 budget (`app-sidebar.spec.ts`)
+  phone, axe, the busy line while another run's record loads and a record
+  that fails, Stay on a run pick). Its sidebar row fits the 1440 × 960 budget (`app-sidebar.spec.ts`)
   because the rows went from 32 px to 30 px (§ App shell).
 
 ## Hydrological units
@@ -11070,7 +11153,7 @@ read it before.
   tag, with a line saying every other figure of the run covers the days
   before the forecast only, and every "X of N days" beside them counts N
   over those days too (`overview/latestRun.ts` `historyDays`, issue #51: the
-  EWR card, the EWR page's tiles, the unit results table's record). Every daily chart of a forecast run (EWR vs
+  EWR card, the EWR page's tiles, the unit results table's record, and the printed report's Results section, whose cover's period alone counts every day, `report/sections.ts` `reportPeriod`). Every daily chart of a forecast run (EWR vs
   outflow, the hydrograph, dam storage, supply vs demand, the explorer, the
   runoff model's stores, the printed report's two charts, Compare runs'
   overlay)
@@ -12390,7 +12473,10 @@ read it before.
   quantile map on (engine ≥ 1.53.0) CHIRPS after the map
   (`rain_chirps_mapped`), which the catchment daily CSV puts in adjacent
   columns after rain used. The summary CSV lists the 12 monthly factors,
-  and the map's month table when it was on.
+  and the map's month table when it was on. Every water year the summary
+  CSV (and so the .xlsx export) writes is labelled as the app writes it,
+  2001 → "2001/02": the fit's left-out years and ranges and both double-mass
+  checks too (`export/run-tables.ts`; a bare 2001 reads as the year it ends in).
 - **Assurance of supply** (`#res-assurance`, on Hydrological units after the
   curtailment table; its stress grid opens on the unit `unit=` picks, and
   follows a new pick (issue #444); under *Units & users* on the Runs tab until issue #17;
@@ -14591,7 +14677,7 @@ March") is kept against what it is about.
 - **Farmer view.** *Notes about your hydrological unit* (`farm/FarmNotes.svelte`) lists
   the farmer's own notes and the WUA's farm-visible ones on that farm, and
   adds a note, always shown to the farm. The WUA previewing the page sees the
-  same farm-visible notes, read only. It is the same `NotesList`, given the
+  same farm-visible notes, read only. Switching unit keeps the card mounted, so the list resets what was typed, an open edit and its errors when its target changes, and drops an answer for the last target (`notes.ts` `targetKey`); the page's CSV download error clears too. It is the same `NotesList`, given the
   catalogue's words (`words` prop, `farm/notesWords.ts`; server errors
   through `errorText`), so the farmer's copy is translated while the
   workspace's stays English and never loads the catalogue.
@@ -15695,7 +15781,7 @@ published.
   than the one the list names (another `publishedAt`) is not shown at all,
   since it describes a superseded decision beside the card's current level
   word, and the card says its figures couldn't be had instead, the copy
-  itself kept for the farm page: `savedForPublication`, issue #942), and goes straight to the only one. `/farm/[projectId]` is one farm (`?node=` and a
+  itself kept for the farm page: `savedForPublication`, issue #942), and goes straight to the only one, but only when every catchment's list answered: when one failed (not for access gone), the list stays, with a line that some catchments couldn't be loaded and Try again, rather than landing on one farm with no sign of the others (`farm/load.ts` `farmsLanding`). `/farm/[projectId]` is one farm (`?node=` and a
   switcher when the farmer has several there: a row of links above the name
   for up to 4 farms; past that, folded under "Your hydrological units in this catchment
   (N farms)", so the name and the WUA's notice stay on the first screen,

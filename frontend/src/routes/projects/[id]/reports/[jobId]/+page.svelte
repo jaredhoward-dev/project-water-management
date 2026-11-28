@@ -10,7 +10,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api, ApiError } from '#lib/api/index.js';
-	import { describeReport, isPending, type ReportState, type ReportStatus, reportsApi } from '#lib/components/report/serverPdf.js';
+	import { describeReport, isPending, pdfKeptText, type ReportState, type ReportStatus, reportsApi } from '#lib/components/report/serverPdf.js';
 	import { reportRunName, reportStamp, reportTimeZone } from '#lib/components/report/sections.js';
 	import { pageStart } from '#lib/a11y/focusPage.js';
 	import { followRetry } from '#lib/components/common/loadState.js';
@@ -89,7 +89,7 @@
 		<p class="muted" role="status" data-loading>Loading…</p>
 	{:else if phase === 'not-found'}
 		<div class="alert alert-error" role="alert">
-			This report doesn't exist any more, or you don't have access to its project. PDFs are kept for 7 days.
+			This report doesn't exist any more, or you don't have access to its project. {pdfKeptText()}
 			<a href={resolve('')}>Back to projects</a>
 		</div>
 	{:else if phase === 'error'}
@@ -124,7 +124,7 @@
 			{#if current.url}
 				<p class="download">
 					<a class="btn btn-primary" href={current.url} rel="noopener">Download the PDF</a>
-					<span class="muted small">PDFs are kept for 7 days.</span>
+					<span class="muted small">{pdfKeptText()}</span>
 				</p>
 			{:else if current.report.volumesWithheld}
 				<p class="small" data-testid="report-volumes-withheld">

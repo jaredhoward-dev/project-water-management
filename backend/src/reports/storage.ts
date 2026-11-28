@@ -33,6 +33,7 @@
 //
 // The AWS SDK is imported lazily, like the mail and queue transports.
 import type { S3Client } from '@aws-sdk/client-s3';
+import { REPORT_RETENTION_DAYS } from '@water-management/engine/retention';
 import { assertKeyPair, signCloudFrontUrl } from './cloudfrontSign.js';
 
 export const STORAGES = ['local', 's3'] as const;
@@ -60,8 +61,8 @@ export function reportDownloads(value: string | undefined = process.env.REPORT_D
  * leaked or logged link is useless almost at once.
  */
 export const DOWNLOAD_URL_TTL_SECONDS = 60;
-/** The bucket's lifecycle deletes PDFs after this many days (infra/reports.tf); rows go a day later. */
-export const REPORT_RETENTION_DAYS = 7;
+/** The bucket's lifecycle deletes PDFs after this many days (infra/reports.tf); rows go a day later. The engine's, which the texts read too. */
+export { REPORT_RETENTION_DAYS };
 
 export const reportsBucket = () => process.env.REPORTS_BUCKET?.trim() || 'water-reports';
 

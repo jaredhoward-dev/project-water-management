@@ -251,13 +251,26 @@ describe('the trigger table', () => {
 		expect(t.warnings.some((w) => w.includes('tercile'))).toBe(false);
 	});
 
+	it('draws the bands only from years known by the decision date, not later ones the base run holds (ER-43)', () => {
+		const all = reviewStorageHistory(pumped, pumpedBase, REVIEW);
+		// The base run reaches past the review date (a hindcast): its own year and later ones are in the record.
+		expect(all.some((x) => x.date >= REVIEW)).toBe(true);
+		const plan = reviewTriggerBands(pumped, pumpedBase, { reviewDate: REVIEW, seasonEnd: END, decisionDate: '2012-10-01' });
+		expect(plan.history.length).toBeGreaterThan(0);
+		for (const x of plan.history) expect(x.date <= '2012-10-01').toBe(true);
+		expect(plan.history).toEqual(all.filter((x) => x.date <= '2012-10-01'));
+		// Without a decision date: what is known on the review date.
+		const atReview = reviewTriggerBands(pumped, pumpedBase, { reviewDate: REVIEW, seasonEnd: END });
+		expect(atReview.history).toEqual(all.filter((x) => x.date <= REVIEW));
+	});
+
 	it('warns when the history is short, and uses one band when it holds fewer than three years', () => {
 		const short = { ...pumped, series: { ...pumped.series, rain_catchment_mm: { ...pumped.series.rain_catchment_mm!, values: pumped.series.rain_catchment_mm!.values.slice(0, 365 * 5 + 200) } } };
 		const b = runModelWithoutChecks(short);
 		const six = runReviewTriggers(short, { reviewDate: '2005-01-01', seasonEnd: '2005-04-30', levels: levels([0.3]), baseRun: b });
-		// 1 January 2001 … 2006 (the record ends in April 2006).
-		expect(six.history).toHaveLength(6);
-		expect(six.warnings).toContain(`The tercile bands come from only 6 years of storage on the review date (at least ${TRIGGER_MIN_HISTORY_YEARS} are needed for them to mean much).`);
+		// 1 January 2001 … 2005: the record reaches 2006, but nothing after the review date is known (ER-43).
+		expect(six.history).toHaveLength(5);
+		expect(six.warnings).toContain(`The tercile bands come from only 5 years of storage on the review date (at least ${TRIGGER_MIN_HISTORY_YEARS} are needed for them to mean much).`);
 		const two = runReviewTriggers(short, { reviewDate: '2002-01-01', seasonEnd: '2002-04-30', levels: levels([0.3]), baseRun: runModelWithoutChecks({ ...short, settings: { ...short.settings, simulationEnd: '2002-06-30' } }) });
 		expect(two.bandSource).toBe('wholeRange');
 		expect(two.rows.map((r) => r.band)).toEqual([{ fromM3: 0, toM3: CAP }]);

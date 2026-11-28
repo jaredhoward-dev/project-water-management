@@ -45,13 +45,19 @@ describe('unitMonths', () => {
 		expect([r.months, r.met, r.zeroRequirementMonths, r.longestNotMetRun]).toEqual([3, 2, 1, 1]);
 		expect(r.deficitM3).toBe(28 * 50);
 	});
-	it('counts a missing value as 0 and leaves out a month a forecast tail starts inside', () => {
+	it('leaves a month with a missing value unassessed, never met, as the engine does (ER-46)', () => {
+		const req: (number | null)[] = Array(59).fill(100);
+		const out: (number | null)[] = Array(59).fill(200);
+		req[3] = null;
+		const r = unitMonths(series('2021-01-01', out), series('2021-01-01', req));
+		expect([r.months, r.met, r.unassessedMonths]).toEqual([1, 1, 1]);
+		expect(r.byMonth.find((m) => m.month === 1)!.years).toBe(0);
+	});
+	it('leaves out a month a forecast tail starts inside', () => {
 		const req = Array(59).fill(100);
-		const out: (number | null)[] = [null, ...Array(58).fill(200)];
-		const all = unitMonths(series('2021-01-01', out), series('2021-01-01', req));
-		expect(all.months).toBe(2);
-		const recorded = unitMonths(series('2021-01-01', out), series('2021-01-01', req), 40);
-		expect(recorded.months).toBe(1);
+		const out = Array(59).fill(200);
+		expect(unitMonths(series('2021-01-01', out), series('2021-01-01', req)).months).toBe(2);
+		expect(unitMonths(series('2021-01-01', out), series('2021-01-01', req), 40).months).toBe(1);
 	});
 	it('refuses two series that start on different days', () => {
 		expect(() => unitMonths(series('2021-01-01', [1]), series('2021-01-02', [1]))).toThrow(/starts 2021-01-01/);

@@ -20,6 +20,7 @@ import {
 	seatOffer,
 	shadowNote,
 	startingSeats,
+	planSubscription,
 	subscriptionLine,
 	subscriptionSeatsLine,
 	subscriptionTotalLine,
@@ -286,6 +287,22 @@ describe('billingActions (Phase 3)', () => {
 		// A Stripe trial (set by hand in Stripe's dashboard) and an older API without the flag: Manage billing.
 		expect(billingActions(plan({ subscription: sub({ status: 'trialing', reverseTrial: false }) }))).toEqual({ upgrade: null, manage: true });
 		expect(billingActions(plan({ subscription: sub({ status: 'trialing' }) }))).toEqual({ upgrade: null, manage: true });
+	});
+});
+
+describe('a lapsed subscription (433)', () => {
+	const lapsed = { ...sub({ status: 'lapsed' }), planCode: 'pro', pastDueSince: '2026-11-01T00:00:00.000Z' };
+	it('offers Manage billing, never Upgrade, beside a subscription the provider still holds', () => {
+		expect(billingActions(plan({ lapsed }))).toEqual({ upgrade: null, manage: true });
+		expect(billingActions(plan({ provider: 'manual', lapsed }))).toEqual({ upgrade: null, manage: false });
+		// Positive control: Free with nothing lapsed offers Upgrade.
+		expect(billingActions(plan({ lapsed: null }))).toEqual({ upgrade: { code: 'pro', name: 'Pro' }, manage: false });
+	});
+	it('says it is overdue: the live subscription first, else the lapsed one', () => {
+		expect(planSubscription(plan({ lapsed }))?.status).toBe('lapsed');
+		expect(subscriptionLine(planSubscription(plan({ lapsed })))).toEqual({ text: 'Payment overdue; paid features paused until it is paid', warn: true });
+		expect(planSubscription(plan({ subscription: sub({}), lapsed: null }))?.status).toBe('active');
+		expect(planSubscription(plan())).toBeNull();
 	});
 });
 

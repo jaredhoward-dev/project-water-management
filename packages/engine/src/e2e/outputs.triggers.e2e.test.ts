@@ -21,8 +21,9 @@ function series(out: Pick<ModelOutput, 'series'>, nodeId: string | null, key: st
 	return s.values;
 }
 const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-function q7(sorted: number[], p: number): number {
-	const h = (sorted.length - 1) * p;
+/** Type-7 quantile by hand, `pct` in percent; h = ((n − 1)·pct)/100 in that order, so a tercile rounds as the engine's does. */
+function q7(sorted: number[], pct: number): number {
+	const h = ((sorted.length - 1) * pct) / 100;
 	const lo = Math.floor(h);
 	return lo + 1 < sorted.length ? sorted[lo]! + (h - lo) * (sorted[lo + 1]! - sorted[lo]!) : sorted[lo]!;
 }
@@ -31,15 +32,19 @@ const BASE = testCatchment({ start: '1996-10-01', end: '2009-09-30', seed: 7, ew
 const CAP = { a: 300_000, b: 150_000 };
 const baseRun = runModelWithoutChecks(BASE);
 
-/** Σ dam storage at the end of the day before `month-day` in every year the run holds it. */
-function history(md: string): { year: number; storage: number }[] {
+/**
+ * Σ dam storage at the end of the day before `month-day` in every year the run holds it and the review date knows
+ * (ER-43: a year whose day falls after the review date is not known when the table is drawn, so it lends no storage).
+ */
+function history(md: string, knownBy: string): { year: number; storage: number }[] {
 	const d0 = toEpochDay(baseRun.startDate);
+	const last = toEpochDay(knownBy);
 	const out: { year: number; storage: number }[] = [];
 	for (let y = 1996; y <= 2010; y++) {
 		const [m, d] = md.split('-').map(Number) as [number, number];
 		const day = toEpochDay(`${y}-${String(m).padStart(2, '0')}-${String(m === 2 && d === 29 && !isLeap(y) ? 28 : d).padStart(2, '0')}`);
 		const t = day - 1 - d0;
-		if (t < 0 || t >= baseRun.days) continue;
+		if (t < 0 || t >= baseRun.days || day > last) continue;
 		out.push({ year: y, storage: series(baseRun, 'a', 'dam_storage')[t]! + series(baseRun, 'b', 'dam_storage')[t]! });
 	}
 	return out;
@@ -50,10 +55,10 @@ describe('outputs e2e: review-trigger bands from the record (§2.15a)', () => {
 		it(`review on ${reviewDate}: history, tercile edges, bands and start storages by hand`, () => {
 			const seasonEnd = reviewDate.startsWith('2009') ? '2009-04-30' : '2008-04-30';
 			const plan = reviewTriggerBands(BASE, baseRun, { reviewDate, seasonEnd });
-			const h = history(reviewDate.slice(5));
+			const h = history(reviewDate.slice(5), reviewDate);
 			expect(plan.history.map((x) => x.storageM3)).toEqual(h.map((x) => x.storage));
 			const sorted = h.map((x) => x.storage).sort((p, q) => p - q);
-			const edges = [q7(sorted, 1 / 3), q7(sorted, 2 / 3)];
+			const edges = [q7(sorted, 100 / 3), q7(sorted, 200 / 3)];
 			expect(plan.bandSource).toBe('historicalTerciles');
 			expect(plan.bands.map((b) => [b.band.fromM3, b.band.toM3])).toEqual([
 				[0, edges[0]],

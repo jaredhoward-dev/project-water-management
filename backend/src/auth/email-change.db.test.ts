@@ -183,6 +183,21 @@ describe('changing the email address', () => {
 		expect((await anon('POST', '/auth/change-email', { newEmail: next, currentPassword: PASSWORD })).status).toBe(401);
 	});
 
+	// A right password clears the lockout count it was counted on, as at sign-in: before, each right one here
+	// counted as a failure, so the fifth request (the cooldown's 429s included) locked the owner's own sign-in.
+	it('a right current password is no failed attempt: asking again and again never locks the sign-in', async () => {
+		const u = await signUp('RepeatMover');
+		for (let i = 0; i < 6; i++) {
+			const res = await u.call('POST', '/auth/change-email', { newEmail: fresh(`repeat${i}`), currentPassword: PASSWORD });
+			// The first goes; the rest meet the link's cooldown (429 verification_sent_recently), never the lockout.
+			expect(res.body.code, `request ${i + 1}`).not.toBe('signin_locked');
+		}
+		expect((await login(u.email)).status).toBe(200);
+		// Positive control: wrong passwords still lock it.
+		for (let i = 0; i < 5; i++) await u.call('POST', '/auth/change-email', { newEmail: fresh('wrong'), currentPassword: 'wrong password' });
+		expect((await login(u.email)).status).toBe(429);
+	});
+
 	// A password-only session lives its 7 days after the account's first factor goes on (session.ts). With the
 	// password it must not move the address: the emailed codes, the factor-reset links and every notice would then
 	// go to its own inbox, and the factor the owner has would guard nothing (as adding another factor, mfa-routes.ts).

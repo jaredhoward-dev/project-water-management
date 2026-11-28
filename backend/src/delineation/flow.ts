@@ -102,7 +102,8 @@ export function edgeMask(g: Grid): Uint8Array {
 	for (let y = 0; y < ny; y++) {
 		for (let x = 0; x < nx; x++) {
 			const i = y * nx + x;
-			if (x === 0 || y === 0 || x === nx - 1 || y === ny - 1) edge[i] = BORDER;
+			// Never over a NO_DATA_EDGE a no-data cell read earlier set (one beside both is NO_DATA_EDGE).
+			if ((x === 0 || y === 0 || x === nx - 1 || y === ny - 1) && !edge[i]) edge[i] = BORDER;
 			if (!Number.isNaN(z[i]!)) continue;
 			edge[i] = NO_DATA_EDGE;
 			for (let d = 0; d < 8; d++) {

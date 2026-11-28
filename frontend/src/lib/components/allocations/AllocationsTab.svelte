@@ -46,6 +46,7 @@
 	import { tick, untrack } from 'svelte';
 	import { hashId, focusAnchor, holdAnchor } from '#lib/help/anchor.js';
 	import { guardedGoto } from '#lib/nav/leaveGuard.js';
+	import { settleSelect } from '#lib/nav/runPick.js';
 	import { page } from '$app/state';
 	import type { AllocationComparison, AllocationMode } from '@water-management/engine';
 	import { api, type Allocation, type AllocationCapYears, type AllocationList, type Project, type RunMeta } from '#lib/api/index.js';
@@ -90,7 +91,8 @@
 		unitStatusText,
 		volumeCell,
 		VIEWER_UNITS_NOTE,
-		waterYearLabel
+		waterYearLabel,
+		bandText
 	} from './allocations';
 
 	let {
@@ -198,8 +200,9 @@
 	const run = $derived(named ?? defaultRun);
 	// A scenario's run names its scenario (runPickName), as the other pages' run pickers do.
 	const runLabel = (r: RunMeta) => `${runPickName(r)} · ${fmtDate(r.createdAt, true)}${r.published ? ' · published' : ''}`;
-	function pickRun(id: string) {
-		void guardedGoto(withParam(url, 'run', id), { reset: false });
+	// A pick the leave guard stops (Stay) puts the menu back on the run still shown (nav/runPick.ts).
+	function pickRun(select: HTMLSelectElement) {
+		void settleSelect(select, guardedGoto(withParam(url, 'run', select.value), { reset: false }), () => run?.id);
 	}
 
 	// --- the comparison for that run ---
@@ -479,7 +482,7 @@
 	{#if runList.length > 1 && run}
 		<label class="run-pick">
 			<span class="visually-hidden">Run compared</span>
-			<select value={run.id} onchange={(e) => pickRun(e.currentTarget.value)}>
+			<select value={run.id} onchange={(e) => pickRun(e.currentTarget)}>
 				{#each runList as r (r.id)}<option value={r.id}>{runLabel(r)}</option>{/each}
 			</select>
 		</label>
@@ -593,7 +596,7 @@
 									{/if}
 									<!-- Under the picked unit's years since issue #175 (it was under every unit's table, now folded away). -->
 									<p class="hint muted" data-testid="allocation-band-note">
-										“Within band” is within ±{fmtNum(comparison.tolerance * 100, 0)} % of the registered volume. A part year compares the days the run covers with the
+										“Within band” is within {bandText(comparison.tolerance)} of the registered volume. A part year compares the days the run covers with the
 										registered volume prorated to them, and isn’t counted in the whole water years.
 										<HelpTip key="allocation-band" />
 									</p>

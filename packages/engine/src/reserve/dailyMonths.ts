@@ -16,6 +16,11 @@
 // with an EWR of 0 is never "not met" in the daily test, and a rule table's
 // R = 0 month is met in §2.9c), and counted in `zeroRequirementMonths` so a
 // screen can say how many of the months met asked for nothing.
+// A month with a day whose EWR or simulated outflow isn't a finite number is
+// not assessed (ER-46): left out of months, met and the deficit, counted
+// in `unassessedMonths`, never read as an EWR of 0 (which met it). The longest
+// run of months not met counts only calendar-adjacent assessed months, so a
+// month left out (unassessed, or straddling a forecast tail's start) ends it.
 //
 // Invariant (tested): more flow on every day never loses a month, and a run
 // whose outflow is the EWR itself meets every month.
@@ -64,14 +69,18 @@ export interface EwrDailyMonths {
 	rate: number | null;
 	/** Of the months met, those whose requirement was 0. */
 	zeroRequirementMonths: number;
-	/** Most consecutive months not met. */
+	/** Most consecutive months not met (calendar-adjacent assessed months only; a month left out ends a run). */
 	longestNotMetRun: number;
+	/**
+	 * Complete months left out because a day's EWR or simulated outflow wasn't
+	 * a finite number (ER-46); absent on runs stored before.
+	 */
+	unassessedMonths?: number;
 	/** Σ MAX(R − A, 0) over every month, m³. */
 	deficitM3: number;
 	byMonth: EwrDailyMonthOfYear[];
 }
 
-const finite = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v : 0);
 const isMet = (a: number, r: number) => a >= r - MET_TOLERANCE * Math.max(Math.abs(r), Math.abs(a));
 
 /**
@@ -88,15 +97,25 @@ export function assessDailyEwrMonths(
 	historyDays: number = days
 ): EwrDailyMonths {
 	const blocks = completeMonths(startDate, days).filter((b) => b.from + b.days <= historyDays || b.from >= historyDays);
-	const list: EwrDailyMonth[] = blocks.map((b) => {
+	let unassessed = 0;
+	const list: EwrDailyMonth[] = [];
+	for (const b of blocks) {
 		let requiredM3 = 0;
 		let simulatedM3 = 0;
+		let known = true;
 		for (let t = b.from; t < b.from + b.days; t++) {
-			requiredM3 += finite(ewr[t]);
-			simulatedM3 += finite(simulated[t]);
+			const e = ewr[t];
+			const q = simulated[t];
+			if (e === undefined || q === undefined || !Number.isFinite(e) || !Number.isFinite(q)) {
+				known = false;
+				break;
+			}
+			requiredM3 += e;
+			simulatedM3 += q;
 		}
-		return { year: b.year, month: b.month, days: b.days, requiredM3, simulatedM3, met: isMet(simulatedM3, requiredM3) };
-	});
+		if (!known) unassessed++;
+		else list.push({ year: b.year, month: b.month, days: b.days, requiredM3, simulatedM3, met: isMet(simulatedM3, requiredM3) });
+	}
 	const deficit = (m: EwrDailyMonth) => Math.max(0, m.requiredM3 - m.simulatedM3);
 	const byW: EwrDailyMonth[][] = Array.from({ length: 12 }, () => []);
 	for (const m of list) byW[waterYearIndex(m.month)]!.push(m);
@@ -116,9 +135,12 @@ export function assessDailyEwrMonths(
 	});
 	let longest = 0;
 	let run = 0;
+	let prev: EwrDailyMonth | null = null;
 	for (const m of list) {
-		run = m.met ? 0 : run + 1;
+		const adjacent = prev !== null && m.year * 12 + m.month === prev.year * 12 + prev.month + 1;
+		run = m.met ? 0 : adjacent ? run + 1 : 1;
 		longest = Math.max(longest, run);
+		prev = m;
 	}
 	const met = list.filter((m) => m.met).length;
 	return {
@@ -127,6 +149,7 @@ export function assessDailyEwrMonths(
 		rate: list.length ? met / list.length : null,
 		zeroRequirementMonths: list.filter((m) => m.met && m.requiredM3 === 0).length,
 		longestNotMetRun: longest,
+		unassessedMonths: unassessed,
 		deficitM3: list.reduce((s, m) => s + deficit(m), 0),
 		byMonth
 	};

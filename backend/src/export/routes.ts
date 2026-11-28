@@ -34,7 +34,7 @@ import {
 import { csvDownload, csvTooLarge } from './download.js';
 import { loadDailyScope } from './daily-columns.js';
 import { allocationSeriesWithheld, keepVisible, seriesWithholding } from '../runs/withheldSeries.js';
-import { RUN_CATCHMENT_KEYS, seriesExportColumns, type ExportSeries, type ReadingRun, type RunColumn } from './series-columns.js';
+import { readingRunName, RUN_CATCHMENT_KEYS, seriesExportColumns, type ExportSeries, type ReadingRun, type RunColumn } from './series-columns.js';
 import { loadFlowDuration } from './fdc.js';
 import { FARM_SERIES_KEYS, nodeColumnHeader, summaryCsvLines } from './run-tables.js';
 
@@ -204,7 +204,8 @@ async function loadReadingRun(
 	db: Db,
 	projectId: string,
 	seriesId: string,
-	s: { startDate: string; values: (number | null)[] }
+	s: { startDate: string; values: (number | null)[] },
+	timeZone: string
 ): Promise<{ run: RunRow; columns: ReadingRun; changed: boolean } | null> {
 	const { rows } = await db.query<{ runId: string; inputKey: string; inputStart: string; sha256: string; threshold: number | null }>(
 		`SELECT i.run_id AS "runId", i.kind AS "inputKey", i.start_date AS "inputStart", i.sha256,
@@ -242,7 +243,7 @@ async function loadReadingRun(
 		run,
 		changed: hit.inputStart !== s.startDate || hit.sha256 !== seriesHash(s.values),
 		columns: {
-			name: run.label || new Date(run.createdAt).toISOString().slice(0, 10),
+			name: readingRunName(run, timeZone),
 			startDate: run.startDate,
 			inputKey: hit.inputKey,
 			rainThresholdMm: hit.threshold,
@@ -399,7 +400,7 @@ export const exportRoutes = new Hono<AuthEnv>()
 			const range = dayRange(s.startDate, s.values.length, q.from, q.to);
 			if (!range) throw new ApiError(400, 'the window is outside the series');
 			const series: ExportSeries = { ...s, id: seriesId, label: s.name ? `${s.kind} – ${s.name}` : s.kind };
-			const reading = await loadReadingRun(db, id, seriesId, s);
+			const reading = await loadReadingRun(db, id, seriesId, s, timeZone);
 			const columns = seriesExportColumns(series, mergeSettings(s.settings), reading?.columns ?? null);
 			const lines = () => dailyCsvLines(s.startDate, columns, range);
 			return csvDownload(

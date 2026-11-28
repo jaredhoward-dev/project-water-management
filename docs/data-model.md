@@ -988,7 +988,10 @@ is the run warnings and problems from elsewhere kept (accepted) on the
 Warnings page, `[{ id, note }]`, the id `run:<code or text>:<hash>` or
 `problem:<source>:…` (`checkItems.ts` `WARNING_KEPT_ID`, at most 200
 characters), the note optional (at most 500), at most 300 entries, replaced
-whole by a save and read by no run. All three are absent until set, and none
+whole by a save and read by no run; a kept `problem:data:<series id>` (a
+record behind) follows its series' fresh id in a copy or an imported
+project document, as `flowMissing` and `checksKept` do
+(`flowMissingSettings.ts remapSettingSeriesIds`). All three are absent until set, and none
 needs a migration. `settings.calibrationRules` (engine ≥ 1.25.0,
 issue #153) is automated calibration's pre-declared rule set with its
 server-kept revision and the hydrologist's sign-off; no migration either
@@ -4077,7 +4080,7 @@ through one function, which is the **only writer of subscription status**.
 | Table | Holds |
 | --- | --- |
 | `billing_event` | One row per event acted on: (`provider` (`mock`, `manual`, `stripe`), `event_id`) primary key, `type`, `received_at`, `account_id` (set null when the account goes; indexed), `outcome` (`applied`, `recorded`, `conflict`, `unknown_account`; 327 added `stale`; 352 `orphan_pending` and `orphan_refunded`). 399 added `external_ref`: the subscription id an applied-type event named (null for the record-only types), so a delete that arrives before its subscription keeps the late `created` from going live; a partial index on (`provider`, `external_ref`) over the deletes. **Owner-only**: RLS on, no policy, no privilege for `water_app`; only `app_billing_apply` and 352's orphan functions write it. Indexed on `received_at`, which the tick's purge reads: rows received more than 90 days ago are deleted (327 `app_purge_billing_events`, worker context only, never under 4 days, past Stripe's 3-day redelivery window) |
-| `billing_conflict` | 406 (issue #928): one row per subscription event `app_billing_apply` refused for its price: `id`, `billing_account_id` (cascade; indexed), `provider`, `external_ref`, `event_id` (unique per provider), `reason` (`unpriced`, `discount`, `currency`, `interval`, `amount`), `plan_code`, `billing_interval`, `seats`, `amount_minor`, `currency`, `expected_minor`, `held`, `created_at`, `resolved_at`, `resolved_by` and `resolution` (all three set together: `event` when a later event for the ref applies, else the operator by hand through `app_billing_conflict_resolve`, schema owner only; a partial index over the open rows). **Owner-only**: RLS on, no policy, no privilege for `water_app`; read by `pnpm dev:billing:report`. Resolved rows go 90 days after resolution with `app_purge_billing_events` ([billing.md § Price check](./billing.md#price-check)) |
+| `billing_conflict` | 406 (issue #928): one row per subscription event `app_billing_apply` refused for its price: `id`, `billing_account_id` (cascade; indexed), `provider`, `external_ref`, `event_id` (unique per provider), `reason` (`unpriced`, `discount`, `currency`, `interval`, `amount`), `plan_code`, `billing_interval`, `seats`, `amount_minor`, `currency`, `expected_minor`, `held`, `event_created` (425: the refused event's own time, null without one; an older update for the ref is then `stale`), `created_at`, `resolved_at`, `resolved_by` and `resolution` (all three set together: `event` when a later event for the ref applies, else the operator by hand through `app_billing_conflict_resolve`, schema owner only; a partial index over the open rows). **Owner-only**: RLS on, no policy, no privilege for `water_app`; read by `pnpm dev:billing:report`. Resolved rows go 90 days after resolution with `app_purge_billing_events` ([billing.md § Price check](./billing.md#price-check)) |
 | `subscription.billing_interval` (332) | How often the subscription bills (`month`, `year`), from the payload's `interval`: absent keeps the stored value, `null` clears it, anything else is `invalid`. The plan page works out the subscription's total from it ([billing.md § Billing interval and editor count](./billing.md#billing-interval-and-editor-count)) |
 | `subscription.last_event_at` (327) | The provider's time (`eventCreated`) of the newest event applied to the subscription; null before 327, for the staff grant, and while no event carried a time. Bookkeeping for ordering, not in "Download my data" |
 
@@ -4306,6 +4309,13 @@ The background job queue's source of truth ([architecture.md § Background work]
     cancelled (`cancelled`, 394) rather than running again only to stop. With `projects` (123), only those
     projects' jobs are claimed or marked dead: the e2e suite's tick, so
     parallel tests never run each other's jobs. Production passes none.
+  - `app_reap_expired_jobs(projects DEFAULT NULL)` (421): the claim's kill
+    of a lease that ran out with no attempts left (`failed`) or a cancel
+    pending (`cancelled`), returning each job it killed (id, project, kind,
+    attempts, reason). The tick calls it in the claim's transaction just
+    before `app_claim_jobs` (one `now()`), and logs each death as it logs a
+    job that died running: a failure logs `job_dead` (the alarm) and queues
+    the owners' job_dead check. The worker's context only.
   - `app_finish_job_outcome(id, lease, ok, error, retry, dead_reason)` (394)
     → `(status, dead_reason)`: only with the current lease (a stale worker
     gets `NULL`s and rolls back); `done`, `failed` with backoff, or `dead`

@@ -70,6 +70,17 @@ describe('flow routing', () => {
 		expect(edge[2 * 9 + 4]).toBe(0);
 	});
 
+	it('makes a border cell beside no data NO_DATA_EDGE, whichever of the two is read first', () => {
+		// No data along the top-left: the border cells beside it come after it in reading order (west and south of it), and before it (north-east).
+		const g = grid(6, 6, (x, y) => ((x === 0 && y === 0) || (x === 2 && y === 1) ? Number.NaN : 5));
+		const edge = edgeMask(g);
+		// After the hole in reading order: (1, 0) east of it, (0, 1) south of it; beside (2, 1), the border cells (1..3, 0) before it.
+		expect(edge[0 * 6 + 1]).toBe(NO_DATA_EDGE);
+		expect(edge[1 * 6 + 0]).toBe(NO_DATA_EDGE);
+		for (const x of [1, 2, 3]) expect(edge[x]).toBe(NO_DATA_EDGE);
+		expect(edge[0 * 6 + 5]).toBe(BORDER);
+	});
+
 	it('does not sink the land into no data: a river running in from a hole reaches it, and is seen to (persona-hydrologist finding 2)', () => {
 		// A plane falling south with a valley down column 6; the top three rows have no data, the river comes in from there.
 		const g = grid(13, 16, (x, y) => (y < 3 ? Number.NaN : 100 - 2 * y + Math.abs(x - 6)));

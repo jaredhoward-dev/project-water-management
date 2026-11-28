@@ -84,6 +84,12 @@ export interface DataInput {
 	boundaryAreaM2?: number | null;
 	/** Values read over an outline redrawn since (stale.ts staleValues, issue #646 F7/F8): their items read Started until proposed again. */
 	stale?: readonly StaleValue[];
+	/**
+	 * Whether an A-pan grid is loaded on this server (GET …/evaporation-proposals' datasets, kind `apan`): without one nothing
+	 * on the map proposes the A-pan (Evaporation from the map's reference ET grid proposes GR4J's monthly PE), so the
+	 * Evaporation item says it has to be typed. null or absent: not read (the A-pan is set, or the read failed).
+	 */
+	apanGrid?: boolean | null;
 }
 
 const OBSERVED = ['flow_observed_m3s', 'flow_logger_m3s'];
@@ -143,6 +149,12 @@ export function startDataItems(s: DataInput): DataItem[] {
 		where: 'Model settings → Flow generation'
 	});
 
+	const fed = s.feeds ? new Set(s.feeds.filter((f) => f.source === 'chirps' && f.config.unit).map((f) => f.config.unit!.nodeId)) : null;
+	const withRain = fed ? land.filter((n) => fed.has(n.id)).length : 0;
+	// Every land unit reads its own CHIRPS feed: GR4J runs on each unit's own rain (per unit, issue #658), so the boundary's
+	// feed is not read by a run any more and never keeps the list open (round 4, lane P's end-to-end run).
+	const unitsCovered = !!fed && land.length > 0 && withRain === land.length;
+	const coveredNote = unitsCovered ? ' Every unit reads its own rain, so a run doesn’t need it.' : '';
 	const rainStatus: DataStatus = !s.hasBoundary ? 'todo' : s.rain === 'current' ? 'done' : s.rain === 'changed' ? 'partial' : s.rain === 'none' ? 'todo' : 'unknown';
 	// Past what one feed reads, say so before the editor goes to propose it (F14): Start takes catchments ~100 km across.
 	const boundaryKm2 = (s.boundaryAreaM2 ?? 0) / 1e6;
@@ -159,13 +171,17 @@ export function startDataItems(s: DataInput): DataItem[] {
 			: s.rain === 'current'
 				? 'A CHIRPS feed reads the cells inside the boundary.'
 				: s.rain === 'changed'
-					? `The boundary changed since the rain feed took its cells: propose them again.${tooLarge}${ownerNote}`
+					? unitsCovered
+						? `The boundary changed since the rain feed took its cells.${coveredNote}`
+						: `The boundary changed since the rain feed took its cells: propose them again.${tooLarge}${ownerNote}`
 					: s.rain === 'none'
-						? `No rain feed reads the boundary yet: the CHIRPS feed over its cells is proposed.${tooLarge}${ownerNote}`
+						? unitsCovered
+							? `No rain feed reads the boundary.${coveredNote}`
+							: `No rain feed reads the boundary yet: the CHIRPS feed over its cells is proposed.${tooLarge}${ownerNote}`
 						: 'Reading the feeds…',
 		href: '?tab=series&rain=boundary#data-feeds',
 		where: 'Data → Data feeds',
-		optional: !s.hasBoundary
+		optional: !s.hasBoundary || unitsCovered
 	});
 
 	const withMap = land.filter((n) => n.mapMm != null);
@@ -186,8 +202,6 @@ export function startDataItems(s: DataInput): DataItem[] {
 		optional: true
 	});
 
-	const fed = s.feeds ? new Set(s.feeds.filter((f) => f.source === 'chirps' && f.config.unit).map((f) => f.config.unit!.nodeId)) : null;
-	const withRain = fed ? land.filter((n) => fed.has(n.id)).length : 0;
 	const staleRain = staleOf('unit-rain');
 	items.push({
 		id: 'unit-rain',
@@ -241,7 +255,9 @@ export function startDataItems(s: DataInput): DataItem[] {
 			? 'Reading the settings…'
 			: apan
 				? `${monthlyApan ? 'The monthly A-pan is set' : 'A daily A-pan series is read'}${set.pe.kind === 'monthly' ? ', and an ET₀ row feeds the runoff model' : ''}.${evapNote}`
-				: `A-pan not set: crop demand and dam evaporation are zero. Type the monthly A-pan on Demand, or load a daily A-pan series; an ET₀ row from the map feeds the runoff model only.${evapNote}`,
+				: s.apanGrid === false
+					? `A-pan not set, and it has to be typed: no A-pan grid is loaded on this server, and Evaporation from the map proposes GR4J’s monthly PE (reference ET), not the A-pan. Until it is, crop demand and dam evaporation are zero. Type the monthly A-pan on Demand, or load a daily A-pan series.${evapNote}`
+					: `A-pan not set: crop demand and dam evaporation are zero. Type the monthly A-pan on Demand, or load a daily A-pan series; an ET₀ row from the map feeds the runoff model only.${evapNote}`,
 		href: '?tab=settings#set-demand',
 		where: 'Model settings → Demand',
 		more: { href: '?tab=calibration#set-evaporation', text: 'Evaporation from the map' }

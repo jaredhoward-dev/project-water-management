@@ -16,6 +16,7 @@
 // and a flat 400 m³/day pragmatic EWR, as seasonal-outlook.spec.ts seeds it.
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expectNoViolations } from '../support/a11y.ts';
+import { answerConfirm } from '../support/confirm.ts';
 import { addMember, createProject, createRun, putModel, putSeries, sampleModel, syntheticRain, updateSettings } from '../support/api.ts';
 import { API_URL } from '../support/env.ts';
 import { expect, test } from '../support/fixtures.ts';
@@ -138,6 +139,12 @@ test('the Outputs row follows EWR; its index lands on each output, and each rend
 	await licence.getByRole('link', { name: 'Bigger orchards' }).click();
 	await expect(page.getByTestId('outputs-body')).toHaveAttribute('data-run', p.scenarioRun);
 	await expect(page.getByTestId('out-licence')).toHaveAttribute('data-state', 'complete');
+	// The link names #out-licence: once the scenario's run is in (its irrigation board a one-line row, much shorter
+	// than the base run's), the page lands on the licence impact, not where the run before's section was.
+	await expect(page).toHaveURL(/#out-licence$/);
+	await expect(page.locator('#out-licence')).toBeInViewport();
+	// Landed on the new run's section (nav/runPick.ts runLanding), focus on its heading, not left where the run before's was.
+	await expect(page.locator('#out-licence').getByRole('heading', { level: 3, name: 'Impact by year class' })).toBeFocused();
 	const board = page.getByTestId('licence-impact-board');
 	await expect(board.getByRole('heading', { level: 3, name: 'Impact by year class' })).toBeVisible();
 	await expect(board.getByTestId('board-summary').getByRole('rowheader')).toHaveText(['Baseline', 'This run', 'Proposed use, mean a year', 'Years compared', 'Requirement']);
@@ -149,6 +156,101 @@ test('the Outputs row follows EWR; its index lands on each output, and each rend
 	await expect(page.getByTestId('seasonal-outlook').getByTestId('tool-row')).toBeVisible();
 	await expect(page.getByTestId('irrigation-support')).not.toHaveAttribute('data-state', 'complete');
 	await expectNoViolations(page);
+});
+
+test('another run: the outputs stay, marked busy in words, while its record loads, then swap; a record that fails leaves nothing stale', async ({ page, owner }) => {
+	void owner;
+	await page.setViewportSize({ width: 1440, height: 960 });
+	const project = await seedTwelveYears(page.request, 'Outputs switch');
+	const first = await createRun(page.request, project.id, 'First');
+	const second = await createRun(page.request, project.id, 'Second');
+	const newest = await createRun(page.request, project.id, 'Newest');
+	await openOutputs(page, project.id);
+	const body = page.getByTestId('outputs-body');
+	const status = page.getByTestId('outputs-busy');
+	// The sections' wrapper (the index's nav has a class of the same name).
+	const sections = body.locator('div.sections');
+	await expect(body).toHaveAttribute('data-run', newest);
+	await expect(body).toHaveAttribute('aria-busy', 'false');
+	await expect(status).toHaveText('');
+	await expect(status).toHaveAttribute('role', 'status');
+
+	// The first run's record is slow to come: hold it until the busy state is checked.
+	let release!: () => void;
+	const held = new Promise<void>((r) => (release = r));
+	let holding!: () => void;
+	const isHeld = new Promise<void>((r) => (holding = r));
+	await page.route(`**/projects/${project.id}/runs/${first}`, async (route) => {
+		holding();
+		await held;
+		await route.continue();
+	});
+	await header(page).getByRole('combobox', { name: 'Run' }).selectOption(first);
+	await isHeld;
+	// Until it is in, the newest run's outputs stay, marked busy: said in a status line, not by dimming the text
+	// (WCAG 1.4.3); only the inert sections' controls dim.
+	await expect(body).toHaveAttribute('aria-busy', 'true');
+	await expect(body).toHaveAttribute('data-run', newest);
+	await expect(status).toHaveText('Loading the run picked; the run before’s outputs stay below until it is in…');
+	await expect(sections).toHaveAttribute('inert', '');
+	await expect(sections).toHaveCSS('opacity', '1');
+	await expect(body).toHaveCSS('opacity', '1');
+	const shareHeading = page.locator('#out-share').getByRole('heading', { level: 3, name: /^Share the pain/ });
+	await expect(shareHeading).toBeVisible();
+	await expect(shareHeading).toHaveCSS('opacity', '1');
+	await expect(index(page).getByRole('link')).toHaveCount(INDEX.length);
+	release();
+	await expect(body).toHaveAttribute('data-run', first);
+	await expect(body).toHaveAttribute('aria-busy', 'false');
+	await expect(status).toHaveText('');
+	await expect(sections).not.toHaveAttribute('inert');
+	await expect(page).toHaveURL(new RegExp(`[?&]run=${first}`));
+
+	// A record that fails: the error, and nothing of the run before it; the status line is empty again.
+	await page.route(`**/projects/${project.id}/runs/${second}`, (route) =>
+		route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong' }) })
+	);
+	await header(page).getByRole('combobox', { name: 'Run' }).selectOption(second);
+	await expect(body.getByRole('alert')).toBeVisible();
+	await expect(body).toHaveAttribute('aria-busy', 'false');
+	await expect(body).not.toHaveAttribute('data-run');
+	await expect(status).toHaveText('');
+	await expect(sections).toHaveCount(0);
+	await expect(index(page).getByRole('link')).toHaveCount(0);
+	await expectNoViolations(page);
+});
+
+test('another run picked over a field it can’t take: Stay keeps the run, and the Run menu says the run still shown', async ({ page, owner }) => {
+	void owner;
+	await page.setViewportSize({ width: 1440, height: 960 });
+	const project = await seedTwelveYears(page.request, 'Outputs stay');
+	const first = await createRun(page.request, project.id, 'First');
+	const newest = await createRun(page.request, project.id, 'Newest');
+	await openOutputs(page, project.id);
+	const body = page.getByTestId('outputs-body');
+	await expect(body).toHaveAttribute('data-run', newest);
+	// A monthly plan's month holding text it can't take: picking another run would drop it, so the leave guard asks.
+	const outlook = page.getByTestId('seasonal-outlook');
+	await outlook.getByRole('button', { name: 'Run…' }).click();
+	await outlook.getByRole('checkbox', { name: 'Add a monthly plan' }).check();
+	const jan = outlook.getByLabel('Jan (%)');
+	await jan.fill('lots');
+	await jan.blur();
+	await expect(jan).toHaveAttribute('aria-invalid', 'true');
+	const runMenu = header(page).getByRole('combobox', { name: 'Run' });
+	await runMenu.selectOption(first);
+	await answerConfirm(page, false, 'Leave without saving?');
+	// Stay: the page, the URL and the menu all still the newest run (the menu doesn't name a run the page isn't showing).
+	await expect(body).toHaveAttribute('data-run', newest);
+	await expect(page).not.toHaveURL(new RegExp(`[?&]run=${first}`));
+	await expect(runMenu).toHaveValue(newest);
+	await expect(jan).toHaveValue('lots');
+	// Leave: the run picked, named by the menu and the URL.
+	await runMenu.selectOption(first);
+	await answerConfirm(page, true, 'Leave without saving?');
+	await expect(body).toHaveAttribute('data-run', first);
+	await expect(page).toHaveURL(new RegExp(`[?&]run=${first}`));
+	await expect(runMenu).toHaveValue(first);
 });
 
 test('a loaded #out-… link lands on its section once the run is in', async ({ page, owner }) => {

@@ -124,6 +124,29 @@ export async function claimJobs(db: Db, limit: number, leaseSeconds: number, pro
 	return rows;
 }
 
+/** A running job app_reap_expired_jobs killed: its lease ran out with no attempts left, or with a cancel pending. */
+export interface ReapedJob {
+	id: string;
+	projectId: string;
+	kind: JobKind;
+	attempts: number;
+	deadReason: 'failed' | 'cancelled';
+}
+
+/**
+ * Kill the running jobs whose lease ran out with no attempts left (failed) or a cancel pending (cancelled), and say
+ * which (421 app_reap_expired_jobs; the worker's context only), so the runner logs each death. Call it in the same
+ * transaction as claimJobs, just before: both read the transaction's now(), so the claim's own kill (kept for a
+ * backend from before 421) finds none it didn't return. `projectIds` scopes it as claimJobs does.
+ */
+export async function reapExpiredJobs(db: Db, projectIds?: readonly string[]): Promise<ReapedJob[]> {
+	const { rows } = await db.query<ReapedJob>(
+		`SELECT id, project_id AS "projectId", kind, attempts, dead_reason AS "deadReason" FROM app_reap_expired_jobs($1::uuid[])`,
+		[projectIds ? [...projectIds] : null]
+	);
+	return rows;
+}
+
 /** Why a dead job died (394 job.dead_reason): only `failed` is a dead letter (the alarm, the job_dead alert). */
 export type DeadReason = 'cancelled' | 'superseded' | 'failed';
 

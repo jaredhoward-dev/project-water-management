@@ -177,6 +177,20 @@ and the SQL limits read that (`infra/lambda.tf`, `jobs.tf`, `assistant.tf`;
 pinned by `infra/tests/guardrails_baseline.tftest.hcl`). The operator turns it on
 through [deployment.md § Turning on enforcement](./deployment.md#turning-on-enforcement).
 
+**The switch, rehearsed** (`billing/turnOn.db.test.ts`, round 2026-11-28):
+existing users seeded in shadow mode (an account that never paid past Free's
+live catchments, a staff grant and a reverse trial that ended in shadow mode,
+a live staff grant, a team over its seats since before the marker, an
+unverified Free person with a feed on and assistant use), then enforcement on
+and the worker's tick. It pins: nothing paused at the switch nor a minute
+before the 14 days, the pause after them; one grace email per account, in its
+owner's language (Afrikaans and English), none to the never-paid or the live
+grant; each refusal (a further live catchment, a new editor, a new feed and
+the assistant for the unverified) answered with the code and numbers the Plan
+page or the panel's note words, every team member keeping access and every
+live catchment staying on; and the billing report naming who will pause and
+when, before the switch and after it.
+
 ## Assistant dollar caps
 
 Built, **off unless `BILLING_ENFORCED`** (issue #641 "Free AI allowance" and
@@ -411,7 +425,8 @@ output never goes into an issue, a PR, a chat or an agent's transcript.
 | --- | --- | --- |
 | Open price conflicts (printed second) | Rows of `billing_conflict` (406) not yet resolved, whatever the month, oldest first: the provider, subscription ref, account id, reason, plan, interval and seats, the amount carried and expected, held or not, the event id and when. Ids and amounts only, so `redact` keeps them ([§ Price check](#price-check)) | any one → not held: refund or grant it; held: check it in Stripe's dashboard |
 | Orphans past the retries (printed first) | Rows of `billing_event` still `orphan_pending` (352) more than 3 days after they were received, whatever the month: the provider, its event id, type and age, oldest first. Stripe has stopped redelivering them, so nothing will cancel or refund them but the operator ([deployment.md § Billing alarms](./deployment.md#billing-alarms)). No account or person: the account is gone | any one → finish it in Stripe's dashboard |
-| Teams over their paid seats (403) | Team accounts with `over_seats_since` set whose live Team plan pays for fewer seats than `app_team_seats_in_use` counts now (a stale marker is never listed), whatever the month: the account and team ids, editors, seats and since when, longest over first. Ids and numbers only, so redaction keeps them | any one → the team's new editors are refused; check the portal's quantity setting (§ Team seats) |
+| Teams over their paid seats (403) | Team accounts whose live Team plan pays for fewer seats than `app_team_seats_in_use` counts now (as the Plan page's `team.overSeats`; a stale marker is never listed), whatever the month: the account and team ids, editors, seats and since when (`over_seats_since`; "before it was recorded" for a team that went over before 403/404 wrote the marker and hasn't changed since, round 2026-11-28), longest over first. Ids and numbers only, so redaction keeps them | any one → the team's new editors are refused; check the portal's quantity setting (§ Team seats) |
+| Who will pause and when (341, 409) | Accounts past Free's live catchments (338's count) with no live plan, today, whatever the month: account id, kind, live count and limit, and a state: paused (how many), in its grace (`over_free_since` and the pause date 14 days on), plan ended with no grace yet (shadow mode: the grace and its email start at the first enforced tick), or never had a plan (nothing pauses). Paused first, then by pause date; whether the owner chose the one to keep. Ids and numbers only (round 2026-11-28) | read before turning enforcement on ([deployment.md § Turning on enforcement](./deployment.md#turning-on-enforcement)): grant the ones that should keep everything |
 | Activation | Verified sign-ups of the month (SAST) with a model run of their own (`model_run.trigger` `manual`: the live model, a scenario or a calibration they asked for, never a live catchment's automatic or forecast run; 402) within 7 days of signing up. The first run is read from `first_manual_run` (407, issue #939), written by a trigger when the person's first manual run is saved and kept when runs are trimmed by the run cap or deleted (owner only; in the person's data export as `firstManualRun`; deleted with the account). Sign-ups under 7 days old are left out and counted as pending | < 30% → fix onboarding first |
 | Active Free accounts near / at each limit | Active = a run someone asked for (`manual`, as above: an account whose only runs this month are automatic is idle, 402), a server report or assistant use this month on the account's projects. Near ≥ 80% of the limit, at ≥ 100%, for reports (5), the assistant's dollars ($1), catchments (Free has no limit, so none) and live catchments (1: the share at the live-catchment limit). Catchments and live catchments are counted **today**; live is 338's count (`app_live_catchments_in_use`: an enabled feed or alert rule, automatic runs on, or a publication; [§ Live catchments](#live-catchments-free)), so an account past its limit from before enforcement counts as at it, and an idle account with a live catchment isn't in the share | > 15% at reports → 10 a month; < 3% at the monthly assistant cap → room to raise |
 | Reverse trial → paid within 30 days | The reverse trials (342) that **began in the report's SAST month**: `billing_grant_log` `grant` rows by `reverse trial`, one per account (one trial per canonical email). Paid = the account's first paid plan at or after the trial's start: a subscription from a payment provider (`stripe`, or `mock` locally) whose first payment was taken: `active`, `past_due` or `canceled` (so a plan bought and later cancelled counts; not `trialing`, and not `expired`, Stripe's `incomplete_expired`, a first payment never made), or a paid B2B invoice's grant (`billing_grant_log` `grant` by `invoice`, 335); a staff grant is not paid. Converted when it came at most 30 days after the start. A trial under 30 days old is left out and counted as pending (with how many of those already pay). A deleted account's trial goes with it (`billing_grant_log` cascades) | |
@@ -539,7 +554,23 @@ Stripe's statuses map as follows:
   lapses it after 14 days ([§ Dunning limit](#dunning-limit)).
 - `incomplete_expired` becomes `expired`.
 - `incomplete` and `paused` grant nothing new, so they become
-  `subscription.pending`, recorded only.
+  `subscription.pending`, recorded only, with one exception (433): for a
+  held provider subscription still `trialing` (a trial set in Stripe's
+  dashboard that ended with no payment method), it ends the trial as
+  **`lapsed`**, in event order (an older one is `stale`). Not live, so the
+  account reads as Free; still held, so checkout refuses beside it (425); a
+  resume (`active`) revives it and a delete cancels it. Lapsed rather than
+  `expired`, since Stripe can resume a paused subscription and an expired
+  one stays ended (a resume would be a `conflict` while Stripe charged).
+  Before 433 such a trial stayed live for ever. Checkout sells no trial, so
+  only a dashboard trial meets this.
+- **A refund leaves the plan.** No refund event is handled (`charge.refunded`
+  isn't one of the six types): refunding a subscription's payment or a B2B
+  invoice in Stripe's dashboard changes nothing here, and the plan stays
+  until the subscription is cancelled in Stripe (its delete then ends it) or
+  the operator revokes a grant (`pnpm dev:billing:grant --revoke`, [§ Staff
+  grants](#staff-grants)). Whether a refund should end the plan is an open
+  question for the operator.
 
 Any other Stripe type is answered `200 ignored` and never written: Stripe only
 sends the types the endpoint enables, so one here is a dashboard slip.
@@ -643,16 +674,33 @@ past due" setting after the retries) would keep its paid plan for ever.
   downgrade](#pausing-after-a-downgrade)) treats the account as on Free, as
   after a cancellation, and 341's trigger starts the 14-day downgrade grace
   before any catchment is paused. The plan page says "Payment overdue; paid
-  features paused until it is paid".
+  features paused until it is paid" and offers Manage billing, not Upgrade:
+  433's `app_account_plan` returns it as its own field, `lapsed` (status,
+  plan code, seats, period, interval, `pastDueSince`; null while a
+  subscription is live), with the plan Free and `subscription` null. Before
+  433 the function left it out, so the page showed Free with Upgrade.
 - `lapsed` is not ended: Stripe still holds the subscription. A further
   `past_due` keeps it lapsed (and its clock); `active` or `trialing` (the
   customer paid) revives it at once, with every paused catchment; a delete
   cancels it. Deleting the account cancels it at the provider like a live
   one (`cancelOnDelete.ts`), a B2B invoice is still refused beside it, and
   the billing report counts it as paid.
+- **No second subscription beside it (425).** Checkout answers `409
+  billing_overdue` while the account holds a lapsed subscription
+  (`app_billing_has_lapsed`, the account's person or a team admin only):
+  before 425 a lapsed account read as Free and could buy a new
+  subscription while Stripe still billed the old one, and paying the old
+  invoice then met the new plan as a `conflict`, charged twice. The person
+  pays it from Manage billing, or the delete ends it and checkout opens
+  again.
 - Tests: `billing/dunningPrice.db.test.ts` (through the mock webhook): kept a
-  day short of the limit, lapsed past it, kept lapsed, lifted by a payment,
-  cancelled by a delete, worker only.
+  day short of the limit, lapsed past it, kept lapsed, a checkout refused
+  beside it (425), lifted by a payment, cancelled by a delete (checkout open
+  again), worker only; `GET …/plan`'s `lapsed` field, null while live (433);
+  a paused provider trial lapsed, an older pause stale, a resume reviving it,
+  a pause for anything not trialing recorded only (433).
+  `components/billing/plan.test.ts`: Manage billing and the overdue line for
+  a lapsed subscription (433).
 
 ### Price check
 
@@ -669,9 +717,12 @@ price ids to match; the amount, currency and interval are the check.
   base price plus each seat past `seats_included` at the extra-seat price,
   the sum 335's invoice check uses), in the plan's currency, with no
   discount; or, for a subscription already held on the same plan and
-  interval, the total accepted before (`subscription.price_minor`), so a
-  list price raised by a later migration never strands a subscriber on the
-  old one. A seat change at an old price then needs the operator.
+  interval and the same seats, the total accepted before
+  (`subscription.price_minor`), so a list price raised by a later migration
+  never strands a subscriber on the old one. A seat change at an old price
+  then needs the operator: before 425 the kept price ignored the seats, so a
+  Team's `seats_included` edited in the dashboard at the same total applied
+  as more seats for the old price.
 - Anything else is a **`conflict`**: nothing written to the subscription, a
   `200`, a warn line ([§ The route](#the-route)), and a row in the
   owner-only `billing_conflict` (406): the account, the provider's
@@ -724,7 +775,9 @@ price ids to match; the amount, currency and interval are the check.
   why kept (an unknown id and a second resolve refused), the purge keeping open rows,
   `water_app` reading none; a dashboard price, another currency and
   a coupon refused, new or held; the plan's price applied; a price accepted
-  before kept; Team's extra seats summed; an ended status applied.
+  before kept, but not for more seats at the same total (425); Team's extra
+  seats summed; an ended status applied; an older event delivered after a
+  newer refused one `stale`, the conflict left open (425).
 
 ### Event order
 
@@ -741,6 +794,12 @@ applied to it (`subscription.last_event_at`):
 - An update with no `eventCreated` (or `null`), as the mock and `manual`
   providers send, applies in arrival order as before 327 and leaves the time
   unchanged. A malformed one (not ISO 8601 with an offset) is `invalid`.
+- An update older than a refused event still open for its subscription (a
+  [price conflict](#price-check), whose time 425 keeps as
+  `billing_conflict.event_created`) is `stale` too: the conflict writes
+  nothing, so before 425 an older event delivered after it (a checkout's
+  creation at the plan's price behind a coupon added seconds later) applied
+  in its place and marked the newer refusal resolved.
 - A delete is never stale: it is the provider's last word, and a late live
   update after it is already a `conflict`.
 - A delete that arrives before anything else about its subscription (a
@@ -1712,7 +1771,13 @@ Built but off: nothing is paused unless `BILLING_ENFORCED` is on.
   enforcement switched off again), so a plan that ended in shadow mode (a
   staff grant's end, a lapsed trial) starts its 14 days, and its grace
   email, at the first tick after enforcement is switched on, never pausing
-  at once. The schema owner's own connections (`pnpm dev:billing:grant`,
+  at once. The tick visits only the accounts it can change (417): those
+  with a stamp or a pause marker and, enforced, those whose plan has ended
+  with more live catchments than Free allows, found in one set-based query
+  (338's "live" written out; `planPause.db.test.ts` checks each of its four
+  ways). Before 417 it took the billing lock of, and synced, every account
+  with an ended plan, which is every Free account past its reverse trial:
+  2.3-2.5 s a tick in shadow mode on 10,000 of them, now about 50 ms. The schema owner's own connections (`pnpm dev:billing:grant`,
   `dev:billing:invoice`, `dev:billing:conflict` and the migrate Lambda's
   owner actions) set `app.billing_enforced` on their session from
   `BILLING_ENFORCED` (`setOwnerBillingEnforced` in

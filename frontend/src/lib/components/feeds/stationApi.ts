@@ -466,10 +466,15 @@ export const STATION_PRESETS: StationPreset[] = [
 	{
 		id: 'wu-pws-daily',
 		label: 'Weather Underground PWS (daily)',
-		note: 'The daily history of a personal weather station, in metric units; the key goes in the apiKey parameter. Days dated by the station’s own clock (obsTimeLocal).',
+		note: 'The daily history of a personal weather station, in metric units; the key goes in the apiKey parameter. Days dated by obsTimeLocal: set the time zone to the station’s if it is not South Africa’s.',
+		// The Weather Company's PWS Historical 2.0 reference, /v2/pws/history/daily
+		// (https://developer.weather.com/docs/openapi/pws-historical-2-0, read 2026-11-28): `date` (YYYYMMDD) is
+		// required, `startDate`/`endDate` a range of up to 31 days; records under `observations`, each a calendar day's
+		// summary with `obsTimeLocal` (documented as ISO 8601 with the offset, 2026-07-31T17:00:00-07:00) and, with
+		// units=m, `metric.precipTotal` in mm. 'iso' reads that and the space-separated wall time some answers carry.
 		apply: (d) => ({
 			...formatReset(d),
-			url: 'https://api.weather.com/v2/pws/history/daily?stationId={station}&format=json&units=m&startDate={start}&endDate={end}',
+			url: 'https://api.weather.com/v2/pws/history/daily?stationId={station}&format=json&units=m&date={start}&startDate={start}&endDate={end}',
 			urlTime: 'YYYYMMDD',
 			urlTimeCustom: '',
 			maxDays: '31',
@@ -478,7 +483,7 @@ export const STATION_PRESETS: StationPreset[] = [
 			format: 'json',
 			records: 'observations',
 			time: 'obsTimeLocal',
-			timeFormat: 'YYYY-MM-DD HH:mm:ss',
+			timeFormat: 'iso',
 			value: 'metric.precipTotal',
 			resolution: 'daily'
 		})

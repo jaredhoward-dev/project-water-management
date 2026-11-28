@@ -35,6 +35,11 @@ export function monthName(month: string): string {
 	return names[i] ? `${names[i]} ${m[1]}` : month;
 }
 
+/** The subscription the Plan card describes: the live one, else a lapsed one the provider still holds (433); null on plain Free. */
+export function planSubscription(p: Pick<AccountPlan, 'subscription' | 'lapsed'>): Subscription | null {
+	return p.subscription ?? p.lapsed ?? null;
+}
+
 /** What the subscription's dates say, and whether it needs attention; null with no subscription (Free). */
 export function subscriptionLine(s: Subscription | null): { text: string; warn: boolean } | null {
 	if (!s) return null;
@@ -209,6 +214,8 @@ export function hasPaidSubscription(p: Pick<AccountPlan, 'subscription'>): boole
  */
 export function billingActions(p: AccountPlan): { upgrade: { code: 'pro' | 'team'; name: string } | null; manage: boolean } {
 	if (p.provider !== 'mock' && p.provider !== 'stripe') return { upgrade: null, manage: false };
+	// 433: a lapsed subscription the provider still bills is paid from Manage billing; checkout refuses beside it (425).
+	if (!p.subscription && p.lapsed) return { upgrade: null, manage: true };
 	// A staff grant has nothing at the provider to manage (no customer, no subscription there; checkout refuses it
 	// too): the page says it is the operator's instead (grantNote).
 	if (p.subscription?.granted === 'staff') return { upgrade: null, manage: false };

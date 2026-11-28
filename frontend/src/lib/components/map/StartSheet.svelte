@@ -55,6 +55,7 @@
 		planBeforeBoundaries,
 		proposeBody,
 		restDrainsIntoName,
+		restIsEmpty,
 		restOffersArea,
 		restOffersDrainsInto,
 		ROLE_LABEL,
@@ -454,6 +455,9 @@
 							<input type="checkbox" bind:checked={ticks.rest.include} data-testid="start-tick-rest" />
 							<span>Add <strong>the rest of the catchment</strong> as a unit (what drains to the outlet through no unit; without it the model’s catchment is only the units’)</span>
 						</label>
+						{#if restIsEmpty(p)}
+							<p class="hint" data-testid="start-rest-empty">The units’ boundaries cover the catchment, so nothing is left for it: Tick every value leaves it out.</p>
+						{/if}
 						{#if p.rest.members?.length}
 							<p class="hint" data-testid="start-rest-members">In no unit’s boundary: {memberNames(p.rest.members)}{ticks.rest.include ? '; linked to the rest of the catchment' : ''}.</p>
 						{/if}

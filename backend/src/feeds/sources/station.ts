@@ -1,20 +1,23 @@
 // A station API feed's fetch (issue #784): ask the owner's station API for a
 // window of rain days and turn its answers into daily rain.
 //
-// The window [start, end] is cut into requests of at most maxDaysPerRequest
-// days (STATION_MAX_REQUESTS of them at most: fetch.ts fetchWindow never asks
+// The window [start, end] is cut into requests that each ask for at most
+// maxDaysPerRequest days, the hour or date past each end included (one rain
+// day fewer when that slack would pass the limit: stationRequest.ts), with no
+// day between two requests (STATION_MAX_REQUESTS of them at most: fetch.ts fetchWindow never asks
 // for more), each URL built from the template with {station}, {start} and
 // {end} filled in (every value URL-encoded; {start} and {end} the instants
 // that cover the rain days, engine stationRange, written in urlTimeFormat in
-// the format's zone). The key goes on at request time, never into the stored
-// URL: a bearer or named header, a query parameter appended to the URL, or
-// Basic. The requests go one after another, at most one a second to a host
-// (http.ts hostPacer), through the guarded client (stationHttp.ts), and each
-// answer is read with the engine's readStationAnswer, the same parser the
-// attach card's "Try it on a sample" uses. Readings from all the answers are
-// merged (a reading two answers both carry counts once; two that disagree
-// fail the fetch) and summed into rain days over the whole window
-// (stationDays), so a day split across two requests is still one day.
+// the format's zone, an hour wider at each end when written as a time). The
+// key goes on at request time, never into the stored URL: a bearer or named
+// header, a query parameter appended to the URL, or Basic. The requests go
+// one after another, at most one a second to a host (http.ts hostPacer),
+// through the guarded client (stationHttp.ts), and each answer is read with
+// the engine's readStationAnswer, the same parser the attach card's "Try it
+// on a sample" uses. Readings from all the answers are merged (a reading two
+// answers both carry counts once; two that disagree fail the fetch) and
+// summed into rain days over the whole window (stationDays), so a day split
+// across two requests is still one day, and readings outside it are ignored.
 //
 // Messages: ours, or the parser's naming the field that didn't fit, with the
 // key scrubbed from anything that could have echoed it. Never the URL's
@@ -28,7 +31,7 @@ import {
 	formatStationTime,
 	readStationAnswer,
 	stationDays,
-	stationRange
+	stationLastEndedDay
 } from '@water-management/engine/station-format';
 import { fromEpochDay, toEpochDay } from '@water-management/engine/calendar';
 import type { StationApiConfig } from '../config.js';
@@ -37,10 +40,10 @@ import type { FeedCredential } from '../credential.js';
 import { FeedFormatError, FeedKeyError } from '../errors.js';
 import { hostPacer, type Pacer } from '../http.js';
 import type { StationHttp } from '../stationHttp.js';
+import { type StationChunk, STATION_DEFAULT_URL_TIME_FORMAT, stationDaysPerRequest, stationRequestRange } from '../stationRequest.js';
 
-export const STATION_DEFAULT_MAX_DAYS = 31;
+export { STATION_DEFAULT_MAX_DAYS, STATION_DEFAULT_URL_TIME_FORMAT, STATION_TIME_SLACK_MS } from '../stationRequest.js';
 export const STATION_DEFAULT_REVISION_DAYS = 7;
-export const STATION_DEFAULT_URL_TIME_FORMAT = 'YYYY-MM-DD';
 /** A first fetch with no startDate reaches this many days back. */
 export const STATION_FIRST_DAYS = 90;
 
@@ -53,63 +56,43 @@ export const STATION_KEY_PROBLEMS = {
 
 const addDays = (iso: string, n: number) => fromEpochDay(toEpochDay(iso) + n);
 
-/** The days one fetch may cover: STATION_MAX_REQUESTS requests of maxDaysPerRequest days. */
-export const stationWindowDays = (config: Pick<StationApiConfig, 'maxDaysPerRequest'>) => (config.maxDaysPerRequest ?? STATION_DEFAULT_MAX_DAYS) * STATION_MAX_REQUESTS;
+/** The days one fetch may cover: STATION_MAX_REQUESTS requests of stationDaysPerRequest days (maxDaysPerRequest, less the slack's day). */
+export const stationWindowDays = (config: Pick<StationApiConfig, 'maxDaysPerRequest' | 'format' | 'urlTimeFormat'>) => stationDaysPerRequest(config) * STATION_MAX_REQUESTS;
 
 /**
  * The newest rain day a station can have finished by `nowMs`: a daily total once its date is past in the format's
  * zone, a sub-daily rain day once its end (dayStartHour the next morning) has passed. Never after `utcToday`, the
  * newest day the ingest accepts (ingest.ts latestDay). fetchWindow ends its window here and the ingest counts a
- * feed caught up from here, so the two never disagree about whether a backfill has more to read.
+ * feed caught up from here, so the two never disagree about whether a backfill has more to read; and it is the
+ * engine's stationLastEndedDay, the day stationDays cuts the written days at, so a window never ends on a day the
+ * fetch can't write yet (it was the local date of now less dayStartHour, an hour off the wall clock's day start on
+ * a daylight-saving morning).
  */
 export function stationLastDay(format: StationFormat, nowMs: number, utcToday: string): string {
-	const tz = format.timeZone ?? STATION_DEFAULT_TIME_ZONE;
-	const localDay = (t: number) => {
-		const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
-		return toEpochDay(parts);
-	};
-	let last: number;
-	if (format.resolution === 'daily') last = localDay(nowMs) - 1;
-	else {
-		// The rain day an instant falls in: the local date after shifting back to the day's start hour, plus one when
-		// the provider credits a rain day to the date it ends on (the engine's rainDay).
-		const shift = (format.dayStartHour ?? 8) * 3_600_000;
-		last = localDay(nowMs - shift) + (format.creditDayTo === 'end' ? 1 : 0) - 1;
-	}
-	const cap = toEpochDay(utcToday);
-	return fromEpochDay(Math.min(last, cap));
+	return fromEpochDay(Math.min(stationLastEndedDay(format, nowMs), toEpochDay(utcToday)));
 }
 
-/** One request's rain days, inclusive. */
-export interface StationChunk {
-	from: string;
-	to: string;
-}
+export type { StationChunk } from '../stationRequest.js';
 
-/** The window cut into requests of at most `maxDays` days, in order. */
-export function stationChunks(start: string, end: string, maxDays: number): StationChunk[] {
+/**
+ * The window cut into requests of at most `perRequest` rain days, in order, each starting the day after the one before
+ * ends (no day between two requests; fetchStation passes stationDaysPerRequest, which leaves room for the slack).
+ */
+export function stationChunks(start: string, end: string, perRequest: number): StationChunk[] {
 	const out: StationChunk[] = [];
-	for (let a = toEpochDay(start), b = toEpochDay(end); a <= b; a += maxDays) out.push({ from: fromEpochDay(a), to: fromEpochDay(Math.min(b, a + maxDays - 1)) });
+	for (let a = toEpochDay(start), b = toEpochDay(end); a <= b; a += perRequest) out.push({ from: fromEpochDay(a), to: fromEpochDay(Math.min(b, a + perRequest - 1)) });
 	return out;
 }
 
-/** How far past the window's end a {end} written as a time reaches (stationRequestUrl). */
-export const STATION_END_SLACK_MS = 3_600_000;
-
 /** The URL for one request: the template's placeholders filled in, each value URL-encoded. No key: that goes on in authorise. */
 export function stationRequestUrl(config: StationApiConfig, chunk: StationChunk): string {
-	const range = stationRange(config.format, chunk.from, chunk.to);
 	const tz = config.format.timeZone ?? STATION_DEFAULT_TIME_ZONE;
 	const fmt = config.urlTimeFormat ?? STATION_DEFAULT_URL_TIME_FORMAT;
-	// {end}: a date pattern names the last day itself (the range's end is the next day's start, exclusive). A time
-	// runs STATION_END_SLACK_MS past the window's end: an API that reads its end as exclusive would drop a reading
-	// stamped exactly there and the last day would be written short with no gap. Readings past the window are ignored
-	// (stationDays), so {end} may name a time after the last rain day.
-	const dateOnly = !/HH|iso|epoch/.test(fmt);
-	const endMs = dateOnly ? range.endMs - 1 : range.endMs + STATION_END_SLACK_MS;
+	// The instants and why a time reaches an hour past each end: stationRequest.ts stationRequestRange.
+	const { startMs, endMs } = stationRequestRange(config, chunk);
 	const values: Record<string, string> = {
 		'{station}': config.station ?? '',
-		'{start}': formatStationTime(range.startMs, fmt, tz),
+		'{start}': formatStationTime(startMs, fmt, tz),
 		'{end}': formatStationTime(endMs, fmt, tz)
 	};
 	return config.url.replace(/\{(station|start|end)\}/g, (p) => encodeURIComponent(values[p]!));
@@ -234,8 +217,8 @@ export async function fetchStation(
 	client: StationClient,
 	nowMs: number
 ): Promise<StationFetch> {
-	const maxDays = config.maxDaysPerRequest ?? STATION_DEFAULT_MAX_DAYS;
-	const chunks = stationChunks(window.start, window.end, maxDays);
+	// Each request at most maxDaysPerRequest days as the provider counts them, its slack included (stationRequest.ts).
+	const chunks = stationChunks(window.start, window.end, stationDaysPerRequest(config));
 	// fetchWindow and the request schema keep a window to STATION_MAX_REQUESTS requests: more is a bug, never cut quietly
 	// (the ingest records the whole window as read).
 	if (chunks.length > STATION_MAX_REQUESTS) throw new Error(`a station window of ${chunks.length} requests is more than one fetch makes (${STATION_MAX_REQUESTS})`);

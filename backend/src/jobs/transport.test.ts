@@ -79,6 +79,19 @@ describe('the data-feed messages (fetch-requests / ingest-results)', () => {
 		expect(parseWorkerMessage(JSON.stringify({ ...m, result: 'x'.repeat(MAX_MESSAGE_BYTES) }))).toBeNull();
 	});
 
+	it('measures the SQS limit in UTF-8 bytes, not characters: multi-byte text just over it is refused, just under it parsed', () => {
+		const jobId = '11111111-1111-4111-8111-111111111111';
+		// A wake message (extra fields tolerated) padded with 'é', two bytes and one character each.
+		const padded = (n: number) => JSON.stringify({ v: 1, type: 'wake', jobId, pad: 'é'.repeat(n) });
+		const n = Math.floor((MAX_MESSAGE_BYTES - padded(0).length) / 2);
+		expect(Buffer.byteLength(padded(n))).toBeLessThanOrEqual(MAX_MESSAGE_BYTES);
+		expect(parseWorkerMessage(padded(n))).toEqual(wakeMessage(jobId));
+		// One more 'é' passes the limit in bytes while still far under it in characters.
+		expect(Buffer.byteLength(padded(n + 1))).toBeGreaterThan(MAX_MESSAGE_BYTES);
+		expect(padded(n + 1).length).toBeLessThan(MAX_MESSAGE_BYTES);
+		expect(parseWorkerMessage(padded(n + 1))).toBeNull();
+	});
+
 	it('FEED_FETCHER defaults to inline (local-first) and knows only inline and sqs', () => {
 		expect(feedFetcher(undefined)).toBe('inline');
 		expect(feedFetcher('sqs')).toBe('sqs');

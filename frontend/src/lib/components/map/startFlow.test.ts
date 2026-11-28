@@ -19,6 +19,7 @@ import {
 	proposeBody,
 	startStep,
 	tickAll,
+	restIsEmpty,
 	restDrainsIntoName,
 	restOffersDrainsInto,
 	unitOffers
@@ -198,6 +199,18 @@ describe('the ticks', () => {
 		expect(tickAll(beside, initialTicks(beside)).rest).toMatchObject({ include: true, area: true });
 		const none = plan([unit('a')], { rest: { name: 'Rest of the catchment', areaM2: null, geometry: null } });
 		expect(tickAll(none, initialTicks(none)).rest).toMatchObject({ include: true, area: false });
+	});
+
+	it('leaves the rest out of Tick every value when the units’ boundaries cover the catchment (0 km², no outline)', () => {
+		const covered = plan([unit('a'), unit('b')], { rest: { name: 'Rest of the catchment', areaM2: 0, geometry: null } });
+		expect(restIsEmpty(covered)).toBe(true);
+		const t = tickAll(covered, initialTicks(covered));
+		expect(t.rest).toMatchObject({ include: false, area: false, drainsInto: false });
+		expect(t.units.every((u) => u.area)).toBe(true);
+		expect(applyTicks(t).rest.include).toBe(false);
+		// A rest with land of its own, or with no area known, is still ticked.
+		expect(restIsEmpty(plan([unit('a')], { rest: { name: 'Rest of the catchment', areaM2: 1e6, geometry: null } }))).toBe(false);
+		expect(restIsEmpty(plan([unit('a')], { rest: { name: 'Rest of the catchment', areaM2: null, geometry: null } }))).toBe(false);
 	});
 
 	it('offers the rest’s drains-into only when the routing proposed a unit (start-17, F10), and sends it only with the rest', () => {

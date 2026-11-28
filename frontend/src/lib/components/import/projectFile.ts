@@ -4,6 +4,7 @@
 // document in full and answers with every problem, so this never duplicates
 // its rules. A workbook source (WP-1.31) adds its own branch to
 // `readImportFile` and returns the same `ParsedImport`, with its notes.
+import { decodeJsonFile, TextFileError } from '#lib/files/decode.js';
 import { cleanName } from '#lib/format/visibleName.js';
 import type { ImportReport, ProjectFile } from '#lib/api/index.js';
 
@@ -37,7 +38,14 @@ export async function readImportFile(f: File): Promise<ParsedImport> {
 	if (!/\.json$/i.test(f.name) && f.type !== 'application/json') {
 		throw new ImportFileError(`“${f.name}” isn't a project file. Choose the .json file a project export or the workbook importer wrote.`);
 	}
-	return parseProjectFileText(await f.text());
+	let text: string;
+	try {
+		text = decodeJsonFile(new Uint8Array(await f.arrayBuffer()));
+	} catch (e) {
+		if (e instanceof TextFileError) throw new ImportFileError(e.message);
+		throw e;
+	}
+	return parseProjectFileText(text);
 }
 
 /** Parse a project file's text into a document and its notes. */
