@@ -58,6 +58,12 @@ describe('parseMailEvent', () => {
 		const big = JSON.parse(bounce('Permanent'));
 		big.padding = 'x'.repeat(MAX_EVENT_BYTES);
 		expect(parseMailEvent(JSON.stringify(big))).toBeNull();
+		// The cap is in UTF-8 bytes: multi-byte text under it in characters but over it in bytes is refused, just under it parsed.
+		const padded = (n: number) => JSON.stringify({ ...JSON.parse(bounce('Permanent')), padding: 'é'.repeat(n) });
+		const n = Math.floor((MAX_EVENT_BYTES - padded(0).length) / 2);
+		expect(parseMailEvent(padded(n))).toMatchObject({ reason: 'bounce' });
+		expect(padded(n + 1).length).toBeLessThan(MAX_EVENT_BYTES);
+		expect(parseMailEvent(padded(n + 1))).toBeNull();
 		// Positive control: the most recipients SES sends is fine.
 		expect(parseMailEvent(bounce('Permanent', Array.from({ length: MAX_RECIPIENTS }, (_, i) => `u${i}@example.com`)))).toMatchObject({ reason: 'bounce' });
 	});

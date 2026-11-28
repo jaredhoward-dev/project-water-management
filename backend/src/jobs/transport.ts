@@ -171,7 +171,7 @@ export type PackRenderResultMessage = z.output<typeof PackRenderResultMessage>;
 export const MAX_MESSAGE_BYTES = 256 * 1024;
 
 const parseJson = (body: string): unknown => {
-	if (body.length > MAX_MESSAGE_BYTES) return null;
+	if (Buffer.byteLength(body, 'utf8') > MAX_MESSAGE_BYTES) return null;
 	try {
 		return JSON.parse(body);
 	} catch {

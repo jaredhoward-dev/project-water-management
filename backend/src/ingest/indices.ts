@@ -195,7 +195,7 @@ export async function runIndicesIngest(opts: IndicesIngestOptions): Promise<Indi
 		try {
 			const text = await http.text(src.url);
 			if (text === null) throw new FeedFormatError(`CPC has no ${id.toUpperCase()} file at its address (HTTP 404)`);
-			if (text.length > CPC_FILE_MAX_BYTES) throw new FeedFormatError(`the ${id.toUpperCase()} file is over ${CPC_FILE_MAX_BYTES} bytes`);
+			if (Buffer.byteLength(text, 'utf8') > CPC_FILE_MAX_BYTES) throw new FeedFormatError(`the ${id.toUpperCase()} file is over ${CPC_FILE_MAX_BYTES} bytes`);
 			series = src.parse(text);
 		} catch (err) {
 			error ??= err;

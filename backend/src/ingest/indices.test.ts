@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FeedRefusedError } from '../feeds/errors.js';
 import { fixtureHttp } from '../feeds/fixtures.js';
 import type { FeedHttp } from '../feeds/http.js';
-import { aaoFixtureValue, AAO_URL, ONI_URL, oniFixtureText, oniFixtureValue } from '../feeds/sources/cpc.js';
+import { aaoFixtureValue, AAO_URL, CPC_FILE_MAX_BYTES, ONI_URL, oniFixtureText, oniFixtureValue } from '../feeds/sources/cpc.js';
 import { MirrorManifestError } from '../mirror/manifest.js';
 import { openStore, type MirrorStore } from '../mirror/store.js';
 import { indexKey, INDEX_IDS, INDICES_MANIFEST_KEY, indicesLagMetricLine, readClimateIndices, readIndicesManifest, runIndicesIngest } from './indices.js';
@@ -70,6 +70,16 @@ describe('runIndicesIngest', () => {
 		expect((r.error as Error).message).toBe('the ONI file now ends at 2026-04, before the 2026-08 the copy holds');
 		expect(r.unchanged).toEqual(['aao']);
 		expect((await readIndicesManifest(store))!.indices.oni).toMatchObject({ through: '2026-08', revision: 1 });
+	});
+
+	it('caps a file in UTF-8 bytes, not characters', async () => {
+		const store = freshStore();
+		const real = fixtureHttp(() => '2026-10-28');
+		// Half as many characters as the cap, each two bytes: over it in bytes only.
+		const big = 'é'.repeat(CPC_FILE_MAX_BYTES / 2 + 1);
+		const r = await run(store, '2026-10-28', { ...real, text: async (url) => (url === ONI_URL ? big : real.text(url)) });
+		expect(r.stopped).toBe('error');
+		expect((r.error as Error).message).toBe(`the ONI file is over ${CPC_FILE_MAX_BYTES} bytes`);
 	});
 
 	it('stops at a 403 with no request after it, and writes nothing', async () => {
