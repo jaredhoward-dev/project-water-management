@@ -759,6 +759,52 @@ describe('a tick scoped to some projects (123_scoped_job_claim.sql, the e2e tick
 	});
 });
 
+describe('a job whose lease ran out with no attempts left (421_job_reap_expired.sql)', () => {
+	it('the tick logs it as a dead letter (job_dead, the alarm) and checks the owners’ job_dead alert; a cancelled one logs job_cancelled', async () => {
+		const u = await signUp('ReapExpired');
+		const pid = await project(u);
+		await asOwner(`INSERT INTO alert_rule (project_id, kind, threshold) VALUES ($1, 'job_dead', 1)`, [pid]);
+		const { job: crashed } = await enqueue(u, { projectId: pid, kind: 'yield', payload: {}, maxAttempts: 1 });
+		const { job: cancelled } = await enqueue(u, { projectId: pid, kind: 'yield', payload: {} });
+		const claimed = (await withoutUser((db) => claimJobs(db, 10, 60, [pid]))).map((j) => j.id);
+		expect(claimed.sort()).toEqual([crashed.id, cancelled.id].sort());
+		await withUser(u.id, (db) => db.query('SELECT app_cancel_job_outcome($1)', [cancelled.id]));
+		// Both workers died (a Lambda timeout): the leases run out.
+		await asOwner(`UPDATE job SET locked_until = now() - interval '1 second' WHERE id = ANY($1)`, [[crashed.id, cancelled.id]]);
+
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+		let r: Awaited<ReturnType<typeof runTick>>;
+		let lines: string[];
+		try {
+			r = await runTick({ projectIds: [pid], handlers: { yield: noop, alert_eval: noop }, feeds: false, reports: false, alerts: false });
+			lines = [...error.mock.calls, ...info.mock.calls].map((c) => c.join(' '));
+		} finally {
+			error.mockRestore();
+			info.mockRestore();
+		}
+		expect(await jobRow(crashed.id)).toMatchObject({ status: 'dead', dead_reason: 'failed' });
+		expect(await jobRow(cancelled.id)).toMatchObject({ status: 'dead', dead_reason: 'cancelled' });
+		expect(r.expired).toBe(2);
+		const dead = lines.filter((l) => l.includes('"event":"job_dead"'));
+		expect(dead).toHaveLength(1);
+		expect(dead[0]).toContain(crashed.id);
+		const cancels = lines.filter((l) => l.includes('"event":"job_cancelled"'));
+		expect(cancels).toHaveLength(1);
+		expect(cancels[0]).toContain(cancelled.id);
+		// The owners' job_dead check was queued at once (and run by this tick's loop), as for a job that died running.
+		expect(await asOwner(`SELECT status FROM job WHERE project_id = $1 AND kind = 'alert_eval'`, [pid])).toEqual([{ status: 'done' }]);
+		await asOwner('DELETE FROM alert_event WHERE project_id = $1', [pid]);
+		await asOwner('DELETE FROM job WHERE project_id = $1', [pid]);
+	});
+
+	it('only the worker reaps: a signed-in user is refused (positive control: the worker context runs it)', async () => {
+		const u = await signUp('ReapRefused');
+		await expect(withUser(u.id, (db) => db.query('SELECT * FROM app_reap_expired_jobs(NULL)'))).rejects.toMatchObject({ code: '42501' });
+		await expect(withoutUser((db) => db.query("SELECT * FROM app_reap_expired_jobs(ARRAY[gen_random_uuid()])"))).resolves.toMatchObject({ rows: [] });
+	});
+});
+
 describe('the tick', () => {
 	it('an enqueue NOTIFYs job_queued at commit (what wakes the local worker)', async () => {
 		const u = await signUp('Notify');

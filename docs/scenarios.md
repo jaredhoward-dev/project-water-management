@@ -1351,7 +1351,7 @@ cumulativeImpact(baseline, singles, combined): CumulativeReport
   it as the acting user once the job is dead, `jobs/runner.ts`) gathers and
   stores the assessment as `failed`, and so does the next sibling to gather.
   The two deaths no hook can record, the claim killing a job whose lease
-  ran out with no attempts left (`app_claim_jobs`, in SQL) and a job whose
+  ran out with no attempts left (`app_reap_expired_jobs`, 421, in SQL) and a job whose
   user is no longer an editor (who can't write the assessment), are
   recorded by the tick's sweep after its jobs (301,
   `app_fail_stopped_assessments`, the worker only), so no row stays

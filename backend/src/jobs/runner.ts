@@ -26,7 +26,7 @@ import { erasePendingReportPdfs, type ReportPdfErasureResult } from '../reports/
 import { purgeReports, type ReportScheduleResult, scheduleDueReports } from '../reports/schedule.js';
 import { describeFailure, JOB_ERROR_MAX, JobError, JobRelease, JOB_CANCELLED, LeaseLostError, SUPERSEDED_NOTE } from './errors.js';
 import { handlers as builtInHandlers } from './handlers/index.js';
-import { claimJobs, type DeadReason, finishJob, finishJobOutcome, type JobStatus, nextJobDueSeconds, purgeJobs, queueStats, type QueueStats } from './queue.js';
+import { claimJobs, type DeadReason, type ReapedJob, reapExpiredJobs, finishJob, finishJobOutcome, type JobStatus, nextJobDueSeconds, purgeJobs, queueStats, type QueueStats } from './queue.js';
 import type { ClaimedJob, HandlerRegistry, JobHandler } from './registry.js';
 import { logEvent } from '../logging/logEvent.js';
 import { type MfaResetTickResult, runMfaResets } from '../auth/mfaReset.js';
@@ -126,6 +126,15 @@ async function afterDead(job: ClaimedJob, handler: JobHandler<unknown> | undefin
 	}
 	// What waited on it records its death (an assessment_yield job's assessment fails, 297).
 	if (handler?.onDead) await afterDeath(job, handler);
+}
+
+/**
+ * A job the reap killed after its lease ran out (421): logged by its reason as afterDead does, a failure being a dead
+ * letter (job_dead, the owners' job_dead check). Its handler's onDead isn't run (no worker holds it, and its payload's
+ * waiters are recorded by the tick's sweeps, 301 and 302).
+ */
+async function afterExpired(r: ReapedJob): Promise<void> {
+	await afterDead({ id: r.id, projectId: r.projectId, kind: r.kind, attempts: r.attempts } as ClaimedJob, undefined, r.deadReason);
 }
 
 /** A dead job's handler's onDead, as the acting user, after the death is recorded; a failure is logged, never thrown. */
@@ -310,6 +319,11 @@ export interface TickResult {
 	lost: number;
 	/** Handed back to the queue for a later tick, their attempt given back (JobRelease). */
 	released: number;
+	/**
+	 * Running jobs whose lease ran out (their worker died or timed out) with no attempts left, or with a cancel
+	 * pending, now dead (421 app_reap_expired_jobs), each logged by its reason as a death in runJob is (afterDead).
+	 */
+	expired: number;
 	/** How long the tick waited for jobs to come due (TickOptions.waitDueMs). */
 	waitedMs: number;
 	/**
@@ -413,6 +427,7 @@ export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 		dead: 0,
 		lost: 0,
 		released: 0,
+		expired: 0,
 		waitedMs: 0,
 		assessmentsFailed: 0,
 		packReproductionsFailed: 0,
@@ -479,8 +494,17 @@ export async function runTick(o: TickOptions = {}): Promise<TickResult> {
 	}
 	// One at a time, so a job's lease starts when it does, not when a batch was claimed.
 	while (result.claimed < maxJobs && Date.now() - started < budgetMs) {
-		const [job] = await withoutUser((db) => claimJobs(db, 1, leaseSeconds, o.projectIds));
+		// The reap first, in the claim's transaction (one now()), so no job dies of an expired lease unheard.
+		const { reaped, job } = await withoutUser(async (db) => {
+			const reaped = await reapExpiredJobs(db, o.projectIds);
+			const [job] = await claimJobs(db, 1, leaseSeconds, o.projectIds);
+			return { reaped, job };
+		});
+		for (const r of reaped) await afterExpired(r);
+		result.expired += reaped.length;
 		if (!job) {
+			// The deaths just reaped may have queued their project's job_dead check: claim once more to run it now.
+			if (reaped.length > 0) continue;
 			// Nothing due: wait for a job coming due soon, if there's time for it, else the tick is done.
 			const wait = await dueWait(o.waitDueMs ?? 0, started + budgetMs, o.projectIds);
 			if (wait === null) break;
