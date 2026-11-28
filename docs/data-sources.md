@@ -332,8 +332,9 @@ in `infra/feeds.tf`):
   the operator's contact (`FEEDS_CONTACT`), as every live fetch does.
 - **Access pattern:** once a day per feed (and **Run now**, rate-limited: 6,
   then one every 10 minutes), at most 24 requests a fetch
-  (`STATION_MAX_REQUESTS`), each covering at most the feed's
-  `maxDaysPerRequest` (default 31), re-reading the last `revisionDays`
+  (`STATION_MAX_REQUESTS`), each asking for at most the feed's
+  `maxDaysPerRequest` days (default 31), the hour past each end included
+  (a rain day fewer when that slack would pass the limit), re-reading the last `revisionDays`
   (default 7) for late readings.
 - **Limits we keep to (the polite-client checklist, as far as it applies):**
   one descriptive user agent with a contact; one request at a time per host,

@@ -342,6 +342,7 @@ export function stationFormatProblem(f: StationFormat): string | null {
 	if (f.recordsKeyedByTime && !['epoch_s', 'epoch_ms', 'iso'].includes(f.timeFormat) && tf) return tf;
 	if (f.timeZone !== undefined && !isTimeZone(f.timeZone)) return `“${clip(f.timeZone)}” is not a time zone (e.g. Africa/Johannesburg)`;
 	if (f.format === 'csv' && f.recordsKeyedByTime) return 'only JSON records can be keyed by time';
+	if (f.format === 'csv' && [f.time, f.value].some((c) => /^\s*0+\s*$/.test(c))) return 'CSV columns are numbered from 1 (the first column is 1)';
 	if (f.format === 'csv' && f.decimalComma && (f.delimiter ?? ',') === ',') return 'numbers with a decimal comma need another delimiter (; or tab)';
 	if (f.resolution === 'daily' && f.valueKind === 'cumulative') return 'a running total needs readings within the day (sub-daily)';
 	if (f.scale !== undefined && !(f.scale > 0 && f.scale <= 1000)) return 'the scale must be above 0 and at most 1000';

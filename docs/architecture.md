@@ -1222,8 +1222,15 @@ row names a source, where to read it and the series it merges into:
     that hasn't ended), and the ingest counts a
     feed caught up from the same function, so a caught-up feed queues no
     other fetch. A first fetch starts on `startDate` or 90 days back. A
-    fetch makes at most `STATION_MAX_REQUESTS` (24) requests of
-    `maxDaysPerRequest` (default 31) days, one after another, at most about
+    fetch makes at most `STATION_MAX_REQUESTS` (24) requests, each asking
+    for at most `maxDaysPerRequest` (default 31) days as the provider counts
+    its limit per call, the slack below included: a time-written span's
+    length, a date-written span's dates both ends included. A request whose
+    slack reaches past its rain days (a time-written URL; a date-written
+    sub-daily day ending on the next date) covers one rain day fewer, the
+    next starting the day after it ends (`feeds/stationRequest.ts`
+    `stationDaysPerRequest`), and saving a feed refuses a limit of 1 day that
+    no such request can keep to. Requests go one after another, at most about
     one a second to a host (`hostPacer`, its own pacer, never CHC's). A longer
     backfill walks a window at a time as DWS's does: a window that can't
     reach the end starts the day after the newest day or the last day read

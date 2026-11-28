@@ -482,6 +482,14 @@ describe('format checks', () => {
 		expect(stationFormatProblem({ ...daily, timeFormat: 'HH:mm' })).toMatch(/needs YYYY/);
 		expect(stationFormatProblem({ ...daily, valueKind: 'cumulative' })).toMatch(/sub-daily/);
 	});
+
+	it('refuses a CSV column numbered 0 (columns count from 1), which read every line as a time of “”', () => {
+		const csv: StationFormat = { format: 'csv', headerRow: false, time: '1', value: '2', timeFormat: 'iso', resolution: 'daily' };
+		expect(stationFormatProblem(csv)).toBeNull();
+		expect(stationFormatProblem({ ...csv, time: '0' })).toMatch(/numbered from 1/);
+		expect(stationFormatProblem({ ...csv, value: '00' })).toMatch(/numbered from 1/);
+		expect(() => readStationAnswer('2024-03-01,1', { ...csv, time: '0' })).toThrow(/numbered from 1/);
+	});
 });
 
 describe('the sample preview', () => {
