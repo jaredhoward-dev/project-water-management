@@ -446,6 +446,7 @@ describe('GET /projects/:id/reports/:jobId/pdf', () => {
 		// Positive control: a viewer is redirected. Signed locally: no request to storage is needed.
 		const res = await pdf(viewer, projectId, jobId);
 		expect(res.status).toBe(302);
+		expect((await viewer.call('GET', `/projects/${projectId}/reports/${jobId}`)).body.report.expired).toBe(false);
 		expect(res.headers.get('cache-control')).toBe('no-store');
 		expect(res.headers.get('referrer-policy')).toBe('no-referrer');
 		const location = res.headers.get('location')!;
@@ -467,6 +468,9 @@ describe('GET /projects/:id/reports/:jobId/pdf', () => {
 		await withUser(owner.id, (db) => db.query(`UPDATE report SET finished_at = now() - interval '7 days 1 hour' WHERE id = $1`, [r.id]));
 		const gone = await pdf(viewer, projectId, jobId);
 		expect(gone.status).toBe(404);
+		// The status says so too, so the page offers no download that would only answer this.
+		const status = await viewer.call('GET', `/projects/${projectId}/reports/${jobId}`);
+		expect(status.body.report).toMatchObject({ status: 'done', expired: true });
 		expect(((await gone.json()) as { error: string }).error).toBe('the PDF has expired: PDFs are kept for 7 days');
 		await asOwner('DELETE FROM job WHERE project_id = $1', [projectId]);
 	});

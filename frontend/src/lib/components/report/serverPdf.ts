@@ -22,6 +22,8 @@ export interface ReportView {
 	emailed: number;
 	/** Printed with each farm's registered volume, which this reader may not see (218, #523 G1): no download for them. */
 	volumesWithheld?: boolean;
+	/** Done more than 7 days ago: the PDF is deleted, so no download (backend store.ts pdfExpired). Absent from an older API. */
+	expired?: boolean;
 }
 
 export interface ReportStatus {
@@ -88,7 +90,7 @@ export function reportsApi(api: Pick<Api, 'request' | 'reports'>, projectId: str
  */
 function withLink(s: ReportStatus, url: string): ReportStatus {
 	const { url: _ignored, ...rest } = s;
-	return rest.report.status === 'done' && !rest.report.volumesWithheld ? { ...rest, url } : rest;
+	return rest.report.status === 'done' && !rest.report.volumesWithheld && !rest.report.expired ? { ...rest, url } : rest;
 }
 
 /** Still in hand: poll again. */
@@ -106,6 +108,7 @@ export function describeReport(r: ReportView, email: boolean): string {
 		case 'failed':
 			return `The PDF could not be made: ${r.error ?? 'no reason given'}.`;
 		case 'done': {
+			if (r.expired) return 'This PDF has expired: PDFs are kept for 7 days. Open the report to make it again.';
 			const pages = r.pages === 1 ? '1 page' : `${r.pages ?? '?'} pages`;
 			const mailed = email && r.emailed ? (r.error ? ` ${capital(r.error)}.` : ' The link is on its way by email.') : '';
 			return `PDF ready (${pages}).${mailed}`;

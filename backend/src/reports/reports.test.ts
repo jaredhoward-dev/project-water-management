@@ -15,7 +15,7 @@ import {
 	targetPath
 } from './render.js';
 import { applicantPackFileName, applicantPackPdfKey, packFileName, packPdfKey, packsBucket, reportFileName, reportKey, storageKind } from './storage.js';
-import { RENDER_ANSWER_WITHIN_MS, reportState } from './store.js';
+import { pdfExpired, RENDER_ANSWER_WITHIN_MS, reportState } from './store.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -101,6 +101,17 @@ describe('storageKind', () => {
 		expect(storageKind(' ')).toBe('local');
 		expect(storageKind('s3')).toBe('s3');
 		expect(() => storageKind('gcs')).toThrow('unknown STORAGE "gcs"');
+	});
+});
+
+describe('pdfExpired', () => {
+	const done = '2026-09-25T10:00:00.000Z';
+	const at = (ms: number) => new Date(done).getTime() + ms;
+	it('holds a PDF for REPORT_RETENTION_DAYS from when it finished, then calls it gone', () => {
+		expect(pdfExpired(done, at(7 * 86_400_000))).toBe(false);
+		expect(pdfExpired(done, at(7 * 86_400_000 + 1))).toBe(true);
+		// Never finished: nothing to expire.
+		expect(pdfExpired(null, at(30 * 86_400_000))).toBe(false);
 	});
 });
 

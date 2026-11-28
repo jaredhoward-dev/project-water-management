@@ -51,6 +51,13 @@ describe('reportsApi', () => {
 		expect(request.mock.calls[0]![2]).toEqual({ runId: 'r', against: 'p0:r0' });
 	});
 
+	it('offers no download for an expired PDF, and says it has gone', async () => {
+		const request = vi.fn(async () => ({ report: view({ status: 'done', pages: 3, finishedAt: '2026-09-01T10:00:00Z', expired: true }) }) as never);
+		const s = await reportsApi(fakeApi(request), 'p').get('j');
+		expect(s.url).toBeUndefined();
+		expect(describeReport(s.report, false)).toBe('This PDF has expired: PDFs are kept for 7 days. Open the report to make it again.');
+	});
+
 	it('links a done PDF to the API download route, built from the ids, never from the response', async () => {
 		const got = async (status: ReportView['status'], url?: string) => {
 			const request = vi.fn(async () => ({ report: view({ status }), ...(url === undefined ? {} : { url }) }) as never);
