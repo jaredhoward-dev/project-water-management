@@ -568,9 +568,22 @@ describe('calibrate', () => {
 		expect(calibrate(input, { budget: 150, seed: 9, validate: false, starts: 3 })).toEqual(three);
 	}, 60_000);
 
-	it('multi-start: starts are clamped to 1–MAX_STARTS, and cancelling stops the remaining starts', () => {
+	it('refuses starts, a budget or a seed that is not a number of runs, saying which, before any model run (round 4 H3)', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 2);
-		expect(calibrate(input, { budget: 10, validate: false, starts: 0 }).starts).toBe(1);
+		// Before, NaN starts planned no full fit and the report crashed reading the best of none (fulls[0]).
+		for (const starts of [NaN, Infinity, 0, -2]) {
+			expect(() => calibrate(input, { budget: 10, validate: false, starts }), String(starts)).toThrow(/starts must be a whole number from 1/);
+			expect(() => calibrationPlan(input, { budget: 10, validate: false, starts }), String(starts)).toThrow(/starts must be/);
+		}
+		for (const budget of [NaN, Infinity, 0, -5]) expect(() => calibrate(input, { budget, validate: false }), String(budget)).toThrow(/budget must be a positive number of model runs/);
+		for (const seed of [NaN, Infinity]) expect(() => calibrate(input, { budget: 10, validate: false, seed }), String(seed)).toThrow(/seed must be a finite number/);
+		// Positive control: the smallest valid ones fit.
+		expect(calibrate(input, { budget: 1, validate: false, starts: 1, seed: 0 }).budget).toBe(10);
+	});
+
+	it('multi-start: starts are capped at MAX_STARTS, and cancelling stops the remaining starts', () => {
+		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 2);
+		expect(calibrate(input, { budget: 10, validate: false, starts: 1 }).starts).toBe(1);
 		expect(calibrate(input, { budget: 10, validate: false, starts: 99 }).startResults).toHaveLength(MAX_STARTS);
 		const cut = calibrate(input, { budget: 100, validate: false, starts: 4, onProgress: (p) => p.start === 2 && p.evaluations >= 5 });
 		expect(cut.cancelled).toBe(true);

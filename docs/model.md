@@ -920,8 +920,9 @@ setting, so run comparison reads it as legacy.
       evaporation, so an all-zero row with a daily record runs.
     - **Fit provenance**: a fit records the series it ran on as
       `forcing.et0Daily`: start, length and SHA-256 of its values **through
-      the last day the fit scored** (`through`, `fitScoredThrough`: the fit's
-      and its validation tests' last day; `et0FitWindow`), not the whole
+      the last day the fit scored** (`through`, `fitScoredThrough`: the fit's,
+      its validation tests' and (round 4) its score on every observed day's
+      (`fitAllDays`, flagged days included) last day; `et0FitWindow`), not the whole
       series. A feed appends a day most days and re-reads its newest weeks,
       so a whole-series fingerprint would mark every fit stale the next day
       though no day it read changed. Changing, adding or removing the days
@@ -9072,7 +9073,10 @@ browser runs it in a Web Worker and a test can pin it. It doesn't change
   Nelder–Mead, which handles bounds and surfaces of 4+ parameters worse.
 - **Multi-start** (`starts`, engine ≥ 0.13.0, calibration research CR-2). The whole-record fit
   runs `starts` times (1–`MAX_STARTS` = 10; the app asks for
-  `DEFAULT_STARTS` = 5), each DDS search from its own seed:
+  `DEFAULT_STARTS` = 5; more are capped at 10, while starts that aren't a
+  number from 1, a budget that isn't a positive number of model runs, or a
+  seed that isn't finite are refused before any model run, round 4), each
+  DDS search from its own seed:
   `startSeed(seed, i) = (seed + i × 1 000 003) mod 2³¹`, so start 0 is the
   seed itself and one start is exactly the single-start fit. The lowest loss
   (penalty included) is kept, first on a tie; the validation fits and the
