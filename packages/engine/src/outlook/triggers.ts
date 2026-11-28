@@ -89,9 +89,13 @@ export interface ReviewStorageSample {
  * review date's month and day, in every water year the run holds that day
  * (the day before inside the run). The same day mapping as the analogues
  * (season.ts analogueStart: 29 February → 28 February in a common year).
+ * With `knownBy` (ISO), only the years whose storage is known by the start
+ * of that day (the sample's day on or before it), so a base run that reaches
+ * past it (a hindcast) lends no later year (ER-NEW-H4c).
  */
-export function reviewStorageHistory(input: ModelInput, baseRun: OutlookBaseRun, reviewDate: string): ReviewStorageSample[] {
+export function reviewStorageHistory(input: ModelInput, baseRun: OutlookBaseRun, reviewDate: string, knownBy?: string): ReviewStorageSample[] {
 	resolveSeason({ decisionDate: reviewDate, seasonEnd: reviewDate });
+	const last = knownBy === undefined ? Number.POSITIVE_INFINITY : toEpochDay(resolveSeason({ decisionDate: knownBy, seasonEnd: knownBy }).decisionDate);
 	const dams = farmDams(input).map((n) => seriesOf(baseRun, n.id, 'dam_storage'));
 	if (!dams.length) return [];
 	const r0 = toEpochDay(baseRun.startDate);
@@ -100,7 +104,7 @@ export function reviewStorageHistory(input: ModelInput, baseRun: OutlookBaseRun,
 	const wy0 = Number(baseRun.startDate.slice(0, 4)) - 1;
 	for (let wy = wy0; ; wy++) {
 		const day = analogueStart(reviewDate, wy);
-		if (day - 1 > r1) break;
+		if (day - 1 > r1 || day > last) break;
 		if (day - 1 < r0) continue;
 		let sum = 0;
 		for (const q of dams) {
@@ -454,13 +458,15 @@ export function reviewTriggerBands(raw: ModelInput, baseRun: OutlookBaseRun, opt
 	const representative = options.representative ?? 'lowerEdge';
 	const bandWarnings: string[] = [];
 	let history: ReviewStorageSample[] = [];
+	// Only what is known when the table is drawn: by the decision date, else the review date (ER-NEW-H4c).
+	const knownBy = options.decisionDate ?? options.reviewDate;
 	let bandSource: TriggerBandSource;
 	let edges: readonly number[];
 	if (options.edgesM3) {
 		edges = options.edgesM3;
 		bandSource = 'explicit';
 	} else {
-		history = reviewStorageHistory(input, baseRun, options.reviewDate);
+		history = reviewStorageHistory(input, baseRun, options.reviewDate, knownBy);
 		edges = tercileEdges(history);
 		bandSource = edges.length ? 'historicalTerciles' : 'wholeRange';
 		if (!edges.length) bandWarnings.push(`Only ${history.length} year${history.length === 1 ? '' : 's'} of storage on the review date in the record: too few for tercile bands, so the table has one band.`);
@@ -469,7 +475,7 @@ export function reviewTriggerBands(raw: ModelInput, baseRun: OutlookBaseRun, opt
 	const drawn = storageBands(edges, capacity);
 	bandWarnings.push(...drawn.warnings);
 	// The lowest band's floor (engine ≥ 1.11.0): the lowest storage on record for the review date, whatever drew the edges.
-	const floor = lowestBandFloor(bandSource === 'explicit' ? reviewStorageHistory(input, baseRun, options.reviewDate) : history, drawn.bands[0]!);
+	const floor = lowestBandFloor(bandSource === 'explicit' ? reviewStorageHistory(input, baseRun, options.reviewDate, knownBy) : history, drawn.bands[0]!);
 	if (floor.warning) bandWarnings.push(floor.warning);
 	const bands = drawn.bands.map((band, i) => {
 		const fromRecord = i === 0 && floor.fromRecord;

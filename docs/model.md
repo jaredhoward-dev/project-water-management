@@ -13631,7 +13631,10 @@ year), and season day i takes the stretch's day i. So:
 By default (`outlookAnalogues`) every water year whose stretch lies wholly
 inside the base run, with rain from some source on every day, is an
 analogue, except the season's own year (`theSeason`: in a hindcast it is
-the answer). One the record holds only in part is listed as
+the answer) and any year whose stretch overlaps the season (also
+`theSeason`: a 366-day season with no 29 February reaches the next year's
+first day, so the year before's stretch would end on the season's own
+decision date; ER-NEW-H4b). One the record holds only in part is listed as
 `outsideRecord`, one with a rainless day as `missingRain`. A list of years
 can be given instead (the season's own allowed: that is how the test
 checks the method reproduces the base run).
@@ -13877,8 +13880,11 @@ above the capacity, repeated or not a number is left out with a warning;
 an edge at the capacity makes a top band of full dams only. By default
 the edges are the **terciles** (33⅓ and 66⅔ percentiles, type 7) of the
 base run's total storage at the end of the day before the review date's
-month and day, in every year the run holds it (`reviewStorageHistory`,
-the analogues' day mapping: 29 February is 28 February in a common year):
+month and day, in every year the run holds it up to the decision date
+(the review date without one; a base run that reaches further, a hindcast,
+lends no later year, ER-NEW-H4c; the lowest band's floor likewise)
+(`reviewStorageHistory`, the analogues' day mapping: 29 February is
+28 February in a common year):
 three bands as S3's table has, and terciles because that is how SAWS
 states a seasonal forecast (below / near / above normal, design §2
 finding 3); a **judgement** following that convention, pending the

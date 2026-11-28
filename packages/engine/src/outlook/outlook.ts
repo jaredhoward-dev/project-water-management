@@ -82,7 +82,7 @@ export type OutlookExclusionReason =
 	| 'outsideRecord'
 	/** A day of its stretch has no rain from any source in the base run. */
 	| 'missingRain'
-	/** It is the season itself (left out by default; list it to include it, e.g. a hindcast check). */
+	/** It is the season itself, or its stretch overlaps the season (left out by default; list it to include it, e.g. a hindcast check). */
 	| 'theSeason'
 	/** Listed twice. */
 	| 'duplicate'
@@ -109,7 +109,7 @@ function finalRain(run: OutlookBaseRun): number[] {
 /**
  * The analogue years for a season. `years` absent: every water year whose
  * stretch (season.ts) lies inside the base run with rain on every day,
- * except the season's own. `years` given: those, in the order given, the
+ * except the season's own and any whose stretch overlaps the season. `years` given: those, in the order given, the
  * season's own allowed. Each one left out is listed with its reason.
  */
 export function outlookAnalogues(baseRun: OutlookBaseRun, season: OutlookSeason, years?: readonly number[]): { analogues: OutlookAnalogue[]; excluded: OutlookExcluded[] } {
@@ -134,7 +134,10 @@ export function outlookAnalogues(baseRun: OutlookBaseRun, season: OutlookSeason,
 			// A stretch wholly outside the record isn't a candidate at all.
 			if (toEpochDay(a.to) < r0 || toEpochDay(a.from) > r1) continue;
 			const why = check(wy);
-			if (why === null && wy !== own) analogues.push(a);
+			// The season's own, or one whose stretch overlaps the season (a 366-day season with no 29 February
+			// reaches the next year's first day): its weather would be the season's own days (ER-NEW-H4b).
+			const overlaps = toEpochDay(a.from) <= s.to && toEpochDay(a.to) >= s.from;
+			if (why === null && wy !== own && !overlaps) analogues.push(a);
 			else excluded.push({ waterYear: wy, reason: why ?? 'theSeason' });
 		}
 	} else {
