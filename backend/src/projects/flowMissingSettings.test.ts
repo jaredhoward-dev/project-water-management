@@ -2,8 +2,8 @@
 // refusals (a cap is refused, never cut), and how a copy's or import's fresh series ids follow.
 import { CHECKS_KEPT_MAX, EXCLUSIONS_MAX, FLOW_MISSING_RECORDS_MAX, WARNING_KEPT_NOTE_MAX, WARNINGS_KEPT_MAX } from '@water-management/engine';
 import { describe, expect, it } from 'vitest';
-import { remapSettingSeriesIds, settingSeriesIds } from './flowMissingSettings.js';
-import { FitRecord, patchSettings, SettingsPatch } from './settings.js';
+import { remapForcingIds, remapSettingSeriesIds, settingSeriesIds } from './flowMissingSettings.js';
+import { FitRecord, patchSettings, remapSettingNodeIds, SettingsPatch } from './settings.js';
 
 const OBS = 'f0000000-0000-4000-8000-000000000001';
 const LOG = 'f0000000-0000-4000-8000-000000000002';
@@ -168,5 +168,40 @@ describe('SettingsPatch.warningsKept (issue #611)', () => {
 		const full = Array.from({ length: WARNINGS_KEPT_MAX }, (_, i) => kept(i));
 		expect(SettingsPatch.parse({ warningsKept: full }).warningsKept).toHaveLength(WARNINGS_KEPT_MAX);
 		expect(messages({ warningsKept: [...full, kept(WARNINGS_KEPT_MAX)] })).toEqual([`kept warnings: at most ${WARNINGS_KEPT_MAX}; reopen some before keeping more`]);
+	});
+});
+
+describe('a fit record’s forcing follows the nodes and series it names (remapForcingIds)', () => {
+	const [unit, station, other, gone] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+	const forcing = {
+		apanUnits: { dataset: 'Invented', units: { [unit]: Array(12).fill(150) } },
+		unitRain: { units: [{ nodeId: unit, rainKey: `rain_station_mm#${station}`, stationPatch: [`station:${other}`, 'chirps'] }], reference: { gauge: `rain_catchment_mm@${unit}`, unitId: unit } },
+		catchmentStation: { stationId: station, correctAgainst: gone, patch: [`station:${other}`] }
+	};
+
+	it('rewrites ids in values and keys, inside longer strings too, and leaves an id not in the map as it was', () => {
+		const [u2, s2, o2] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+		const out = remapForcingIds(forcing, new Map([[unit, u2], [station, s2], [other, o2]])) as typeof forcing;
+		expect(Object.keys(out.apanUnits.units)).toEqual([u2]);
+		expect(out.unitRain.units[0]).toEqual({ nodeId: u2, rainKey: `rain_station_mm#${s2}`, stationPatch: [`station:${o2}`, 'chirps'] });
+		expect(out.unitRain.reference).toEqual({ gauge: `rain_catchment_mm@${u2}`, unitId: u2 });
+		expect(out.catchmentStation).toEqual({ stationId: s2, correctAgainst: gone, patch: [`station:${o2}`] });
+	});
+
+	it('runs on the top-level and each location’s fit record, for node ids and series ids alike', () => {
+		const u2 = crypto.randomUUID();
+		const s2 = crypto.randomUUID();
+		const settings = { fitRecord: { forcing }, calibrationZones: [{ nodeId: crypto.randomUUID(), fitRecord: { forcing } }] };
+		const byNode = remapSettingNodeIds(settings, new Map([[unit, u2]])) as typeof settings;
+		expect(byNode.fitRecord.forcing.unitRain.units[0]!.nodeId).toBe(u2);
+		expect(byNode.calibrationZones[0]!.fitRecord.forcing.unitRain.units[0]!.nodeId).toBe(u2);
+		const bySeries = remapSettingSeriesIds(settings, new Map([[station, s2]])) as typeof settings;
+		expect(bySeries.fitRecord.forcing.catchmentStation.stationId).toBe(s2);
+		expect(bySeries.calibrationZones[0]!.fitRecord.forcing.catchmentStation.stationId).toBe(s2);
+	});
+
+	it('names the forcing’s stations among the series the settings name, so a copy pairs them even when the settings no longer do', () => {
+		const ids = settingSeriesIds({ fitRecord: { forcing } });
+		for (const id of [station, other, gone]) expect(ids.has(id)).toBe(true);
 	});
 });
