@@ -3,6 +3,7 @@
 // [EWR analysis] pivot.
 import { monthOfEpochDay, toEpochDay, waterYearIndex, waterYearOf } from '../calendar';
 import type { EwrCompliance, EwrComplianceGrid } from '../project';
+import { shortfall } from './simulate';
 
 /** One site to grid: its daily shortfall in the workbook's sign (≤ 0 = short). */
 export interface EwrSite {
@@ -80,4 +81,43 @@ export function ewrCompliance(
 		outlet: one(outlet),
 		farms: farms.map(one)
 	};
+}
+
+/** The outlet's daily EWR test over a run (outletEwrDays). */
+export interface OutletEwrDays {
+	/** Assessed days the outflow was below the EWR. */
+	daysNotMet: number;
+	/** Days whose EWR or outflow wasn't a finite number: neither met nor not met (ER-NEW-H8). */
+	unassessed: number;
+	/** daysNotMet ÷ the assessed days; 0 without one. */
+	fraction: number;
+}
+
+/**
+ * The outlet test day by day (summary.catchment.ewrDaysNotMet): a day is not
+ * met when the simulated outflow is below the EWR (simulate.ts shortfall's
+ * float-noise tolerance). A day whose EWR or outflow isn't a finite number is
+ * unassessed (ER-NEW-H8): never counted met, left out of the fraction's days,
+ * and its shortfall in `short` (when given, filled with each assessed short
+ * day's AA ≤ 0) stays 0, so no reader of the ewr_shortfall series sums a NaN.
+ * Before, such a day failed every comparison and so read as met.
+ */
+export function outletEwrDays(simulated: ArrayLike<number>, ewr: ArrayLike<number>, days: number, short?: Float64Array): OutletEwrDays {
+	let daysNotMet = 0;
+	let unassessed = 0;
+	for (let t = 0; t < days; t++) {
+		const q = simulated[t]!;
+		const e = ewr[t]!;
+		if (!Number.isFinite(q) || !Number.isFinite(e)) {
+			unassessed++;
+			continue;
+		}
+		const d = shortfall(q, e, Math.max(q, e));
+		if (d < 0) {
+			daysNotMet++;
+			if (short) short[t] = d;
+		}
+	}
+	const assessed = days - unassessed;
+	return { daysNotMet, unassessed, fraction: assessed > 0 ? daysNotMet / assessed : 0 };
 }

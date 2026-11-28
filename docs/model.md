@@ -818,7 +818,12 @@ The same sheet also:
   The app offers only the gauge and the logger (engine ≥ 0.10.0, audit P1).
 - Carries the **pragmatic EWR** for the day's month (AF), the **simulated
   outflow** at the outflow gauge (AG), an "EWR not met" flag (AJ = 1 when
-  AG < AF) and the shortfall volume (AK = AG − AF when not met).
+  AG < AF) and the shortfall volume (AK = AG − AF when not met). The app's
+  outlet test (`summary.catchment.ewrDaysNotMet`, `network/ewr.ts`
+  `outletEwrDays`) leaves a day whose EWR or outflow isn't a finite number
+  unassessed (ER-NEW-H8): never counted met, out of `ewrFractionDaysNotMet`'s
+  days, its `ewr_shortfall` 0, and counted in `ewrDaysUnassessed` (absent when
+  none). Before, such a day failed the comparison and read as met.
 - Reports mean annual runoff and mean daily runoff (all days and summer only)
   for observed and simulated flow.
 
