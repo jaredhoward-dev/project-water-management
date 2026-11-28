@@ -107,7 +107,8 @@ test('a fresh owner goes from an empty project to a report: delineate, sub-catch
 	await expect(review.getByTestId('start-unit')).toHaveCount(2);
 	await expect(review.getByTestId('start-unit').first().getByTestId('start-composite-dam')).toContainText('Its composite dam: Valley dam.');
 	await startSheet(page).getByTestId('start-tick-all').click();
-	await expect(review.getByTestId('start-rest')).toContainText('Area 0.00 km²');
+	await expect(review.getByTestId('start-tick-rest')).not.toBeChecked();
+	await expect(review.getByTestId('start-rest-empty')).toHaveText('The units’ boundaries cover the catchment, so nothing is left for it: Tick every value leaves it out.');
 	await startSheet(page).getByTestId('start-apply').click();
 	await page.getByRole('alertdialog', { name: 'Apply the ticked values?' }).getByRole('button', { name: 'Apply' }).click();
 	await expect(page.getByTestId('start-sheet')).toHaveAttribute('data-step', 'data');
@@ -127,7 +128,10 @@ test('a fresh owner goes from an empty project to a report: delineate, sub-catch
 	await expect(listItem(page, 'unit-rain')).toHaveAttribute('data-status', 'done');
 	await expect(listItem(page, 'unit-map')).toHaveAttribute('data-status', 'done');
 
-	// 7. Rain from the boundary, from its link: Apply on Data feeds, and the item is Done back on the Map.
+	// Every unit reads its own rain now, so the boundary's rain is optional (round 4).
+	await expect(listItem(page, 'rain')).toContainText('(optional)');
+
+	// 7. Rain from the boundary anyway, from its link: Apply on Data feeds, and the item is Done back on the Map.
 	await startSheet(page).getByRole('link', { name: 'Rain from the boundary' }).click();
 	const boundaryRain = page.getByRole('region', { name: 'Rain from the catchment boundary' });
 	await boundaryRain.getByTestId('boundary-rain-apply').click();
