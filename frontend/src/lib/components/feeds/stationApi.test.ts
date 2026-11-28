@@ -216,6 +216,25 @@ describe('presets', () => {
 		for (const p of STATION_PRESETS) expect(stationFormatOf(p.apply(emptyStationDraft())), p.id).toHaveProperty('format');
 	});
 
+	it('Weather Underground: the URL sends the required date, and reads obsTimeLocal in both shapes it comes in', () => {
+		// The PWS Historical 2.0 doc (developer.weather.com/docs/openapi/pws-historical-2-0): `date` (YYYYMMDD) is
+		// required, startDate/endDate (up to 31 days) the range; a synthetic answer of its documented shape.
+		const wu = STATION_PRESETS.find((p) => p.id === 'wu-pws-daily')!.apply(emptyStationDraft());
+		const q = new globalThis.URL(wu.url.replace(/\{(station|start|end)\}/g, 'X')).searchParams;
+		expect([...q.keys()].sort()).toEqual(['date', 'endDate', 'format', 'startDate', 'stationId', 'units']);
+		expect(wu.url).toContain('date={start}');
+		expect(wu.url).toContain('units=m');
+		const f = stationFormatOf({ ...wu, station: 'IKAAPS12', secret: 'abc-12345' });
+		const format = 'format' in f ? f.format : (null as never);
+		const now = Date.parse('2026-11-15T12:00:00Z');
+		const day = (local: string, mm: number) => ({ stationID: 'IKAAPS12', tz: 'Africa/Johannesburg', obsTimeLocal: local, epoch: 0, qcStatus: 1, metric: { precipTotal: mm, tempAvg: 22 } });
+		// As documented (ISO 8601 with the offset), and as the space-separated wall time some answers carry.
+		const documented = JSON.stringify({ observations: [day('2026-11-12T17:00:00+02:00', 1.2), day('2026-11-13T17:00:00+02:00', 0), day('2026-11-14T17:00:00+02:00', 4.6)] });
+		expect(previewStationAnswer(documented, format, now)).toMatchObject({ startDate: '2026-11-12', values: [1.2, 0, 4.6] });
+		const spaced = JSON.stringify({ observations: [day('2026-11-13 23:59:54', 0.4), day('2026-11-14 23:59:58', 2)] });
+		expect(previewStationAnswer(spaced, format, now)).toMatchObject({ startDate: '2026-11-13', values: [0.4, 2] });
+	});
+
 	it('read a sample of their own shape', () => {
 		const now = Date.parse('2026-11-15T12:00:00Z');
 		const csv = stationFormatOf(STATION_PRESETS.find((p) => p.id === 'csv-5min')!.apply(emptyStationDraft()));

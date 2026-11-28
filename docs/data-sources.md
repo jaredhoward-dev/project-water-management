@@ -316,6 +316,13 @@ in `infra/feeds.tf`):
   parameter, Basic) and how to read the answer (CSV or JSON, the date and
   value fields, time zone, day boundary, scale, missing markers), with
   presets for known providers ([api.md](./api.md), [ui.md](./ui.md)).
+  The Weather Underground PWS preset follows The Weather Company's PWS
+  Historical 2.0 reference for `/v2/pws/history/daily`
+  (<https://developer.weather.com/docs/openapi/pws-historical-2-0>, read
+  2026-11-28): the required `date` and a `startDate`/`endDate` range of up
+  to 31 days (YYYYMMDD), `units=m`, the key in `apiKey`; daily summaries
+  under `observations`, dated by `obsTimeLocal` (ISO 8601, read as `iso`),
+  rain in `metric.precipTotal`.
 - **Hosts:** none fixed. Each feed asks only its own https URL, on port 443,
   through its own guarded client, never `FEED_HOSTS`: every address checked
   at connect time (no private, loopback, link-local, CGNAT or reserved
