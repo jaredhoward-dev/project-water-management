@@ -1180,6 +1180,16 @@ section it belongs to, with the example that taught it.
   disabled rule until the page got one). Tint the row and say **off** in
   words beside its number. A switch says its state too ("On" / "Off" beside the
   track, part of its target), so the state never rests on the knob's side.
+- **Don't fade a region to mean "busy" either.** Calibration dimmed the run
+  on screen to `opacity: 0.7` while another loaded (`--text-muted` fell to
+  2.94:1 in light, 3.81:1 in dark), and EWR's tools and Outputs' sections,
+  inert while busy, went to 0.55 (`--text` 3.95:1, `--text-muted` 2.25:1).
+  An inactive control is exempt from 1.4.3; the text around it isn't. Keep
+  the region `aria-busy`, say it in a `role="status"` line where the picker
+  is (the run line, the section header), and dim only the controls
+  (`[inert] :global(:is(button, input, select, textarea, .btn))`).
+  `src/lib/a11y/busyContrast.test.ts` refuses a faded busy, loading or
+  inert region.
 - **Categorical colour: the Crops & demand pattern.** Use it for anything
   shown as one colour per item (crops, units, runs, scenarios, sources):
   - **The palette** is the ordered token set `--series-1`, `-2`, `-3`, `-5`,
@@ -2138,9 +2148,15 @@ Interaction details that bit:
   data, set together when the data arrive (`FlowVsReserve`'s `drawn`,
   `ReserveYearsChart`'s `drawnRuns`/`drawnKey`). And actions keyed on the
   record drawn: the tools' Run buttons would start a job on a run the
-  header no longer names, so their section is `inert` (and dimmed) while
+  header no longer names, so their section is `inert` (its controls dimmed) while
   busy, not removed, so the page keeps its height. A record that fails to
   load clears the page to its error, so nothing stale stays.
+- **A component never hard-codes an id.** The evidence report shows two
+  licence-impact boards, and both headings were `impact-board-h`, so each
+  board's `aria-labelledby` named the first. Build ids from `$props.id()`;
+  a parent that names its section by a child's heading passes the id in
+  (`LicenceImpactBoard`'s `headingId`). `busyContrast.test.ts` lists the
+  components it checks.
 
 ## 5. Testing
 

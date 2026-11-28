@@ -250,6 +250,7 @@
 			<span>· {fmtDay(pick.run.startDate)} – {fmtDay(pick.run.endDate)}</span>
 			<span>· engine {pick.run.engineVersion}</span>
 			{#if summary && !busy}<span>· {ewrRuleText(summary)}</span>{/if}
+			<span role="status" data-testid="river-busy">{#if busy}· loading its record; the run before’s stays below until it is in…{/if}</span>
 		</span>
 	{:else}
 		<span>Whether enough water stays in the river for its Ecological Reserve, run by run.</span>
@@ -622,7 +623,8 @@
 	.river-body[aria-busy='true'] {
 		cursor: progress;
 	}
-	.tools[inert] {
+	/* Only the controls dim (an inactive control is exempt from WCAG 1.4.3); the text keeps its full contrast. */
+	.tools[inert] :global(:is(button, input, select, textarea, .btn)) {
 		opacity: 0.55;
 	}
 	.run-pick select {

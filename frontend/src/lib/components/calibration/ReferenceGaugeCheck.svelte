@@ -36,6 +36,8 @@
 		/** The scaled record's legend label, as on the hydrograph. */
 		lineLabel?: string;
 	} = $props();
+	// The months table's id: the check is a component, so never a fixed one ($props.id(), ui-playbook § 4).
+	const uid = $props.id();
 
 	// The monthly comparison: the chart's x is the month's place in the list, labelled by its name; a gap month is null.
 	const vol = $derived(volumeUnit(monthly));
@@ -135,10 +137,10 @@
 						? ` (${gaps} ${gaps === 1 ? 'month' : 'months'} here)`
 						: ''}. The reference record is dashed."
 				/>
-				<button type="button" class="btn btn-sm" aria-expanded={showMonths} aria-controls="ref-months" onclick={() => (showMonths = !showMonths)}
+				<button type="button" class="btn btn-sm" aria-expanded={showMonths} aria-controls="{uid}-months" onclick={() => (showMonths = !showMonths)}
 					>{showMonths ? 'Hide' : 'Show'} the monthly volumes</button
 				>
-				<div class="table-wrap" id="ref-months" hidden={!showMonths}>
+				<div class="table-wrap" id="{uid}-months" hidden={!showMonths}>
 					<table class="data" data-testid="reference-monthly-table">
 						<caption>Monthly volume ({vol.text}) over the days all three flows have a value</caption>
 						<thead>
