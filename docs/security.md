@@ -17,9 +17,10 @@ personal information under POPIA (see [plan.md questions](./plan.md#questions-fo
   and on the e2e API server (`PASSWORD_HASH_FAST=1`, an override Lambda
   refuses at startup) new hashes use the smallest parameters. An account
   hashed before 2026-10 has a **bcrypt** hash (`bcryptjs`, cost 12), which
-  still checks; its next successful sign-in, or adding an authenticator
-  (the other check that keeps the account; `rehashFor`/`storeRehash` in
-  `auth/routes.ts`), replaces it with an Argon2id one (only if it is still
+  still checks; its next right password anywhere (sign-in, adding a
+  factor, changing the address or the password, deleting the account,
+  which a refusal can leave in place; `rehashFor`/`storeRehash` in
+  `auth/routes.ts`, `auth/auth.db.test.ts`), replaces it with an Argon2id one (only if it is still
   the hash just checked; it revokes no session; issue #382). Changing or
   resetting the password replaces it anyway. Until
   then bcrypt reads only the first 72 bytes of its password. A hash with
@@ -57,7 +58,10 @@ personal information under POPIA (see [plan.md questions](./plan.md#questions-fo
   signed-in account only) until the token would have expired, and the same
   one-statement check reads it (`app_session_state`), so a copied cookie
   stops working at sign-out, not 7 days later. The account's other sessions
-  stay signed in. Tests: `auth/session.db.test.ts` "signing out". Rotating
+  stay signed in. A sign-in left at the code step ends with it: its
+  two-step challenge is revoked the same way and its `wm_mfa` cookie
+  cleared (`auth/mfa.db.test.ts` "signing out at the code step"). Tests:
+  `auth/session.db.test.ts` "signing out". Rotating
   `AUTH_JWT_SECRET` logs everyone out.
 - Login returns the same error for an unknown email and a wrong password.
 - **Sign-in lockout** (`login_throttle`, `backend/src/auth/routes.ts`

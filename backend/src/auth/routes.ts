@@ -16,7 +16,7 @@ import { attachment } from '../export/csv.js';
 import { DEFAULT_TIME_ZONE, localDate } from '../projects/timeZone.js';
 import { requireUser, type AuthEnv } from './middleware.js';
 import { dummyHash, hashPassword, needsRehash, verifyPassword } from './password.js';
-import { clearSession, issueMfaChallenge, issueSession, revokeSession } from './session.js';
+import { clearMfaChallenge, clearSession, issueMfaChallenge, issueSession, revokeMfaChallenge, revokeSession } from './session.js';
 import { confirmedMethods } from './mfa.js';
 import { hasConfirmedFactor, requireCodeIfEnrolled } from './stepUp.js';
 import { clearDevice, issueDevice, trustedDevice } from './device.js';
@@ -114,8 +114,15 @@ export async function checkPasswordAgain(c: Context<AuthEnv>, route: LoginFailur
 	}
 	// A right password clears the record it was counted on, as at sign-in: otherwise every right one counted as a
 	// failure, and the fifth (asking for an address change again, say) locked the owner's own sign-in.
-	await withUser(userId, (db) => attemptSucceeded(db, row.email, device));
-	return { email: row.email, locale: row.locale, passwordHash: row.password_hash };
+	// A legacy bcrypt hash (or older Argon2id parameters) is upgraded while the password is in hand, as at sign-in
+	// (storeRehash: only if it is still the one just checked). The hash returned is the one now stored, so
+	// change-password's "still the one" check passes after an upgrade.
+	const upgraded = await rehashFor(typed, row.password_hash);
+	await withUser(userId, async (db) => {
+		await attemptSucceeded(db, row.email, device);
+		await storeRehash(db, userId, row.password_hash, upgraded);
+	});
+	return { email: row.email, locale: row.locale, passwordHash: upgraded ?? row.password_hash };
 }
 
 /**
@@ -131,10 +138,10 @@ export async function rehashFor(password: string, checked: string): Promise<stri
 /**
  * Stores what rehashFor made, inside the caller's transaction as the account,
  * only if the hash is still the one just checked, so a concurrent change or
- * reset wins. Revokes nothing. Every route that checks the password and keeps
- * the account (sign-in, adding an authenticator) upgrades through this pair;
- * change-password and the reset replace the hash anyway, and deleting the
- * account removes it.
+ * reset wins. Revokes nothing. Every route that checks the password upgrades
+ * through this pair: sign-in, adding a factor, and checkPasswordAgain
+ * (changing the address or the password, deleting the account, which a
+ * refusal can leave in place); the reset replaces the hash anyway.
  */
 export async function storeRehash(db: Db, userId: string, checked: string, upgraded: string | null): Promise<void> {
 	if (upgraded) await db.query('UPDATE app_user SET password_hash = $3 WHERE id = $1 AND password_hash = $2', [userId, checked, upgraded]);
@@ -454,6 +461,9 @@ export const authRoutes = new Hono<AuthEnv>()
 	.post('/logout', async (c) => {
 		await revokeSession(c);
 		clearSession(c);
+		// A sign-in left at the code step (a shared computer) ends too: its challenge is revoked and its cookie cleared.
+		await revokeMfaChallenge(c);
+		clearMfaChallenge(c);
 		return c.body(null, 204);
 	})
 	// Sign out every device, this one included: move the session watermark to

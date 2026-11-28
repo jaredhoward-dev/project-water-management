@@ -237,6 +237,24 @@ describe('signing in with two steps', () => {
 	});
 });
 
+describe('signing out at the code step', () => {
+	// Someone who typed the password on a shared computer and walked away from the code step: signing out (the
+	// sign-in page's "Start again" / any sign-out) must end that challenge too, so the next person can't finish it.
+	it('clears the challenge cookie and ends it on the server: a copy can no longer buy a session (positive control: it could before)', async () => {
+		const u = await enrolled('MfaOutChallenge');
+		const first = await login(u);
+		expect(first.challenge).toBeDefined();
+		// Positive control: an untouched challenge still buys a session with a right code.
+		expect((await anon('POST', '/auth/mfa/verify', { code: code(u.secret) }, first.challenge)).status).toBe(200);
+		const { challenge } = await login(u);
+		const out = await anon('POST', '/auth/logout', undefined, challenge);
+		expect(out.status).toBe(204);
+		expect(out.headers.getSetCookie().some((c) => c.startsWith(`${MFA_CHALLENGE_COOKIE}=;`))).toBe(true);
+		const late = await anon('POST', '/auth/mfa/verify', { code: code(u.secret) }, challenge);
+		expect(late).toMatchObject({ status: 401, body: { code: 'mfa_challenge_expired' } });
+	});
+});
+
 describe('turning it off, and new recovery codes', () => {
 	it('turning off needs a right code; then the factor and the codes are gone and sign-in is one step again', async () => {
 		const u = await enrolled('MfaOff');
