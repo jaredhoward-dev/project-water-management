@@ -11127,7 +11127,7 @@ read it before.
   tag, with a line saying every other figure of the run covers the days
   before the forecast only, and every "X of N days" beside them counts N
   over those days too (`overview/latestRun.ts` `historyDays`, issue #51: the
-  EWR card, the EWR page's tiles, the unit results table's record). Every daily chart of a forecast run (EWR vs
+  EWR card, the EWR page's tiles, the unit results table's record, and the printed report's Results section, whose cover's period alone counts every day, `report/sections.ts` `reportPeriod`). Every daily chart of a forecast run (EWR vs
   outflow, the hydrograph, dam storage, supply vs demand, the explorer, the
   runoff model's stores, the printed report's two charts, Compare runs'
   overlay)
@@ -12447,7 +12447,10 @@ read it before.
   quantile map on (engine ≥ 1.53.0) CHIRPS after the map
   (`rain_chirps_mapped`), which the catchment daily CSV puts in adjacent
   columns after rain used. The summary CSV lists the 12 monthly factors,
-  and the map's month table when it was on.
+  and the map's month table when it was on. Every water year the summary
+  CSV (and so the .xlsx export) writes is labelled as the app writes it,
+  2001 → "2001/02": the fit's left-out years and ranges and both double-mass
+  checks too (`export/run-tables.ts`; a bare 2001 reads as the year it ends in).
 - **Assurance of supply** (`#res-assurance`, on Hydrological units after the
   curtailment table; its stress grid opens on the unit `unit=` picks, and
   follows a new pick (issue #444); under *Units & users* on the Runs tab until issue #17;

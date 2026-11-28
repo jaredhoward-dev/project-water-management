@@ -1109,6 +1109,7 @@ describe('rain-source block (engine ≥ 0.30.0)', () => {
 });
 
 describe('double-mass block (engine ≥ 0.18.0)', () => {
+	// Every water year as the rest of the export and the app write it, 2001 → "2001/02": a bare 2001 reads as the year it ends in.
 	const year = (wy: number, ratio: number, cum: number) => ({
 		waterYear: wy, days: 365, catchmentMm: 100 * ratio, chirpsMm: 100, ratio, cumChirpsMm: cum * 100, cumCatchmentMm: cum * 150, residualPct: -2.5
 	});
@@ -1128,14 +1129,14 @@ describe('double-mass block (engine ≥ 0.18.0)', () => {
 			'Double-mass check: catchment rain vs CHIRPS',
 			'Whole-record slope: catchment / CHIRPS (×),1.5',
 			'Segment from water year,to water year,Years,Shared days,Slope (×)',
-			'2001,2010,10,3650,1.5',
-			'2011,2016,6,2190,2.1',
+			'2001/02,2010/11,10,3650,1.5',
+			'2011/12,2016/17,6,2190,2.1',
 			'Break after water year,Slope before (×),Slope after (×),Change (%),Pettitt p,BIC gain',
-			'2010,1.5,2.1,40,0.01,9',
+			'2010/11,1.5,2.1,40,0.01,9',
 			'Water year,Shared days,Catchment rain (mm),CHIRPS (mm),Ratio (×),Cumulative catchment (mm),Cumulative CHIRPS (mm),Residual (%)',
-			'2001,365,150,100,1.5,150,100,-2.5',
-			'2002,365,150,100,1.5,300,200,-2.5',
-			'Water years too short to judge,2000'
+			'2001/02,365,150,100,1.5,150,100,-2.5',
+			'2002/03,365,150,100,1.5,300,200,-2.5',
+			'Water years too short to judge,2000/01'
 		]);
 	});
 
@@ -1145,7 +1146,7 @@ describe('double-mass block (engine ≥ 0.18.0)', () => {
 		expect([...doubleMassLines(undefined)][1]).toMatch(/before engine 0\.18\.0/);
 		const lines = [...summaryCsvLines(meta, { ...summary, dataQuality: { observedAgreement: null, doubleMass: dm } })];
 		expect(lines).toContain('Double-mass check: catchment rain vs CHIRPS');
-		expect(lines).toContain('2010,1.5,2.1,40,0.01,9');
+		expect(lines).toContain('2010/11,1.5,2.1,40,0.01,9');
 		expect([...summaryCsvLines(meta, summary)]).toContain('Run made before engine 0.18.0: no double-mass check');
 	});
 });
@@ -1171,7 +1172,7 @@ describe('CHIRPS bias factors block', () => {
 		expect(lines[5]).toBe('Jan,2,pooled (all months),2,no,100,200,100,0');
 		expect(lines[11]!.split(',')[8]).toBe('31'); // Jul: days CHIRPS filled in
 		expect(lines[14]!.startsWith('Pooled,2,all months together')).toBe(true);
-		expect(lines[15]).toBe('Water years left out of the fit,1999');
+		expect(lines[15]).toBe('Water years left out of the fit,1999/00');
 		expect(lines).toHaveLength(16); // a run before engine 0.18.0 says no more
 	});
 
@@ -1188,9 +1189,9 @@ describe('CHIRPS bias factors block', () => {
 			})
 		];
 		expect(lines.slice(15)).toEqual([
-			'Water years left out of the fit,1994 1997',
-			'of which far below CHIRPS,1994',
-			'of which a kept-dry run CHIRPS contradicts,1997,1997-12-20 to 1998-02-02,45,CHIRPS on the kept-dry days (mm),120,limit (mm),150',
+			'Water years left out of the fit,1994/95 1997/98',
+			'of which far below CHIRPS,1994/95',
+			'of which a kept-dry run CHIRPS contradicts,1997/98,1997-12-20 to 1998-02-02,45,CHIRPS on the kept-dry days (mm),120,limit (mm),150',
 			'Days of flagged zero runs left out (treated as missing),63',
 			'Days listed as missing left out,5',
 			'Kept-dry days kept in the fit,20'
@@ -1225,7 +1226,7 @@ describe('CHIRPS bias factors block', () => {
 			pooled: corr.pooled, months: corr.months, fallbackDays: 31, correctedDays: 31, fallbackRawMm: 10, fallbackCorrectedMm: 17
 		});
 		const all = [...chirpsFactorLines({ ...corr, fitPeriod: { period: 'all', ranges: [], segments: [] }, fitWindow: { fromWaterYear: 1990, toWaterYear: 2014 } })];
-		expect(all.slice(16)).toEqual(['Fit period,whole record', 'Fitted on water years,1990,2014']);
+		expect(all.slice(16)).toEqual(['Fit period,whole record', 'Fitted on water years,1990/91,2014/15']);
 		const ranges = [{ fromWaterYear: 1990, toWaterYear: 1999, reason: 'old network' }, { fromWaterYear: 2005, toWaterYear: 2014, reason: 'new network' }];
 		const lines = [
 			...chirpsFactorLines({
@@ -1236,14 +1237,14 @@ describe('CHIRPS bias factors block', () => {
 			})
 		];
 		expect(lines[16]).toBe('Fit period,listed water years: 1990/91–1999/00 (old network); 2005/06–2014/15 (new network)');
-		expect(lines[17]).toBe('All ranges together: fitted on water years,1990,2013');
+		expect(lines[17]).toBe('All ranges together: fitted on water years,1990/91,2013/14');
 		expect(lines[18]).toMatch(/^A range month too thin/);
 		expect(lines[19]).toBe('Shared days outside the listed fit ranges left out of every fit,1826');
-		expect(lines[20]).toBe('Fit range,1990,1999,reason,old network,fitted on water years,1990,1998,fills water years,record start,2001');
+		expect(lines[20]).toBe('Fit range,1990/91,1999/00,reason,old network,fitted on water years,1990/91,1998/99,fills water years,record start,2001/02');
 		expect(lines[21]!.startsWith('Month,Factor applied,Source')).toBe(true);
 		expect(lines[22]).toBe('Oct,2,own month,2,no,100,200,100,0');
 		expect(lines[34]!.startsWith('Pooled,2,all months together')).toBe(true);
-		expect(lines[35]).toBe('Fit range,2005,2014,reason,new network,fitted on water years,2005,2013,fills water years,2002,record end');
+		expect(lines[35]).toBe('Fit range,2005/06,2014/15,reason,new network,fitted on water years,2005/06,2013/14,fills water years,2002/03,record end');
 		expect(lines).toHaveLength(50);
 	});
 
@@ -1828,6 +1829,23 @@ describe('plausibility checks block (engine ≥ 0.25.0)', () => {
 		ewrShortfall: Array.from({ length: days }, (_, t) => (t >= 365 && t < 465 ? -1 : 0)),
 		reserve: [],
 		areaKm2: 10
+	});
+
+	it('labels the flow double-mass check’s water years as the rest of the export does, 2001 → 2001/02', () => {
+		const flowDoubleMass = {
+			flowKind: 'flow_observed_m3s',
+			wholeSlope: 0.1,
+			segments: [{ fromWaterYear: 2001, toWaterYear: 2010, years: 10, days: 3650, slope: 0.1 }],
+			breaks: [{ afterWaterYear: 2010, slopeBefore: 0.1, slopeAfter: 0.2, change: 1, pettittP: 0.01, bicGain: 9, simulatedSlopeBefore: 0.1, simulatedSlopeAfter: 0.1, unexplained: 1, unexplainedDry: 1, unexplainedWet: 1, hint: 'gauge' }],
+			years: [{ waterYear: 2001, days: 365, rainMm: 500, observedMm: 50, simulatedMm: 55, ratio: 0.1, cumRainMm: 500, cumObservedMm: 50, cumSimulatedMm: 55 }],
+			skippedYears: [2000]
+		} as unknown as NonNullable<NonNullable<RunSummary['plausibility']>['flowDoubleMass']>;
+		const lines = [...plausibilityLines({ ...checks!, flowDoubleMass })];
+		const at = lines.indexOf('Double-mass check: observed flow vs rain');
+		expect(lines[at + 4]).toBe('2001/02,2010/11,10,3650,0.1');
+		expect(lines[at + 6]!.startsWith('2010/11,0.1,0.2,')).toBe(true);
+		expect(lines[at + 8]!.startsWith('2001/02,365,500,')).toBe(true);
+		expect(lines[at + 9]).toBe('Water years too short to judge,2000/01');
 	});
 
 	it('writes the dry season, each water year of the naturalised check, the rain-source split and the curves', () => {
