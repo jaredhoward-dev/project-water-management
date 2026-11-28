@@ -898,6 +898,23 @@ alerts plug in as a further kind.
   Each tick also purges finished jobs
   after 30 days, settled pack notices and erratum notices after 30, report rows after 8, and invites 90 days past their expiry
   (`app_purge_invites`, 048), and ended second-factor resets after 90 days (`app_mfa_reset_purge`, 205).
+  Each purge (jobs, invites, deleted notes, the erasure log, the assistant's
+  usage, billing events, pack and erratum notices, report rows, deleted
+  reports' PDFs, alerts, alert answers) runs in its own transaction through
+  `purgeStep`, as the billing sweeps run through `billingStep`: one that
+  throws (a broken function, a lock timeout) is logged as
+  `tick_purge_step_failed` with its step and SQLSTATE only, listed in the
+  tick result's `purgeFailed`, and tried next tick, while the rest of the
+  tick (billing sweeps, feeds, report schedule, alerts, jobs, emails) still
+  runs. Before, one purge failing every time stopped every tick. The worker
+  reports the count as `PurgeStepsFailed`, which the `purge-tick-failed`
+  alarm reads. The tick's other global steps (the feed, report and alert
+  schedules, the stopped assessment and pack re-run sweeps, and the alert,
+  notice, licence record, second-factor reset, renewal and plan email
+  sends) run the same way through `tickStep`: `tick_step_failed`,
+  `stepsFailed`, `TickStepsFailed`, the `tick-step-failed` alarm. Only the
+  claim loop and the closing queue stats still fail the tick ([deployment.md
+  § Background jobs](./deployment.md#background-jobs)).
 - **Failure**: the transaction rolls back, and the failure is recorded in a new
   one. Retries back off `2^attempts` minutes; after `max_attempts` (default
   5), or on a failure no retry can fix (bad input, a lost role, no handler),

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import type { TickResult } from './jobs/runner.js';
 
-const tick: TickResult = { purged: 1, invitesPurged: 0, notesPurged: 0, erasuresPurged: 0, assistantPurged: 0, billingEventsPurged: 0, staffGrantsExpired: 0, reverseTrialsExpired: 0, reportsRefunded: 0, catchmentsPaused: 0, subscriptionsLapsed: 0, billingFailed: [], claimed: 3, done: 1, failed: 1, dead: 1, lost: 0, released: 0, expired: 2, waitedMs: 0, stats: { due: 2, running: 0, oldestDueSeconds: 420 },
+const tick: TickResult = { purged: 1, invitesPurged: 0, notesPurged: 0, erasuresPurged: 0, assistantPurged: 0, billingEventsPurged: 0, staffGrantsExpired: 0, reverseTrialsExpired: 0, reportsRefunded: 0, catchmentsPaused: 0, subscriptionsLapsed: 0, billingFailed: [], purgeFailed: [], stepsFailed: [], claimed: 3, done: 1, failed: 1, dead: 1, lost: 0, released: 0, expired: 2, waitedMs: 0, stats: { due: 2, running: 0, oldestDueSeconds: 420 },
 	alerts: { scheduled: 0, purged: 0, sent: 7, skipped: 1, failed: 2, digests: 1 },
 	packNotices: { purged: 0, sent: 0, skipped: 0, failed: 0 },
 	erratumNotices: { purged: 0, queued: 0, sent: 0, skipped: 0, failed: 0 },
@@ -47,14 +47,26 @@ describe('metricLine', () => {
 		expect(line._aws.Timestamp).toBe(1_700_000_000_000);
 		expect(line._aws.CloudWatchMetrics[0].Namespace).toBe(METRIC_NAMESPACE);
 		expect(METRIC_NAMESPACE).toBe('water-management/Jobs');
-		expect(line._aws.CloudWatchMetrics[0].Metrics.map((m: { Name: string }) => m.Name)).toEqual(['OldestDueJobAgeSeconds', 'JobsDead', 'JobsFailed', 'AlertMailsSent', 'AlertMailsFailed', 'BillingStepsFailed']);
+		expect(line._aws.CloudWatchMetrics[0].Metrics.map((m: { Name: string }) => m.Name)).toEqual(['OldestDueJobAgeSeconds', 'JobsDead', 'JobsFailed', 'AlertMailsSent', 'AlertMailsFailed', 'BillingStepsFailed', 'PurgeStepsFailed', 'TickStepsFailed']);
 		// JobsDead: 1 died running, 2 reaped after their lease ran out (421).
-		expect(line).toMatchObject({ OldestDueJobAgeSeconds: 420, JobsDead: 3, JobsFailed: 1, AlertMailsSent: 7, AlertMailsFailed: 2, BillingStepsFailed: 0 });
+		expect(line).toMatchObject({ OldestDueJobAgeSeconds: 420, JobsDead: 3, JobsFailed: 1, AlertMailsSent: 7, AlertMailsFailed: 2, BillingStepsFailed: 0, PurgeStepsFailed: 0, TickStepsFailed: 0 });
 	});
 
 	it('counts the billing sweeps that failed (infra/alarms.tf billing_tick_failed reads it)', () => {
 		const line = JSON.parse(metricLine({ ...tick, billingFailed: ['staff_grant_expire', 'plan_pause'] }));
 		expect(line.BillingStepsFailed).toBe(2);
+	});
+
+	it('counts the purges that failed (infra/alarms.tf purge_tick_failed reads it)', () => {
+		const line = JSON.parse(metricLine({ ...tick, purgeFailed: ['jobs', 'alert_answers', 'report_pdfs'] }));
+		expect(line.PurgeStepsFailed).toBe(3);
+		expect(line.BillingStepsFailed).toBe(0);
+	});
+
+	it('counts the other tick steps that failed (infra/alarms.tf tick_step_failed reads it)', () => {
+		const line = JSON.parse(metricLine({ ...tick, stepsFailed: ['alert_send', 'fail_stopped_assessments'] }));
+		expect(line.TickStepsFailed).toBe(2);
+		expect(line.PurgeStepsFailed).toBe(0);
 	});
 });
 
