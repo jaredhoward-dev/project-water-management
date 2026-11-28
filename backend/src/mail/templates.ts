@@ -4,6 +4,7 @@
 // and display names are user-controlled and these emails go to addresses the
 // user merely typed in.
 import { dayText } from '@water-management/engine';
+import { REPORT_RETENTION_DAYS } from '@water-management/engine/retention';
 import { language } from '@water-management/engine/languages';
 import { PLAN_ENDED_GRACE_DAYS } from '@water-management/engine/plans';
 import { DEFAULT_TIME_ZONE } from '../projects/timeZone.js';
@@ -377,7 +378,7 @@ export type ReportMailFacts = {
  * before it hands out a short-lived download link: the email itself grants
  * nothing, and a forwarded one opens nothing for a non-member.
  */
-export function reportReadyMail(to: string, url: string, f: ReportMailFacts): Mail {
+export function reportReadyMail(to: string, url: string, f: ReportMailFacts, keptDays: number = REPORT_RETENTION_DAYS): Mail {
 	const pages = `${f.pages} ${f.pages === 1 ? 'page' : 'pages'}`;
 	return render('report_ready', to, `Catchment report: ${f.projectName} — ${PRODUCT}`, {
 		heading: `The report for ${f.projectName} is ready`,
@@ -388,7 +389,7 @@ export function reportReadyMail(to: string, url: string, f: ReportMailFacts): Ma
 			'Sign in to download it. You need to be a member of the project.'
 		],
 		action: { label: 'Download the report', url },
-		footer: ['The PDF is kept for 7 days.', "If you weren't expecting this, a member of the project sent it to you; you can ignore it."]
+		footer: [`The PDF is kept for ${keptDays} ${keptDays === 1 ? 'day' : 'days'}.`, "If you weren't expecting this, a member of the project sent it to you; you can ignore it."]
 	});
 }
 

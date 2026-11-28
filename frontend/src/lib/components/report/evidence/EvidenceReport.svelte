@@ -69,7 +69,8 @@
 		signoffs = null,
 		signoffTarget = null,
 		onsignoffchange,
-		timeZone
+		timeZone,
+		errataSince = null
 	}: {
 		report: EvidenceReport;
 		projectId: string;
@@ -85,6 +86,8 @@
 		onsignoffchange?: (next: SignoffList['signoffs'] | null) => void;
 		/** The project's IANA zone, which every run, pack, nomination, revision, citation and sign-off date is read in (issues #860, #864); undefined = the default zone. */
 		timeZone?: string;
+		/** A pack's errata found since it froze its manifest (132): the validation statement lists them apart from the recorded ones. */
+		errataSince?: { issued: boolean; errata: readonly { id: string; summary: string }[] } | null;
 	} = $props();
 
 	const app = $derived(report.mode === 'application');
@@ -458,7 +461,7 @@
 					<p class="na">WR2012 five-statistic table (MAR, mean of logs, SD, log SD, seasonal index): not assessed for this run (no WR2012 reference, no complete water year, or a run from before engine 1.19.0). When there is one, the calibration record above shows it (CR-28).</p>
 				{/if}
 				<h3>Validation statement, data quality and limitations</h3>
-				<ValidationStatement summary={sum} engineVersion={id.baseline.engineVersion} legacy={id.baseline.runoffModel === 'legacy'} fitEngineVersion={runFitEngineVersions(base?.settings, sum)} headingLevel={4} />
+				<ValidationStatement summary={sum} engineVersion={id.baseline.engineVersion} legacy={id.baseline.runoffModel === 'legacy'} fitEngineVersion={runFitEngineVersions(base?.settings, sum)} recordedErrata={report.verification.errata} {errataSince} headingLevel={4} />
 				<h3>Nomination history</h3>
 				<div class="table-wrap">
 					<table class="data compact" data-testid="evidence-nominations">

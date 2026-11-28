@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApi } from '#lib/api/client.js';
-import { describeReport, describeSchedule, emptyScheduleDraft, isPending, type ReportView, reportsApi, scheduleDraftToBody, scheduleStatus } from './serverPdf';
+import { REPORT_RETENTION_DAYS } from '@water-management/engine';
+import { describeReport, describeSchedule, pdfKeptText, emptyScheduleDraft, isPending, type ReportView, reportsApi, scheduleDraftToBody, scheduleStatus } from './serverPdf';
 
 const tz = process.env.TZ;
 afterEach(() => {
@@ -55,7 +56,8 @@ describe('reportsApi', () => {
 		const request = vi.fn(async () => ({ report: view({ status: 'done', pages: 3, finishedAt: '2026-09-01T10:00:00Z', expired: true }) }) as never);
 		const s = await reportsApi(fakeApi(request), 'p').get('j');
 		expect(s.url).toBeUndefined();
-		expect(describeReport(s.report, false)).toBe('This PDF has expired: PDFs are kept for 7 days. Open the report to make it again.');
+		expect(describeReport(s.report, false)).toBe(`This PDF has expired: PDFs are kept for ${REPORT_RETENTION_DAYS} days. Open the report to make it again.`);
+		expect(describeReport(s.report, false, 3)).toBe('This PDF has expired: PDFs are kept for 3 days. Open the report to make it again.');
 	});
 
 	it('links a done PDF to the API download route, built from the ids, never from the response', async () => {
@@ -76,6 +78,14 @@ describe('reportsApi', () => {
 	it('gives no link to a PDF printed with each farm’s registered volume that the reader may not see (218, #523 G1)', async () => {
 		const request = vi.fn(async () => ({ report: view({ status: 'done', volumesWithheld: true }) }) as never);
 		expect((await reportsApi(fakeApi(request), 'p').get('j')).url).toBeUndefined();
+	});
+});
+
+describe('pdfKeptText', () => {
+	it('says the retention from REPORT_RETENTION_DAYS, so changing the constant changes the text', () => {
+		expect(pdfKeptText()).toBe(`PDFs are kept for ${REPORT_RETENTION_DAYS} days.`);
+		expect(pdfKeptText(3)).toBe('PDFs are kept for 3 days.');
+		expect(pdfKeptText(1)).toBe('PDFs are kept for 1 day.');
 	});
 });
 

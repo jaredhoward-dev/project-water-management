@@ -383,7 +383,7 @@
 		<PackActions {projectId} {pack} issue={detail.issue} manifestMatches={detail.manifestMatches} {canEdit} onchange={reload} />
 		<Lazy load={loadReport}>
 			{#snippet children(EvidenceReportView)}
-				<EvidenceReportView {report} {projectId} {stamp} {verify} frozen {signoffs} signoffTarget={{ kind: 'pack', id: pack!.id }} onsignoffchange={reload} {timeZone} />
+				<EvidenceReportView {report} {projectId} {stamp} {verify} frozen {signoffs} signoffTarget={{ kind: 'pack', id: pack!.id }} onsignoffchange={reload} {timeZone} errataSince={{ issued: pack!.issuedAt !== null, errata: detail!.errataFoundSince }} />
 			{/snippet}
 		</Lazy>
 	{/if}
