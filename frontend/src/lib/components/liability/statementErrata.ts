@@ -36,3 +36,18 @@ export function statementErrata(engineErrata: readonly Erratum[], serverIds: rea
 		return e ? row(e) : { id, summary: null, appliesWhen: null, fixedIn: null, known: false };
 	});
 }
+
+/** An erratum as an evidence document froze it (its `verification.errata`). */
+export type RecordedErratum = Pick<Erratum, 'id' | 'summary' | 'appliesWhen' | 'fixedIn'>;
+
+/**
+ * The statement's rows in an evidence document: the errata the document
+ * recorded (B.1's), in its own words, so the statement and B.1 are one
+ * list. Never this build's catalogue: an issued pack's text is fixed.
+ */
+export function recordedStatementErrata(recorded: readonly RecordedErratum[]): StatementErratum[] {
+	return recorded.map((e) => ({ id: e.id, summary: e.summary, appliesWhen: e.appliesWhen, fixedIn: e.fixedIn, known: true }));
+}
+
+/** The heading of the errata found since a pack froze its manifest (132), shown apart from the recorded list. */
+export const errataSinceHeading = (issued: boolean): string => (issued ? 'Errata found since this pack was issued' : 'Errata found since this draft was made');

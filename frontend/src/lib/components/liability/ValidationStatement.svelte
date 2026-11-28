@@ -11,7 +11,7 @@
 	import { validationStatement, type FitEngines, type RunSummary } from '@water-management/engine';
 	import { fmtDay, fmtNum } from '#lib/format/number.js';
 	import { ENGINE_BUILD } from './engineBuild';
-	import { statementErrata } from './statementErrata';
+	import { errataSinceHeading, recordedStatementErrata, statementErrata, type RecordedErratum } from './statementErrata';
 
 	let {
 		summary,
@@ -19,6 +19,8 @@
 		legacy,
 		fitEngineVersion = null,
 		errata = undefined,
+		recordedErrata = null,
+		errataSince = null,
 		headingLevel = 3
 	}: {
 		summary: RunSummary;
@@ -28,6 +30,13 @@
 		fitEngineVersion?: FitEngines;
 		/** The run's errata ids as the API worked them out (RunMeta.errata); absent: the engine's own list for its version. */
 		errata?: readonly string[] | null;
+		/**
+		 * An evidence document's frozen errata (its verification.errata, B.1's list): the rows, word for word, in place of
+		 * `errata` and the engine's list, so one document never shows two lists.
+		 */
+		recordedErrata?: readonly RecordedErratum[] | null;
+		/** Errata found since its pack froze its manifest (132): listed apart, under their own heading. */
+		errataSince?: { issued: boolean; errata: readonly { id: string; summary: string }[] } | null;
 		/** The level of its own headings (Calibration, Data quality, Known limitations): one below the heading it sits under. */
 		headingLevel?: 3 | 4;
 	} = $props();
@@ -35,7 +44,7 @@
 
 	// The site build's record (release builds only); validationStatement shows it only for its own engine version.
 	const v = $derived(validationStatement({ summary, engineVersion, legacy, fitEngineVersion }, ENGINE_BUILD));
-	const errataRows = $derived(statementErrata(v.errata, errata));
+	const errataRows = $derived(recordedErrata ? recordedStatementErrata(recordedErrata) : statementErrata(v.errata, errata));
 	const uid = `vs-${Math.random().toString(36).slice(2, 9)}`;
 	const metric = (x: number | null, id: string) => (x == null ? '–' : id === 'pbias' ? `${fmtNum(x, 1)} %` : fmtNum(x, 2));
 </script>
@@ -140,6 +149,12 @@
 		</div>
 	{:else}
 		<p>None recorded for this engine version in docs/engine-errata.md.</p>
+	{/if}
+	{#if errataSince?.errata.length}
+		<div data-errata-since>
+			<p><strong>{errataSinceHeading(errataSince.issued)}:</strong> added to docs/engine-errata.md after the list above was recorded; not part of it.</p>
+			<ul>{#each errataSince.errata as e (e.id)}<li><strong>{e.id}</strong> {e.summary}</li>{/each}</ul>
+		</div>
 	{/if}
 
 	<svelte:element this={h} id="{uid}-lim">Known limitations</svelte:element>

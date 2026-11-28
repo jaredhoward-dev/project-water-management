@@ -1492,7 +1492,12 @@ the pack prints:
   ([engine-errata.md](./engine-errata.md), `errataFor`) over the runs'
   engines, less the recorded ids, in the list's order. The manifest, its
   hash and `errata` never change: an erratum added to engine-errata.md
-  after issue shows here, apart and marked "found since issue";
+  after issue shows here, apart and marked "found since issue". In the
+  report itself, the validation statement lists the document's own recorded
+  errata (B.1's, word for word, `recordedStatementErrata`), never the site's
+  catalogue, and the pack page's ones found since under "Errata found since
+  this pack was issued" (or "… this draft was made"), so one document never
+  shows two lists (`liability/ValidationStatement.svelte`);
 - `signers` `[{ fullName, registrationBody, registrationCategory,
   registrationField, registrationNo, signedAt, kind, registrationCheck,
   statementVersion, earlierStatement }]`, every sign-off of the pack, in the
