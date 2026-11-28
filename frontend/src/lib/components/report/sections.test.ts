@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Run } from '#lib/api/types.js';
 import { FORECAST_RAIN_NOTE, REPORT_NOT_EVIDENCE, REPORT_NOT_SIGNED } from '@water-management/engine';
-import { disclaimerSection, forecastNote, isReportReady, readFirst, reportCharts, reportRunName, reportSections, reportStamp, reportTimeZone } from './sections';
+import { disclaimerSection, forecastNote, isReportReady, readFirst, reportCharts, reportPeriod, reportRunName, reportSections, reportStamp, reportTimeZone } from './sections';
 
 const tz = process.env.TZ;
 afterEach(() => {
@@ -170,5 +170,18 @@ describe('readFirst (the cover box)', () => {
 		expect(readFirst(sections, [], true).notEvidence).toBe(REPORT_NOT_EVIDENCE);
 		expect(readFirst(sections, [], false).notEvidence).toBeNull();
 		expect(readFirst(sections, [signer], true).notEvidence).toBeNull();
+	});
+});
+
+describe('the report’s day counts (issue #51 on the printed report)', () => {
+	it('counts a forecast run’s summary figures over its recorded days, as the Runs tab does, and its period over every day', () => {
+		// 1 Jan to 31 Jan, forecast from 25 Jan: 31 days in the run, 24 recorded.
+		const run = { startDate: '2022-01-01', endDate: '2022-01-31', forecastFrom: '2022-01-25' };
+		expect(reportPeriod(run)).toEqual({ days: 31, summaryDays: 24, summaryEnd: '2022-01-24' });
+	});
+
+	it('counts an ordinary run over all its days', () => {
+		expect(reportPeriod({ startDate: '2022-01-01', endDate: '2022-01-31', forecastFrom: null })).toEqual({ days: 31, summaryDays: 31, summaryEnd: '2022-01-31' });
+		expect(reportPeriod({ startDate: '2022-01-01', endDate: '2022-01-31' })).toEqual({ days: 31, summaryDays: 31, summaryEnd: '2022-01-31' });
 	});
 });
