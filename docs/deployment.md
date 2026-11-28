@@ -749,7 +749,8 @@ Applied 2026-10-04 (minimal tier), and tested plan-only with mocked providers in
   arrivals, the worker heartbeat, RDS free storage, CloudFront 5xx, API
   Lambda errors and throttles (`lambda-throttles`: the API at its reserved
   concurrency, issue #541), `unhandled_error`, `mail_send_failed`,
-  `run_stamp_drift` and `client_error`, 15 alarm metrics; 18 once `ingest_image_tag` is set, with the data mirror's
+  `run_stamp_drift`, `client_error`, `billing-tick-failed` (§ Billing
+  alarms), `purge-tick-failed` and `tick-step-failed` (§ Background jobs), 18 alarm metrics; 21 once `ingest_image_tag` is set, with the data mirror's
   two freshness alarms and `mirror-backfill-failed` (§ The data mirror),
   and one more with `billing_provider = "stripe"`, `billing-orphan-failed`
   (§ Billing alarms).
@@ -1406,6 +1407,33 @@ runs in production as `JOB_TRANSPORT=sqs` (infra/jobs.tf):
   (a metric filter on the worker's `job_dead` log line; a cancelled or
   superseded job logs `job_cancelled` or `job_superseded` instead). A project with the
   `job_dead` alert on also emails its owners ([§ Alert emails](#alert-emails)).
+  `purge-tick-failed` (`infra/alarms.tf`, essential tier) pages on a retention
+  purge (`purgeStep` in `backend/src/jobs/runner.ts`) that failed in each
+  of three hours running (the embedded metric `PurgeStepsFailed`; `Sum > 0`
+  for three 1-hour periods, slower than `billing-tick-failed`'s 15 minutes
+  because retention runs in days). A failing purge no longer stops the
+  tick, so jobs, feeds and alerts go on, but personal information it should
+  delete (deleted notes, assistant usage, alerts) stays past its retention
+  while it fails. Search the worker's log group for `event =
+  tick_purge_step_failed`: `step` names the purge (`jobs`, `invites`,
+  `deleted_notes`, `erasure_log`, `assistant`, `billing_events`,
+  `pack_notices`, `erratum_notices`, `reports`, `report_pdfs`, `alerts`,
+  `alert_answers`) and `code` its SQLSTATE (the message is never logged). A
+  lock timeout (`55P03`) that persists points at a long transaction on that
+  table; anything else is a bug in its SQL function, fixed by a migration
+  and a backend release. It clears on the first hour with every purge run.
+  `tick-step-failed` (`infra/alarms.tf`, essential tier) does the same for
+  the tick's other global steps (`tickStep`): `Sum > 0` of `TickStepsFailed`
+  for three 5-minute periods, the pace `worker-errors` paged at when such a
+  throw failed the whole invocation. Search for `event = tick_step_failed`;
+  `step` is one of `feeds_schedule`, `report_schedule`, `alert_schedule`,
+  `fail_stopped_assessments`, `fail_stopped_pack_reproductions`,
+  `alert_send`, `pack_notice_send`, `erratum_sweep`, `erratum_notice_send`,
+  `licence_record_notices`, `mfa_resets`, `renewal_notices`,
+  `plan_notices`. While one fails, that schedule queues nothing or those
+  emails wait in their queue; the rest of the tick goes on. The claim loop
+  and the closing queue stats are not isolated: a failure there still fails
+  the invocation (`worker-errors`).
   On a first deploy the worker is Terraform's stub, which throws on every
   tick until the first backend release: `worker-errors` goes to ALARM (and
   emails) within minutes of the apply, but the heartbeat stays OK (a failed

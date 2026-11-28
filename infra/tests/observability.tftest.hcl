@@ -829,8 +829,10 @@ run "essential_alarm_tier" {
       length(aws_cloudwatch_metric_alarm.client_error),
       length(aws_cloudwatch_log_metric_filter.client_error),
       length(aws_cloudwatch_metric_alarm.billing_tick_failed),
+      length(aws_cloudwatch_metric_alarm.purge_tick_failed),
+      length(aws_cloudwatch_metric_alarm.tick_step_failed),
     ] : n == 1]) && length(aws_cloudwatch_log_metric_filter.mail_send_failed) == 2 && length(aws_cloudwatch_log_metric_filter.run_stamp_drift) == 2
-    error_message = "alarm_tier = \"essential\" must keep the 16 essential alarms and the filters that feed them."
+    error_message = "alarm_tier = \"essential\" must keep the 18 essential alarms and the filters that feed them."
   }
 
   assert {
@@ -902,6 +904,57 @@ run "billing_tick_alarm" {
   }
 }
 
+# A retention purge failing in three hours running pages (jobs/runner.ts purgeStep): the worker's embedded
+# PurgeStepsFailed metric, on the essential tier production runs.
+run "purge_tick_alarm" {
+  command = plan
+
+  variables {
+    alarm_tier = "essential"
+  }
+
+  assert {
+    condition = (
+      length(aws_cloudwatch_metric_alarm.purge_tick_failed) == 1 &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].namespace == "water-management/Jobs" &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].metric_name == "PurgeStepsFailed" &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].statistic == "Sum" &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].comparison_operator == "GreaterThanThreshold" &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].threshold == 0 &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].period * aws_cloudwatch_metric_alarm.purge_tick_failed[0].evaluation_periods == 10800 &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].evaluation_periods == 3 &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].treat_missing_data == "notBreaching" &&
+      aws_cloudwatch_metric_alarm.purge_tick_failed[0].alarm_actions == toset([aws_sns_topic.alerts.arn])
+    )
+    error_message = "A retention purge failing in three hours running (the worker's PurgeStepsFailed, water-management/Jobs) must page the alerts topic on the essential tier."
+  }
+}
+
+# Any other tick step failing three ticks running pages (jobs/runner.ts tickStep): the worker's embedded
+# TickStepsFailed metric, at the pace worker-errors paged at when such a throw failed the invocation.
+run "tick_step_alarm" {
+  command = plan
+
+  variables {
+    alarm_tier = "essential"
+  }
+
+  assert {
+    condition = (
+      length(aws_cloudwatch_metric_alarm.tick_step_failed) == 1 &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].namespace == "water-management/Jobs" &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].metric_name == "TickStepsFailed" &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].statistic == "Sum" &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].comparison_operator == "GreaterThanThreshold" &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].threshold == 0 &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].period * aws_cloudwatch_metric_alarm.tick_step_failed[0].evaluation_periods == 900 &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].treat_missing_data == "notBreaching" &&
+      aws_cloudwatch_metric_alarm.tick_step_failed[0].alarm_actions == toset([aws_sns_topic.alerts.arn])
+    )
+    error_message = "A tick step failing for 15 minutes (the worker's TickStepsFailed, water-management/Jobs) must page the alerts topic on the essential tier."
+  }
+}
+
 run "no_billing_orphan_alarm_without_stripe" {
   command = plan
 
@@ -928,7 +981,9 @@ run "no_alarm_tier" {
       length(aws_cloudwatch_metric_alarm.lambda_errors) == 0 &&
       length(aws_cloudwatch_log_metric_filter.mail_send_failed) == 0 &&
       length(aws_cloudwatch_log_metric_filter.run_stamp_drift) == 0 &&
-      length(aws_cloudwatch_metric_alarm.run_stamp_drift) == 0
+      length(aws_cloudwatch_metric_alarm.run_stamp_drift) == 0 &&
+      length(aws_cloudwatch_metric_alarm.purge_tick_failed) == 0 &&
+      length(aws_cloudwatch_metric_alarm.tick_step_failed) == 0
     )
     error_message = "alarm_tier = \"none\" must create no alarms."
   }

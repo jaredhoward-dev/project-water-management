@@ -89,7 +89,11 @@ export function metricLine(r: TickResult, now = Date.now()): string {
 						{ Name: 'AlertMailsSent', Unit: 'Count' },
 						{ Name: 'AlertMailsFailed', Unit: 'Count' },
 						// Billing sweeps that threw this tick (runner.ts billingStep): infra/alarms.tf billing_tick_failed.
-						{ Name: 'BillingStepsFailed', Unit: 'Count' }
+						{ Name: 'BillingStepsFailed', Unit: 'Count' },
+						// Purges that threw this tick (runner.ts purgeStep): infra/alarms.tf purge_tick_failed.
+						{ Name: 'PurgeStepsFailed', Unit: 'Count' },
+						// The tick's other global steps that threw (runner.ts tickStep): infra/alarms.tf tick_step_failed.
+						{ Name: 'TickStepsFailed', Unit: 'Count' }
 					]
 				}
 			]
@@ -100,7 +104,9 @@ export function metricLine(r: TickResult, now = Date.now()): string {
 		JobsFailed: r.failed,
 		AlertMailsSent: r.alerts.sent,
 		AlertMailsFailed: r.alerts.failed,
-		BillingStepsFailed: r.billingFailed.length
+		BillingStepsFailed: r.billingFailed.length,
+		PurgeStepsFailed: r.purgeFailed.length,
+		TickStepsFailed: r.stepsFailed.length
 	});
 }
 

@@ -61,7 +61,7 @@ budget_monthly_usd = 110
 # import it if there is one, then set 10 and apply).
 # cost_anomaly_threshold_usd = 10
 # Which CloudWatch alarms to create (variables.tf alarm_tier, alarms.tf § Alarm
-# tier). "essential" (13 alarm metrics) keeps the outage and account-risk
+# tier). "essential" (18 alarm metrics) keeps the outage and account-risk
 # alarms, ~$0.30/month past the organization's shared 10-free CloudWatch tier;
 # "full" (the default, ~50) adds the latency, RDS CPU/memory, request-flood,
 # login and per-feature failure alarms at ~$5/month in af-south-1.
