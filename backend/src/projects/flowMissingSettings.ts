@@ -41,6 +41,27 @@ export async function checkFlowMissing(db: Db, projectId: string, flowMissing: u
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_IN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/**
+ * A fit record's forcing (FitRecord.forcing) with every node or series id it names following `ids` (old → new), in
+ * values and keys alike, wherever in a string it stands: the per-unit rain fingerprint's units, reference and record
+ * keys (`<kind>@<node>`, `rain_station_mm#<series>`), its stations and patching priorities (`station:<series>`), each
+ * unit's A-pan (keyed by node) and the catchment station's. The forcing is a fingerprint the fit is compared with
+ * ("Forcing changed since fit"), so a copy or an import whose settings follow their rows and whose fingerprint
+ * didn't would read as refitted on other forcing. An id not in the map stays as it was.
+ */
+export function remapForcingIds(forcing: unknown, ids: ReadonlyMap<string, string>): unknown {
+	if (!ids.size) return forcing;
+	const str = (s: string) => s.replace(UUID_IN, (m) => ids.get(m) ?? m);
+	const walk = (v: unknown): unknown => {
+		if (typeof v === 'string') return str(v);
+		if (Array.isArray(v)) return v.map(walk);
+		if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [str(k), walk(x)]));
+		return v;
+	};
+	return walk(forcing);
+}
 
 /** Every series id stored settings name (a uuid; anything else is no series): the rainfall stations', each flow record with missing periods, each kept data check's series. */
 export function settingSeriesIds(settings: unknown): Set<string> {
@@ -71,6 +92,9 @@ function collect(settings: Record<string, unknown>, out: Set<string>): void {
 	for (const fr of fitRecordsOf(settings)) {
 		if (typeof fr.flowSeriesId === 'string') out.add(fr.flowSeriesId);
 		collectKept(fr.checksKept, out);
+		// Its forcing's fingerprints (the stations it ran on, by series id), so a station left out of the settings since
+		// still follows. Node ids it names come along too, and match no series.
+		if (isObj(fr.forcing)) for (const m of JSON.stringify(fr.forcing).match(UUID_IN) ?? []) out.add(m);
 	}
 	collectKept(settings.checksKept, out);
 	// A problem kept on the Warnings page about one series (issue #611; the page's `problem:data:<series id>`, a record behind).
@@ -124,6 +148,8 @@ export function remapSettingSeriesIds(settings: Record<string, unknown>, ids: Re
 		if (typeof fr.flowSeriesId === 'string' && ids.has(fr.flowSeriesId)) fr.flowSeriesId = ids.get(fr.flowSeriesId);
 		if (Array.isArray(fr.checksKept)) fr.checksKept = (kept(fr.checksKept) as string[]).sort();
 		if (isObj(fr.flowMissing)) fr.flowMissing = Object.fromEntries(Object.entries(fr.flowMissing).map(([id, l]) => [ids.get(id) ?? id, l]));
+		// Its forcing's fingerprints name the rainfall stations by series id.
+		if (isObj(fr.forcing)) fr.forcing = remapForcingIds(fr.forcing, ids);
 		return fr;
 	};
 	if (isObj(out.fitRecord)) out.fitRecord = remapFit(out.fitRecord);

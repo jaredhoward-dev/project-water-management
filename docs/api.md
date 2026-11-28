@@ -1281,8 +1281,9 @@ into an environment with no database access, such as production (WP-1.8).
   Every row gets a fresh id, so one file can be imported any number of times.
   The fresh ids are random but sort in the same order as the file's (the
   engine sums and breaks ties in id order, model.md §6), so every import of
-  one file, and a copy of a project, runs to the same last bit; settings that name a node (each EWR rule table's `siteNodeId`) follow the
-  new ids. Settings are stored as the file has them (a workbook import's
+  one file, and a copy of a project, runs to the same last bit; settings that name a node or a series (each EWR rule table's `siteNodeId`, the rainfall stations, a fit
+  record's site, series and the fingerprints of its forcing, and the rest
+  `roundTrip.db.test.ts` lists) follow the new ids. Settings are stored as the file has them (a workbook import's
   partial settings keep tracking the defaults); a `fitRecord`'s
   `editedParams` is recomputed as on `PATCH`.
 - **Response:** `201 { project }`, where `project` has the same shape
