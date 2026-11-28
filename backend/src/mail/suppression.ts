@@ -70,7 +70,7 @@ export interface MailEvent {
  * undetermined bounce); null for anything that isn't an SES event.
  */
 export function parseMailEvent(body: string): MailEvent | 'ignored' | null {
-	if (body.length > MAX_EVENT_BYTES) return null;
+	if (Buffer.byteLength(body, 'utf8') > MAX_EVENT_BYTES) return null;
 	let json: unknown;
 	try {
 		json = JSON.parse(body);
