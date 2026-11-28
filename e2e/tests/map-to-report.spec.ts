@@ -79,6 +79,8 @@ test('a fresh owner goes from an empty project to a report: delineate, sub-catch
 	await startSheet(page).getByTestId('start-subcatchments').click();
 	const clicks = page.getByTestId('map-click-bar');
 	await expect(clicks).toBeVisible();
+	await expect(page.locator('.map-wrap')).not.toHaveAttribute('data-status', 'loading');
+	// settled: Enter coordinates is a <details> only a click or a failed map opens, and the map has stopped loading (awaited above).
 	if (!(await clicks.getByTestId('map-click-lat').isVisible())) await clicks.getByText('Enter coordinates').click();
 	await clicks.getByTestId('map-click-lat').fill(String(FIXTURE_DAM[1]));
 	await clicks.getByTestId('map-click-lon').fill(String(FIXTURE_DAM[0]));

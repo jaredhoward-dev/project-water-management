@@ -155,7 +155,7 @@ test('the river network: its reaches listed biggest first, one picked and added 
 // Only the credits need a real grid's lines: there, a layer's request is answered with the synthetic grid's cells
 // read from the real server, under the asked grid's lines. Requests for any other label go through untouched.
 const SYNTHETIC_SOURCE =
-	'Invented MAP grid for tests and demos (backend/fixtures/geo/map-grid.synthetic.json): a smooth hill of rainfall over region Z, never real data';
+	'Invented MAP grid for tests and demos (backend/fixtures/geo/map-grid.synthetic.json): smooth hills of rainfall over region Z and the synthetic DEM’s catchment, never real data';
 const WAAS_LINE = 'Mean annual rainfall surface for the Southwestern Cape. Prepared for the WAAS project by Beuster Clarke & Associates. March 2007, Version 1.1.';
 const LYNCH_SOURCE =
 	'Lynch, S.D. 2004. Development of a raster database of annual, monthly and daily rainfall for southern Africa. WRC Report 1156/1/04; as distributed in Schulze, R.E. (Ed). 2007. South African Atlas of Climatology and Agrohydrology. WRC Report 1489/1/06';
