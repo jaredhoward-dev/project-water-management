@@ -555,9 +555,13 @@ export interface BundleCheckResult {
 	/** Every check passed (and, with `rerun`, both runs reproduced). */
 	ok: boolean;
 	checks: BundleCheck[];
-	/** The pack, when bundle.json could be read. */
+	/**
+	 * The pack, once it is checked: bundle.json's files match their hashes and manifest.json hashes to the
+	 * manifest hash it names (and to `expectManifestSha256`). null otherwise, so an unchecked bundle's claim of
+	 * which pack it is never reads as fact.
+	 */
 	pack: PackBundleIndex['pack'] | null;
-	/** The engine this code is, and the runs' engines: a re-run on another engine version is expected to differ. */
+	/** The engine this code is, and the runs' engines (the checked manifest's; none before it is checked): a re-run on another engine version is expected to differ. */
 	engine: { here: string; runs: string[] };
 	/**
 	 * The headline board's pair (issue #523 G2): `checked` when the bundle records it (and, with `rerun`, it
@@ -713,14 +717,13 @@ async function checkBundle(bytes: Uint8Array<ArrayBuffer>, opts: CheckPackBundle
 			if ((await hash(data)) !== index.files[name]) bad.push(name);
 			else if (name.endsWith('.json') || name.endsWith('.csv') || name.endsWith('.md')) text.set(name, dec.decode(data));
 		}
-		if (!add('files', bad.length === 0, bad.length ? `these don't match their SHA-256 in bundle.json: ${someNames(bad)}` : `each of the ${listed.length} files matches its SHA-256`)) return result(index.pack ?? null, []);
+		if (!add('files', bad.length === 0, bad.length ? `these don't match their SHA-256 in bundle.json: ${someNames(bad)}` : `each of the ${listed.length} files matches its SHA-256`)) return result(null, []);
 	} catch (e) {
 		add('archive', false, `the bundle can't be read: ${message(e)}`);
 		return result(null, []);
 	}
 
 	const json = <T>(name: string): T => JSON.parse(text.get(name)!) as T;
-	const runEngines = RUNS.flatMap((r) => (index.runs?.[r] ? [index.runs[r]!.engineVersion] : []));
 
 	// The manifest: its hash is the pack's.
 	let manifest: PackManifest;
@@ -736,8 +739,12 @@ async function checkBundle(bytes: Uint8Array<ArrayBuffer>, opts: CheckPackBundle
 		// The code a reader matches against the one printed on the pack, and the result's first line: it must be this hash's.
 		if (index.pack.shortCode !== packShortCode(index.pack.manifestSha256))
 			problems.push(`bundle.json's short code ${index.pack.shortCode} isn't its manifest hash's (${packShortCode(index.pack.manifestSha256)})`);
-		if (!add('manifest', problems.length === 0, problems.join('; ') || `manifest.json hashes to the pack's manifest hash ${sha}`)) return result(index.pack, runEngines);
+		// Until the manifest is the pack's, bundle.json's pack and engines are only what the bundle claims: report neither.
+		if (!add('manifest', problems.length === 0, problems.join('; ') || `manifest.json hashes to the pack's manifest hash ${sha}`)) return result(null, []);
 	}
+	// The runs' engines as the (checked) manifest names them; the runs check below holds bundle.json to the same.
+	const manifestRuns = manifest.report?.identity;
+	const runEngines = [manifestRuns?.baseline?.engineVersion, manifestRuns?.application?.engineVersion].filter((v): v is string => typeof v === 'string');
 
 	// § 1's locality map (evidence-12): drawn again from the manifest's features, the SVG hashes to the one it names.
 	const loc = manifest.report.localityMap;
@@ -1082,7 +1089,8 @@ async function checkAssessment(
 	const file = JSON.parse(text.get(BUNDLE_ASSESSMENT_FILE)!) as BundleAssessmentFile;
 	const report = JSON.parse(text.get(BUNDLE_ASSESSMENT_REPORT)!) as BundleAssessmentReport;
 	if (!Array.isArray(file.members) || !Array.isArray(report.rows) || !Array.isArray(report.scenarios)) throw new Error(`${BUNDLE_ASSESSMENT_FILE} or ${BUNDLE_ASSESSMENT_REPORT} lacks its members, rows or scenarios`);
-	if (file.engineVersion) runEngines.push(file.engineVersion);
+	// The engine the manifest's combined row names (the file's own claim is held to it below).
+	if (cited.engineVersion) runEngines.push(cited.engineVersion);
 	const identity = manifest.report.identity;
 	const problems: string[] = [];
 	if (file.version !== ASSESSMENT_BUNDLE_VERSION) problems.push(`${BUNDLE_ASSESSMENT_FILE} is version ${String(file.version)}; this code reads ${ASSESSMENT_BUNDLE_VERSION}`);
@@ -1288,7 +1296,8 @@ async function checkAlternatives(
 			add(id, false, `page 1 assesses alternative ${w.n} (“${w.label}”), whose run the bundle doesn't carry`);
 			continue;
 		}
-		runEngines.push(entry.engineVersion);
+		// The engine the manifest names for it (the bundle's entry is held to it below).
+		runEngines.push(w.engineVersion);
 		const snapshot = JSON.parse(text.get(`${dir}/input.json`)!) as PackBundleRun['inputs'];
 		const stored = JSON.parse(text.get(`${dir}/results.json`)!) as RunResultsFile;
 		const problems: string[] = [];
