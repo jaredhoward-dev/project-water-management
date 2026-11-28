@@ -4,6 +4,7 @@
 // calls go through the app's API client, and the wording helpers are pure so
 // they can be tested without a page. Loaded only with the chunks that use it.
 import type { Api } from '#lib/api/index.js';
+import { REPORT_RETENTION_DAYS } from '@water-management/engine/retention';
 import { fmtDate } from '#lib/format/number.js';
 
 export type ReportState = 'queued' | 'rendering' | 'retrying' | 'done' | 'failed';
@@ -22,7 +23,7 @@ export interface ReportView {
 	emailed: number;
 	/** Printed with each farm's registered volume, which this reader may not see (218, #523 G1): no download for them. */
 	volumesWithheld?: boolean;
-	/** Done more than 7 days ago: the PDF is deleted, so no download (backend store.ts pdfExpired). Absent from an older API. */
+	/** Done more than REPORT_RETENTION_DAYS ago: the PDF is deleted, so no download (backend store.ts pdfExpired). Absent from an older API. */
 	expired?: boolean;
 }
 
@@ -96,8 +97,11 @@ function withLink(s: ReportStatus, url: string): ReportStatus {
 /** Still in hand: poll again. */
 export const isPending = (s: ReportState) => s === 'queued' || s === 'rendering' || s === 'retrying';
 
+/** How long a server-made PDF is kept, from the engine's REPORT_RETENTION_DAYS (the bucket's lifecycle). */
+export const pdfKeptText = (days: number = REPORT_RETENTION_DAYS): string => `PDFs are kept for ${days} ${days === 1 ? 'day' : 'days'}.`;
+
 /** A report's status in words, for a role="status" line. */
-export function describeReport(r: ReportView, email: boolean): string {
+export function describeReport(r: ReportView, email: boolean, keptDays: number = REPORT_RETENTION_DAYS): string {
 	switch (r.status) {
 		case 'queued':
 			return 'PDF queued: waiting for the background worker…';
@@ -108,7 +112,7 @@ export function describeReport(r: ReportView, email: boolean): string {
 		case 'failed':
 			return `The PDF could not be made: ${r.error ?? 'no reason given'}.`;
 		case 'done': {
-			if (r.expired) return 'This PDF has expired: PDFs are kept for 7 days. Open the report to make it again.';
+			if (r.expired) return `This PDF has expired: ${pdfKeptText(keptDays)} Open the report to make it again.`;
 			const pages = r.pages === 1 ? '1 page' : `${r.pages ?? '?'} pages`;
 			const mailed = email && r.emailed ? (r.error ? ` ${capital(r.error)}.` : ' The link is on its way by email.') : '';
 			return `PDF ready (${pages}).${mailed}`;

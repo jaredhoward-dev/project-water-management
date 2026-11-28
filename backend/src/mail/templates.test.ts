@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { REPORT_RETENTION_DAYS } from '@water-management/engine';
 import { accountDeletedMail, accountExistsMail, emailChangeTakenMail, erratumNoticeMail, licenceRecordMail, mfaCodeMail, mfaResetMail, resetWhen, escapeHtml, farmerInviteMail, inviteMail, listText, packNoticeMail, reportReadyMail, resetPasswordMail, roleName, siteLink, sitePage, verifyEmailMail, type ErratumNoticeFacts } from './templates.js';
 import { en } from './i18n/en.js';
 
@@ -183,6 +184,12 @@ describe('reportReadyMail', () => {
 	it('says a scheduled one is the latest run, and who set it up; one page is singular', () => {
 		const m = reportReadyMail('ann@example.com', url, { projectName: 'P', runName: 'R', pages: 1, requestedBy: 'Cy', scheduled: true });
 		expect(m.text).toContain('This is the scheduled report of the latest run, R (1 page), set up by Cy.');
+	});
+	it('says how long the PDF is kept from REPORT_RETENTION_DAYS, never a number of its own', () => {
+		const facts = { projectName: 'P', runName: 'R', pages: 2, requestedBy: 'Bob', scheduled: false };
+		expect(reportReadyMail('ann@example.com', url, facts).text).toContain(`The PDF is kept for ${REPORT_RETENTION_DAYS} days.`);
+		expect(reportReadyMail('ann@example.com', url, facts, 3).text).toContain('The PDF is kept for 3 days.');
+		expect(reportReadyMail('ann@example.com', url, facts, 1).text).toContain('The PDF is kept for 1 day.');
 	});
 	it('names an impact report as one', () => {
 		const m = reportReadyMail('ann@example.com', url, { projectName: 'P', runName: 'What-if', pages: 10, requestedBy: 'Bob', scheduled: false, impact: true });

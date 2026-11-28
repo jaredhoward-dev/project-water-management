@@ -186,3 +186,4 @@ export * from './allocations/useBand';
 export * from './flowGapFill';
 export * from './recordPeriods';
 export * from './checkItems';
+export * from './retention';
