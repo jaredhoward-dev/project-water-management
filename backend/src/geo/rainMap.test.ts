@@ -59,11 +59,11 @@ describe('rainMapFromAscii', () => {
 });
 
 describe('rainMapFromJson', () => {
-	it('reads the committed synthetic grid: 0.01° cells over region Z, with its own source line', () => {
+	it('reads the committed synthetic grid: 0.01° cells over region Z and the synthetic DEM’s catchment, with its own source line', () => {
 		const got = rainMapFromJson(JSON.parse(readFileSync(SYNTHETIC_MAP_GRID_FILE, 'utf8')));
 		if (typeof got === 'string') throw new Error(got);
 		expect(got.grid.cellDeg).toBe(0.01);
-		expect(got.grid.cells).toHaveLength(1575);
+		expect(got.grid.cells).toHaveLength(5775);
 		expect(got.meta.source).toMatch(/never real data/);
 		for (const c of got.grid.cells) expect(c.mapMm).toBeGreaterThanOrEqual(300);
 	});

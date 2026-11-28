@@ -400,7 +400,8 @@ re-dated to today, and the panel shows a "Sample data" badge. The sample grid
 is invented: use a cell inside latitude −20.00 to −20.30, longitude 25.00 to
 25.40 (e.g. `-20.12, 25.17`; `-20.27, 25.37` is its "sea", to see a failing
 feed), and any river-gauge (H) code for DWS (e.g. `X0H000`). Around it the
-files repeat that grid over 21.0–25.4° E, 20.0–34.0° S (no sea there), so on
+files repeat that grid over 20.5–25.4° E, 20.0–34.0° S (no sea there, and the
+synthetic DEM's catchment inside it), so on
 the seeded Sandspruit example **Attach a feed** → Area *The catchment boundary, from the map* sets up a rain
 feed from its map's boundary that fetches offline too
 ([maps.md § Rain from the boundary](./maps.md#rain-from-the-boundary)).

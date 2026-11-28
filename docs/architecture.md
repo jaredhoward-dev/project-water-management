@@ -1633,7 +1633,10 @@ row names a source, where to read it and the series it merges into:
   finals 2023–2025 and preliminary days to 2026-02-06, as the synthetic files
   stood on 2026-02-09), which `pnpm gen:mirror-fixture` writes from the same
   synthetic GeoTIFFs `FEED_SOURCE=fixtures` serves, so a read from the copy
-  is the files' value bit for bit (`mirror/readCells.test.ts`). Production
+  is the files' value bit for bit (`mirror/readCells.test.ts`). The files'
+  cover (20.5–25.4° E, 20.0–34.0° S) takes in the synthetic DEM's catchment,
+  so the feeds Start from the map creates there fetch offline too; a cover
+  cell reads its value from the band, so widening the cover writes no chunk. Production
   stays on `chc` until the cutover ([§ Our copy of the rain data](#our-copy-of-the-rain-data)).
 - **The worker reads the copy** (issue #604 R2-C, D3) when `CHIRPS_SOURCE`
   is `mirror` (`mirror/source.ts`: the default in dev, CI and e2e; production

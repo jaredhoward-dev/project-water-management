@@ -1293,9 +1293,11 @@ boundary itself rather than over a box around it.
 - **The engine is unchanged.** The cells only change which CHIRPS values the
   feed averages into its series; runs read the series as before.
 - **Local-first.** With `FEED_SOURCE=fixtures` the synthetic CHIRPS and
-  CHIRPS-GEFS files cover 21.0–25.4° E, 20.0–34.0° S (the invented 8 × 6 grid
+  CHIRPS-GEFS files cover 20.5–25.4° E, 20.0–34.0° S (the invented 8 × 6 grid
   repeated around it, with no sea), so a feed over the seeded Sandspruit
-  boundary fetches offline (`boundaryCells.test.ts`, `fromBoundary.db.test.ts`).
+  boundary fetches offline (`boundaryCells.test.ts`, `fromBoundary.db.test.ts`),
+  and so do the feeds Start from the map creates over the synthetic DEM's
+  catchment (20.6–20.9° E; `e2e/tests/map-to-report.spec.ts`).
 
 The rain feed's licence (CHIRPS) is in [§ Sources](#sources).
 
@@ -3758,7 +3760,10 @@ the box's status region name the layer too ("Loading the CCWR MAP…").
   with a value, keyed by the cell's south-west indices, like the evaporation
   grid. `pnpm import:map-grid` loads one, as the schema owner, replacing its
   dataset: with no argument the committed synthetic grid (invented rainfall
-  over region Z; `pnpm run setup` loads it), else `<grid.asc> --dataset <label>
+  on 0.01° cells over region Z and over the synthetic DEM's catchment from
+  20.5° E, so Start from the map proposes each unit's MAP offline; `pnpm
+  gen:map-grid-fixture` writes it, `backend/scripts/map-grid-fixture.ts`;
+  `pnpm run setup` loads it), else `<grid.asc> --dataset <label>
   --source "<product, author, year>" [--version …] [--attribution …]
   [--bbox w,s,e,n]`, an ESRI ASCII grid in WGS84 degrees (`gdal_translate
   -of AAIGrid`; a grid on the Cape datum, as the Atlas's is, is reprojected
