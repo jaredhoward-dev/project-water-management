@@ -148,6 +148,12 @@ export const unitOffers = (u: StartUnit) => ({
 });
 /** The rest's area: with an outline (saved as its parcel) or, beside units' boundaries, the catchment less them (start-16). */
 export const restOffersArea = (p: StartPlan) => p.rest.areaM2 !== null;
+/**
+ * Whether the units' boundaries leave no rest of the catchment: beside them, the catchment less their areas came to 0 (the
+ * server rounds a sliver of 1 % or less, REST_SLIVER, to 0), with no outline of its own. Tick every value leaves it out then,
+ * since a 0 km² unit has no land and no rain of its own. Pure.
+ */
+export const restIsEmpty = (p: StartPlan) => p.rest.areaM2 === 0 && !p.rest.geometry;
 /** The rest's drains-into, to tick: proposed from the routing beside units' boundaries (start-17), never the outflow gauge's default. */
 export const restOffersDrainsInto = (p: StartPlan) => !!p.rest.drainsIntoProposed && !!p.rest.drainsInto;
 /** The name of the unit the rest drains into, by the names as typed. */
@@ -172,7 +178,9 @@ export function tickAll(p: StartPlan, t: StartTicks): StartTicks {
 			const o = unitOffers(by.get(x.key)!);
 			return { ...x, area: o.area, drainsInto: o.drainsInto, runoffToDam: false };
 		}),
-		rest: { ...t.rest, include: true, area: restOffersArea(p), drainsInto: restOffersDrainsInto(p) }
+		rest: restIsEmpty(p)
+			? { ...t.rest, include: false, area: false, drainsInto: false }
+			: { ...t.rest, include: true, area: restOffersArea(p), drainsInto: restOffersDrainsInto(p) }
 	};
 }
 

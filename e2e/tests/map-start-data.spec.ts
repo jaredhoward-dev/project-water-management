@@ -17,7 +17,8 @@
 //   click, saves its piece and comes back to the sheet with it as a unit;
 //   opened while the map is still loading, its Enter coordinates is folded
 //   until clicked, and stays open once the map draws;
-// - the A-pan row (issue #646 item 5) reads "A-pan not set" until the A-pan
+// - the A-pan row (issue #646 item 5) reads "A-pan not set" (saying it has to
+//   be typed when no A-pan grid is loaded) until the A-pan
 //   is, and a unit boundary redrawn after the start shows in the Checks as an
 //   area from an earlier outline, whose Use takes the area now (item 4, F6);
 // - under a monthly PE row (only then), an optional Daily ET₀ from the
@@ -161,6 +162,10 @@ test('the units’ rain reviewed together: unticked until Tick all, applied afte
 	await answerConfirm(page, true);
 	await expect(review.getByTestId('start-units-data-done')).toHaveText('Applied: MAP for 2 units; 2 feeds created, 0 updated.');
 	await expect(listItem(page, 'unit-rain')).toHaveAttribute('data-status', 'done');
+	// Every unit reads its own rain now, so rain from the boundary is optional and no longer the next step (round 4).
+	await expect(listItem(page, 'rain')).toContainText('(optional)');
+	await expect(listItem(page, 'rain')).toContainText('Every unit reads its own rain, so a run doesn’t need it.');
+	await expect(listItem(page, 'rain')).not.toHaveAttribute('data-next', 'true');
 	// Nothing left to take: each unit's feed reads its boundary's cells.
 	await expect(review.getByTestId('start-units-tick-rain')).toHaveCount(0);
 });
@@ -230,7 +235,16 @@ test('the A-pan row says it isn’t set until it is, and a redrawn unit boundary
 	const id = await startedProject(page.request, 'Start data stale');
 	await openMap(page, id, '&start=1');
 	await expect(listItem(page, 'evaporation')).toHaveAttribute('data-status', 'todo');
-	await expect(listItem(page, 'evaporation')).toContainText('A-pan not set: crop demand and dam evaporation are zero.');
+	// Whether an A-pan grid is loaded is the shared e2e database's reference data (another spec may load one): read it,
+	// and expect the line for that case. With none, the A-pan has to be typed (round 4: the map proposes GR4J's PE).
+	const grids = await page.request.get(`${API_URL}/projects/${id}/evaporation-proposals`);
+	expect(grids.status(), await grids.text()).toBe(200);
+	const apanGrid = ((await grids.json()) as { datasets: { kind: string }[] }).datasets.some((d) => d.kind === 'apan');
+	await expect(listItem(page, 'evaporation')).toContainText(
+		apanGrid
+			? 'A-pan not set: crop demand and dam evaporation are zero.'
+			: 'A-pan not set, and it has to be typed: no A-pan grid is loaded on this server, and Evaporation from the map proposes GR4J’s monthly PE (reference ET), not the A-pan.'
+	);
 	const r = await page.request.patch(`${API_URL}/projects/${id}`, { data: { settings: { apanMm: [150, 180, 220, 230, 190, 160, 110, 80, 60, 60, 80, 110] } } });
 	expect(r.status(), await r.text()).toBe(200);
 	await openMap(page, id, '&start=1');

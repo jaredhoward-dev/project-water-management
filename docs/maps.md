@@ -1225,8 +1225,15 @@ boundary itself rather than over a box around it.
     refuses a unit whose new series would sort ahead of its own record;
   - where a record exists, the feed reads from its first day (no earlier than
     1981), with `rnl` when that is before 1998 (`sat` begins then), never
-    only the last 60 days; the owner can change the product and the start
-    date;
+    only the last 60 days; with no such record but the units' own CHIRPS
+    feeds attached (Rain for each unit: `rnl` from 1981, which the 1991–2020
+    MAP period needs), it reads what they read, their product from their
+    earliest first day (`fromBoundary.ts unitFeedReads`), so a model started
+    from the map, which attaches the units' feeds first, gets a boundary
+    record over the same years rather than two months beside them (round 4:
+    the 60-day default predated the units' feeds and served no run); with
+    neither, `sat` and the last 60 days; the owner can change the product
+    and the start date;
   - **Replace** it instead (a choice in the proposal): the feed points at the
     record as a confirmed replacement, backfills the whole record from its
     first day into a stage (`feed_stage`), and swaps it in once complete, as
@@ -2311,7 +2318,9 @@ in [design/start-from-map.md](./design/start-from-map.md); the screen in
   gauge in the network*; any of them *not in the model*; the outlet is a
   gauge or the boundary's own), the proposal (each value ticked on its own:
   the unit's area, what it drains into, the rest of the catchment as a
-  unit), and data and the first run (below). The points step makes units'
+  unit; when the units' boundaries cover the catchment, the rest is 0 km²
+  with no outline, its card says so and **Tick every value** leaves it out,
+  `startFlow.ts restIsEmpty`, so no 0 km² unit is made), and data and the first run (below). The points step makes units'
   boundaries too: **Draw a unit's boundary** (an *other* area) and
   **Sub-catchments, one per click** (with a DEM) sit beside Place a point,
   and the sheet comes back once the area or the pieces are saved (#646
@@ -2346,7 +2355,14 @@ in [design/start-from-map.md](./design/start-from-map.md); the screen in
   needs is marked; the catchment's MAP, the WR2012 check, the cultivated
   area, the EWR and the units' areas are optional (a stand-in or a check),
   and so is the calibration while the outlet has no observed record and
-  nothing is fitted (there is nothing to fit to). The list
+  nothing is fitted (there is nothing to fit to). Rain from the boundary is
+  optional too once every land unit has its own CHIRPS feed (no run reads
+  it then: GR4J runs on each unit's own rain), and its line says so. The
+  Evaporation line asks the server which evaporation grids are loaded while
+  the A-pan row is unset (`startDataLoad.ts`): with no A-pan grid it says
+  plainly that the A-pan has to be typed on Demand, since Evaporation from
+  the map's reference ET grid proposes GR4J's monthly PE, not the A-pan (it
+  stays offered beside it). The list
   outlives the sheet: once it is closed, the Map's **Getting started** pill
   shows the same items, each with its link, and links back to the data
   step, until every item a run needs is done. An editor's lines say the

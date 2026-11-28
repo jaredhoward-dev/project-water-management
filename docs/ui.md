@@ -4914,7 +4914,10 @@ map" card) stays the schematic; this is the geography.
   then its name and area, and the same choice; beside the units'
   boundaries "Area …: the catchment less the units’ boundaries (no outline
   of its own)", and "In no unit’s boundary: …" for the dams and pumps it
-  takes); **Tick every value**; **How it was made**
+  takes; when the units' boundaries cover the catchment, "The units’
+  boundaries cover the catchment, so nothing is left for it: Tick every
+  value leaves it out.", and Tick every value leaves its tick off);
+  **Tick every value**; **How it was made**
   (dataset, method, cell size); **Discard** (asks first) and **Apply the ticked values** (disabled, with
   the reason by the names, while a name is empty or used twice),
   which asks first ("The empty model gets 4 hydrological units, with 3 areas (a unit’s is
@@ -4958,7 +4961,12 @@ map" card) stays the schematic; this is the geography.
   list, the series list, the model, the runs), read when the Map opens and
   again after an apply here. Evaporation is done once the monthly A-pan or
   a daily A-pan series is set; until then it reads "A-pan not set: crop
-  demand and dam evaporation are zero" (issue #646 item 5). A unit's rain,
+  demand and dam evaporation are zero" (issue #646 item 5), or, with no
+  A-pan grid loaded on the server, "A-pan not set, and it has to be typed:
+  no A-pan grid is loaded on this server, and Evaporation from the map
+  proposes GR4J’s monthly PE (reference ET), not the A-pan. …". Rain from
+  the boundary turns optional once every land unit has its own CHIRPS feed
+  ("… Every unit reads its own rain, so a run doesn’t need it."). A unit's rain,
   its MAP, a planted area from land cover or the evaporation from the map
   read over an outline redrawn since turns its item back to Started with
   "Changed since: …" (F7, F8; `stale.ts`). For an editor, the feed items
@@ -7808,7 +7816,7 @@ editors run one now and read the map's proposals, viewers read.
   its whole record is read* (disabled, with the reason, when it can't be
   replaced); while keeping, **Daily product** (rnl / sat) and **Start date**
   (a day field), set to the record's first day and rnl when it starts
-  before 1998, else sat and empty (the last 60 days). The Apply sentence
+  before 1998; with no record, the units' own feeds' product and first day (rnl from 1981) when they are attached, else sat and empty (the last 60 days). The Apply sentence
   follows the choices ("Runs keep reading “…”: the new series sorts after
   it …", or the replacement's backfill and swap). Owners get **Apply**;
   editors read "An owner of the project applies it"; **Close** closes the card. What Apply did, or the

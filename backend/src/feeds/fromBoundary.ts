@@ -34,7 +34,8 @@
 // at it and backfills it whole into a stage, swapped in once complete:
 // routes.ts versionCheck, ingest.ts). And where a record exists, the feed
 // reads from its first day (`rnl` when that is before 1998), never only the
-// last 60 days.
+// last 60 days; with no such record but the units' own CHIRPS feeds attached,
+// it reads what they read (their product, from their first day).
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import type { AuthEnv } from '../auth/middleware.js';
@@ -159,16 +160,42 @@ const readsBoundary = (k: BoundarySource, f: Pick<FeedMeta, 'source' | 'config'>
 };
 
 /**
+ * What the units' own CHIRPS feeds read (fromUnits.ts: `rnl` from 1981 unless told otherwise): the earliest first day any
+ * of them reads, with that feed's product; null with no unit feed (or none with a first day). Pure.
+ */
+export function unitFeedReads(feeds: readonly Pick<FeedMeta, 'source' | 'config'>[]): { product: ChirpsDailyProduct; startDate: string } | null {
+	let best: { product: ChirpsDailyProduct; startDate: string } | null = null;
+	for (const f of feeds) {
+		const c = f.config as GridConfig;
+		if (f.source !== 'chirps' || !c.unit || !c.startDate) continue;
+		if (!best || c.startDate < best.startDate) best = { product: chirpsProduct(c), startDate: c.startDate };
+	}
+	return best;
+}
+
+/**
  * The product and first day the boundary's feed reads unless told otherwise
  * (issue #561): where runs read a CHIRPS record now, from that record's first
  * day (no earlier than CHIRPS begins), with `rnl` when it starts before 1998
- * (`sat` begins then); with no record, `sat` and the last 60 days (startDate null).
+ * (`sat` begins then). With no record but units' own CHIRPS feeds (`units`,
+ * unitFeedReads), the history they read, so the boundary's record covers the
+ * same days as theirs (a model started from the map attaches the units' feeds,
+ * from 1981, before the boundary's: round 4, lane P). With neither, `sat` and
+ * the last 60 days (startDate null).
  * Reference ET (`k` ET0_BOUNDARY): no product, from the record's first day
  * (1981 at the earliest), else null (the last 365 days, fetch.ts ET0_FIRST_DAYS).
  */
-export function boundaryDefaults(pick: Pick<RunSeriesPick, 'firstDay'> | null, k: BoundarySource = CHIRPS_BOUNDARY): BoundaryReads {
+export function boundaryDefaults(
+	pick: Pick<RunSeriesPick, 'firstDay'> | null,
+	k: BoundarySource = CHIRPS_BOUNDARY,
+	units: { product: ChirpsDailyProduct; startDate: string } | null = null
+): BoundaryReads {
 	if (!k.products) return { startDate: pick?.firstDay ? (pick.firstDay < CHIRPS_FIRST_DAY ? CHIRPS_FIRST_DAY : pick.firstDay) : null };
-	if (!pick?.firstDay) return { product: 'sat', startDate: null };
+	if (!pick?.firstDay) {
+		if (!units) return { product: 'sat', startDate: null };
+		const first = CHIRPS_PRODUCT_FIRST_DAY[units.product];
+		return { product: units.product, startDate: units.startDate < first ? first : units.startDate };
+	}
 	const product: ChirpsDailyProduct = pick.firstDay < CHIRPS_PRODUCT_FIRST_DAY.sat ? 'rnl' : 'sat';
 	const first = CHIRPS_PRODUCT_FIRST_DAY[product];
 	return { product, startDate: pick.firstDay < first ? first : pick.firstDay };
@@ -321,7 +348,7 @@ const ApplyBody = z
 		targetName: z.string().trim().max(100).optional(),
 		/** CHIRPS only: the v3 daily product; absent: the proposal's (`rnl` when the record runs read starts before 1998). */
 		product: z.enum(CHIRPS_DAILY_PRODUCTS).optional(),
-		/** The first day to fetch; absent: the proposal's (the record's first day, or the last 60 days with no record). */
+		/** The first day to fetch; absent: the proposal's (the record's first day; with no record, the units' feeds' first day, else the last 60 days). */
 		startDate: SeriesStartDate.optional(),
 		/** Replace the record runs read with the boundary's, backfilled whole and swapped in once complete (issue #561). */
 		replace: z.literal(true).optional()
@@ -408,7 +435,7 @@ const proposal = (k: BoundarySource) => async (c: Context<AuthEnv>) =>
 		const b = await loadBoundary(db, id);
 		const r = cellsOf(b, k);
 		const { current, open, feeds, pick } = await choices(db, id, b, k);
-		const defaults = boundaryDefaults(pick, k);
+		const defaults = boundaryDefaults(pick, k, unitFeedReads(feeds));
 		// What Apply would do: nothing (already read), give the cells to a feed whose series is empty, or attach one; with
 		// the product and first day it would read (an empty feed's own, else the defaults).
 		const reads = (f: FeedMeta) => boundaryReads(defaults, f.config as GridConfig, {}, k);
@@ -448,7 +475,7 @@ const applyProposal = (k: BoundarySource) => async (c: Context<AuthEnv>) => {
 			const r = cellsOf(b, k);
 			const from = { featureId: b.id, name: b.name };
 			const pick = await runSeries(db, id, k.targetKind);
-			const defaults = boundaryDefaults(pick, k);
+			const defaults = boundaryDefaults(pick, k, k.products ? unitFeedReads(await listFeeds(db, id)) : null);
 			const withProduct = (product: ChirpsDailyProduct | undefined) => (product !== undefined ? { product } : {});
 			if (body.replace) {
 				const feeds = (await listFeeds(db, id)).filter((f) => f.source === k.source);

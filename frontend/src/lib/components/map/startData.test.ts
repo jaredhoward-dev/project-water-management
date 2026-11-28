@@ -178,6 +178,36 @@ describe('startDataItems', () => {
 		expect(rain.detail).toMatch(/each unit’s own rain stands in/);
 	});
 
+	it('makes rain from the boundary optional once every unit reads its own rain feed (per unit, no run reads it)', () => {
+		const own = [{ source: 'chirps', config: { unit: { nodeId: 'a' } } }, { source: 'chirps', config: { unit: { nodeId: 'b' } } }];
+		const covered = item(fresh({ feeds: own }), 'rain');
+		expect(covered).toMatchObject({ status: 'todo', optional: true });
+		expect(covered.detail).toBe('No rain feed reads the boundary. Every unit reads its own rain, so a run doesn’t need it.');
+		expect(nextItem(startDataItems(fresh({ feeds: own })))!.id).not.toBe('rain');
+		const changed = item(fresh({ feeds: own, rain: 'changed' }), 'rain');
+		expect(changed).toMatchObject({ status: 'partial', optional: true });
+		expect(changed.detail).toBe('The boundary changed since the rain feed took its cells. Every unit reads its own rain, so a run doesn’t need it.');
+		// One unit still without its own feed: the boundary's rain is still needed, and still proposed.
+		const some = item(fresh({ feeds: own.slice(0, 1) }), 'rain');
+		expect(some.optional).toBe(false);
+		expect(some.detail).toMatch(/the CHIRPS feed over its cells is proposed/);
+		// While the feeds are read, nothing is assumed.
+		expect(item(fresh({ feeds: null, rain: null }), 'rain').optional).toBe(false);
+	});
+
+	it('says the A-pan has to be typed when no A-pan grid is loaded: the map proposes GR4J’s PE, not the A-pan', () => {
+		const typed = item(fresh({ apanGrid: false }), 'evaporation');
+		expect(typed.status).toBe('todo');
+		expect(typed.detail).toMatch(/^A-pan not set, and it has to be typed: no A-pan grid is loaded on this server, and Evaporation from the map proposes GR4J’s monthly PE \(reference ET\), not the A-pan\./);
+		expect(typed.href).toBe('?tab=settings#set-demand');
+		expect(typed.where).toBe('Model settings → Demand');
+		// The PE proposal stays offered beside it, as it was.
+		expect(typed.more).toEqual({ href: '?tab=calibration#set-evaporation', text: 'Evaporation from the map' });
+		// With an A-pan grid loaded, or not read, the line is as before.
+		expect(item(fresh({ apanGrid: true }), 'evaporation').detail).toMatch(/^A-pan not set: crop demand/);
+		expect(item(fresh({ apanGrid: null }), 'evaporation').detail).toMatch(/^A-pan not set: crop demand/);
+	});
+
 	it('says the A-pan isn’t set until the monthly row or a daily A-pan series is (issue #646 item 5)', () => {
 		const none = item(fresh(), 'evaporation');
 		expect(none.status).toBe('todo');
