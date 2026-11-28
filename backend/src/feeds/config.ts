@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { type StationFormat, stationFormatProblem, timeFormatProblem } from '@water-management/engine/station-format';
 import { SeriesStartDate } from '../series/limits.js';
 import { FeedCredential } from './credential.js';
+import { stationRequestProblem } from './stationRequest.js';
 import { headerProblem, MAX_HEADERS, urlProblem } from './stationUrl.js';
 
 export const FEED_SOURCES = ['chirps', 'chirps_gefs', 'dws', 'ecmwf_ens', 'agera5_et0', 'station_api'] as const;
@@ -618,6 +619,15 @@ export const FeedInput = z
 			const problem = credentialProblem(v.source, config.data);
 			if (problem) {
 				ctx.addIssue({ code: 'custom', path: ['credential'], message: problem });
+				return z.NEVER;
+			}
+		}
+		if (v.source === 'station_api') {
+			// On save only, not in StationApiConfig: a stored feed's fetch request still parses (its requests can't keep
+			// to the limit, so each covers one rain day, the slack past it).
+			const problem = stationRequestProblem(config.data as StationApiConfig);
+			if (problem) {
+				ctx.addIssue({ code: 'custom', path: ['config', 'maxDaysPerRequest'], message: problem });
 				return z.NEVER;
 			}
 		}

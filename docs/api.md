@@ -5451,7 +5451,7 @@ gauge or a rainfall station's own web API (issue #784), merged into one series e
     auth header's own name, or a value with a
     line break is `400`. `urlTimeFormat`: how `{start}` / `{end}` are written (`iso`, `epoch_s`, `epoch_ms` or a
     pattern, default `YYYY-MM-DD`; a format with a time asks from an hour before the window and to an hour past it,
-    for APIs that read either end as exclusive, architecture.md § Data feeds); `maxDaysPerRequest` 1–366 (default 31); `revisionDays` 0–60 (default 7);
+    for APIs that read either end as exclusive, architecture.md § Data feeds); `maxDaysPerRequest` 1–366 (default 31; each request, its slack included, keeps to it, so saving refuses 1 when `{start}` is written as a time or a sub-daily rain day ends on the next date: 400 at `config.maxDaysPerRequest`); `revisionDays` 0–60 (default 7);
     `format`: how to read the answer, the engine's `StationFormat` (`packages/engine/src/stationFormat.ts`: `json` or
     `csv`, records path or CSV layout, time and value fields, `timeFormat`, `timeZone`, `daily` or `subdaily`
     readings and their day boundary, `scale`, `missing` markers, `decimalComma`, `noReadingsMeans`; a day of 1000 mm or
