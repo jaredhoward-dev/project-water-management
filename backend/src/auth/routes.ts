@@ -92,14 +92,15 @@ const isCheckViolation = (err: unknown) => (err as { code?: string } | null)?.co
 export async function checkPasswordAgain(c: Context<AuthEnv>, route: LoginFailureRoute, typed: string): Promise<{ email: string; locale: Locale | null; passwordHash: string }> {
 	const userId = c.get('userId');
 	// Counted in its own transaction before the password check, as in login.
-	const { lockedSeconds, row } = await withUser(userId, async (db) => {
+	const { lockedSeconds, row, device } = await withUser(userId, async (db) => {
 		const { rows } = await db.query<{ email: string; locale: Locale | null; password_hash: string; sessions_revoked_at: Date | null }>(
 			'SELECT email, locale, password_hash, sessions_revoked_at FROM app_user WHERE id = $1',
 			[userId]
 		);
 		const row = rows[0];
-		if (!row) return { lockedSeconds: 0, row: undefined };
-		return { lockedSeconds: await countAttempt(db, row.email, trustedDevice(c, row.email, row.sessions_revoked_at)), row };
+		if (!row) return { lockedSeconds: 0, row: undefined, device: null };
+		const device = trustedDevice(c, row.email, row.sessions_revoked_at);
+		return { lockedSeconds: await countAttempt(db, row.email, device), row, device };
 	});
 	if (!row) throw ApiError.coded(401, 'not_signed_in', 'not signed in');
 	if (lockedSeconds > 0) {
@@ -111,6 +112,9 @@ export async function checkPasswordAgain(c: Context<AuthEnv>, route: LoginFailur
 		logLoginFailed(route, 'bad_password');
 		throw ApiError.coded(403, 'wrong_current_password', 'your current password is wrong');
 	}
+	// A right password clears the record it was counted on, as at sign-in: otherwise every right one counted as a
+	// failure, and the fifth (asking for an address change again, say) locked the owner's own sign-in.
+	await withUser(userId, (db) => attemptSucceeded(db, row.email, device));
 	return { email: row.email, locale: row.locale, passwordHash: row.password_hash };
 }
 
@@ -299,49 +303,56 @@ export const authRoutes = new Hono<AuthEnv>()
 		}
 		const hash = await hashPassword(body.password);
 		type Outcome = { kind: 'joined'; row: UserRow } | { kind: 'confirm'; mail: Mail | null } | { kind: 'taken'; mail: Mail | null };
-		const result = await withoutUser(async (db): Promise<Outcome> => {
-			// app_user is under RLS (068): the insert goes through app_register,
-			// and from then on this transaction is the new account's.
-			const { rows: created } = await db.query<{ id: string | null }>('SELECT app_register($1, $2, $3, $4, $5) AS id', [
-				body.email,
-				body.displayName,
-				hash,
-				body.locale ?? null,
-				LEGAL_VERSION
-			]);
-			const id = created[0]?.id;
-			if (!id) return { kind: 'taken', mail: await takenAddressMail(db, body.email, 'sign-up') };
-			await actAsUser(db, id);
-			const row = (await db.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [id])).rows[0]!;
-			// A live invite for exactly this address proves the inbox.
-			if (inviteHash) {
-				const { rows: inv } = await db.query<{ email: string }>('SELECT email FROM app_invite_for_token($1)', [
-					inviteHash
+		// The lookup, the insert and the mail's token run inside answerAlike (auth/accountMail.ts), and the mail is
+		// started, never awaited: a taken address whose link a cooldown or the daily cap holds back (a forgot-password
+		// just before, say) sends nothing, and awaiting the send for a free one made that the slower answer, which told
+		// which addresses have an account (as forgot-password's, issue #51). Both now answer on the same floor.
+		let result!: Outcome;
+		await answerAlike(async () => {
+			result = await withoutUser(async (db): Promise<Outcome> => {
+				// app_user is under RLS (068): the insert goes through app_register,
+				// and from then on this transaction is the new account's.
+				const { rows: created } = await db.query<{ id: string | null }>('SELECT app_register($1, $2, $3, $4, $5) AS id', [
+					body.email,
+					body.displayName,
+					hash,
+					body.locale ?? null,
+					LEGAL_VERSION
 				]);
-				if (inv[0] && inv[0].email.toLowerCase() === row.email.toLowerCase()) {
-					await markVerified(db, row.id);
-					// Accepting may have set the locale from the invite (050).
-					const { rows: fresh } = await db.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [row.id]);
-					return { kind: 'joined', row: fresh[0]! };
+				const id = created[0]?.id;
+				if (!id) return { kind: 'taken', mail: await takenAddressMail(db, body.email, 'sign-up') };
+				await actAsUser(db, id);
+				const row = (await db.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [id])).rows[0]!;
+				// A live invite for exactly this address proves the inbox.
+				if (inviteHash) {
+					const { rows: inv } = await db.query<{ email: string }>('SELECT email FROM app_invite_for_token($1)', [
+						inviteHash
+					]);
+					if (inv[0] && inv[0].email.toLowerCase() === row.email.toLowerCase()) {
+						await markVerified(db, row.id);
+						// Accepting may have set the locale from the invite (050).
+						const { rows: fresh } = await db.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [row.id]);
+						return { kind: 'joined', row: fresh[0]! };
+					}
 				}
-			}
-			// The invite lapsed since the checks above (expired or withdrawn in
-			// between): a disposable address it let through is refused after
-			// all, and so is any sign-up while closed. Throwing rolls the new
-			// account back.
-			if (disposable) throw signupDisposable();
-			if (!signupOpen()) throw ApiError.coded(403, 'signup_closed', 'sign-up is by invitation only: ask the person who manages your catchment to invite you');
-			const verify = await verificationMail(db, row.id, row.email);
-			return { kind: 'confirm', mail: 'mail' in verify ? verify.mail : null };
+				// The invite lapsed since the checks above (expired or withdrawn in
+				// between): a disposable address it let through is refused after
+				// all, and so is any sign-up while closed. Throwing rolls the new
+				// account back.
+				if (disposable) throw signupDisposable();
+				if (!signupOpen()) throw ApiError.coded(403, 'signup_closed', 'sign-up is by invitation only: ask the person who manages your catchment to invite you');
+				const verify = await verificationMail(db, row.id, row.email);
+				return { kind: 'confirm', mail: 'mail' in verify ? verify.mail : null };
+			});
+			// A taken address a live invite names gets the 409 below instead, and no mail (as before the floor).
+			if (result.kind === 'taken' && (await invited())) return null;
+			return result.kind === 'joined' ? null : result.mail;
 		});
 		// A live invite for exactly this address names it, so saying it's taken there tells the holder nothing new.
 		// Only then: any well-formed token (made up, expired, or another address's invite) must get the same 202 as
 		// no token, or it would tell anyone which addresses have an account.
 		if (result.kind === 'taken' && (await invited())) throw ApiError.coded(409, 'account_exists', 'an account with that email already exists');
-		if (result.kind !== 'joined') {
-			if (result.mail) await trySendMail(result.mail);
-			return c.json({ confirm: true as const, email: body.email }, 202);
-		}
+		if (result.kind !== 'joined') return c.json({ confirm: true as const, email: body.email }, 202);
 		await issueSession(c, result.row.id);
 		// A new account has no watermark yet.
 		issueDevice(c, result.row.email, null);
