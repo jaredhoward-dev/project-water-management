@@ -1,7 +1,7 @@
 import { compareAllocations, withIrrigatedAreas } from '@water-management/engine';
 import { describe, expect, it } from 'vitest';
 import type { AllocationPreviewRow } from '#lib/api/types.js';
-import { allocationsContext, areaHa, decodeCsvFile, AUTHORISATION_LABEL, capYearsText, comparisonRows, conditionsFromText, conditionsSummary, emptyBandNote, foldYears, judgementSentence, MEASURE_STATUS_LABEL, MODE_NOTE, monthsText, pickUnit, previewOrder, rowsInListOrder, STATUS_LABEL, statusSentence, storageSentence, TEMPLATE_CSV, totalsSentence, VIEWER_UNITS_NOTE, unitMeasures, unitRows, unitStatusText, volumeCell, waterYearLabel } from './allocations';
+import { allocationsContext, areaHa, AUTHORISATION_LABEL, capYearsText, comparisonRows, conditionsFromText, conditionsSummary, emptyBandNote, foldYears, judgementSentence, MEASURE_STATUS_LABEL, MODE_NOTE, monthsText, pickUnit, previewOrder, rowsInListOrder, STATUS_LABEL, statusSentence, storageSentence, TEMPLATE_CSV, totalsSentence, VIEWER_UNITS_NOTE, unitMeasures, unitRows, unitStatusText, volumeCell, waterYearLabel } from './allocations';
 import { fmtNum } from '#lib/format/number.js';
 
 const comparison = () =>
@@ -440,27 +440,5 @@ describe('unitMeasures: each unit’s irrigated area, water use and dam, and the
 		const all = Object.values(MEASURE_STATUS_LABEL).flatMap((m) => Object.values(m));
 		expect(all.every(Boolean)).toBe(true);
 		expect(all.join(' ')).not.toMatch(/lawful|illegal|legal|complian|violat|breach/i);
-	});
-});
-
-describe('decodeCsvFile: a CSV Excel saved in Windows-1252 keeps its names', () => {
-	const enc = (t: string) => new TextEncoder().encode(t);
-	it('reads UTF-8 as UTF-8, with or without a BOM (positive control)', () => {
-		expect(decodeCsvFile(enc('holder\nRösch Boerdery, m³/a'))).toBe('holder\nRösch Boerdery, m³/a');
-		expect(decodeCsvFile(Uint8Array.of(0xef, 0xbb, 0xbf, ...enc('a,b')))).toBe('a,b');
-	});
-
-	it('reads bytes that are not UTF-8 as Windows-1252, as Excel\'s “CSV (Comma delimited)” saves them, never as U+FFFD', () => {
-		// "Rösch" and "m³/a" in Windows-1252: ö = 0xF6, ³ = 0xB3; read as UTF-8 both became U+FFFD and the name was stored mangled.
-		const bytes = Uint8Array.of(...enc('holder,unit\nR'), 0xf6, ...enc('sch,m'), 0xb3, ...enc('/a'));
-		expect(new TextDecoder().decode(bytes)).toContain('\ufffd');
-		expect(decodeCsvFile(bytes)).toBe('holder,unit\nRösch,m³/a');
-	});
-
-	it('reads a UTF-16 file by its BOM', () => {
-		const le = Uint8Array.of(0xff, 0xfe, ...[...'a;ö'].flatMap((c) => [c.charCodeAt(0), 0]));
-		expect(decodeCsvFile(le)).toBe('a;ö');
-		const be = Uint8Array.of(0xfe, 0xff, ...[...'a;ö'].flatMap((c) => [0, c.charCodeAt(0)]));
-		expect(decodeCsvFile(be)).toBe('a;ö');
 	});
 });

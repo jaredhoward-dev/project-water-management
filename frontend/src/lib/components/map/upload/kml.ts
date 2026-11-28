@@ -14,7 +14,8 @@
 // and internal entities are how a small file expands to a huge one. The
 // placemarks are counted before they are converted.
 import { kml } from '@tmcw/togeojson';
-import { count, GEO_MAX_FEATURES, tooManyFeatures, UNZIPPED_MAX_BYTES, UploadRefused, type Converted } from './common';
+import { decodeXmlFile } from '#lib/files/decode.js';
+import { count, decoded, GEO_MAX_FEATURES, tooManyFeatures, UNZIPPED_MAX_BYTES, UploadRefused, type Converted } from './common';
 import { toUploadFeatures, type InFeature } from './normalize';
 import { isContentEntry, readEntries, zipEntries } from './zip';
 
@@ -60,5 +61,5 @@ export async function kmzToGeoJson(bytes: Uint8Array, parseXml: ParseXml = brows
 	const main = kmls.find((e) => e.name.toLowerCase() === 'doc.kml') ?? kmls.sort((a, b) => a.name.split('/').length - b.name.split('/').length)[0];
 	if (!main) throw new UploadRefused('This KMZ has no .kml file in it, so there is nothing to read.');
 	const read = await readEntries(bytes, [main], UNZIPPED_MAX_BYTES, `This KMZ unpacks to more than ${UNZIPPED_MAX_BYTES / 1024 / 1024} MB; split it or simplify it.`);
-	return kmlToGeoJson(new TextDecoder().decode(read.get(main.name)!), parseXml, 'a KMZ file');
+	return kmlToGeoJson(decoded(decodeXmlFile, read.get(main.name)!), parseXml, 'a KMZ file');
 }

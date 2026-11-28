@@ -90,7 +90,7 @@ is listed as "not read", never guessed.
 
 - **File.** CSV, comma- or semicolon-separated, UTF-8 (the import sheet
   reads a file that isn't UTF-8 as Windows-1252, the code page Excel saves a
-  CSV in, and UTF-16 by its BOM: `decodeCsvFile`), at most 2 MB, 5 000
+  CSV in, and UTF-16 by its BOM: `decodeTextFile` in `lib/files/decode.ts`), at most 2 MB, 5 000
   rows and 200 columns. Quoted fields, doubled quotes and line breaks inside
   quotes are read. The delimiter is the one an Excel `sep=;` or `sep=,`
   first line names (that line isn't the header), else read from the header,

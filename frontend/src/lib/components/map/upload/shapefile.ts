@@ -10,6 +10,7 @@
 // features the server takes is refused cheaply. A zip with no .shp but a
 // .kml is read as a KMZ.
 import parseDbf from 'parsedbf';
+import { isUtf8 } from '#lib/files/decode.js';
 import { count, GEO_MAX_FEATURES, tooManyFeatures, UNZIPPED_MAX_BYTES, UploadRefused, type Converted } from './common';
 import { allLonLat, toUploadFeatures, type InFeature, type OutFeature } from './normalize';
 import { prjTransform } from './projection';
@@ -44,6 +45,17 @@ function layersOf(entries: readonly ZipEntry[]): Layer[] {
 const text = (b: Uint8Array | undefined) => (b ? new TextDecoder().decode(b) : undefined);
 const fileOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
+/**
+ * A .dbf with no .cpg: UTF-8 when its records are (parsedbf's default), else
+ * Windows-1252, the ANSI code page ArcGIS and older QGIS write without a .cpg
+ * on a South African Windows machine. Read as UTF-8, a “Rösch” in it became
+ * “R�sch”. Only the records are checked: the header's binary counts needn't be UTF-8.
+ */
+function dbfFallbackEncoding(dbf: Uint8Array): string | undefined {
+	const headerLen = dbf.length >= 10 ? dbf[8]! | (dbf[9]! << 8) : 0;
+	return isUtf8(dbf.subarray(headerLen)) ? undefined : 'windows-1252';
+}
+
 export async function shapefileToGeoJson(bytes: Uint8Array): Promise<Converted> {
 	const entries = zipEntries(bytes).filter((e) => isContentEntry(e.name));
 	const layers = layersOf(entries);
@@ -76,7 +88,7 @@ export async function shapefileToGeoJson(bytes: Uint8Array): Promise<Converted> 
 			// parsedbf loops over the row count its header gives: more rows than the .shp has records is a damaged file, not a reason to loop.
 			if (dbf.length < 32 || view.getUint32(4, true) > geometries.length) throw new UploadRefused(damaged);
 			try {
-				rows = parseDbf(view, text(l.cpg && rest.get(l.cpg.name)));
+				rows = parseDbf(view, text(l.cpg && rest.get(l.cpg.name)) ?? dbfFallbackEncoding(dbf));
 			} catch {
 				throw new UploadRefused(damaged);
 			}

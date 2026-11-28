@@ -605,6 +605,10 @@ below: [Shapefiles and KML](#shapefiles-and-kml)); the server
 parses and checks it (`backend/src/geo/geojson.ts`), whatever the browser
 did, and refuses the whole file on any problem, listing them per feature:
 
+- **UTF-8 text**: a picked GeoJSON is read as UTF-8 (or UTF-16 by its
+  BOM); other bytes are refused in the browser before anything is sent,
+  never guessed as a code page ([ui.md § Text files people
+  load](./ui.md#text-files-people-load)).
 - **WGS84 longitude/latitude only** (RFC 7946). A `crs` member naming
   anything else, or any coordinate outside ±180 / ±90 (a projected file: a Lo
   zone, UTM), is refused with "reproject it to WGS84 (EPSG:4326)". Nothing is
@@ -740,7 +744,9 @@ a file is picked, never with the Map.
   PolyLine, Polygon or MultiPoint (their Z and M forms too; MultiPatch is
   refused), a polygon's clockwise rings its outer rings and each
   anticlockwise one a hole of the smallest outer ring holding it; its `.dbf` gives the
-  properties (decoded with the `.cpg`'s code page), and a `NAME`,
+  properties (decoded with the `.cpg`'s code page; with no `.cpg`, UTF-8
+  when its records are, else Windows-1252, the ANSI code page ArcGIS
+  writes), and a `NAME`,
   `Description` and the like are copied to the lowercase key the server
   reads. Each layer is **reprojected to WGS84 from its `.prj`** with proj4
   (`upload/projection.ts`): a Hartebeesthoek94 **Lo zone** (EPSG:2046–2055,
@@ -759,7 +765,10 @@ a file is picked, never with the Map.
 - **KML / KMZ** (`upload/kml.ts`): each placemark's name, description and
   ExtendedData (`Data` and `SimpleData`) become its properties; a
   placemark with no shape is left out and counted. A KMZ's `doc.kml` (else
-  its shallowest `.kml`) is read.
+  its shallowest `.kml`) is read. The text is decoded as XML says: its BOM,
+  else the encoding its `<?xml?>` line declares (a `windows-1252` KML keeps
+  its “ö”), else UTF-8; a file that breaks that encoding is refused
+  ([ui.md § Text files people load](./ui.md#text-files-people-load)).
 - **Made to fit the GeoJSON checks** (`upload/normalize.ts`): a third
   coordinate (an altitude, a PolygonZ's z) is dropped; a MultiGeometry
   becomes one MultiPolygon of its polygons and one MultiLineString of its
