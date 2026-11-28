@@ -1,7 +1,7 @@
 // `pnpm fit-sweep` (./fit-sweep.ts): grid parsing and expansion, the
 // refusals, one real cell on a synthetic catchment (invented values only:
 // public repo) with a tiny budget, and the report. No database.
-import { CALIBRATION_BOUNDS, ENGINE_VERSION, OBJECTIVES, PAN_COEFFICIENT_PRESETS, type ModelInput, type ProjectSettings } from '@water-management/engine';
+import { CALIBRATION_BOUNDS, ENGINE_VERSION, OBJECTIVES, PAN_COEFFICIENT_PRESETS, runModel, type ModelInput, type ProjectSettings } from '@water-management/engine';
 import { describe, expect, it } from 'vitest';
 import type { ProjectDocument } from './fit-project.js';
 import {
@@ -18,7 +18,9 @@ import {
 	type CellResult,
 	type SweepMeta
 } from './fit-sweep.js';
-import { cliPath } from './pan-sensitivity.js';
+import { cliPath, metricsOf, runCase } from './pan-sensitivity.js';
+
+const WEIR = '00000000-0000-4000-8000-000000000003';
 
 const reference = {
 	quaternary: 'X99A',
@@ -158,6 +160,49 @@ describe('runCell (synthetic catchment, tiny budget)', () => {
 		expect(r.ewrFractionDaysNotMet).toBeLessThanOrEqual(1);
 		// Same seed, same settings: the same fit.
 		expect(runCell(base, cell!, g, { seed: 3, starts: 1, budget: 15 }).params).toEqual(r.params);
+	});
+
+	it('runs the fitted parameters where the fit was made: a gauge headline location’s row, not settings.gr4j (round 4 H3)', () => {
+		// The unit drains to an inner weir, the only ticked location (the headline), whose record the fit scores.
+		const d = doc({ calibrateAtOutlet: false, calibrationZones: [{ nodeId: WEIR, enabled: true, calibrationStart: null, calibrationEnd: null, calibrationFlowKind: null, calibrationExclusions: [], qualityFlags: null, gr4j: { x1: 900, x2: 0, x3: 220, x4: 3.1 }, fitRecord: null }] });
+		const nodes = d.model.nodes as unknown as Record<string, unknown>[];
+		nodes.push({ ...nodes[0]!, id: WEIR, name: 'Weir', downstreamNodeId: nodes[0]!.id, sortOrder: 2 });
+		nodes[1]!.downstreamNodeId = WEIR;
+		d.series = [d.series![0]!, { ...d.series![1]!, siteNodeId: WEIR }];
+		const base = sweepInputOf(d);
+		const g = parseGrid({ objectives: ['kgePrime'] });
+		const [cell] = expandGrid(g, false);
+		const r = runCell(base, cell!, g, { seed: 3, starts: 1, budget: 15 });
+		// What a run with the fit gives: the weir row holding the fitted X1–X4 (calibrate/locations.ts withHeadlineParams).
+		const rows = base.settings.calibrationZones!.map((z) => ({ ...z, gr4j: { x1: r.params.x1!, x2: r.params.x2!, x3: r.params.x3!, x4: r.params.x4! } }));
+		const withFit = runModel({ ...base, settings: { ...base.settings, calibrationZones: rows } });
+		expect(r.naturalMarMm3).toBeCloseTo(metricsOf(withFit).marMm3, 9);
+
+		// pan-sensitivity's refit runs the same way (its fixed case keeps the project's parameters, wherever they are).
+		const pan = base.settings.panCoefficient as unknown as number[];
+		const c = runCase(base, { label: 'project', panCoefficient: [...pan] }, { seed: 3, starts: 1, budget: 15 });
+		const p = c.refit.params;
+		const refitRows = base.settings.calibrationZones!.map((z) => ({ ...z, gr4j: { x1: p.x1!, x2: p.x2!, x3: p.x3!, x4: p.x4! } }));
+		const refit = runModel({ ...base, settings: { ...base.settings, calibrationFlowKind: 'flow_logger_m3s', calibrationZones: refitRows } });
+		expect(c.refit.marMm3).toBeCloseTo(metricsOf(refit).marMm3, 9);
+		expect(c.refit.marMm3).not.toBeCloseTo(c.fixed.marMm3, 6);
+	});
+
+	it('pan-sensitivity scores against the logger at a gauge headline location, as it says (round 4 H3)', () => {
+		const d = doc({ calibrateAtOutlet: false, calibrationZones: [{ nodeId: WEIR, enabled: true, calibrationStart: null, calibrationEnd: null, calibrationFlowKind: null, calibrationExclusions: [], qualityFlags: null, gr4j: { x1: 900, x2: 0, x3: 220, x4: 3.1 }, fitRecord: null }] });
+		const nodes = d.model.nodes as unknown as Record<string, unknown>[];
+		nodes.push({ ...nodes[0]!, id: WEIR, name: 'Weir', downstreamNodeId: nodes[0]!.id, sortOrder: 2 });
+		nodes[1]!.downstreamNodeId = WEIR;
+		const gauge = d.series![1]!;
+		// The logger at the weir reads half the gauge record: scored against it, the statistics differ.
+		d.series = [d.series![0]!, { ...gauge, siteNodeId: WEIR }, { ...gauge, kind: 'flow_logger_m3s', siteNodeId: WEIR, values: gauge.values.map((v) => (v === null ? null : v / 2)) }];
+		const base = sweepInputOf(d);
+		const pan = base.settings.panCoefficient as unknown as number[];
+		const c = runCase(base, { label: 'project', panCoefficient: [...pan] }, { seed: 3, starts: 1, budget: 15 });
+		const rows = base.settings.calibrationZones!.map((z) => ({ ...z, calibrationFlowKind: 'flow_logger_m3s' as const }));
+		const logger = runModel({ ...base, settings: { ...base.settings, calibrationZones: rows } }).summary.calibration!;
+		expect(logger.flowKind).toBe('flow_logger_m3s');
+		expect(c.fixed.nse).toBeCloseTo(logger.nse!, 9);
 	});
 
 	it('validates against the other record when the project has both', () => {

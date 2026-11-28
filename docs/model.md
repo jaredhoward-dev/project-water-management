@@ -1117,7 +1117,9 @@ setting, so run comparison reads it as legacy.
     pan coefficient alone, **refitting** at each value: it runs GR4J at a few
     values (flat 0.60, 0.70, 0.85, and a preset) and reports MAR, Q95 and EWR
     compliance, both with GR4J's parameters held fixed and refitted, scored
-    against the logger record. The script takes any project.json and carries
+    against the logger record at the headline calibration location (a
+    gauge's row under a gauge headline, §2.10n; the refit's parameters go
+    there too). The script takes any project.json and carries
     no client data; a report run against the client catchment
     (`data/client-catchment/`, gitignored) stays local, never committed, per
     the public-repo rule. It refuses a project whose `pe.kind` is
@@ -7689,7 +7691,7 @@ at). Only the actionable warnings are coded so far:
 | Rain stations (§2.4i) | `rain.station.noRecord`, `.unreliable`, `.unreliableInvalid`; `rain.station.zeroRun.*`, `rain.station.accumulation.*` | `station`, … | `set-share`; the checks `set-rain` |
 | A unit's own gauge (§2.4h) | `rain.unitGauge.zeroRun.*`, `rain.unitGauge.accumulation.*`, `rain.unitGauge.unreliable`; `rain.unit.catchmentFallback` | `unit`, … | `set-rain`; the fallback `set-unit-rain` |
 | Calibration (§2.10, §2.10k) | `calibration.noObserved`, `.allExcluded`, `.noValuesInWindow`, `.noValuesInPeriod`, `.windowReversed`, `.flowKindMissing`, `.defaultGaugePick`, `.site.unusable`, `.site.noRecord`, `.site.notTicked` (engine 1.110.0: the headline pointer isn't a ticked location) | `kind`, `site`, `name`, … | `set-record` (no values in the period: `set-period`) |
-| Calibration locations (§2.10n) | `calibration.zone.notList`, `.noGauge`, `.duplicate`, `.badParams`, `.unusable`, `.unfitted`, `.assignStale`, `.noneTicked`; `.siteOnlyElsewhere`, `.restNearest` (notes) | `node`, `reason`, `name`, `gauges`; `units`, `zones`; `unit`, `target`; `records` | `set-record` (not fitted: `set-fit`) |
+| Calibration locations (§2.10n) | `calibration.zone.notList`, `.noGauge`, `.duplicate`, `.badParams`, `.windowReversed`, `.unusable`, `.unfitted`, `.assignStale`, `.noneTicked`; `.siteOnlyElsewhere`, `.restNearest` (notes) | `node`, `reason`, `name`, `gauges`, `start`, `end`; `units`, `zones`; `unit`, `target`; `records` | `set-record` (not fitted: `set-fit`) |
 | The map (issue #646 F6, `mapAreas.ts`) | `map.areaFromEarlierOutline`: a unit's area is from an earlier outline of its polygon on the map (`ModelInput.mapAreas`, set by the backend's `runs/execute.ts` `staleMapAreas`; only this warning reads it, and the run's stored input keeps it for a reproduction). Not for a unit whose area in the run isn't the model's (a scenario set it) | `unit`, `modelKm2`, `mapKm2` | none: the Map's Checks (the Warnings page links there) |
 
 Not coded on purpose: the EWR-split note and the retired flow-share method's
@@ -9407,7 +9409,13 @@ browser runs it in a Web Worker and a test can pin it. It doesn't change
   PE, as `pnpm pan-sensitivity` refuses it. Each cell runs `calibrate()`
   with validation (split-sample, dry → wet, and the other observed record
   when the project has both, as Fit at import picks it), then `runModel`
-  with the fitted parameters. The Markdown table has, per cell, X1–X4, the
+  with the fitted parameters, put where the fit was made: the headline
+  calibration location's (a gauge's row of `calibrationZones`, or
+  `settings.gr4j` for the outlet's, §2.10n), as automated calibration runs
+  them; `pan-sensitivity`'s refit does the same. (Before round 4, both wrote
+  them into `settings.gr4j` alone, so under a gauge headline the run kept
+  that row's old parameters and the MAR and EWR columns weren't the fit's.)
+  The Markdown table has, per cell, X1–X4, the
   score in the cell's own objective in-sample and on each validation test
   (plus KGE′ in-sample and split-sample for every cell, since scores in
   different objectives don't compare), simulated natural MAR over the whole
@@ -11561,6 +11569,12 @@ are recorded in engine-audit.md **CZ2**, pending the client's hydrologist.
   exclusions, flags, parameters and fit record); readers of the outlet
   *record* (ratings, gap fill, low-flow periods, the outlet EWR test) keep
   reading the top level.
+- A row's window reads as the top level's (ER-NEW-H3): a date that isn't a
+  real calendar day (2001-02-30, year 0000) is no bound, and a window that
+  ends before it starts scores the row's whole record, warned
+  (`calibration.zone.windowReversed`), in the run's statistics and the fit
+  alike. Before, the impossible day failed the run, and the reversed window
+  scored no day and refused the fit.
 - **`unitParamsFrom`** (`{ unitId: locationNodeId }`, the issue's option 2,
   "similar units"): a land unit runs on the named location's parameters even
   when it isn't upstream of it. The target is a gauge's node id or the

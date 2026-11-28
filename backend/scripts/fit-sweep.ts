@@ -48,6 +48,7 @@ import {
 	OBJECTIVES,
 	PAN_COEFFICIENT_PRESETS,
 	runModel,
+	withHeadlineParams,
 	WR2012_MAX_PENALTY_WEIGHT,
 	wr2012PenaltyIssues,
 	type CalibrationBounds,
@@ -62,7 +63,7 @@ import {
 import { z } from 'zod';
 import { CalibrationExclusion as CalibrationExclusionSchema } from '../src/projects/settings.js';
 import { modelInputOf, type ProjectDocument } from './fit-project.js';
-import { cliPath, intOption, metricsOf, panSensitivityRefusal, withPanCoefficient } from './pan-sensitivity.js';
+import { cliPath, gr4jOfFit, intOption, metricsOf, panSensitivityRefusal, withPanCoefficient } from './pan-sensitivity.js';
 
 /** Most cells a sweep runs unless --max-cells raises it: each is a full calibration with validation. */
 export const DEFAULT_MAX_CELLS = 24;
@@ -243,7 +244,10 @@ export function runCell(base: SweepInput, cell: SweepCell, grid: FitGrid, cal: C
 		exclusions: exclusionRanges(cell.exclusions),
 		...(cal.validationRecord ? { validationRecord: cal.validationRecord } : {})
 	});
-	const out = runModel({ ...input, settings: { ...settings, gr4j: { ...settings.gr4j, ...report.params } } });
+	// The fitted parameters go where the fit was made: the headline location's (a gauge's row, or settings.gr4j for the
+	// outlet's), as automated calibration runs them (calibrate/auto.ts). Into settings.gr4j alone, a gauge headline's
+	// group kept its row's old parameters, so the cell's MAR and EWR days weren't the fit's.
+	const out = runModel(withHeadlineParams(input, report.zoneNodeId ?? null, gr4jOfFit(settings.gr4j, report.params)));
 	const m = metricsOf(out);
 	const w = out.summary.wr2012;
 	return {

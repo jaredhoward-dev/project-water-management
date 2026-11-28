@@ -167,6 +167,7 @@ export const CODE_FIXES: Record<WarningCode, Fix> = {
 	'calibration.zone.noGauge': { how: 'A stored calibration zone names no gauge and was ignored. Tick the gauges to calibrate at again.', action: CAL_ZONES },
 	'calibration.zone.duplicate': { how: 'A gauge has two calibration zone rows; the run used the first. Check that gauge’s row.', action: CAL_ZONES },
 	'calibration.zone.badParams': { how: 'A zone’s GR4J parameters are outside the bounds, so its units ran on the catchment’s. Fit the zone again.', action: FIT },
+	'calibration.zone.windowReversed': { how: 'A calibration location’s window ends before it starts, so its whole record was scored. Swap its dates.', action: CAL_ZONES },
 	'calibration.zone.unusable': { how: 'A ticked gauge can’t hold a zone (gone, not a gauge, or at or below the site), so its units joined the zone below. Untick it.', action: CAL_ZONES },
 	'calibration.zone.unfitted': { how: 'A calibration zone has no parameters of its own yet, so its units ran on the catchment’s. Fit the parameters.', action: FIT },
 	'calibration.zone.assignStale': { how: 'A unit takes its parameters from a location that isn’t ticked, so it took its own zone’s. Tick that location, or change the unit’s Parameters from.', action: CAL_ZONES },

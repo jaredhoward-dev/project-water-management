@@ -13,7 +13,7 @@ import { GR4J_PARAMS, type Gr4jParams } from '../runoff/params';
 import { exclusionsError, sanitizeExclusions, type CalibrationExclusion, type FitRecord } from './provenance';
 import { FLAG_USES, zeroFlowMonthsError, type FlagUse } from './qualityFlagSettings';
 import { calibrationLocationError, calibrationLocationsError, locationCalibrationSettings, resolveLocations } from './locations';
-import { fromEpochDay, toEpochDay, waterYearOf } from '../calendar';
+import { dayText, fromEpochDay, isIsoDate, toEpochDay, waterYearOf } from '../calendar';
 import { warn } from '../warningCodes';
 
 /** The record settings a zone's fit treats flagged days by (a gauge has no gauged range or gap fill, §2.10k). */
@@ -53,7 +53,6 @@ export function newCalibrationZone(nodeId: string): CalibrationZone {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isoDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 /** Why a zone's GR4J parameters can't be used, or null (each inside the bounds calibration searches). */
 export function zoneParamsError(v: unknown): string | null {
@@ -95,11 +94,28 @@ export function sanitizeCalibrationZones(raw: unknown, warnings: string[]): Cali
 		if (e && ticked) warnings.push(warn('calibration.zone.badParams', { node: z.nodeId, reason: e }, `calibration zone at gauge node ${z.nodeId}: ${e}; its units take the catchment's parameters`));
 		const qf = isObj(z.qualityFlags) && (FLAG_USES as readonly unknown[]).includes(z.qualityFlags.suspect) && !zeroFlowMonthsError(z.qualityFlags.zeroFlowMonths ?? []) ? z.qualityFlags : null;
 		const kind = z.calibrationFlowKind === 'flow_observed_m3s' || z.calibrationFlowKind === 'flow_logger_m3s' ? z.calibrationFlowKind : null;
+		// The window as the top level's reads (prepare.ts): an impossible day (2001-02-30, year 0000) is no bound, and a
+		// reversed window scores the whole record, warned (engine-errata ER-NEW-H3). Before, an impossible day threw
+		// in toEpochDay and failed the run, and a reversed window scored no day in the run and refused the fit.
+		let calibrationStart = isIsoDate(z.calibrationStart) ? z.calibrationStart : null;
+		let calibrationEnd = isIsoDate(z.calibrationEnd) ? z.calibrationEnd : null;
+		if (calibrationStart && calibrationEnd && calibrationStart > calibrationEnd) {
+			if (ticked)
+				warnings.push(
+					warn(
+						'calibration.zone.windowReversed',
+						{ node: z.nodeId, start: calibrationStart, end: calibrationEnd },
+						`calibration zone at gauge node ${z.nodeId}: its calibration window ${dayText(calibrationStart)} … ${dayText(calibrationEnd)} ends before it starts; scoring its whole record`
+					)
+				);
+			calibrationStart = null;
+			calibrationEnd = null;
+		}
 		out.push({
 			nodeId: z.nodeId,
 			enabled: ticked,
-			calibrationStart: isoDate(z.calibrationStart) ? z.calibrationStart : null,
-			calibrationEnd: isoDate(z.calibrationEnd) ? z.calibrationEnd : null,
+			calibrationStart,
+			calibrationEnd,
 			calibrationFlowKind: kind,
 			calibrationExclusions: sanitizeExclusions(z.calibrationExclusions, ticked ? warnings : [], `calibration exclusion at gauge node ${z.nodeId}`),
 			qualityFlags: qf ? { suspect: qf.suspect as FlagUse, ...(Array.isArray(qf.zeroFlowMonths) && qf.zeroFlowMonths.length ? { zeroFlowMonths: [...(qf.zeroFlowMonths as number[])] } : {}) } : null,
