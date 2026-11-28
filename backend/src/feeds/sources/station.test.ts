@@ -65,9 +65,23 @@ describe('stationRequestUrl', () => {
 			format: { format: 'csv', time: 'time', value: 'rain', timeFormat: 'iso', resolution: 'subdaily' }
 		});
 		const u = new URL(stationRequestUrl(c, { from: '2026-03-01', to: '2026-03-01' }));
-		expect(Number(u.searchParams.get('from')) * 1000).toBe(Date.parse('2026-03-01T06:00:00Z'));
-		// An hour past the window's end, so an API reading its end as exclusive still sends the reading stamped there.
+		// An hour before the window's start and an hour past its end, so an API reading either as exclusive still sends
+		// the reading stamped there.
+		expect(Number(u.searchParams.get('from')) * 1000).toBe(Date.parse('2026-03-01T05:00:00Z'));
 		expect(Number(u.searchParams.get('to')) * 1000).toBe(Date.parse('2026-03-02T07:00:00Z'));
+	});
+
+	it('widens {start} by an hour for every format that writes a time, never for a date alone', () => {
+		const sub = { format: 'csv', time: 'time', value: 'rain', timeFormat: 'iso', resolution: 'subdaily' };
+		const from = (over: Record<string, unknown>) => new URL(stationRequestUrl(daily(over), { from: '2026-03-01', to: '2026-03-02' })).searchParams.get('from');
+		// Daily totals: local midnight less an hour, in the zone's wall clock.
+		expect(from({ urlTimeFormat: 'iso' })).toBe('2026-02-28T23:00:00');
+		expect(from({ urlTimeFormat: 'YYYY-MM-DD HH:mm' })).toBe('2026-02-28 23:00');
+		expect(Number(from({ urlTimeFormat: 'epoch_ms' }))).toBe(Date.parse('2026-02-28T21:00:00Z'));
+		expect(from({ urlTimeFormat: 'DD/MM/YYYY' })).toBe('01/03/2026');
+		// A running total already starts an hour early for its first rise; the URL asks an hour before that.
+		expect(from({ urlTimeFormat: 'iso', format: { ...sub, valueKind: 'cumulative' } })).toBe('2026-03-01T06:00:00');
+		expect(from({ format: sub })).toBe('2026-03-01');
 	});
 
 	it('cannot be steered by a station ID: & and = stay inside the value', () => {
@@ -239,6 +253,62 @@ describe('fetchStation', () => {
 		client.pacer = { acquire: async (h) => (hosts.push(h), () => {}) };
 		await fetchStation(daily({ maxDaysPerRequest: 2 }), { start: '2026-03-01', end: '2026-03-04' }, null, client, NOW);
 		expect(hosts).toEqual(['api.example.com', 'api.example.com']);
+	});
+});
+
+/**
+ * An API that answers the readings strictly between {start} and {end} (epoch seconds): both ends exclusive, the way
+ * some APIs read a range. `series` holds every reading it has.
+ */
+function exclusiveApi(series: { at: number; value: number }[]): { client: StationClient; seen: StationRequest[] } {
+	return recorder((req) => {
+		const u = new URL(req.url);
+		const from = Number(u.searchParams.get('from')) * 1000;
+		const to = Number(u.searchParams.get('to')) * 1000;
+		const rows = series.filter((r) => r.at > from && r.at < to).map((r) => `${new Date(r.at).toISOString()},${r.value}`);
+		return ['time,rain', ...rows].join('\n');
+	});
+}
+
+/** Hourly readings from `fromIso` (inclusive) for `hours` hours, each `value(i)` (i from 0). */
+const hourly = (fromIso: string, hours: number, value: (i: number) => number) =>
+	Array.from({ length: hours }, (_, i) => ({ at: Date.parse(fromIso) + i * 3_600_000, value: value(i) }));
+
+describe('fetchStation against an API that reads {start} as exclusive', () => {
+	const sub = (format: Record<string, unknown>) =>
+		daily({ urlTimeFormat: 'epoch_s', format: { format: 'csv', time: 'time', value: 'rain', timeFormat: 'iso', resolution: 'subdaily', ...format } });
+	// Rain days 1–3 March (08:00 SAST = 06:00Z to 06:00Z), with a day either side.
+	const window = { start: '2026-03-01', end: '2026-03-03' };
+
+	it('still gets the first interval of the first day for amounts stamped at their start (08:00)', async () => {
+		const { client } = exclusiveApi(hourly('2026-02-28T06:00:00Z', 5 * 24, () => 1));
+		const r = await fetchStation(sub({ stampMarks: 'start' }), window, null, client, NOW);
+		// Every rain day holds 24 hourly readings: the one stamped 08:00 on the 1st is not dropped, and the extra hour
+		// asked for before the window (07:00, the 28th's rain day) is not written as a day.
+		expect(r.startDate).toBe('2026-03-01');
+		expect(r.values).toEqual([24, 24, 24]);
+	});
+
+	it('still gets the last interval of the last day for amounts stamped at their end (08:00 the next morning)', async () => {
+		const { client } = exclusiveApi(hourly('2026-02-28T06:00:00Z', 5 * 24, () => 1));
+		const r = await fetchStation(sub({}), window, null, client, NOW);
+		expect(r.values).toEqual([24, 24, 24]);
+	});
+
+	it('a running total still has the reading an hour before the window to rise from', async () => {
+		// A running total rising 1 mm an hour, stamped at the end of its hour.
+		const { client } = exclusiveApi(hourly('2026-02-28T06:00:00Z', 5 * 24, (i) => i));
+		const r = await fetchStation(sub({ valueKind: 'cumulative' }), window, null, client, NOW);
+		expect(r.values).toEqual([24, 24, 24]);
+	});
+
+	it('daily totals stamped at local midnight keep the first day under noReadingsMeans zero', async () => {
+		// Daily totals keyed by local midnight (22:00Z the day before), 5 mm each, 27 Feb – 4 Mar.
+		const series = Array.from({ length: 6 }, (_, i) => ({ at: Date.parse('2026-02-26T22:00:00Z') + i * 86_400_000, value: 5 }));
+		const { client } = exclusiveApi(series);
+		const c = daily({ urlTimeFormat: 'epoch_s', format: { format: 'csv', time: 'time', value: 'rain', timeFormat: 'iso', resolution: 'daily', noReadingsMeans: 'zero' } });
+		const r = await fetchStation(c, window, null, client, NOW);
+		expect(r.values).toEqual([5, 5, 5]);
 	});
 });
 
