@@ -48,7 +48,7 @@ beforeAll(async () => {
 	expect((await owner.call('PUT', `/projects/${projectId}/model`, { nodes: [outlet, farm], crops: [crop], cropAreas: [], transfers: [] })).status).toBe(200);
 	expect((await owner.call('POST', `/projects/${projectId}/members`, { email: viewer.email, role: 'viewer' })).status).toBe(201);
 	expect((await owner.call('POST', `/projects/${projectId}/farmers`, { email: farmer.email, nodeIds: [farm.id] })).status).toBe(201);
-	expect(await loadSyntheticMapGrid(process.env.TEST_MIGRATION_DATABASE_URL!)).toBe(1575);
+	expect(await loadSyntheticMapGrid(process.env.TEST_MIGRATION_DATABASE_URL!)).toBe(5775);
 	const client = new pg.Client({ connectionString: process.env.TEST_MIGRATION_DATABASE_URL });
 	await client.connect();
 	try {
@@ -165,7 +165,7 @@ describe('the MAP grid tables', () => {
 	});
 
 	it('loads the synthetic grid again in place (idempotent), and the CLI refuses the fixture’s label for a real file', async () => {
-		expect(await loadSyntheticMapGrid(process.env.TEST_MIGRATION_DATABASE_URL!)).toBe(1575);
+		expect(await loadSyntheticMapGrid(process.env.TEST_MIGRATION_DATABASE_URL!)).toBe(5775);
 		expect(parseMapGridArgs(['grid.asc', '--dataset', 'synthetic', '--source', 'x'])).toMatch(/committed fixture/);
 	});
 });

@@ -1,7 +1,7 @@
 // The synthetic MAP grid (docs/maps.md § MAP grid; map-layers.spec.ts), loaded
 // into the e2e database once per run with the backend's own loader (`pnpm
 // import:map-grid`, backend/scripts/import-map-grid.ts). Invented rainfall
-// over region Z only, never a real grid.
+// over region Z and the synthetic DEM's catchment, never a real grid.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withSetupLock } from './db.ts';
