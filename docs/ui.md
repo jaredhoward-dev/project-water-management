@@ -7539,7 +7539,16 @@ that from costing more as a project gains series:
   worked out once per values object (`series/perValues.ts`), not again for
   every series on every arrival. Loading 30 series of 40 years did that work
   N(N+1)/2 = 465 times, about 4.5 s of main-thread time; now 30 times, about
-  0.3 s (`perValues.test.ts` counts the passes).
+  0.3 s (`perValues.test.ts` counts the passes). The same memo holds the
+  per-chart tables (`series/chartDerived.ts`: the charted rain's zero-rain
+  shading, the charted flow record's gap fill and flag lanes, gauge vs
+  logger agreement, catchment rain vs CHIRPS and the double mass), keyed on
+  the records each reads and the settings it reads, so an unrelated series
+  arriving doesn't run them again (`chartDerived.test.ts`), and the Preview
+  all data dialog's per-series quality flags (`preview.ts` `rowFlagsOf`,
+  keyed on the record and `settings.dataQuality`; `previewFlags.test.ts`).
+  The dialog still rebuilds its rows, and the run's derived rain columns,
+  on each arrival while it is open.
 - `LineChart` holds its `series`, `shade`, `lanes` and `band` props through
   `charts/stableProp.ts`: an inline prop that re-evaluates to the same
   content keeps its identity, so the chart is not realigned and rebuilt in
