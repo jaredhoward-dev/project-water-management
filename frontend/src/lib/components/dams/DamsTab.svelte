@@ -30,6 +30,7 @@
 	import { fillHeader } from '#lib/components/workspace/headerSlot.svelte.js';
 	import { tick, untrack } from 'svelte';
 	import { guardedGoto } from '#lib/nav/leaveGuard.js';
+	import { settleSelect } from '#lib/nav/runPick.js';
 	import { page } from '$app/state';
 	import { beforeForecast, type DailySeries } from '@water-management/engine';
 	import { api, type Run, type RunMeta, type RunSeriesRef } from '#lib/api/index.js';
@@ -96,8 +97,9 @@
 	const ordered = $derived([...(runs ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
 	const isNewest = $derived(!!latest && ordered[0]?.id === latest.id);
 	const scenarioNote = $derived(latest ? scenarioRunNote(latest, runs) : null);
-	function chooseRun(id: string) {
-		void guardedGoto(withParam(page.url, 'run', id), { reset: false });
+	// A pick the leave guard stops (Stay) puts the menu back on the run still shown (nav/runPick.ts).
+	function chooseRun(select: HTMLSelectElement) {
+		void settleSelect(select, guardedGoto(withParam(page.url, 'run', select.value), { reset: false }), () => latest?.id);
 	}
 	const theRun = $derived(isNewest ? 'the latest run' : 'this run');
 
@@ -304,7 +306,7 @@
 		<!-- Laid out like the other sections' run pickers (EWR, Outputs): named "Run" itself, as a label round a select would add its option to the name. -->
 		<label class="run-pick">
 			<span class="visually-hidden">Run</span>
-			<select aria-label="Run" value={latest.id} onchange={(e) => chooseRun(e.currentTarget.value)}>
+			<select aria-label="Run" value={latest.id} onchange={(e) => chooseRun(e.currentTarget)}>
 				{#each ordered as r, i (r.id)}<option value={r.id}>{runOptionLabel(r, (iso) => fmtWhen(iso), i === 0)}</option>{/each}
 			</select>
 		</label>

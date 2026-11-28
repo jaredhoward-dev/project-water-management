@@ -143,6 +143,8 @@ test('the Outputs row follows EWR; its index lands on each output, and each rend
 	// than the base run's), the page lands on the licence impact, not where the run before's section was.
 	await expect(page).toHaveURL(/#out-licence$/);
 	await expect(page.locator('#out-licence')).toBeInViewport();
+	// Landed on the new run's section (nav/runPick.ts runLanding), focus on its heading, not left where the run before's was.
+	await expect(page.locator('#out-licence').getByRole('heading', { level: 3, name: 'Impact by year class' })).toBeFocused();
 	const board = page.getByTestId('licence-impact-board');
 	await expect(board.getByRole('heading', { level: 3, name: 'Impact by year class' })).toBeVisible();
 	await expect(board.getByTestId('board-summary').getByRole('rowheader')).toHaveText(['Baseline', 'This run', 'Proposed use, mean a year', 'Years compared', 'Requirement']);

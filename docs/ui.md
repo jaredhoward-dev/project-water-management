@@ -10816,13 +10816,16 @@ run and lays them out.
   status line in the header (`outputs-busy`) says so in words, and nothing
   dims but the inert controls. A pick the leave guard stops (**Stay** over a
   field holding text it can't take) puts the **Run** menu back on the run
-  still shown.
+  still shown (`nav/runPick.ts` `settleSelect`, shared by every Run menu:
+  EWR, Dams, Allocations and Calibration's too).
 - **An index at the top** (`common/SectionNav`, one group, *Planning
   outputs*), each link its section's heading word for word. Under it the five
   sections, one card each in one column, in the index's order; on a phone
   they stack the same way. A loaded `#out-…` link lands on its section once
   the run's record is in, focus on its heading (`help/anchor.ts`
-  `landOnAnchor`).
+  `landOnAnchor`), and so does a link that picks another run too (the
+  licence impact's `?run=…#out-licence`), once that run's record is in
+  (`nav/runPick.ts` `runLanding`, which EWR uses too).
 - **The irrigation support and the matrix share one sweep**, as on EWR: the
   matrix reports its sweep through `onview`, and the irrigation board's
   **Run…** opens the matrix's form.
