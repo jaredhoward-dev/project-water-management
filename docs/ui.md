@@ -510,6 +510,32 @@ the dialog's own line, **Paste a shape** says its own in place, and the
 verify page's file check only hashes the file, so they keep their own
 words.
 
+### Text files people load
+
+Every file a person picks is decoded by one module,
+`frontend/src/lib/files/decode.ts`, by its format (File.text() read UTF-8
+only, so a CSV Excel saved on Windows showed “Rösch” as “R�sch”):
+
+- **Table files** (`decodeTextFile`: series, the paste dialogs' files,
+  plantings, farmer lists, EWR tables and DRM `.rul`/`.tab`, allocations;
+  through `files/latest.ts` `latestFileText` where a picker can be
+  re-picked): UTF-8 when the bytes are, UTF-16 by its BOM, else
+  Windows-1252, the code page Excel's “CSV (Comma delimited)” saves in on
+  an English or Afrikaans Windows machine.
+- **JSON and GeoJSON** (`decodeJsonFile`: a project file, a Map GeoJSON):
+  UTF-8, or UTF-16 by its BOM, else refused with “This file isn’t UTF-8
+  text, which a JSON or GeoJSON file must be. Save it again as UTF-8 and
+  load that.” JSON is UTF-8 by its standard (RFC 8259 § 8.1) and every
+  program that writes it does so, so other bytes mean a hand edit in an
+  old editor; guessing a code page would store mangled names silently.
+- **XML** (`decodeXmlFile`: a KML, a KMZ's `.kml`): its BOM, else the
+  encoding its `<?xml?>` line declares, else UTF-8, as the XML spec says;
+  bytes that break it, or an encoding the browser can't read, are refused
+  with a sentence saying so.
+
+A zipped shapefile's `.dbf` follows its `.cpg`, else UTF-8, else
+Windows-1252 ([maps.md § Shapefiles and KML](./maps.md#shapefiles-and-kml)).
+
 ## Landing page
 
 `/` for a signed-out visitor, and `/welcome` for anyone (issue #57;
@@ -3005,7 +3031,8 @@ turns a project document into a new project through `POST /projects/import`:
 
 1. **Pick** a `.json` file: a project's *Download project (JSON)* or the
    workbook importer's `project.json`. It's read in the browser
-   (`import/projectFile.ts`); a file that isn't JSON, isn't a project document
+   (`import/projectFile.ts`); a file that isn't UTF-8 ([Text files people
+   load](#text-files-people-load)), isn't JSON, isn't a project document
    or is over the 5 MB cap is refused here, before anything is sent. JSON
    that doesn't parse names the line and column where it stops, when the
    browser says (`jsonErrorAt`; Chromium doesn't for a file whose first
@@ -5925,7 +5952,7 @@ crops only: add a crop first to load into it.
 #477, `crops/ImportPlantingsDialog.svelte`, its own chunk) reads a list of a
 catchment's plantings, potentially hundreds of rows, as a **CSV file**
 (**Load a CSV file**: comma- or semicolon-separated .csv, .tsv or .txt,
-UTF-8, at most 2 MB and 5 000 rows; an Excel workbook is refused with the
+UTF-8 or Excel's Windows-1252 ([Text files people load](#text-files-people-load)), at most 2 MB and 5 000 rows; an Excel workbook is refused with the
 advice to save the sheet as CSV) or as **rows pasted** from a spreadsheet.
 The reader is `crops/plantingsImport.ts` (`planPlantingsImport`), pure and
 tested in `plantingsImport.test.ts`.

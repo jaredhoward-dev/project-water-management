@@ -404,23 +404,6 @@ export const ALLOCATIONS_FORMAT: FileFormat = {
 	]
 };
 
-/**
- * A chosen CSV file's text. UTF-8 when it is (a BOM or none); UTF-16 by its
- * BOM; otherwise Windows-1252, the code page Excel's “CSV (Comma delimited)”
- * saves in on a Windows machine set to English or Afrikaans. Read as UTF-8
- * (File.text()), every “ö” or “ê” in a holder's name and the “³” of “m³/a”
- * became U+FFFD: the name was stored mangled and the unit refused.
- */
-export function decodeCsvFile(bytes: Uint8Array): string {
-	if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
-	if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
-	try {
-		return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-	} catch {
-		return new TextDecoder('windows-1252').decode(bytes);
-	}
-}
-
 /** The first 12 hex digits of a SHA-256, for display beside the full hash in a title. */
 export const shortHash = (sha: string) => sha.slice(0, 12);
 
