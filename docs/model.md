@@ -9407,7 +9407,13 @@ browser runs it in a Web Worker and a test can pin it. It doesn't change
   PE, as `pnpm pan-sensitivity` refuses it. Each cell runs `calibrate()`
   with validation (split-sample, dry → wet, and the other observed record
   when the project has both, as Fit at import picks it), then `runModel`
-  with the fitted parameters. The Markdown table has, per cell, X1–X4, the
+  with the fitted parameters, put where the fit was made: the headline
+  calibration location's (a gauge's row of `calibrationZones`, or
+  `settings.gr4j` for the outlet's, §2.10n), as automated calibration runs
+  them; `pan-sensitivity`'s refit does the same. (Before round 4, both wrote
+  them into `settings.gr4j` alone, so under a gauge headline the run kept
+  that row's old parameters and the MAR and EWR columns weren't the fit's.)
+  The Markdown table has, per cell, X1–X4, the
   score in the cell's own objective in-sample and on each validation test
   (plus KGE′ in-sample and split-sample for every cell, since scores in
   different objectives don't compare), simulated natural MAR over the whole

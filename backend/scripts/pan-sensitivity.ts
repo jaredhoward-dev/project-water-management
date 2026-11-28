@@ -31,6 +31,8 @@ import {
 	PAN_COEFFICIENT_PRESETS,
 	runModel,
 	type CalibrationReport,
+	type Gr4jParams,
+	withHeadlineParams,
 	type ModelInput,
 	type ModelOutput
 } from '@water-management/engine';
@@ -147,6 +149,12 @@ export function withPanCoefficient<S extends ModelInput['settings']>(settings: S
 	};
 }
 
+/** GR4J's X1–X4 after a fit: the fitted ones over the parameters the fit started from (the fixed ones kept). */
+export const gr4jOfFit = (start: { x1: number; x2: number; x3: number; x4: number }, fitted: Record<string, number>): Gr4jParams => {
+	const g = { ...start, ...fitted };
+	return { x1: g.x1, x2: g.x2, x3: g.x3, x4: g.x4 };
+};
+
 export interface CalibrateSettings {
 	seed: number;
 	starts: number;
@@ -170,8 +178,8 @@ export function runCase(base: ModelInput, c: SensitivityCase, cal: CalibrateSett
 	const fixedOut = runModel(withPan);
 
 	const report: CalibrationReport = calibrate(withPan, { model: 'gr4j', seed: cal.seed, starts: cal.starts, budget: cal.budget, validate: false });
-	const refitSettings = { ...settings, gr4j: { ...gr4j, ...report.params } };
-	const refitOut = runModel({ ...withPan, settings: refitSettings });
+	// Where the fit was made: the headline location's parameters (a gauge's row, or settings.gr4j for the outlet's).
+	const refitOut = runModel(withHeadlineParams(withPan, report.zoneNodeId ?? null, gr4jOfFit(gr4j, report.params)));
 
 	return {
 		label: c.label,
