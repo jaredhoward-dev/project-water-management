@@ -402,5 +402,65 @@ export const ENGINE_ERRATA: readonly Erratum[] = [
 		"appliesWhen": "A scenario run (an application or any other scenario, alone or in a cumulative impact) on a project with a drought restriction rule (settings.droughtRestriction) whose op removes (node.remove) or changes (node.set: emptying a dam, damCapacityM3 0; an EWR site's ewrSite off) a dam, unit or EWR trigger site the rule names (damNodeIds, nodeIds, ewrTrigger.siteNodeId)",
 		"summary": "The op applied and the run left that id out of the rule with only a warning, where a save naming it is refused: removing or emptying the one dam a dams rule reads turned the restriction off for every unit (no level ever in force from storage), removing one of several changed the storage the levels read, and removing the trigger's site dropped the EWR trigger. The scenario's supply and EWR results carried that, and in an application, a cumulative impact or a run comparison it was scored as the op's effect. What to do: re-run the scenario on the current engine, which now refuses the op with a problem; change the rule first (settings.set droughtRestriction, a baseline assumption) if that is what is meant, and re-issue (supersede) any evidence pack made from it. A plain run is unaffected",
 		"source": "scenarios.md § Engine: applyScenario (the drought restriction's ids); model.md §2.7i"
+	},
+	{
+		"id": "ER-41",
+		"keyedOn": "run",
+		"firstAffected": "0.44.0",
+		"fixedIn": "1.123.4",
+		"severity": "Low",
+		"appliesWhen": "A seasonal outlook (or its review triggers or climate subset) with at least 10 analogue years in which the farms, or the other water users, had demand in fewer than 10 of them (a short season, a dry-season-only user)",
+		"summary": "The share of demand met (demandMet, userDemandMet) left out the years with no demand but still gave its median and 10th–90th percentiles, over as few as one year, where each farm's own share and every other outlook statistic needs 10: the band read as far more certain than it is. What to do: re-run the outlook on the current engine, which gives no percentiles there (null) and still lists every year's values. Season-end storage, the requirement's share and the planning figure are unaffected",
+		"source": "model.md §2.15 (Per demand level)"
+	},
+	{
+		"id": "ER-42",
+		"keyedOn": "run",
+		"firstAffected": "0.44.0",
+		"fixedIn": "1.123.4",
+		"severity": "Low",
+		"appliesWhen": "A seasonal outlook (or its review triggers, climate subset or forecast-conditioned outlook) on the default analogue years, with a season of 366 days that holds no 29 February (e.g. 1 October to the next 1 October)",
+		"summary": "The water year before the season's own was kept as an analogue though its stretch ends on the season's decision date, so one member's last day took the season's own first day of weather: in a hindcast, a day of the answer. What to do: re-run the outlook on the current engine, which leaves that year out (listed as theSeason). Any shorter season, or a listed set of analogue years, is unaffected",
+		"source": "model.md §2.15 (Analogue years)"
+	},
+	{
+		"id": "ER-43",
+		"keyedOn": "run",
+		"firstAffected": "0.46.0",
+		"fixedIn": "1.123.4",
+		"severity": "Low",
+		"appliesWhen": "The review triggers' default tercile bands (no explicit edges), or the lowest band's floor from the record, on a base run that reaches past the decision date (or, without one, the review date): a hindcast",
+		"summary": "The bands and the floor took the dams' storage on the review date from every year the base run held, later ones included, so a table drawn for a past season knew storage from after it (the forecast-conditioned outlook's bands already left them out). What to do: re-draw the trigger table on the current engine, which takes only the years known by the decision date. A table whose base run ends before the review date is unaffected",
+		"source": "model.md §2.15a (the band edges)"
+	},
+	{
+		"id": "ER-44",
+		"keyedOn": "run",
+		"firstAffected": "0.26.0",
+		"fixedIn": "1.123.4",
+		"severity": "Low",
+		"appliesWhen": "An uncertainty ensemble that varies the observed record (records, the default when a project has both a gauge and a logger record) where one record has no scored day before the split date (it starts after the primary record's median scored day)",
+		"summary": "Every member sampled to be judged on that record was rejected on skill, though it was never scored, so the ensemble kept about half the members it should have (more often fell below the 30-member gate, with no percentiles), and the rejection counts blamed skill. What to do: re-run the ensemble on the current engine, which leaves that record out by default (with a note) and refuses it when asked for by name. An ensemble on one record is unaffected",
+		"source": "model.md §2.10e (Held-out coverage)"
+	},
+	{
+		"id": "ER-45",
+		"keyedOn": "run",
+		"firstAffected": "1.106.0",
+		"fixedIn": "1.123.4",
+		"severity": "Low",
+		"appliesWhen": "A calibration location at a gauge (a ticked row of settings.calibrationZones) whose calibration window ends before it starts, or names a day that doesn't exist (only through an import or settings saved before the API checked calendar days)",
+		"summary": "The top-level window in either case scores the whole record (warned), but the row's didn't: a reversed window scored no day, so the run's statistics at that gauge read \"not computed\" and a fit there was refused for having no observed days; an impossible day failed the whole run. What to do: re-run on the current engine, which reads the row's window as the top level's and warns (calibration.zone.windowReversed); swap the window's dates if the whole record isn't what was meant, and refit that location",
+		"source": "model.md §2.10n (a row's window)"
+	},
+	{
+		"id": "ER-46",
+		"keyedOn": "run",
+		"firstAffected": "1.77.0",
+		"fixedIn": "1.123.4",
+		"severity": "Low",
+		"appliesWhen": "An evidence report whose runs' daily outlet EWR came from the Desktop Reserve Model (settings.ewrDailySource a TAB file or percentile tables, engine ≥ 1.77.0); or, on engine ≥ 1.116.0, the daily EWR's months met (ewrDailyMonths) of a forecast run whose tail completes a calendar month after the one it starts inside (a forecast series longer than a month, as an upload can be; the 16-day feed's can't), with months not met on both sides of that month. A day whose EWR or simulated outflow isn't a finite number is now unassessed too (never met), but no known input produces one, since the pragmatic EWR and the DRM tables are read as finite numbers, so that part changes no run",
+		"summary": "The report's days below the EWR, shortfall, first-site-below-the-works and served-while-failing rows, and page 1's combined row, named the pragmatic EWR as their basis though the runs were judged against the DRM table: the figures were right, the requirement they were said to be judged by was not. And the longest run of months not met counted across the month the tail starts inside, which isn't assessed, so two separate runs of months not met read as one longer run. What to do: rebuild the evidence report on the current engine, which names the DRM table, and re-issue (supersede) any pack made from it; re-run a forecast run to recount its longest run. The days not met, the shortfall and the months met are unaffected",
+		"source": "design/evidence-report.md (each measure's basis, basisDaily); model.md §2.9h (longestNotMetRun, unassessedMonths), §2.4 (the outlet test, outletEwrDays)"
 	}
 ];

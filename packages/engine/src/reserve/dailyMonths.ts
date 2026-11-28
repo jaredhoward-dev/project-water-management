@@ -17,7 +17,7 @@
 // R = 0 month is met in §2.9c), and counted in `zeroRequirementMonths` so a
 // screen can say how many of the months met asked for nothing.
 // A month with a day whose EWR or simulated outflow isn't a finite number is
-// not assessed (ER-NEW-H8): left out of months, met and the deficit, counted
+// not assessed (ER-46): left out of months, met and the deficit, counted
 // in `unassessedMonths`, never read as an EWR of 0 (which met it). The longest
 // run of months not met counts only calendar-adjacent assessed months, so a
 // month left out (unassessed, or straddling a forecast tail's start) ends it.
@@ -73,7 +73,7 @@ export interface EwrDailyMonths {
 	longestNotMetRun: number;
 	/**
 	 * Complete months left out because a day's EWR or simulated outflow wasn't
-	 * a finite number (ER-NEW-H8); absent on runs stored before.
+	 * a finite number (ER-46); absent on runs stored before.
 	 */
 	unassessedMonths?: number;
 	/** Σ MAX(R − A, 0) over every month, m³. */

@@ -91,7 +91,7 @@ export interface ReviewStorageSample {
  * (season.ts analogueStart: 29 February → 28 February in a common year).
  * With `knownBy` (ISO), only the years whose storage is known by the start
  * of that day (the sample's day on or before it), so a base run that reaches
- * past it (a hindcast) lends no later year (ER-NEW-H4c).
+ * past it (a hindcast) lends no later year (ER-43).
  */
 export function reviewStorageHistory(input: ModelInput, baseRun: OutlookBaseRun, reviewDate: string, knownBy?: string): ReviewStorageSample[] {
 	resolveSeason({ decisionDate: reviewDate, seasonEnd: reviewDate });
@@ -458,7 +458,7 @@ export function reviewTriggerBands(raw: ModelInput, baseRun: OutlookBaseRun, opt
 	const representative = options.representative ?? 'lowerEdge';
 	const bandWarnings: string[] = [];
 	let history: ReviewStorageSample[] = [];
-	// Only what is known when the table is drawn: by the decision date, else the review date (ER-NEW-H4c).
+	// Only what is known when the table is drawn: by the decision date, else the review date (ER-43).
 	const knownBy = options.decisionDate ?? options.reviewDate;
 	let bandSource: TriggerBandSource;
 	let edges: readonly number[];

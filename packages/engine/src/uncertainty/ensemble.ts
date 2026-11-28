@@ -408,7 +408,7 @@ export function resolveEnsembleOptions(input: ModelInput, req: EnsembleRequest =
 	let records = availableRecords.filter((k) => wanted.includes(k));
 	if (!records.length) throw new Error('choose at least one observed record');
 	// A record with no scored day before the split (the first record's median scored day) can't judge a member
-	// (ER-NEW-H4d): left out of the default with a note, refused when asked for.
+	// (ER-44): left out of the default with a note, refused when asked for.
 	const scoredOf = (k: CalibrationFlowKind) => usable.find((u) => u.kind === k)!.scored;
 	const first = scoredOf(records[0]!);
 	const split = first[Math.floor(first.length / 2)]!;
@@ -573,14 +573,14 @@ export function ensembleContext(input: ModelInput, options: ResolvedEnsembleOpti
 	if (scoring) {
 		const probs = options.records.map((k) => ({ k, pb: prepareCalibration(withLocationFlowKind(normalizedInput(base), site, k), [], options.model) }));
 		const primary = probs[0]!.pb.scoredDays;
-		// A clear error, not an undefined split that keeps no day anywhere (ER-NEW-H4d).
+		// A clear error, not an undefined split that keeps no day anywhere (ER-44).
 		if (!primary.length) throw new Error(`the ${RECORD_LABELS[probs[0]!.k]} has no scored day to judge a member on`);
 		split = primary[Math.floor(primary.length / 2)]!;
 		const d0 = run.start;
 		for (const { k, pb } of probs) {
 			const accept = pb.scoredDays.filter((t) => t < split);
 			const held = pb.scoredDays.filter((t) => t >= split);
-			// Every member judged on a record with no day before the split would fail on skill, silently (ER-NEW-H4d).
+			// Every member judged on a record with no day before the split would fail on skill, silently (ER-44).
 			if (!accept.length)
 				throw new Error(
 					`the ${RECORD_LABELS[k]} has no observed day before ${fromEpochDay(d0 + split)} (the first held-out day) to judge a member on: leave it out of the records varied, or extend it`

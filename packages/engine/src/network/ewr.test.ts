@@ -65,7 +65,7 @@ describe('ewrCompliance', () => {
 	});
 });
 
-describe('outletEwrDays: the outlet test, day by day (ER-NEW-H8)', () => {
+describe('outletEwrDays: the outlet test, day by day (ER-46)', () => {
 	it('counts a day short when the outflow is below the EWR, and never one met at it (the control)', () => {
 		const r = outletEwrDays(Float64Array.from([50, 100, 150]), Float64Array.from([100, 100, 100]), 3);
 		expect(r).toEqual({ daysNotMet: 1, unassessed: 0, fraction: 1 / 3 });

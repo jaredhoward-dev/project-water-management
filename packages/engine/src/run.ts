@@ -443,7 +443,7 @@ function runNetworkIn(
 	const observedKind = pickObservedKind(settings.calibrationFlowKind, series, warnings);
 	const observedM3s = observedKind ? aligned(observedKind) : [];
 	const ewrShort = new Float64Array(days);
-	// A day whose EWR or outflow isn't finite is unassessed, never met (ER-NEW-H8, ./network/ewr.ts outletEwrDays).
+	// A day whose EWR or outflow isn't finite is unassessed, never met (ER-46, ./network/ewr.ts outletEwrDays).
 	const outletDays = outletEwrDays(simOutflow, ewr, days, ewrShort);
 	const ewrDaysNotMet = outletDays.daysNotMet;
 

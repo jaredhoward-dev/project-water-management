@@ -690,7 +690,7 @@ before caution before counts; "Expect questions about" on board 1; each
 measure's basis (pragmatic EWR or the Reserve's rule table) printed on its
 row (a run whose daily outlet EWR came from the Desktop Reserve Model,
 `settings.ewrDailySource`, names that table instead of the pragmatic EWR on
-the days, shortfall and below-the-works rows: `basisDaily`, ER-NEW-H8); the Reserve heat maps shaded by the share of the requirement delivered,
+the days, shortfall and below-the-works rows: `basisDaily`, ER-46); the Reserve heat maps shaded by the share of the requirement delivered,
 failure the heavier mark, with the worst month-year on page 1; the Reserve
 row's "worse in k of n" (`summarisePaired` `reserve[].worse`, ER4 part);
 outflow as % of natural MAR and its relative change; the natural-MAR and

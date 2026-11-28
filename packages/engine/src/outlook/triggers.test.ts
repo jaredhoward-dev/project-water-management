@@ -251,7 +251,7 @@ describe('the trigger table', () => {
 		expect(t.warnings.some((w) => w.includes('tercile'))).toBe(false);
 	});
 
-	it('draws the bands only from years known by the decision date, not later ones the base run holds (ER-NEW-H4c)', () => {
+	it('draws the bands only from years known by the decision date, not later ones the base run holds (ER-43)', () => {
 		const all = reviewStorageHistory(pumped, pumpedBase, REVIEW);
 		// The base run reaches past the review date (a hindcast): its own year and later ones are in the record.
 		expect(all.some((x) => x.date >= REVIEW)).toBe(true);
@@ -268,7 +268,7 @@ describe('the trigger table', () => {
 		const short = { ...pumped, series: { ...pumped.series, rain_catchment_mm: { ...pumped.series.rain_catchment_mm!, values: pumped.series.rain_catchment_mm!.values.slice(0, 365 * 5 + 200) } } };
 		const b = runModelWithoutChecks(short);
 		const six = runReviewTriggers(short, { reviewDate: '2005-01-01', seasonEnd: '2005-04-30', levels: levels([0.3]), baseRun: b });
-		// 1 January 2001 … 2005: the record reaches 2006, but nothing after the review date is known (ER-NEW-H4c).
+		// 1 January 2001 … 2005: the record reaches 2006, but nothing after the review date is known (ER-43).
 		expect(six.history).toHaveLength(5);
 		expect(six.warnings).toContain(`The tercile bands come from only 5 years of storage on the review date (at least ${TRIGGER_MIN_HISTORY_YEARS} are needed for them to mean much).`);
 		const two = runReviewTriggers(short, { reviewDate: '2002-01-01', seasonEnd: '2002-04-30', levels: levels([0.3]), baseRun: runModelWithoutChecks({ ...short, settings: { ...short.settings, simulationEnd: '2002-06-30' } }) });

@@ -139,7 +139,7 @@ describe('analogue years', () => {
 		expect(excluded).toEqual([{ waterYear: 2012, reason: 'theSeason' }]);
 	});
 
-	it('by default leaves out an analogue whose stretch overlaps the season, not only the season’s own (ER-NEW-H4b)', () => {
+	it('by default leaves out an analogue whose stretch overlaps the season, not only the season’s own (ER-42)', () => {
 		// 366 days with no 29 February: analogue 2005/06 runs 2005-10-01 … 2006-10-01, the season's first day.
 		const long = { decisionDate: '2006-10-01', seasonEnd: '2007-10-01' };
 		const { analogues, excluded } = outlookAnalogues(base, long);
@@ -412,7 +412,7 @@ describe('summariseOutlook', () => {
 		expect(o.levels[0]!.demandMet).toBeNull();
 	});
 
-	it('gives no percentiles of the share of demand met over fewer than OUTLOOK_MIN_YEARS years with demand (ER-NEW-H4)', () => {
+	it('gives no percentiles of the share of demand met over fewer than OUTLOOK_MIN_YEARS years with demand (ER-41)', () => {
 		// 12 analogue years, demand in only 3 of them (a short winter season): the other 9 have no share of demand met,
 		// so a 10th–90th percentile would be set by 3 years, as the per-farm statistic already refuses.
 		const n = OUTLOOK_MIN_YEARS + 2;

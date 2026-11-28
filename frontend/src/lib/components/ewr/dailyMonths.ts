@@ -22,7 +22,7 @@ export function zeroRequirementText(r: Pick<EwrDailyMonths, 'zeroRequirementMont
 	return `${n === 1 ? '1 of the months met' : `${fmtNum(n)} of the months met`} had a daily EWR of 0 all month: nothing was required, so ${n === 1 ? 'it counts' : 'they count'} as met.`;
 }
 
-/** The line saying how many complete months weren't assessed (a day with no EWR or outflow value, ER-NEW-H8), else null. */
+/** The line saying how many complete months weren't assessed (a day with no EWR or outflow value, ER-46), else null. */
 export function unassessedText(r: Pick<EwrDailyMonths, 'unassessedMonths'>): string | null {
 	const n = r.unassessedMonths ?? 0;
 	if (!n) return null;

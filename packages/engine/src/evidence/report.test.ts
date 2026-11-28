@@ -942,7 +942,7 @@ describe('absence is printed, never omitted (rule 3, G6, G16)', () => {
 	});
 });
 
-describe('the outlet EWR rows name the daily EWR the runs were judged by (ER-NEW-H8)', () => {
+describe('the outlet EWR rows name the daily EWR the runs were judged by (ER-46)', () => {
 	// A run whose daily outlet EWR came from the Desktop Reserve Model (settings.ewrDailySource, §2.9f) was
 	// judged by that requirement, not the pragmatic EWR, so the basis must not say "Pragmatic EWR".
 	const withDaily = (run: EvidenceRunInput, info: NonNullable<EvidenceRunInput['summary']['catchment']['outletEwr']>): EvidenceRunInput => ({
@@ -1133,14 +1133,20 @@ describe('errata', () => {
 		// from the first engine until 1.121.0; not ER-32, from 1.42.0), ER-34 (paired bands across engines, from the first
 		// engine until 1.123.0), ER-35 (the declared rule's parameters varied, 1.30.0 until 1.123.0; not ER-36, from
 		// 1.59.0), ER-38 (its rain sources and records, 1.30.0 until 1.123.2), ER-39 (a priority user's classing, from the
-		// first engine until 1.123.3; not ER-40, from 1.54.0), and no other run erratum.
+		// first engine until 1.123.3; not ER-40, from 1.54.0), ER-41 … ER-43 (the outlook's percentiles and analogues, from
+		// 0.44.0, and its trigger bands, from 0.46.0) and ER-44 (the ensemble's late record, from 0.26.0), all until 1.123.4
+		// (not ER-45, from 1.106.0, nor ER-46, from 1.77.0), and no other run erratum.
 		expect(evidenceReport(i).verification.errata.filter((e) => e.keyedOn === 'run').map((e) => e.id)).toEqual([
 			...Array.from({ length: 20 }, (_, k) => `ER-${k + 10}`),
 			'ER-33',
 			'ER-34',
 			'ER-35',
 			'ER-38',
-			'ER-39'
+			'ER-39',
+			'ER-41',
+			'ER-42',
+			'ER-43',
+			'ER-44'
 		]);
 		// Runs by the current engine carry none.
 		const now = evidenceReport(input({ baseline: { ...i.baseline, engineVersion: ENGINE_VERSION }, application: { ...i.application!, engineVersion: ENGINE_VERSION } }));

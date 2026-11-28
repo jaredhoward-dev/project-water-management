@@ -135,7 +135,7 @@ export function outlookAnalogues(baseRun: OutlookBaseRun, season: OutlookSeason,
 			if (toEpochDay(a.to) < r0 || toEpochDay(a.from) > r1) continue;
 			const why = check(wy);
 			// The season's own, or one whose stretch overlaps the season (a 366-day season with no 29 February
-			// reaches the next year's first day): its weather would be the season's own days (ER-NEW-H4b).
+			// reaches the next year's first day): its weather would be the season's own days (ER-42).
 			const overlaps = toEpochDay(a.from) <= s.to && toEpochDay(a.to) >= s.from;
 			if (why === null && wy !== own && !overlaps) analogues.push(a);
 			else excluded.push({ waterYear: wy, reason: why ?? 'theSeason' });
@@ -818,7 +818,7 @@ export function runOutlookMemberRun(
  * Median and 10th–90th percentiles of `values`, null and non-finite left out;
  * null unless `enough` and at least OUTLOOK_MIN_YEARS values are left (a year
  * with no demand has no share of demand met, and percentiles over the few
- * years that had demand would be set by one or two of them; ER-NEW-H4).
+ * years that had demand would be set by one or two of them; ER-41).
  */
 function stat(values: readonly (number | null)[], enough: boolean): OutlookStat | null {
 	if (!enough) return null;

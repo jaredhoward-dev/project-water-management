@@ -36,7 +36,7 @@ describe('rateClass', () => {
 	});
 });
 
-describe('unassessedText (ER-NEW-H8)', () => {
+describe('unassessedText (ER-46)', () => {
 	it('says how many months were left out for a missing value, and nothing when none or on an older run', () => {
 		expect(unassessedText({ unassessedMonths: 1 })).toBe('1 complete month was not assessed: a day had no EWR or outflow value. It is left out of the months above, never counted as met.');
 		expect(unassessedText({ unassessedMonths: 3 })).toMatch(/^3 complete months were not assessed: .* They are left out/);

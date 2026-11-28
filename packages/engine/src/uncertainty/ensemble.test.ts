@@ -137,7 +137,7 @@ describe('Latin hypercube sample', () => {
 	});
 });
 
-describe('ensembleContext: a record with no day to judge a member on (ER-NEW-H4d)', () => {
+describe('ensembleContext: a record with no day to judge a member on (ER-44)', () => {
 	it('leaves out, refuses or throws on a record whose observed days all fall after the split, instead of rejecting every member judged on it', () => {
 		const input = synthetic({ years: 4 });
 		const logger = input.series.flow_logger_m3s!;

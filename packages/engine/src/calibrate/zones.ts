@@ -95,7 +95,7 @@ export function sanitizeCalibrationZones(raw: unknown, warnings: string[]): Cali
 		const qf = isObj(z.qualityFlags) && (FLAG_USES as readonly unknown[]).includes(z.qualityFlags.suspect) && !zeroFlowMonthsError(z.qualityFlags.zeroFlowMonths ?? []) ? z.qualityFlags : null;
 		const kind = z.calibrationFlowKind === 'flow_observed_m3s' || z.calibrationFlowKind === 'flow_logger_m3s' ? z.calibrationFlowKind : null;
 		// The window as the top level's reads (prepare.ts): an impossible day (2001-02-30, year 0000) is no bound, and a
-		// reversed window scores the whole record, warned (engine-errata ER-NEW-H3). Before, an impossible day threw
+		// reversed window scores the whole record, warned (engine-errata ER-45). Before, an impossible day threw
 		// in toEpochDay and failed the run, and a reversed window scored no day in the run and refused the fit.
 		let calibrationStart = isIsoDate(z.calibrationStart) ? z.calibrationStart : null;
 		let calibrationEnd = isIsoDate(z.calibrationEnd) ? z.calibrationEnd : null;

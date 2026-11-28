@@ -351,7 +351,7 @@ describe('the stepwise fit', () => {
 	});
 });
 
-describe('a location row’s window, read as the top level’s (round 4 H3, ER-NEW-H3)', () => {
+describe('a location row’s window, read as the top level’s (round 4 H3, ER-45)', () => {
 	it('a reversed window scores the whole record, warned, in the run and the fit alike', () => {
 		const reversed = withZones(network(), [zone('H', { gr4j: TRUTH_H, calibrationStart: '1994-09-30', calibrationEnd: '1991-10-01' })]);
 		const open = withZones(network(), [zone('H', { gr4j: TRUTH_H })]);

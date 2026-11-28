@@ -821,7 +821,7 @@ The same sheet also:
   AG < AF) and the shortfall volume (AK = AG − AF when not met). The app's
   outlet test (`summary.catchment.ewrDaysNotMet`, `network/ewr.ts`
   `outletEwrDays`) leaves a day whose EWR or outflow isn't a finite number
-  unassessed (ER-NEW-H8): never counted met, out of `ewrFractionDaysNotMet`'s
+  unassessed (ER-46): never counted met, out of `ewrFractionDaysNotMet`'s
   days, its `ewr_shortfall` 0, and counted in `ewrDaysUnassessed` (absent when
   none). Before, such a day failed the comparison and read as met.
 - Reports mean annual runoff and mean daily runoff (all days and summer only)
@@ -8753,7 +8753,7 @@ one wholly in the tail is assessed):
 `zeroRequirementMonths` counts them, so a screen can say how many of the
 months met asked for nothing rather than let them read as a river that coped.
 **A month with a day whose EWR or simulated outflow isn't a finite number is
-not assessed** (ER-NEW-H8): it is left out of `months`, `met`, the deficit and
+not assessed** (ER-46): it is left out of `months`, `met`, the deficit and
 `byMonth`, and counted in `unassessedMonths`; the EWR page says how many. It
 used to count the day as 0, which read an unknown requirement as one asking
 nothing and so met it, on the side of abstraction. The Hydrological unit
@@ -8762,7 +8762,7 @@ picker's months (`ewr/unitMonths.ts`) read a stored null the same way.
 The summary: `months`, `met`, `rate` (met ÷ months, null without a month),
 `zeroRequirementMonths`, `longestNotMetRun` (most consecutive months not met,
 counting only calendar-adjacent assessed months: a month left out, unassessed
-or straddling a forecast tail's start, ends a run, ER-NEW-H8),
+or straddling a forecast tail's start, ends a run, ER-46),
 `unassessedMonths` (absent on runs before it),
 `deficitM3` (Σ the months' deficits) and `byMonth`, the twelve calendar months
 in water-year order (Oct … Sep), each with `years`, `met`, `rate`,
@@ -10404,7 +10404,7 @@ it never changes a run's results.
   outflow (`bandCoverage`); below **70 %** it warns that the band is too
   narrow to trust. A record with no scored day before the split (one that
   starts late) can't judge a member, so every member judged on it would
-  fail on skill (ER-NEW-H4d): by default it is not varied (a note says
+  fail on skill (ER-44): by default it is not varied (a note says
   why); asked for in `records`, the request is refused naming it.
 - **Bands** (`band`, `summariseEnsemble`): the 5th, 50th and 95th percentiles
   (linear, type 7) of the kept members, **none with fewer than 30 kept**
@@ -11587,7 +11587,7 @@ are recorded in engine-audit.md **CZ2**, pending the client's hydrologist.
   exclusions, flags, parameters and fit record); readers of the outlet
   *record* (ratings, gap fill, low-flow periods, the outlet EWR test) keep
   reading the top level.
-- A row's window reads as the top level's (ER-NEW-H3): a date that isn't a
+- A row's window reads as the top level's (ER-45): a date that isn't a
   real calendar day (2001-02-30, year 0000) is no bound, and a window that
   ends before it starts scores the row's whole record, warned
   (`calibration.zone.windowReversed`), in the run's statistics and the fit
@@ -13669,7 +13669,7 @@ analogue, except the season's own year (`theSeason`: in a hindcast it is
 the answer) and any year whose stretch overlaps the season (also
 `theSeason`: a 366-day season with no 29 February reaches the next year's
 first day, so the year before's stretch would end on the season's own
-decision date; ER-NEW-H4b). One the record holds only in part is listed as
+decision date; ER-42). One the record holds only in part is listed as
 `outsideRecord`, one with a rainless day as `missingRain`. A list of years
 can be given instead (the season's own allowed: that is how the test
 checks the method reproduces the base run).
@@ -13763,7 +13763,7 @@ hydrologist) the percentiles and the planning figure are null and a warning
 says so; the years are still returned. The share of demand met leaves out a
 year with no demand (it has no share), so its percentiles also need
 `OUTLOOK_MIN_YEARS` years with demand, else they are null, as each farm's
-own (ER-NEW-H4: before, a short season with demand in only a few analogue
+own (ER-41: before, a short season with demand in only a few analogue
 years gave a 10th–90th band set by those few).
 
 **The planning figure.** The levels are ranked by their mean season demand
@@ -13917,7 +13917,7 @@ the edges are the **terciles** (33⅓ and 66⅔ percentiles, type 7) of the
 base run's total storage at the end of the day before the review date's
 month and day, in every year the run holds it up to the decision date
 (the review date without one; a base run that reaches further, a hindcast,
-lends no later year, ER-NEW-H4c; the lowest band's floor likewise)
+lends no later year, ER-43; the lowest band's floor likewise)
 (`reviewStorageHistory`, the analogues' day mapping: 29 February is
 28 February in a common year):
 three bands as S3's table has, and terciles because that is how SAWS

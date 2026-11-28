@@ -4752,7 +4752,7 @@ export interface RunSummary {
 		ewrFractionDaysNotMet: number;
 		/**
 		 * Days the outlet test couldn't judge: the EWR or the simulated outflow
-		 * wasn't a finite number (ER-NEW-H8). Never counted met; absent when none.
+		 * wasn't a finite number (ER-46). Never counted met; absent when none.
 		 */
 		ewrDaysUnassessed?: number;
 		/**

@@ -98,7 +98,7 @@ describe('assessDailyEwrMonths: months not assessed break a run and never count 
 		expect(assessDailyEwrMonths(start, days, ewr, sim).longestNotMetRun).toBe(4);
 	});
 
-	it('a month left out by a forecast tail starting inside it splits the run (ER-NEW-H8)', () => {
+	it('a month left out by a forecast tail starting inside it splits the run (ER-46)', () => {
 		const { ewr, sim } = short();
 		// The tail starts on 10 February: January is history, February straddles (left out), March and April are tail.
 		const r = assessDailyEwrMonths(start, days, ewr, sim, at('2001-02-10'));
@@ -106,7 +106,7 @@ describe('assessDailyEwrMonths: months not assessed break a run and never count 
 		expect(r.longestNotMetRun).toBe(2);
 	});
 
-	it('a day whose EWR is not a number leaves its month unassessed, not met (ER-NEW-H8)', () => {
+	it('a day whose EWR is not a number leaves its month unassessed, not met (ER-46)', () => {
 		const { ewr, sim } = short();
 		// February: met on its sums apart from one unknown requirement.
 		for (let t = at('2001-02-01'); t < at('2001-03-01'); t++) sim[t] = 200;

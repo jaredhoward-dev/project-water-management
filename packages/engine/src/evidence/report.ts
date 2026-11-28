@@ -89,7 +89,7 @@ const DAYS_PER_YEAR = 365.25;
 export const BASIS_PRAGMATIC = 'Pragmatic EWR: the daily requirement the app curtails to, at the outlet';
 export const basisReserve = (source: string) => `Reserve rule table (${source}): assurance rules, complete months`;
 /**
- * The daily outlet EWR a run was judged by, in words (ER-NEW-H8): the pragmatic EWR, or, with
+ * The daily outlet EWR a run was judged by, in words (ER-46): the pragmatic EWR, or, with
  * settings.ewrDailySource (§2.9f, summary.catchment.outletEwr), the Desktop Reserve Model table it read.
  */
 function dailyEwrWords(info: OutletEwrInfo | undefined): string | null {
@@ -730,7 +730,7 @@ function changeRows(input: EvidenceInput, paired: PairedSummary | null, allocati
 		});
 	}
 
-	// C11: days below the daily EWR at the outlet (the pragmatic EWR, or its DRM table, ER-NEW-H8).
+	// C11: days below the daily EWR at the outlet (the pragmatic EWR, or its DRM table, ER-46).
 	const da = b.summary.catchment.ewrDaysNotMet;
 	const db = a?.summary.catchment.ewrDaysNotMet ?? null;
 	rows.push({

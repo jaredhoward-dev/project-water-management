@@ -45,7 +45,7 @@ describe('unitMonths', () => {
 		expect([r.months, r.met, r.zeroRequirementMonths, r.longestNotMetRun]).toEqual([3, 2, 1, 1]);
 		expect(r.deficitM3).toBe(28 * 50);
 	});
-	it('leaves a month with a missing value unassessed, never met, as the engine does (ER-NEW-H8)', () => {
+	it('leaves a month with a missing value unassessed, never met, as the engine does (ER-46)', () => {
 		const req: (number | null)[] = Array(59).fill(100);
 		const out: (number | null)[] = Array(59).fill(200);
 		req[3] = null;
