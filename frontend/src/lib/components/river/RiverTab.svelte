@@ -40,6 +40,7 @@
 	import { detailCache } from '#lib/components/runs/cache.js';
 	import { fmtDay } from '#lib/format/number.js';
 	import { landOnAnchor } from '#lib/help/anchor.js';
+	import { runLanding, settleSelect } from '#lib/nav/runPick.js';
 	import type { ModelEditor } from '#lib/model/editor.svelte.js';
 	import UncertaintyPanel from '#lib/components/uncertainty/UncertaintyPanel.svelte';
 	import SensitivityPanel from '#lib/components/uncertainty/SensitivityPanel.svelte';
@@ -98,11 +99,12 @@
 	const scenarioNote = $derived(pick ? scenarioRunNote(pick.run, runs) : null);
 
 	// A run picked is a new history entry, so Back returns to the run before.
-	function choose(id: string) {
+	// A pick the leave guard stops (Stay) puts the menu back on the run still shown (nav/runPick.ts settleSelect).
+	function choose(select: HTMLSelectElement) {
 		const url = new URL(page.url.href);
-		url.searchParams.set('run', id);
+		url.searchParams.set('run', select.value);
 		url.hash = '';
-		guardedGoto(url, { reset: false });
+		void settleSelect(select, guardedGoto(url, { reset: false }), () => pick?.run.id);
 	}
 
 	// --- the run's record and the one before it, through the Runs tab's cache ---
@@ -212,21 +214,29 @@
 	// as Runs & results does): it waits for the panel and its heading, holds the panel in view while
 	// the page settles and focuses the heading. Its own code here followed a panel's first box, so on a
 	// fresh load `#res-ewr-grid` and `#res-water-account` left the focus on the body (issue #586 R4-F).
-	let fragmentShown = false;
-	let releaseFragment = () => {};
+	// Once per run shown (nav/runPick.ts runLanding), after the picked run's record is in, so a link that picks
+	// another run and names a panel lands on the new run's panel rather than the run before's.
 	let destroyed = false;
-	$effect(() => {
-		if (!shown || fragmentShown) return;
-		fragmentShown = true;
-		const hash = untrack(() => page.url.hash.slice(1));
-		if (!riverAnchor(hash)) return;
+	const landing = runLanding((hash) => {
+		if (!riverAnchor(hash)) return () => {};
+		let gone = false;
+		let release = () => {};
 		tick().then(() => {
-			if (!destroyed) releaseFragment = landOnAnchor(hash);
+			if (!destroyed && !gone) release = landOnAnchor(hash);
 		});
+		return () => {
+			gone = true;
+			release();
+		};
+	});
+	$effect(() => {
+		if (!shown || busy) return;
+		const runId = shown.run.id;
+		untrack(() => landing.shown(runId, page.url.hash.slice(1)));
 	});
 	onDestroy(() => {
 		destroyed = true;
-		releaseFragment();
+		landing.stop();
 	});
 
 	// --- the chart's fixed height: generous where the page is wide (it is the page's main content), less on a phone.
@@ -263,7 +273,7 @@
 		<label class="run-pick">
 			<span class="visually-hidden">Run</span>
 			<!-- Named "Run" itself too: a label round a select would add its chosen option to the name. -->
-			<select aria-label="Run" value={pick.run.id} onchange={(e) => choose(e.currentTarget.value)}>
+			<select aria-label="Run" value={pick.run.id} onchange={(e) => choose(e.currentTarget)}>
 				{#each ordered as r, i (r.id)}<option value={r.id}>{runOptionLabel(r, (iso) => fmtWhen(iso), i === 0)}</option>{/each}
 			</select>
 		</label>
