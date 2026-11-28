@@ -1253,7 +1253,7 @@ export const CUMULATIVE_NONE = 'None: no other submitted or approved application
 
 /** What page 1's combined row is (evidence-11, finding C26): one run of every application together, never a sum. */
 export const COMBINED_BASIS =
-	'Days below the pragmatic EWR at the outlet: this application and every other submitted or approved one on this baseline, run together (a cumulative assessment, WP-3.11)';
+	'Days below the daily EWR at the outlet (the pragmatic EWR, or the Desktop Reserve Model table the days row above names): this application and every other submitted or approved one on this baseline, run together (a cumulative assessment, WP-3.11)';
 export const COMBINED_LABEL = 'This and the other applications on this baseline, together';
 export const COMBINED_NO_BAND = 'no band: one combined run, not an ensemble';
 export const COMBINED_NONE = 'None: no other submitted or approved application on this baseline is visible to the account that built this report.';
@@ -1264,7 +1264,7 @@ export const COMBINED_PENDING = 'Not assessed yet: an assessment of these applic
 export const COMBINED_NOT_RUN = (n: number) =>
 	`Not assessed: these ${n} applications have not been assessed together on this baseline with their current ops. An editor runs Applications › Assess together with them, and the report reads that assessment.`;
 export const COMBINED_ONE = 'Not combined: one application on this baseline; its own run is in the table above.';
-export const COMBINED_NO_OUTLET = 'Not assessed: the assessment has no pragmatic EWR at the outlet.';
+export const COMBINED_NO_OUTLET = 'Not assessed: the assessment has no daily EWR at the outlet.';
 /** Page 1 names at most this many; § 4 lists every one, so the row stays one row high (G6). */
 const COMBINED_NAMED = 3;
 
@@ -1712,6 +1712,7 @@ function userRows(b: EvidenceRunInput, a: EvidenceInput['application'], paired: 
  * are listed with 0, so the table shows who was checked.
  */
 function servedSection(b: EvidenceRunInput, a: EvidenceInput['application']): EvidenceServedWhileFailing {
+	const daily = dailyEwrWords(b.summary.catchment?.outletEwr ?? a?.summary.catchment?.outletEwr);
 	const la = b.summary.servedWhileEwrFails;
 	const lb = a ? a.summary.servedWhileEwrFails : null;
 	if (!la) return { notAssessed: beforeMeasures(a ? 'the baseline was' : 'the run was'), sites: [] };
@@ -1735,7 +1736,7 @@ function servedSection(b: EvidenceRunInput, a: EvidenceInput['application']): Ev
 				key: sa.nodeId ?? 'outlet',
 				name: sa.name,
 				isOutlet: sa.nodeId === null,
-				basis: sa.basis === 'ruleTable' ? 'the Reserve rule table’s daily requirement' : 'the pragmatic EWR',
+				basis: sa.basis === 'ruleTable' ? 'the Reserve rule table’s daily requirement' : daily ? `the daily EWR from the ${daily}` : 'the pragmatic EWR',
 				daysNotMetA: sa.daysNotMet,
 				daysNotMetB: a ? (sb?.daysNotMet ?? null) : null,
 				units
