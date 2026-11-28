@@ -103,6 +103,17 @@ describe('readImportFile', () => {
 		expect((await readImportFile(f)).file.name).toBe('Example valley');
 	});
 
+	it('refuses a project file that isn’t UTF-8 instead of loading its names as U+FFFD', async () => {
+		const enc = (t: string) => new TextEncoder().encode(t);
+		const bytes = Uint8Array.of(...enc(JSON.stringify(exported).replace('Example valley', 'R~sch valley')));
+		bytes[bytes.indexOf(0x7e)] = 0xf6;
+		await expect(readImportFile(new File([bytes], 'p.json', { type: 'application/json' }))).rejects.toThrow(
+			'This file isn’t UTF-8 text, which a JSON or GeoJSON file must be. Save it again as UTF-8 and load that.'
+		);
+		const utf16 = Uint8Array.of(0xff, 0xfe, ...[...JSON.stringify(exported)].flatMap((c) => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8]));
+		expect((await readImportFile(new File([utf16], 'p.json', { type: 'application/json' }))).file.name).toBe('Example valley');
+	});
+
 	it('refuses another file type and a file over the server cap before reading it', async () => {
 		await expect(readImportFile(new File(['x'], 'rain.csv', { type: 'text/csv' }))).rejects.toThrow(/isn't a project file/);
 		const big = new File([new Uint8Array(IMPORT_MAX_BYTES + 1)], 'big.json', { type: 'application/json' });

@@ -5,7 +5,8 @@
 // format. This module is small and loaded with the sheet; the readers (and
 // their libraries) are import()ed only when such a file is picked.
 import { GEO_MAX_BYTES } from '../mapData';
-import { CONVERT_MAX_BYTES, UploadRefused, type Converted } from './common';
+import { decodeJsonFile, decodeXmlFile } from '#lib/files/decode.js';
+import { CONVERT_MAX_BYTES, decoded, UploadRefused, type Converted } from './common';
 
 export type UploadFormat = 'geojson' | 'kml' | 'kmz' | 'zip' | 'shapefile-part';
 
@@ -41,11 +42,11 @@ export async function readUpload(file: File): Promise<{ text: string; summary: s
 	const problem = pickProblem(file.name, file.size);
 	if (problem) throw new UploadRefused(problem);
 	const format = uploadFormatOf(file.name);
-	if (format === 'geojson') return { text: await file.text(), summary: null };
+	if (format === 'geojson') return { text: decoded(decodeJsonFile, new Uint8Array(await file.arrayBuffer())), summary: null };
 	let out: Converted;
 	if (format === 'kml') {
 		const { kmlToGeoJson } = await import('./kml');
-		out = kmlToGeoJson(await file.text());
+		out = kmlToGeoJson(decoded(decodeXmlFile, new Uint8Array(await file.arrayBuffer())));
 	} else {
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		if (format === 'kmz') {

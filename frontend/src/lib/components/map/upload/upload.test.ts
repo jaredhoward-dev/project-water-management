@@ -147,6 +147,18 @@ describe('zipped shapefile', () => {
 		expect(await refusal(shapefileToGeoJson(cape))).toMatch(/^old\.prj uses the Cape datum with no shift to WGS84, so its positions would land up to a few hundred metres out\./);
 	});
 
+	it('reads a .dbf with no .cpg that isn’t UTF-8 as Windows-1252 (ArcGIS’s ANSI), and follows a .cpg when there is one', async () => {
+		const files = layerFiles('farms', [{ type: 'point', at: [19.5, -33.5] }], ['NAME'], [['R~sch']]);
+		const dbfBytes = (files[2]!.data as Uint8Array).slice();
+		dbfBytes[dbfBytes.lastIndexOf(0x7e)] = 0xf6; // ~ → ö in Windows-1252 (lastIndexOf: header byte 1 is the year, 126)
+		files[2] = { ...files[2]!, data: dbfBytes };
+		expect(features((await shapefileToGeoJson(zip(files))).text)[0]!.properties.name).toBe('Rösch');
+		const latin2 = zip([...files, { name: 'farms.cpg', data: 'ISO-8859-2' }]);
+		expect(features((await shapefileToGeoJson(latin2)).text)[0]!.properties.name).toBe('Rösch'); // 0xF6 is ö in Latin-2 too
+		const utf8 = zip(layerFiles('farms', [{ type: 'point', at: [19.5, -33.5] }], ['NAME'], [['Rösch']]));
+		expect(features((await shapefileToGeoJson(utf8)).text)[0]!.properties.name).toBe('Rösch');
+	});
+
 	it('refuses a zip with no .shp, says so of a zipped GeoJSON, and reads a zipped KML as a KMZ', async () => {
 		expect(await refusal(shapefileToGeoJson(zip([{ name: 'readme.txt', data: 'hello' }])))).toBe(
 			'This zip has no shapefile in it (no .shp). Zip the layer’s .shp, .shx, .dbf and .prj files together and upload that.'
@@ -303,5 +315,21 @@ describe('picking a file', () => {
 		const shp = await readUpload(new File([lo19ParcelsZip().slice()], 'parcels.zip'));
 		expect(shp.summary).toMatch(/reprojected from Hartebeesthoek94 \/ Lo19/);
 		expect(await refusal(readUpload(new File(['x'], 'a.prj')))).toMatch(/^A shapefile is several files/);
+	});
+
+	it('reads a KML and a KMZ in the encoding their <?xml?> line declares, and refuses a GeoJSON or undeclared KML that isn’t UTF-8', async () => {
+		withBrowserDomParser();
+		const enc = (t: string) => new TextEncoder().encode(t);
+		// "Rösch" in Windows-1252 (ö = 0xF6): read as UTF-8 it became "R\ufffdsch" on the map.
+		const kml = (decl: string) =>
+			Uint8Array.of(...enc(`${decl}<kml><Placemark><name>R`), 0xf6, ...enc('sch</name><Point><coordinates>19.5,-33.5</coordinates></Point></Placemark></kml>'));
+		const declared = kml('<?xml version="1.0" encoding="windows-1252"?>');
+		expect(features((await readUpload(new File([declared], 'farm.kml'))).text)[0]!.properties.name).toBe('Rösch');
+		expect(features((await kmzToGeoJson(zip([{ name: 'doc.kml', data: declared }]), xml)).text)[0]!.properties.name).toBe('Rösch');
+		expect(await refusal(readUpload(new File([kml('')], 'farm.kml')))).toBe(
+			'This file isn’t UTF-8 text and its <?xml?> line names no other encoding. Save it again as UTF-8 and load that.'
+		);
+		const geo = Uint8Array.of(...enc('{"type":"FeatureCollection","features":[],"name":"R'), 0xf6, ...enc('sch"}'));
+		expect(await refusal(readUpload(new File([geo], 'a.geojson')))).toBe('This file isn’t UTF-8 text, which a JSON or GeoJSON file must be. Save it again as UTF-8 and load that.');
 	});
 });
