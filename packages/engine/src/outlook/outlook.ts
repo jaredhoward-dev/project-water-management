@@ -627,7 +627,9 @@ export interface OutlookLevelResult {
 	/** Mean season demand (farms + other users), m³: how the levels are ranked for the planning figure. */
 	meanDemandM3: number | null;
 	seasonEndStorageM3: OutlookStat | null;
+	/** Across the years with demand (supplied ÷ demand); null below OUTLOOK_MIN_YEARS of them. */
 	demandMet: OutlookStat | null;
+	/** The same for the other water users. */
 	userDemandMet: OutlookStat | null;
 	/** The ewr share (months met, or days below) across the years. */
 	ewr: OutlookStat | null;
@@ -809,10 +811,16 @@ export function runOutlookMemberRun(
 	return { member: outlookMember(output, m.input.model, season, analogue, siteNodeId), output, problems: [] };
 }
 
+/**
+ * Median and 10th–90th percentiles of `values`, null and non-finite left out;
+ * null unless `enough` and at least OUTLOOK_MIN_YEARS values are left (a year
+ * with no demand has no share of demand met, and percentiles over the few
+ * years that had demand would be set by one or two of them; ER-NEW-H4).
+ */
 function stat(values: readonly (number | null)[], enough: boolean): OutlookStat | null {
 	if (!enough) return null;
 	const v = Float64Array.from(values.filter((x): x is number => x !== null && Number.isFinite(x))).sort();
-	if (!v.length) return null;
+	if (v.length < OUTLOOK_MIN_YEARS) return null;
 	return { p10: quantileSorted(v, 10)!, p50: quantileSorted(v, 50)!, p90: quantileSorted(v, 90)! };
 }
 

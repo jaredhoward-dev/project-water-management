@@ -400,6 +400,41 @@ describe('summariseOutlook', () => {
 		expect(o.levels[0]!.demandMet).toBeNull();
 	});
 
+	it('gives no percentiles of the share of demand met over fewer than OUTLOOK_MIN_YEARS years with demand (ER-NEW-H4)', () => {
+		// 12 analogue years, demand in only 3 of them (a short winter season): the other 9 have no share of demand met,
+		// so a 10th–90th percentile would be set by 3 years, as the per-farm statistic already refuses.
+		const n = OUTLOOK_MIN_YEARS + 2;
+		const few = (i: number) => i < 3;
+		const o = summariseOutlook(
+			summary([
+				{
+					id: 'x',
+					label: 'x',
+					problems: [],
+					members: years(n).map((w, i) =>
+						member(w, {
+							demandM3: few(i) ? 100 : 0,
+							suppliedM3: few(i) ? 40 + 10 * i : 0,
+							demandMet: few(i) ? (40 + 10 * i) / 100 : null,
+							userDemandM3: few(i) ? 10 : 0,
+							userSuppliedM3: few(i) ? 5 : 0,
+							userDemandMet: few(i) ? 0.5 : null
+						})
+					)
+				}
+			])
+		);
+		const l = o.levels[0]!;
+		expect(l.enoughYears).toBe(true);
+		expect(l.demandMet).toBeNull();
+		expect(l.userDemandMet).toBeNull();
+		// At the minimum, the statistic is there.
+		const enough = summariseOutlook(
+			summary([{ id: 'x', label: 'x', problems: [], members: years(n).map((w, i) => member(w, i < OUTLOOK_MIN_YEARS ? {} : { demandM3: 0, suppliedM3: 0, demandMet: null })) }])
+		);
+		expect(enough.levels[0]!.demandMet).toEqual({ p10: 1, p50: 1, p90: 1 });
+	});
+
 	describe('the planning figure (share O6, confirmed by the client)', () => {
 		const three = (m100: number, m85: number, m70: number, n = 10) => [levelMeeting('100 %', n, m100, 300), levelMeeting('85 %', n, m85, 255), levelMeeting('70 %', n, m70, 210)];
 

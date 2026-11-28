@@ -13722,7 +13722,11 @@ percentiles across the analogue years (linear, type 7, as §2.10e), with
 `nYears`, the years met in full, and every year's values. With fewer than
 `OUTLOOK_MIN_YEARS` = 10 analogue years (**judgement**, pending the
 hydrologist) the percentiles and the planning figure are null and a warning
-says so; the years are still returned.
+says so; the years are still returned. The share of demand met leaves out a
+year with no demand (it has no share), so its percentiles also need
+`OUTLOOK_MIN_YEARS` years with demand, else they are null, as each farm's
+own (ER-NEW-H4: before, a short season with demand in only a few analogue
+years gave a 10th–90th band set by those few).
 
 **The planning figure.** The levels are ranked by their mean season demand
 (farms + users, highest first, ties in the order given), not by their
