@@ -45,12 +45,13 @@ export function pickedUnit(choices: readonly UnitChoice[], nodeId: string | null
 /**
  * A unit's months met: its outflow against the EWR required at it, per complete calendar month, as the outlet's.
  * `historyDays`: a forecast run's recorded days (RunSummary.historyDays), so a month the forecast tail starts
- * inside isn't assessed, as at the outlet. A missing value counts as 0, as the engine's own sum does.
+ * inside isn't assessed, as at the outlet. A missing value (a stored NaN) leaves its month unassessed, as the
+ * engine does (never read as 0, which would meet an unknown requirement; ER-NEW-H8).
  */
 export function unitMonths(outflow: DailySeries, required: DailySeries, historyDays?: number): EwrDailyMonths {
 	if (outflow.startDate !== required.startDate) throw new Error(`the unit's outflow starts ${outflow.startDate} and its EWR ${required.startDate}`);
 	const days = Math.min(outflow.values.length, required.values.length);
-	const num = (v: (number | null)[]) => Float64Array.from(v.slice(0, days), (x) => x ?? 0);
+	const num = (v: (number | null)[]) => Float64Array.from(v.slice(0, days), (x) => x ?? NaN);
 	return assessDailyEwrMonths(outflow.startDate, days, num(required.values), num(outflow.values), Math.min(historyDays ?? days, days));
 }
 

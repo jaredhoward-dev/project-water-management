@@ -22,6 +22,13 @@ export function zeroRequirementText(r: Pick<EwrDailyMonths, 'zeroRequirementMont
 	return `${n === 1 ? '1 of the months met' : `${fmtNum(n)} of the months met`} had a daily EWR of 0 all month: nothing was required, so ${n === 1 ? 'it counts' : 'they count'} as met.`;
 }
 
+/** The line saying how many complete months weren't assessed (a day with no EWR or outflow value, ER-NEW-H8), else null. */
+export function unassessedText(r: Pick<EwrDailyMonths, 'unassessedMonths'>): string | null {
+	const n = r.unassessedMonths ?? 0;
+	if (!n) return null;
+	return `${n === 1 ? '1 complete month was' : `${fmtNum(n)} complete months were`} not assessed: a day had no EWR or outflow value. ${n === 1 ? 'It is' : 'They are'} left out of the months above, never counted as met.`;
+}
+
 /** Why a run has no ewrDailyMonths: kept from this reader (a run on the registered volumes), or made before engine 1.116.0. */
 export function dailyMonthsMissing(summary: Pick<RunSummary, 'allocations'>, rerun?: string): string {
 	if (verdictsOnly(summary)) return 'This run’s months for the daily EWR are shown to the project’s editors and owners only (it rests on the registered water volumes).';

@@ -8744,10 +8744,18 @@ one wholly in the tail is assessed):
 "not met" in the daily test and a rule table's R = 0 month is met in §2.9c;
 `zeroRequirementMonths` counts them, so a screen can say how many of the
 months met asked for nothing rather than let them read as a river that coped.
-A non-finite day counts as 0, as §2.9c sums a month.
+**A month with a day whose EWR or simulated outflow isn't a finite number is
+not assessed** (ER-NEW-H8): it is left out of `months`, `met`, the deficit and
+`byMonth`, and counted in `unassessedMonths`; the EWR page says how many. It
+used to count the day as 0, which read an unknown requirement as one asking
+nothing and so met it, on the side of abstraction. The Hydrological unit
+picker's months (`ewr/unitMonths.ts`) read a stored null the same way.
 
 The summary: `months`, `met`, `rate` (met ÷ months, null without a month),
-`zeroRequirementMonths`, `longestNotMetRun` (most consecutive months not met),
+`zeroRequirementMonths`, `longestNotMetRun` (most consecutive months not met,
+counting only calendar-adjacent assessed months: a month left out, unassessed
+or straddling a forecast tail's start, ends a run, ER-NEW-H8),
+`unassessedMonths` (absent on runs before it),
 `deficitM3` (Σ the months' deficits) and `byMonth`, the twelve calendar months
 in water-year order (Oct … Sep), each with `years`, `met`, `rate`,
 `meanRequiredM3s` and `meanSimulatedM3s` (the mean over its months of the
@@ -8761,7 +8769,8 @@ snapshot (§2.16) covers its own complete months, as its other summaries cover
 its own days. A cap or full-allocation run's viewer kept from the registered
 volumes doesn't get it (its mean flows and deficit are volumes; the
 allowlist, security.md § Allocations). Tests: `reserve/dailyMonths.test.ts`
-(hand-worked months, part months, the zero month, a forecast tail, more flow
+(hand-worked months, part months, the zero month, a forecast tail, a month
+left out ending a run, a non-finite day leaving its month unassessed, more flow
 never losing a month on random series, and whole runs on the pragmatic EWR
 and the TAB file; vitest runs under a skewed `TZ`).
 
