@@ -10,7 +10,7 @@
 	`start()` and asks `canRun()`.
 -->
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { canonicalJson, rulesLines, waterYearLabel, type CalibrationRules } from '@water-management/engine';
 	import { api } from '#lib/api/index.js';
 	import { calibrationModelInput } from '#lib/calibration/modelInputShared.js';
@@ -119,11 +119,16 @@
 		if (follower.latest?.appliedAt && (document.activeElement === null || document.activeElement === document.body)) appliedLine?.focus();
 	}
 
-	// Another project, or the panel closing, drops whatever the last one had in flight.
+	// Another project drops whatever the last one had in flight, and so does the panel closing. Keyed on the id's
+	// value: the parent passes `project.id`, so a reloaded project (the same id, a new object, as after Apply) re-ran
+	// this and reopened the follower, which blanked the result, dropped Apply's run error and the focus on its line.
 	$effect(() => {
-		follower.open(projectId);
-		return () => follower.close();
+		const id = projectId;
+		untrack(() => {
+			if (follower.projectId !== id) follower.open(id);
+		});
 	});
+	$effect(() => () => follower.close());
 </script>
 
 <section class="auto" aria-labelledby="{uid}-h">
