@@ -554,7 +554,23 @@ Stripe's statuses map as follows:
   lapses it after 14 days ([§ Dunning limit](#dunning-limit)).
 - `incomplete_expired` becomes `expired`.
 - `incomplete` and `paused` grant nothing new, so they become
-  `subscription.pending`, recorded only.
+  `subscription.pending`, recorded only, with one exception (433): for a
+  held provider subscription still `trialing` (a trial set in Stripe's
+  dashboard that ended with no payment method), it ends the trial as
+  **`lapsed`**, in event order (an older one is `stale`). Not live, so the
+  account reads as Free; still held, so checkout refuses beside it (425); a
+  resume (`active`) revives it and a delete cancels it. Lapsed rather than
+  `expired`, since Stripe can resume a paused subscription and an expired
+  one stays ended (a resume would be a `conflict` while Stripe charged).
+  Before 433 such a trial stayed live for ever. Checkout sells no trial, so
+  only a dashboard trial meets this.
+- **A refund leaves the plan.** No refund event is handled (`charge.refunded`
+  isn't one of the six types): refunding a subscription's payment or a B2B
+  invoice in Stripe's dashboard changes nothing here, and the plan stays
+  until the subscription is cancelled in Stripe (its delete then ends it) or
+  the operator revokes a grant (`pnpm dev:billing:grant --revoke`, [§ Staff
+  grants](#staff-grants)). Whether a refund should end the plan is an open
+  question for the operator.
 
 Any other Stripe type is answered `200 ignored` and never written: Stripe only
 sends the types the endpoint enables, so one here is a dashboard slip.
@@ -658,7 +674,11 @@ past due" setting after the retries) would keep its paid plan for ever.
   downgrade](#pausing-after-a-downgrade)) treats the account as on Free, as
   after a cancellation, and 341's trigger starts the 14-day downgrade grace
   before any catchment is paused. The plan page says "Payment overdue; paid
-  features paused until it is paid".
+  features paused until it is paid" and offers Manage billing, not Upgrade:
+  433's `app_account_plan` returns it as its own field, `lapsed` (status,
+  plan code, seats, period, interval, `pastDueSince`; null while a
+  subscription is live), with the plan Free and `subscription` null. Before
+  433 the function left it out, so the page showed Free with Upgrade.
 - `lapsed` is not ended: Stripe still holds the subscription. A further
   `past_due` keeps it lapsed (and its clock); `active` or `trialing` (the
   customer paid) revives it at once, with every paused catchment; a delete
@@ -676,7 +696,11 @@ past due" setting after the retries) would keep its paid plan for ever.
 - Tests: `billing/dunningPrice.db.test.ts` (through the mock webhook): kept a
   day short of the limit, lapsed past it, kept lapsed, a checkout refused
   beside it (425), lifted by a payment, cancelled by a delete (checkout open
-  again), worker only.
+  again), worker only; `GET …/plan`'s `lapsed` field, null while live (433);
+  a paused provider trial lapsed, an older pause stale, a resume reviving it,
+  a pause for anything not trialing recorded only (433).
+  `components/billing/plan.test.ts`: Manage billing and the overdue line for
+  a lapsed subscription (433).
 
 ### Price check
 

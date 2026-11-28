@@ -43,6 +43,7 @@
 		seatOffer,
 		shadowNote,
 		startingSeats,
+		planSubscription,
 		subscriptionLine,
 		subscriptionSeatsLine,
 		subscriptionTotalLine,
@@ -190,7 +191,8 @@
 		if (e.persisted) busy = false;
 	}
 
-	const sub = $derived(subscriptionLine(plan.subscription));
+	// 433: a lapsed subscription (the plan is Free) still says it is overdue.
+	const sub = $derived(subscriptionLine(planSubscription(plan)));
 	// The reverse trial's last 3 days (349, trialEnding.ts): when it ends, what Free means, and Upgrade (offered below).
 	const trialEnding = $derived(plan.subscription?.reverseTrial ? trialEndingText(plan.subscription.trialEnd) : null);
 	const grant = $derived(grantNote(plan.subscription));
@@ -211,7 +213,7 @@
 		<p class="plan-name"><strong data-plan-name>{plan.plan.name}</strong></p>
 		<p class="muted price" data-price>{priceLine(plan.plan)}</p>
 		{#if sub}
-			<p class="sub" class:warn={sub.warn} data-subscription={plan.subscription?.status}>{sub.text}</p>
+			<p class="sub" class:warn={sub.warn} data-subscription={planSubscription(plan)?.status}>{sub.text}</p>
 			{#if totalLine}<p class="muted sub" data-subscription-total>{totalLine}</p>{/if}
 			{#if seatsLine}<p class="muted sub" data-subscription-seats>{seatsLine}</p>{/if}
 			{@render seatChange?.()}
