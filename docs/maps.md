@@ -958,7 +958,10 @@ someone takes it again. These checks say so:
   hashes, since its features are the same outlines.
 - **The rest of the catchment's area** (F8): the unit Start made beside
   units' boundaries has no outline; its area is the boundary less the units
-  as the boundary stood. After the boundary's area changes, while the rest
+  as the boundary stood, and none when that is 1 % of the catchment or less
+  (the odd cells between a delineated boundary's polygon and the DEM cells of
+  the Sub-catchments inside it: no land of its own, and with no outline no
+  rain could be read for it; `start.ts REST_SLIVER`). After the boundary's area changes, while the rest
   still has the area Start gave it, the check gives the figure now (the
   boundary less the other units' areas) and links the Network to type it.
   Read from the applied Start proposal (`stale.ts restOfCatchment`; an

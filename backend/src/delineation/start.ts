@@ -307,8 +307,10 @@ export const REST_TO_OUTFLOW_WARNING =
 	'The rest of the catchment drains into the outflow gauge until you set the order on the Network: without routing, nothing says where it lies.';
 /** Below this share of the rest of the catchment draining one way (start-17), the proposal says that the rest of it goes elsewhere. */
 export const REST_SHARE_WARN = 0.9;
+/** The share of the catchment at or under which what the units leave is the odd cell between boundaries, not land of its own. */
+export const REST_SLIVER = 0.01;
 /** A rest of the catchment worth a warning about where it drains: more than 1 % of the catchment (less is the odd cell between boundaries). Pure. */
-export const restDrainsMatters = (d: { areaM2: number }, catchmentM2: number): boolean => d.areaM2 > 0.01 * catchmentM2;
+export const restDrainsMatters = (d: { areaM2: number }, catchmentM2: number): boolean => d.areaM2 > REST_SLIVER * catchmentM2;
 /** A plan made before start-16, when every dam and abstraction point was a unit of its own: refused at apply. */
 export const BEFORE_BOUNDARIES =
 	'This proposal makes a unit at each dam and abstraction point, as before units followed your boundaries (start-16): propose again, with each unit’s boundary on the map.';
@@ -358,7 +360,10 @@ export function restBesideBoundaries(catchmentM2: number | null, unitAreasM2: re
 		sum > catchmentM2 * (1 + BOUNDARY_MISMATCH)
 			? `The units’ boundaries add up to ${km2(sum)}, more than the catchment’s ${km2(catchmentM2)}: do they overlap, or reach past the catchment? Check them on the map.`
 			: null;
-	return { areaM2: Math.max(0, catchmentM2 - sum), warning };
+	const left = catchmentM2 - sum;
+	// 1 % or less is the odd cell between boundaries (restDrainsMatters' line): a polygon measured against the DEM cells of the
+	// Sub-catchments inside it, never land of its own. Proposed as a unit it had no outline, so no rain could be read for it.
+	return { areaM2: left > REST_SLIVER * catchmentM2 ? left : 0, warning };
 }
 
 /** A unit's area against what drains to its boundary's outflow on the DEM (start-16): a warning when they differ by more than BOUNDARY_MISMATCH. Pure. */

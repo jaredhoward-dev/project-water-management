@@ -101,6 +101,14 @@ describe('restBesideBoundaries', () => {
 		expect(restBesideBoundaries(100e6, [50e6, 55e6])).toEqual({ areaM2: 0, warning: null });
 		expect(restBesideBoundaries(null, [40e6])).toEqual({ areaM2: null, warning: null });
 	});
+	it('leaves no rest for the sliver between Sub-catchments’ cells and the delineated boundary’s polygon (1 % or less)', () => {
+		// The map-to-report chain: the delineated boundary's polygon measures 547.2 km², its two Sub-catchments' DEM cells 545.97 km².
+		// The 1.23 km² between them is no land of its own: a rest unit made of it had no outline, so no rain could ever be read for it.
+		expect(restBesideBoundaries(547.2e6, [337.1e6, 208.87e6])).toEqual({ areaM2: 0, warning: null });
+		expect(restBesideBoundaries(100e6, [49.5e6, 49.5e6])).toEqual({ areaM2: 0, warning: null });
+		// Past 1 %, the rest is land the units leave out.
+		expect(restBesideBoundaries(100e6, [49e6, 49e6]).areaM2).toBeCloseTo(2e6, 0);
+	});
 	it('warns when the boundaries add up past the catchment by more than a tenth', () => {
 		const r = restBesideBoundaries(100e6, [60e6, 60e6]);
 		expect(r.areaM2).toBe(0);
