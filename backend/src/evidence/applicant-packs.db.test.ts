@@ -7,7 +7,8 @@
 //
 //   - who lists and reads: the application's owner and the person they shared
 //     it with (control), never another applicant, an editor who isn't a party
-//     (they read the pack themselves), a viewer or a farmer;
+//     (they read the pack themselves), a viewer or a farmer, nor a consultant
+//     once the owner takes them off the application (control: added back);
 //   - which packs: issued, superseded and withdrawn after issue (with their
 //     standing and the reason, read but never linked), never a draft or a
 //     pack withdrawn before issue, never another application's or the
@@ -431,6 +432,31 @@ describe('reading a pack as its applicant', () => {
 		// An editor who isn't a party: 404 here, the full pack on its own route.
 		expect((await read(assessor, appA, v2)).status).toBe(404);
 		expect((await read(farmer, appA, v2)).status).toBe(403);
+	});
+
+	it('stops answering a consultant once the owner takes them off the application, and answers again when they are added back', async () => {
+		// Control: a party, they list and read it.
+		expect((await read(consultantA, appA, v2)).status).toBe(200);
+		expect((await list(consultantA, appA)).body.packs.map((p: { id: string }) => p.id)).toEqual([v2, v1]);
+		await arrange(async (q) => {
+			await q('DELETE FROM scenario_member WHERE scenario_id = $1 AND user_id = $2', [appA, consultantA.id]);
+		});
+		try {
+			expect((await read(consultantA, appA, v2)).status).toBe(404);
+			expect((await read(consultantA, appA, v1)).status).toBe(404);
+			const listed = await list(consultantA, appA);
+			expect(listed.status === 404 || (listed.status === 200 && listed.body.packs.length === 0), JSON.stringify(listed.body)).toBe(true);
+			expect((await consultantA.call('POST', `${P()}/scenarios/${appA}/packs/${v2}/pdf`)).status).toBe(404);
+			expect(await rowsAs(consultantA, 'SELECT * FROM app_applicant_pack($1, $2)', [projectId, v2])).toEqual([]);
+			expect((await rowsAs(consultantA, 'SELECT app_applicant_pack_meta($1, $2) AS m', [projectId, v2]))[0]?.m).toBeNull();
+			// The owner is still a party.
+			expect((await read(applicantA, appA, v2)).status).toBe(200);
+		} finally {
+			await arrange(async (q) => {
+				await q('INSERT INTO scenario_member (project_id, scenario_id, user_id, added_by) VALUES ($1, $2, $3, $4)', [projectId, appA, consultantA.id, applicantA.id]);
+			});
+		}
+		expect((await read(consultantA, appA, v2)).status).toBe(200);
 	});
 
 	it('keeps the pack rows, the manifest and the PDF from a contributor in the database (control: the editor)', async () => {
