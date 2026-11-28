@@ -1,7 +1,7 @@
 import { FARMER_NOTICE_VERSION, LEGAL_VERSION } from '@water-management/engine/legal';
 import bcrypt from 'bcryptjs';
 import { describe, expect, it } from 'vitest';
-import { anon, app, asOwner, lastMailTo, signUp, tokenIn } from '../__tests__/helpers.js';
+import { anon, app, asOwner, lastMailTo, mailCount, signUp, tokenIn } from '../__tests__/helpers.js';
 import { withUser } from '../db/tx.js';
 import { parseArgon2, PASSWORD_PARAMS } from './password.js';
 import { SESSION_COOKIE, signSession } from './session.js';
@@ -138,9 +138,12 @@ describe('auth', () => {
 		const invitedAddress = `invited-${crypto.randomUUID()}@x.io`;
 		const token = await invite(invitedAddress);
 		expect((await app.request('/auth/register', json({ email: invitedAddress, password: 'longenough', displayName: 'X', acceptTerms: LEGAL_VERSION }))).status).toBe(202);
+		const mailsBefore = mailCount(invitedAddress);
 		const told = await reg(invitedAddress, token);
 		expect(told.status).toBe(409);
 		expect(((await told.json()) as { code: string }).code).toBe('account_exists');
+		// The 409 is the answer: no "you already have an account" email beside it.
+		expect(mailCount(invitedAddress)).toBe(mailsBefore);
 	});
 
 	it('a taken but never-confirmed address gets a fresh confirmation link', async () => {

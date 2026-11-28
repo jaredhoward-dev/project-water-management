@@ -684,9 +684,13 @@ the owner secures the account", with a positive control).
   it with promises, no clock). In Lambda a send still in flight when the
   answer goes finishes at the environment's next invocation, or is lost if
   the environment is retired; the floor gives it that long first, and a
-  lost link is asked for again. `register` sends a mail on both of its
-  paths (a link, or "you already have an account"), so only its database
-  work differs, slightly: accepted residual risk.
+  lost link is asked for again. `register` answers through the same
+  `answerAlike` (after its password hash, which both paths make): a taken
+  address whose link the cooldown or daily cap holds back (a
+  `forgot-password` just before) sends nothing, so awaiting the free
+  address's confirmation mail made it the slower answer
+  (`auth/register-timing.db.test.ts`, with a transport that never finishes).
+  A sign-up through a live invite for its address waits the floor too.
 - **Confirmation before sign-in** leaves one legacy state: an unconfirmed
   account signed in before this rule (its session stays valid until it
   expires) still sees the confirm-your-email banner and can resend the link
