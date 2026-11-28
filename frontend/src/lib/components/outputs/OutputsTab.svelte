@@ -138,6 +138,7 @@
 
 {#snippet headerContext()}
 	<span>The planning outputs for one run: irrigation the catchment supports, share the pain, the outcome matrix, the seasonal outlook and the licence impact.</span>
+	<span role="status" data-testid="outputs-busy">{#if busy}Loading the run picked; the run before’s outputs stay below until it is in…{/if}</span>
 {/snippet}
 {#snippet headerActions()}
 	{#if pick}
@@ -275,7 +276,8 @@
 	.outputs[aria-busy='true'] {
 		cursor: progress;
 	}
-	.sections[inert] {
+	/* Only the controls dim (an inactive control is exempt from WCAG 1.4.3); the outputs' text keeps its full contrast. */
+	.sections[inert] :global(:is(button, input, select, textarea, .btn)) {
 		opacity: 0.55;
 	}
 	.run-pick select {

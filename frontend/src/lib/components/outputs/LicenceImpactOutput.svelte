@@ -115,6 +115,8 @@
 	const dataState = $derived(
 		scenariosError || (pair?.kind === 'pair' && error) ? 'error' : !pair ? 'loading' : pair.kind !== 'pair' ? pair.kind : shown ? 'complete' : 'loading'
 	);
+	/** The board's heading, which names this section once the board is in. */
+	const BOARD_H = 'out-licence-board-h';
 	const runName = (label: string | null | undefined) => label || 'Untitled run';
 	const reportHref = (path: string) => resolve(`projects/${encodeURIComponent(projectId)}/report?${path}`);
 </script>
@@ -122,7 +124,7 @@
 <section
 	class="panel"
 	id={OUTPUT_ANCHORS.licence}
-	aria-labelledby={stub ? 'out-licence-h' : 'impact-board-h'}
+	aria-labelledby={stub ? 'out-licence-h' : BOARD_H}
 	data-testid="out-licence"
 	data-state={dataState}
 >
@@ -156,7 +158,7 @@
 	{:else}
 		<LoadState loading={loading && !board} error={board ? null : error} {retry}>
 			{#if board && data}
-				<LicenceImpactBoard view={board} />
+				<LicenceImpactBoard view={board} headingId={BOARD_H} />
 				<p class="pair small" data-testid="out-licence-pair">
 					The run of the scenario <strong>{pair.scenarioName}</strong> against its base run <strong>“{runName(data.a.run.label)}”</strong>:
 					<a href={reportHref(`run=${encodeURIComponent(run.id)}&against=${encodeURIComponent(ref(data.a.run.id))}`)}>Impact report</a> ·

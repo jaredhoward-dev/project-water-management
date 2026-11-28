@@ -332,7 +332,9 @@
 		</div>
 		<p class="muted small run-line">
 			{#if list.length > 1}<span class="whole-name">{name(run)}{' · '}</span>{/if}{fmtDay(run.startDate)} – {fmtDay(run.endDate)} ({fmtNum(runDays(run))} days) · ran {fmtWhen(run.createdAt)} by {run.createdBy ??
-				FORMER_MEMBER} · engine {run.engineVersion}
+				FORMER_MEMBER} · engine {run.engineVersion}<span class="busy-note" role="status" data-testid="calibration-run-busy"
+				>{#if busy}{' · '}loading its details; the run before’s stay below until they are in…{/if}</span
+			>
 		</p>
 		{#if calWarnings}
 			<p class="small warn-line" data-testid="calibration-to-warnings">
@@ -464,7 +466,9 @@
 	.retry-line:focus {
 		outline: none;
 	}
+	/* Another run's details are loading: the run before's stay readable at full contrast (no dimming, WCAG 1.4.3);
+	   the run line says so (busy-note) and the region is aria-busy. */
 	.results[aria-busy='true'] {
-		opacity: 0.7;
+		cursor: progress;
 	}
 </style>

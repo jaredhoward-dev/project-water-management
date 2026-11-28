@@ -14,12 +14,16 @@
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import LicenceWaterfall from './LicenceWaterfall.svelte';
 
-	let { view }: { view: BoardView } = $props();
+	// headingId: the heading's id, for a parent that names its own section by it (LicenceImpactOutput); else one of
+	// its own, since the evidence report shows two boards (full authorised use, then the modelled runs).
+	let { view, headingId }: { view: BoardView; headingId?: string } = $props();
+	const uid = $props.id();
+	const hId = $derived(headingId ?? `${uid}-h`);
 	const METHOD = { terciles: 'terciles', quintiles: 'quintiles' } as const;
 </script>
 
-<section class="board" aria-labelledby="impact-board-h" data-testid="licence-impact-board">
-	<h3 id="impact-board-h">Impact by year class <HelpTip key="licence-impact-year-class" /></h3>
+<section class="board" aria-labelledby={hId} data-testid="licence-impact-board">
+	<h3 id={hId}>Impact by year class <HelpTip key="licence-impact-year-class" /></h3>
 	{#if view.status === 'unavailable'}
 		<p class="alert alert-info" role="status">{view.reason}</p>
 	{:else}

@@ -378,6 +378,11 @@ test('another run: the page stays, marked busy, while its record loads, then swa
 	await expect(body).toHaveAttribute('aria-busy', 'true');
 	await expect(body).toHaveAttribute('data-run', newest);
 	await expect(account).toBeInViewport();
+	// Said in words (a status line in the header), not by dimming: the run before's text keeps its full contrast
+	// (WCAG 1.4.3); only the inert tools' controls dim.
+	await expect(page.getByTestId('river-busy')).toContainText('loading its record');
+	await expect(page.getByRole('heading', { name: 'How sure, and what if' })).toHaveCSS('opacity', '1');
+	await expect(page.locator('.tools')).toHaveCSS('opacity', '1');
 	await expect(riverTiles(page)).toHaveCount(2);
 	expect(Math.abs((await onScreen()) - seen)).toBeLessThanOrEqual(1);
 	// The tools are the newest run's, not the first's the header now names: inert until the swap, so none of their
@@ -390,6 +395,7 @@ test('another run: the page stays, marked busy, while its record loads, then swa
 	release();
 	await expect(body).toHaveAttribute('data-run', first);
 	await expect(body).toHaveAttribute('aria-busy', 'false');
+	await expect(page.getByTestId('river-busy')).toHaveText('');
 	await expect(page.getByTestId('river-context')).toContainText('First');
 	// The first run: nothing before it, so no change line (the newest run's would be stale).
 	await expect(riverTile(page, 'ewr')).not.toContainText('vs previous run');
