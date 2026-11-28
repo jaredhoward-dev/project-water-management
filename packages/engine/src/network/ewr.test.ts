@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ewrCompliance } from './ewr';
+import { ewrCompliance, outletEwrDays } from './ewr';
 
 // 2020-09-29 … 2020-10-03: two September days (water year 2019, column 11)
 // and three October days (water year 2020, column 0).
@@ -62,5 +62,26 @@ describe('ewrCompliance', () => {
 		const e = ewrCompliance(start, 0, outlet, [farm]);
 		expect(e.waterYears).toEqual([]);
 		expect(e.farms[0]!.daysNotMet).toEqual([]);
+	});
+});
+
+describe('outletEwrDays: the outlet test, day by day (ER-NEW-H8)', () => {
+	it('counts a day short when the outflow is below the EWR, and never one met at it (the control)', () => {
+		const r = outletEwrDays(Float64Array.from([50, 100, 150]), Float64Array.from([100, 100, 100]), 3);
+		expect(r).toEqual({ daysNotMet: 1, unassessed: 0, fraction: 1 / 3 });
+	});
+
+	it('leaves a day whose EWR or outflow is not a finite number unassessed: not short, not met, out of the fraction', () => {
+		const sim = Float64Array.from([50, 200, Number.NaN, 50]);
+		const ewr = Float64Array.from([100, Number.NaN, 100, Number.POSITIVE_INFINITY]);
+		const short = new Float64Array(4);
+		const r = outletEwrDays(sim, ewr, 4, short);
+		expect(r).toMatchObject({ daysNotMet: 1, unassessed: 3, fraction: 1 });
+		// Only the assessed short day carries a shortfall; an unassessed day's stays 0, so no reader sums a NaN.
+		expect(Array.from(short)).toEqual([-50, 0, 0, 0]);
+	});
+
+	it('every day unassessed: nothing not met, fraction 0', () => {
+		expect(outletEwrDays(Float64Array.from([1, 2]), Float64Array.from([Number.NaN, Number.NaN]), 2)).toMatchObject({ daysNotMet: 0, unassessed: 2, fraction: 0 });
 	});
 });
