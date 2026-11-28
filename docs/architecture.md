@@ -1230,10 +1230,19 @@ row names a source, where to read it and the series it merges into:
     the 3rd are gaps, never 0 and 9 mm), unless the total didn't change
     across the silence (no rain fell, so the silent days follow
     `noReadingsMeans`). A day of missing readings is never 0 mm, whatever
-    `noReadingsMeans` says. `{end}`
-    written as a time runs an hour past the window's last rain day (an API
-    that reads its end as exclusive would otherwise drop the reading stamped
-    there); readings past the window are ignored.
+    `noReadingsMeans` says. When `urlTimeFormat` writes a time (`iso`,
+    `epoch_s`, `epoch_ms` or a pattern with `HH`), `{start}` asks from an
+    hour before the window's first instant and `{end}` runs an hour past its
+    last (`STATION_TIME_SLACK_MS`): an API that reads either end as exclusive
+    would otherwise drop the reading stamped exactly there (the first
+    interval of readings stamped at their start, at 08:00; a daily total
+    stamped at local midnight; the last interval of readings stamped at their
+    end), and that day would be written short with no gap, over a complete
+    stored day on a re-read, or as 0 mm under `noReadingsMeans: 'zero'`. A
+    running total, whose range already starts an hour early so its first
+    rise has a reading to rise from, asks an hour before that. Readings
+    outside the window's rain days are ignored, so the extra hours write no
+    extra day. A date pattern names the first and last days themselves.
   - *Request volume*: anyone with an account may point a feed at any URL, so
     a backfill's windows chain ten minutes apart
     (`STATION_BACKFILL_NEXT_SECONDS`, not CHIRPS's minute), and after three

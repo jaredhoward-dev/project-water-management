@@ -6,15 +6,16 @@
 // for more), each URL built from the template with {station}, {start} and
 // {end} filled in (every value URL-encoded; {start} and {end} the instants
 // that cover the rain days, engine stationRange, written in urlTimeFormat in
-// the format's zone). The key goes on at request time, never into the stored
-// URL: a bearer or named header, a query parameter appended to the URL, or
-// Basic. The requests go one after another, at most one a second to a host
-// (http.ts hostPacer), through the guarded client (stationHttp.ts), and each
-// answer is read with the engine's readStationAnswer, the same parser the
-// attach card's "Try it on a sample" uses. Readings from all the answers are
-// merged (a reading two answers both carry counts once; two that disagree
-// fail the fetch) and summed into rain days over the whole window
-// (stationDays), so a day split across two requests is still one day.
+// the format's zone, an hour wider at each end when written as a time). The
+// key goes on at request time, never into the stored URL: a bearer or named
+// header, a query parameter appended to the URL, or Basic. The requests go
+// one after another, at most one a second to a host (http.ts hostPacer),
+// through the guarded client (stationHttp.ts), and each answer is read with
+// the engine's readStationAnswer, the same parser the attach card's "Try it
+// on a sample" uses. Readings from all the answers are merged (a reading two
+// answers both carry counts once; two that disagree fail the fetch) and
+// summed into rain days over the whole window (stationDays), so a day split
+// across two requests is still one day, and readings outside it are ignored.
 //
 // Messages: ours, or the parser's naming the field that didn't fit, with the
 // key scrubbed from anything that could have echoed it. Never the URL's
@@ -83,23 +84,33 @@ export function stationChunks(start: string, end: string, maxDays: number): Stat
 	return out;
 }
 
-/** How far past the window's end a {end} written as a time reaches (stationRequestUrl). */
-export const STATION_END_SLACK_MS = 3_600_000;
+/**
+ * How far past the window's ends a {start} and {end} written as a time reach (stationRequestUrl): {start} this much
+ * before the window's first instant, {end} this much after its last.
+ */
+export const STATION_TIME_SLACK_MS = 3_600_000;
+
+/** Whether a URL time format writes a time of day (iso, epoch_s, epoch_ms, or a pattern with HH), not a date alone. */
+const urlTimeFormatHasTime = (fmt: string) => /HH|iso|epoch/.test(fmt);
 
 /** The URL for one request: the template's placeholders filled in, each value URL-encoded. No key: that goes on in authorise. */
 export function stationRequestUrl(config: StationApiConfig, chunk: StationChunk): string {
 	const range = stationRange(config.format, chunk.from, chunk.to);
 	const tz = config.format.timeZone ?? STATION_DEFAULT_TIME_ZONE;
 	const fmt = config.urlTimeFormat ?? STATION_DEFAULT_URL_TIME_FORMAT;
-	// {end}: a date pattern names the last day itself (the range's end is the next day's start, exclusive). A time
-	// runs STATION_END_SLACK_MS past the window's end: an API that reads its end as exclusive would drop a reading
-	// stamped exactly there and the last day would be written short with no gap. Readings past the window are ignored
-	// (stationDays), so {end} may name a time after the last rain day.
-	const dateOnly = !/HH|iso|epoch/.test(fmt);
-	const endMs = dateOnly ? range.endMs - 1 : range.endMs + STATION_END_SLACK_MS;
+	// A date pattern names the first and the last day themselves ({end}: the range's end is the next day's start,
+	// exclusive). A time reaches STATION_TIME_SLACK_MS past both ends: an API that reads its start or end as exclusive
+	// would drop the reading stamped exactly there (the first interval of a sub-daily feed stamped at its start, at
+	// 08:00; a daily total stamped at local midnight; the last interval of one stamped at its end), and that day would
+	// be written short with no gap, over a complete stored day on a re-read (or 0 mm under noReadingsMeans 'zero').
+	// stationDays ignores readings outside the window's rain days, so the extra hours write no extra day; a running
+	// total still rises from the reading before the window (stationRange already starts it an hour early).
+	const withTime = urlTimeFormatHasTime(fmt);
+	const startMs = withTime ? range.startMs - STATION_TIME_SLACK_MS : range.startMs;
+	const endMs = withTime ? range.endMs + STATION_TIME_SLACK_MS : range.endMs - 1;
 	const values: Record<string, string> = {
 		'{station}': config.station ?? '',
-		'{start}': formatStationTime(range.startMs, fmt, tz),
+		'{start}': formatStationTime(startMs, fmt, tz),
 		'{end}': formatStationTime(endMs, fmt, tz)
 	};
 	return config.url.replace(/\{(station|start|end)\}/g, (p) => encodeURIComponent(values[p]!));
