@@ -4309,6 +4309,13 @@ The background job queue's source of truth ([architecture.md § Background work]
     cancelled (`cancelled`, 394) rather than running again only to stop. With `projects` (123), only those
     projects' jobs are claimed or marked dead: the e2e suite's tick, so
     parallel tests never run each other's jobs. Production passes none.
+  - `app_reap_expired_jobs(projects DEFAULT NULL)` (421): the claim's kill
+    of a lease that ran out with no attempts left (`failed`) or a cancel
+    pending (`cancelled`), returning each job it killed (id, project, kind,
+    attempts, reason). The tick calls it in the claim's transaction just
+    before `app_claim_jobs` (one `now()`), and logs each death as it logs a
+    job that died running: a failure logs `job_dead` (the alarm) and queues
+    the owners' job_dead check. The worker's context only.
   - `app_finish_job_outcome(id, lease, ok, error, retry, dead_reason)` (394)
     → `(status, dead_reason)`: only with the current lease (a stale worker
     gets `NULL`s and rolls back); `done`, `failed` with backoff, or `dead`

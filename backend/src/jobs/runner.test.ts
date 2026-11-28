@@ -31,6 +31,7 @@ vi.mock('./queue.js', () => ({
 	finishJob: vi.fn(),
 	finishJobOutcome: vi.fn(),
 	nextJobDueSeconds: vi.fn(async () => null),
+	reapExpiredJobs: vi.fn(async () => []),
 	purgeJobs: vi.fn(async () => 0),
 	queueStats: vi.fn(async () => ({ due: 0, running: 0, oldestDueSeconds: 0 }))
 }));

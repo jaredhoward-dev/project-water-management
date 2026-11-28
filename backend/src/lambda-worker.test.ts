@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import type { TickResult } from './jobs/runner.js';
 
-const tick: TickResult = { purged: 1, invitesPurged: 0, notesPurged: 0, erasuresPurged: 0, assistantPurged: 0, billingEventsPurged: 0, staffGrantsExpired: 0, reverseTrialsExpired: 0, reportsRefunded: 0, catchmentsPaused: 0, subscriptionsLapsed: 0, billingFailed: [], claimed: 3, done: 1, failed: 1, dead: 1, lost: 0, released: 0, waitedMs: 0, stats: { due: 2, running: 0, oldestDueSeconds: 420 },
+const tick: TickResult = { purged: 1, invitesPurged: 0, notesPurged: 0, erasuresPurged: 0, assistantPurged: 0, billingEventsPurged: 0, staffGrantsExpired: 0, reverseTrialsExpired: 0, reportsRefunded: 0, catchmentsPaused: 0, subscriptionsLapsed: 0, billingFailed: [], claimed: 3, done: 1, failed: 1, dead: 1, lost: 0, released: 0, expired: 2, waitedMs: 0, stats: { due: 2, running: 0, oldestDueSeconds: 420 },
 	alerts: { scheduled: 0, purged: 0, sent: 7, skipped: 1, failed: 2, digests: 1 },
 	packNotices: { purged: 0, sent: 0, skipped: 0, failed: 0 },
 	erratumNotices: { purged: 0, queued: 0, sent: 0, skipped: 0, failed: 0 },
@@ -48,7 +48,8 @@ describe('metricLine', () => {
 		expect(line._aws.CloudWatchMetrics[0].Namespace).toBe(METRIC_NAMESPACE);
 		expect(METRIC_NAMESPACE).toBe('water-management/Jobs');
 		expect(line._aws.CloudWatchMetrics[0].Metrics.map((m: { Name: string }) => m.Name)).toEqual(['OldestDueJobAgeSeconds', 'JobsDead', 'JobsFailed', 'AlertMailsSent', 'AlertMailsFailed', 'BillingStepsFailed']);
-		expect(line).toMatchObject({ OldestDueJobAgeSeconds: 420, JobsDead: 1, JobsFailed: 1, AlertMailsSent: 7, AlertMailsFailed: 2, BillingStepsFailed: 0 });
+		// JobsDead: 1 died running, 2 reaped after their lease ran out (421).
+		expect(line).toMatchObject({ OldestDueJobAgeSeconds: 420, JobsDead: 3, JobsFailed: 1, AlertMailsSent: 7, AlertMailsFailed: 2, BillingStepsFailed: 0 });
 	});
 
 	it('counts the billing sweeps that failed (infra/alarms.tf billing_tick_failed reads it)', () => {

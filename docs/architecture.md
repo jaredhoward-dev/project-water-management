@@ -833,7 +833,12 @@ alerts plug in as a further kind.
   which imports only `calendar.ts`); the same test asserts it.
 - **A tick** (`jobs/runner.ts`) deletes jobs finished more than 30 days ago,
   then claims due jobs one at a time through `app_claim_jobs` (`FOR UPDATE
-  SKIP LOCKED`, a lease) and runs each. With `waitDueMs` (the worker
+  SKIP LOCKED`, a lease) and runs each. Before each claim, in its
+  transaction, `app_reap_expired_jobs` (421) kills the running jobs whose
+  lease ran out with no attempts left (their worker died or timed out each
+  time) or a cancel pending, and the tick logs each death by its reason, so
+  such a dead letter logs `job_dead` (the alarm) and queues its project's
+  job_dead check like any other. With `waitDueMs` (the worker
   Lambda: `WORKER_WAIT_DUE_SECONDS`, 30, `JOB_WAIT_DUE_SECONDS` overrides;
   the local loop: its poll interval), a tick with nothing due asks
   `app_next_job_due` (305) how soon the next queued job comes due and, when

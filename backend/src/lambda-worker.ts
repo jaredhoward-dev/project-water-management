@@ -95,7 +95,8 @@ export function metricLine(r: TickResult, now = Date.now()): string {
 			]
 		},
 		OldestDueJobAgeSeconds: r.stats.oldestDueSeconds,
-		JobsDead: r.dead,
+		// Deaths in this tick: jobs that died running and those reaped after their lease ran out (421).
+		JobsDead: r.dead + r.expired,
 		JobsFailed: r.failed,
 		AlertMailsSent: r.alerts.sent,
 		AlertMailsFailed: r.alerts.failed,
