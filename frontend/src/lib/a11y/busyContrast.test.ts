@@ -55,7 +55,7 @@ function fades(body: string): boolean {
 }
 
 /** A selector whose subject is a control (exempt from 1.4.3 while it can't act), not a region of text. */
-const CONTROL_SUBJECT = /:is\((?:\s*(?:button|input|select|textarea|\.btn)\s*,?)+\)\)?$|(?:^|\s)(?:button|input|select|textarea|\.btn)(?:\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?)*\)?$/;
+const CONTROL_SUBJECT = /:is\(\s*(?:button|input|select|textarea|\.btn)(?:\s*,\s*(?:button|input|select|textarea|\.btn))*\s*\)\)?$|(?:^|\s)(?:button|input|select|textarea|\.btn)(?:\[[^\]]*\]|:[\w-]+(?:\([^)]*\))?)*\)?$/;
 
 describe('busy and inert regions keep their text at full contrast', () => {
 	const offenders = walk(SRC).flatMap((path) =>
