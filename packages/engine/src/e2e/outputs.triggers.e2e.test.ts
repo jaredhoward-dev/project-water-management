@@ -21,8 +21,9 @@ function series(out: Pick<ModelOutput, 'series'>, nodeId: string | null, key: st
 	return s.values;
 }
 const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-function q7(sorted: number[], p: number): number {
-	const h = (sorted.length - 1) * p;
+/** Type-7 quantile by hand, `pct` in percent; h = ((n − 1)·pct)/100 in that order, so a tercile rounds as the engine's does. */
+function q7(sorted: number[], pct: number): number {
+	const h = ((sorted.length - 1) * pct) / 100;
 	const lo = Math.floor(h);
 	return lo + 1 < sorted.length ? sorted[lo]! + (h - lo) * (sorted[lo + 1]! - sorted[lo]!) : sorted[lo]!;
 }
@@ -57,7 +58,7 @@ describe('outputs e2e: review-trigger bands from the record (§2.15a)', () => {
 			const h = history(reviewDate.slice(5), reviewDate);
 			expect(plan.history.map((x) => x.storageM3)).toEqual(h.map((x) => x.storage));
 			const sorted = h.map((x) => x.storage).sort((p, q) => p - q);
-			const edges = [q7(sorted, 1 / 3), q7(sorted, 2 / 3)];
+			const edges = [q7(sorted, 100 / 3), q7(sorted, 200 / 3)];
 			expect(plan.bandSource).toBe('historicalTerciles');
 			expect(plan.bands.map((b) => [b.band.fromM3, b.band.toM3])).toEqual([
 				[0, edges[0]],
