@@ -32,7 +32,10 @@ import {
 	runModel,
 	type CalibrationReport,
 	type Gr4jParams,
+	headlineLocation,
+	normalizedInput,
 	withHeadlineParams,
+	withLocationFlowKind,
 	type ModelInput,
 	type ModelOutput
 } from '@water-management/engine';
@@ -171,9 +174,13 @@ export interface CalibrateSettings {
 export function runCase(base: ModelInput, c: SensitivityCase, cal: CalibrateSettings): CaseResult {
 	const refusal = panSensitivityRefusal(base.settings);
 	if (refusal) throw new Error(refusal);
-	const settings = { ...withPanCoefficient(base.settings, c.panCoefficient), calibrationFlowKind: 'flow_logger_m3s' as const };
-	const gr4j = settings.gr4j;
-	const withPan: ModelInput = { ...base, settings };
+	const panned = withPanCoefficient(base.settings, c.panCoefficient);
+	const gr4j = panned.gr4j;
+	// The logger record at the headline calibration location, whose statistics summary.calibration is and which the fit
+	// scores (§2.10n): a gauge's row, or the top level for the outlet's. On the top level alone, a gauge headline kept
+	// its row's own record, so the cases weren't scored against the logger as the report says.
+	const panInput = normalizedInput({ ...base, settings: panned });
+	const withPan: ModelInput = withLocationFlowKind(panInput, headlineLocation(panInput.model.nodes, panInput.settings), 'flow_logger_m3s');
 
 	const fixedOut = runModel(withPan);
 

@@ -188,6 +188,23 @@ describe('runCell (synthetic catchment, tiny budget)', () => {
 		expect(c.refit.marMm3).not.toBeCloseTo(c.fixed.marMm3, 6);
 	});
 
+	it('pan-sensitivity scores against the logger at a gauge headline location, as it says (round 4 H3)', () => {
+		const d = doc({ calibrateAtOutlet: false, calibrationZones: [{ nodeId: WEIR, enabled: true, calibrationStart: null, calibrationEnd: null, calibrationFlowKind: null, calibrationExclusions: [], qualityFlags: null, gr4j: { x1: 900, x2: 0, x3: 220, x4: 3.1 }, fitRecord: null }] });
+		const nodes = d.model.nodes as unknown as Record<string, unknown>[];
+		nodes.push({ ...nodes[0]!, id: WEIR, name: 'Weir', downstreamNodeId: nodes[0]!.id, sortOrder: 2 });
+		nodes[1]!.downstreamNodeId = WEIR;
+		const gauge = d.series![1]!;
+		// The logger at the weir reads half the gauge record: scored against it, the statistics differ.
+		d.series = [d.series![0]!, { ...gauge, siteNodeId: WEIR }, { ...gauge, kind: 'flow_logger_m3s', siteNodeId: WEIR, values: gauge.values.map((v) => (v === null ? null : v / 2)) }];
+		const base = sweepInputOf(d);
+		const pan = base.settings.panCoefficient as unknown as number[];
+		const c = runCase(base, { label: 'project', panCoefficient: [...pan] }, { seed: 3, starts: 1, budget: 15 });
+		const rows = base.settings.calibrationZones!.map((z) => ({ ...z, calibrationFlowKind: 'flow_logger_m3s' as const }));
+		const logger = runModel({ ...base, settings: { ...base.settings, calibrationZones: rows } }).summary.calibration!;
+		expect(logger.flowKind).toBe('flow_logger_m3s');
+		expect(c.fixed.nse).toBeCloseTo(logger.nse!, 9);
+	});
+
 	it('validates against the other record when the project has both', () => {
 		const d = doc();
 		d.series!.push({ ...d.series![1]!, kind: 'flow_logger_m3s' });

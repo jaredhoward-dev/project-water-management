@@ -1117,7 +1117,9 @@ setting, so run comparison reads it as legacy.
     pan coefficient alone, **refitting** at each value: it runs GR4J at a few
     values (flat 0.60, 0.70, 0.85, and a preset) and reports MAR, Q95 and EWR
     compliance, both with GR4J's parameters held fixed and refitted, scored
-    against the logger record. The script takes any project.json and carries
+    against the logger record at the headline calibration location (a
+    gauge's row under a gauge headline, §2.10n; the refit's parameters go
+    there too). The script takes any project.json and carries
     no client data; a report run against the client catchment
     (`data/client-catchment/`, gitignored) stays local, never committed, per
     the public-repo rule. It refuses a project whose `pe.kind` is
