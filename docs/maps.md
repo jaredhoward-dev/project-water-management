@@ -2610,7 +2610,11 @@ in [design/start-from-map.md](./design/start-from-map.md); the screen in
   area holds it keeps that area until its own boundary is redrawn or a
   smaller area typed, the proposal warns when the new boundary overlaps a
   unit's area on the map ("… is a new unit, and its boundary overlaps …’s
-  area on the map. That unit keeps its area …", `newUnitOverlaps`), and the
+  area on the map. That unit keeps its area …", `newUnitOverlaps`): any
+  land in both counts, measured by the upload checks' intersection sweep,
+  not only one area inside the other, while a neighbour sharing an edge, or
+  a digitising sliver along it (under 0.1 % of the smaller area), doesn't
+  (`areasOverlap`), and the
   sheet's overlap sentence counts the typed areas kept; the rest of the
   catchment is proposed without it. Pieces from Sub-catchments don't
   overlap this way: a later Save redraws the saved piece it takes land from

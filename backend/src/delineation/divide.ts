@@ -25,7 +25,7 @@
 import { oneLineName, type NetworkNode, type ProjectModel } from '@water-management/engine';
 import { z } from 'zod';
 import type { Db } from '../db/tx.js';
-import { KIND_NODES, NODE_KIND_WORD, pointInGeometry, type Geometry, type Position } from '../geo/geojson.js';
+import { GEO_MAX_SWEEP_STEPS, intersectionArea, KIND_NODES, NODE_KIND_WORD, OVERLAP_SHARE, pointInGeometry, type Geometry, type Position } from '../geo/geojson.js';
 import { recordAudit } from '../history/record.js';
 import { ApiError } from '../http/errors.js';
 import { loadModel } from '../model/store.js';
@@ -440,16 +440,49 @@ export function dividePlanFrom(inputs: DivideInputs, r: Subcatchments): DividePl
 	return plan;
 }
 
+class OverlapTooComplex extends Error {}
+
+const ringsOf = (g: Polygonal): Position[][] => (g.type === 'Polygon' ? g.coordinates : g.coordinates.flat());
+
+/** Planar area (degrees²) of a region: each polygon's outer ring less its holes (a ratio's denominator only). */
+function planarAreaOf(g: Polygonal): number {
+	const ring = (r: readonly Position[]) => {
+		let s = 0;
+		for (let i = 0; i + 1 < r.length; i++) s += r[i]![0] * r[i + 1]![1] - r[i + 1]![0] * r[i]![1];
+		return Math.abs(s / 2);
+	};
+	return (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).reduce((a, [outer, ...holes]) => a + ring(outer!) - holes.reduce((h, r) => h + ring(r), 0), 0);
+}
+
+/**
+ * Whether two areas share land: the area inside both (geo/geojson.ts intersectionArea, the upload checks' sweep) is more than
+ * OVERLAP_SHARE of the smaller, so a neighbour sharing an edge, or a digitising sliver along it, doesn't count, and a partial
+ * overlap does wherever it lies. Past GEO_MAX_SWEEP_STEPS (a huge outline) it falls back to a point of either inside the other.
+ */
+export function areasOverlap(a: Polygonal, b: Polygonal): boolean {
+	const work = { steps: 0 };
+	try {
+		const inter = intersectionArea(ringsOf(a), ringsOf(b), (n) => {
+			work.steps += n;
+			if (work.steps > GEO_MAX_SWEEP_STEPS) throw new OverlapTooComplex();
+		});
+		return inter > OVERLAP_SHARE * Math.min(planarAreaOf(a), planarAreaOf(b));
+	} catch (e) {
+		if (!(e instanceof OverlapTooComplex)) throw e;
+		return pointInGeometry(pointOf(a), b) || pointInGeometry(pointOf(b), a);
+	}
+}
+
 /**
  * A new unit's land is not taken from the units around it (#670): for each new unit (its boundary) whose outline and an existing
- * unit's area on the map overlap (a point inside either lies in the other), the sentence saying that unit keeps its area, so
- * the land they share counts twice until its boundary is redrawn or a smaller area typed. Nothing is changed silently. Pure.
+ * unit's area on the map overlap (areasOverlap: any land in both, not only one inside the other), the sentence saying that unit
+ * keeps its area, so the land they share counts twice until its boundary is redrawn or a smaller area typed. Nothing is changed
+ * silently. Pure.
  */
 export function newUnitOverlaps(fresh: readonly { key: string; name: string; geometry: Polygonal }[], existing: readonly { featureId: string; name: string; geometry: Polygonal }[]): string[] {
 	const out: string[] = [];
 	for (const u of fresh) {
-		const inU = pointOf(u.geometry);
-		const hit = existing.filter((e) => e.featureId !== u.key && (pointInGeometry(inU, e.geometry) || pointInGeometry(pointOf(e.geometry), u.geometry))).map((e) => e.name);
+		const hit = existing.filter((e) => e.featureId !== u.key && areasOverlap(u.geometry, e.geometry)).map((e) => e.name);
 		if (!hit.length) continue;
 		const one = hit.length === 1;
 		out.push(
