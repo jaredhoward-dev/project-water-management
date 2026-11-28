@@ -561,11 +561,18 @@ export function ensembleContext(input: ModelInput, options: ResolvedEnsembleOpti
 	if (scoring) {
 		const probs = options.records.map((k) => ({ k, pb: prepareCalibration(withLocationFlowKind(normalizedInput(base), site, k), [], options.model) }));
 		const primary = probs[0]!.pb.scoredDays;
+		// A clear error, not an undefined split that keeps no day anywhere (ER-NEW-H4d).
+		if (!primary.length) throw new Error(`the ${RECORD_LABELS[probs[0]!.k]} has no scored day to judge a member on`);
 		split = primary[Math.floor(primary.length / 2)]!;
 		const d0 = run.start;
 		for (const { k, pb } of probs) {
 			const accept = pb.scoredDays.filter((t) => t < split);
 			const held = pb.scoredDays.filter((t) => t >= split);
+			// Every member judged on a record with no day before the split would fail on skill, silently (ER-NEW-H4d).
+			if (!accept.length)
+				throw new Error(
+					`the ${RECORD_LABELS[k]} has no observed day before ${fromEpochDay(d0 + split)} (the first held-out day) to judge a member on: leave it out of the records varied, or extend it`
+				);
 			records.set(k, { observed: pb.observed, accept, acceptYears: Int32Array.from(accept, (t) => waterYearOf(d0 + t)), held, censor: pb.censor ?? null });
 		}
 	}

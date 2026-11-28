@@ -137,6 +137,20 @@ describe('Latin hypercube sample', () => {
 	});
 });
 
+describe('ensembleContext: a record with no day to judge a member on (ER-NEW-H4d)', () => {
+	it('throws, naming the record, when its observed days all fall after the split (held out), instead of rejecting every member judged on it', () => {
+		const input = synthetic({ years: 4 });
+		const logger = input.series.flow_logger_m3s!;
+		// The logger starts in the last quarter of the record: every scored day is after the gauge record's midpoint.
+		const late = { ...input, series: { ...input.series, flow_logger_m3s: { ...logger, values: logger.values.map((v, t) => (t < logger.values.length * 0.8 ? null : v)) } } };
+		const { options } = resolveEnsembleOptions(late, { members: 40 });
+		expect(options.records).toEqual(['flow_observed_m3s', 'flow_logger_m3s']);
+		expect(() => ensembleContext(late, options)).toThrow(/logger.*no observed day before .* to judge a member on/i);
+		// Leaving it out runs.
+		expect(() => ensembleContext(late, resolveEnsembleOptions(late, { members: 40, records: ['flow_observed_m3s'] }).options)).not.toThrow();
+	});
+});
+
 describe('resolveEnsembleOptions', () => {
 	const input = synthetic({ years: 4 });
 
