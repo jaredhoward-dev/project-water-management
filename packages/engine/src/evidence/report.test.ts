@@ -942,6 +942,39 @@ describe('absence is printed, never omitted (rule 3, G6, G16)', () => {
 	});
 });
 
+describe('the outlet EWR rows name the daily EWR the runs were judged by (ER-NEW-H8)', () => {
+	// A run whose daily outlet EWR came from the Desktop Reserve Model (settings.ewrDailySource, §2.9f) was
+	// judged by that requirement, not the pragmatic EWR, so the basis must not say "Pragmatic EWR".
+	const withDaily = (run: EvidenceRunInput, info: NonNullable<EvidenceRunInput['summary']['catchment']['outletEwr']>): EvidenceRunInput => ({
+		...run,
+		summary: { ...run.summary, catchment: { ...run.summary.catchment, outletEwr: info } }
+	});
+	const pct = { method: 'percentile' as const, scaling: 'mar' as const, scale: 0.5, modelMarMm3: 5, tableMarMm3: 10 };
+
+	it('says the DRM percentile tables, on the days and shortfall rows and the site rows below works', () => {
+		const i = input();
+		const r = evidenceReport({ ...i, baseline: withDaily(i.baseline, pct), application: { ...i.application!, ...withDaily(i.application!, pct) } });
+		for (const id of ['ewrDays', 'shortfall']) {
+			const basis = r.rows.find((x) => x.id === id)!.basis;
+			expect(basis, id).not.toMatch(/pragmatic/i);
+			expect(basis, id).toMatch(/Desktop Reserve Model percentile tables \(total Reserve flows\)/);
+		}
+		for (const row of r.rows.filter((x) => x.id === 'ewrBelowWorks' && x.basis)) expect(row.basis).not.toMatch(/pragmatic/i);
+	});
+
+	it('says the TAB flows, and the flows without high flows', () => {
+		const i = input();
+		const tab = evidenceReport({ ...i, baseline: withDaily(i.baseline, { method: 'tab', scaling: 'area', scale: 0.2, modelAreaKm2: 2, tableAreaKm2: 10 }) });
+		expect(tab.rows.find((x) => x.id === 'ewrDays')!.basis).toMatch(/Desktop Reserve Model TAB monthly flows/);
+		const low = evidenceReport({ ...i, baseline: withDaily(i.baseline, { ...pct, reserveTable: 'withoutHighFlows' }) });
+		expect(low.rows.find((x) => x.id === 'ewrDays')!.basis).toMatch(/Reserve flows without high flows/);
+	});
+
+	it('keeps the pragmatic basis for a run without a daily source (the positive control)', () => {
+		expect(evidenceReport(input()).rows.find((x) => x.id === 'ewrDays')!.basis).toBe(BASIS_PRAGMATIC);
+	});
+});
+
 describe('both impact bases (evidence-14, licensing build item 8)', () => {
 	it('says the full-authorised-use board is not built until the backend gives one, and has none for baseline evidence', () => {
 		expect(evidenceReport(input()).licenceImpactAuthorised).toEqual({ status: 'notBuilt', detail: null, board: null, mix: null, builtAt: null, engineVersion: null });

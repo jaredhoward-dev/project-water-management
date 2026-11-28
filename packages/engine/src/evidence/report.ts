@@ -5,7 +5,7 @@
 // and the stored ensembles, by the same definitions the compare page and the
 // ensemble use (G14): nothing here re-runs the model.
 import { evidenceRegionalPrior } from './regionalPrior';
-import { chosenReserveGrid, resolveEwrDailySource } from '../reserve/dailySource';
+import { chosenReserveGrid, EWR_RESERVE_TABLE_LABELS, resolveEwrDailySource, type OutletEwrInfo } from '../reserve/dailySource';
 import {
 	allocationStatus,
 	DEFAULT_ALLOCATION_TOLERANCE,
@@ -88,6 +88,21 @@ const DAYS_PER_YEAR = 365.25;
 /** The two EWRs a report measures against, said the same way everywhere (persona E: "label each measure's basis"). */
 export const BASIS_PRAGMATIC = 'Pragmatic EWR: the daily requirement the app curtails to, at the outlet';
 export const basisReserve = (source: string) => `Reserve rule table (${source}): assurance rules, complete months`;
+/**
+ * The daily outlet EWR a run was judged by, in words (ER-NEW-H8): the pragmatic EWR, or, with
+ * settings.ewrDailySource (§2.9f, summary.catchment.outletEwr), the Desktop Reserve Model table it read.
+ */
+function dailyEwrWords(info: OutletEwrInfo | undefined): string | null {
+	if (!info) return null;
+	return info.method === 'tab'
+		? 'Desktop Reserve Model TAB monthly flows'
+		: `Desktop Reserve Model percentile tables (${EWR_RESERVE_TABLE_LABELS[info.reserveTable ?? 'total']})`;
+}
+/** The outlet rows' basis: BASIS_PRAGMATIC, or the DRM table the runs' daily EWR came from (the baseline's; the application's when only it has one). */
+export function basisDaily(b: EvidenceRunInput, a: EvidenceRunInput | null): string {
+	const words = dailyEwrWords(b.summary.catchment?.outletEwr ?? a?.summary.catchment?.outletEwr);
+	return words ? `${words}: the daily requirement the app curtails to, at the outlet` : BASIS_PRAGMATIC;
+}
 
 /** What a band is, and isn't (D-U3): printed beside every rule. */
 export const BAND_FOOTNOTE =
@@ -715,13 +730,13 @@ function changeRows(input: EvidenceInput, paired: PairedSummary | null, allocati
 		});
 	}
 
-	// C11: days below the pragmatic EWR at the outlet.
+	// C11: days below the daily EWR at the outlet (the pragmatic EWR, or its DRM table, ER-NEW-H8).
 	const da = b.summary.catchment.ewrDaysNotMet;
 	const db = a?.summary.catchment.ewrDaysNotMet ?? null;
 	rows.push({
 		id: 'ewrDays',
 		label: 'Days below the EWR',
-		basis: BASIS_PRAGMATIC,
+		basis: basisDaily(b, a),
 		subject: null,
 		unit: 'days',
 		higherIsWorse: true,
@@ -738,7 +753,7 @@ function changeRows(input: EvidenceInput, paired: PairedSummary | null, allocati
 	rows.push({
 		id: 'shortfall',
 		label: 'Volume short of the EWR, whole run',
-		basis: BASIS_PRAGMATIC,
+		basis: basisDaily(b, a),
 		subject: null,
 		unit: 'Mm³',
 		higherIsWorse: true,
@@ -1123,10 +1138,10 @@ export function firstSiteBelow(nodes: readonly Pick<NetworkNode, 'id' | 'kind' |
 	return null;
 }
 
-const siteBasis = (basis: 'pragmatic' | 'ruleTable' | undefined) =>
+const siteBasis = (basis: 'pragmatic' | 'ruleTable' | undefined, daily: string | null = null) =>
 	basis === 'ruleTable'
 		? 'The site’s Reserve rule-table requirement, day by day (the EWR charge follows it), every day of the run'
-		: 'The site’s pragmatic EWR (its catchment’s share), every day of the run';
+		: `The site’s ${daily ? `share of the daily EWR from the ${daily}` : 'pragmatic EWR (its catchment’s share)'}, every day of the run`;
 
 /**
  * One row per EWR site that is the first below one of the application's
@@ -1166,7 +1181,7 @@ function worksRows(a: NonNullable<EvidenceInput['application']>, b: EvidenceRunI
 		rows.push({
 			id: 'ewrBelowWorks',
 			label: 'Days below the EWR, first site below the works',
-			basis: siteBasis(sb?.basis ?? sa?.basis),
+			basis: siteBasis(sb?.basis ?? sa?.basis, dailyEwrWords(b.summary.catchment?.outletEwr ?? a.summary.catchment?.outletEwr)),
 			subject: `${names.get(key) ?? key}, below ${works(ids)}`,
 			unit: 'days',
 			higherIsWorse: true,
