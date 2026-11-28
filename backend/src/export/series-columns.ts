@@ -34,6 +34,15 @@ import {
 	type SeriesKind
 } from '@water-management/engine';
 import { seriesHeader, type DailyColumn } from './csv.js';
+import { localDate } from '../projects/timeZone.js';
+
+/**
+ * The run's name in its columns' `[run …]` tag: its label, else the day it was
+ * made on the project's clock (issue #878), as the run report and the summary
+ * export name it; UTC's day was the day before for a run made after
+ * midnight in Johannesburg.
+ */
+export const readingRunName = (run: { label: string; createdAt: string | Date }, timeZone: string): string => run.label || localDate(new Date(run.createdAt), timeZone);
 
 const SEC_PER_DAY = 86_400;
 

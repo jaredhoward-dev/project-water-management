@@ -342,11 +342,11 @@ export function* chirpsFactorLines(c: RunSummary['chirpsCorrection']): Generator
 	}
 	yield csvRow(header);
 	yield* monthRows(c.months, c.pooled, c.fallbackDays);
-	if (c.excludedWaterYears.length) yield csvRow(['Water years left out of the fit', c.excludedWaterYears.join(' ')]);
+	if (c.excludedWaterYears.length) yield csvRow(['Water years left out of the fit', c.excludedWaterYears.map(waterYearLabel).join(' ')]);
 	// Engine ≥ 0.18.0: why, and the days left out one by one (absent on older runs).
-	if (c.lowVsChirpsYears?.length) yield csvRow(['of which far below CHIRPS', c.lowVsChirpsYears.join(' ')]);
+	if (c.lowVsChirpsYears?.length) yield csvRow(['of which far below CHIRPS', c.lowVsChirpsYears.map(waterYearLabel).join(' ')]);
 	for (const d of c.doubtfulKeepDry ?? []) {
-		yield csvRow(['of which a kept-dry run CHIRPS contradicts', d.waterYears.join(' '), `${d.start} to ${d.end}`, d.days, 'CHIRPS on the kept-dry days (mm)', d.chirpsMm, 'limit (mm)', d.limitMm]);
+		yield csvRow(['of which a kept-dry run CHIRPS contradicts', d.waterYears.map(waterYearLabel).join(' '), `${d.start} to ${d.end}`, d.days, 'CHIRPS on the kept-dry days (mm)', d.chirpsMm, 'limit (mm)', d.limitMm]);
 	}
 	if (c.flaggedDaysLeftOut) yield csvRow(['Days of flagged zero runs left out (treated as missing)', c.flaggedDaysLeftOut]);
 	if (c.missingDaysLeftOut) yield csvRow(['Days listed as missing left out', c.missingDaysLeftOut]);
@@ -367,7 +367,7 @@ export function* chirpsFactorLines(c: RunSummary['chirpsCorrection']): Generator
 	// Engine ≥ 0.29.0: the fit period and the reference window, then one block per listed range. Absent before: those runs fitted the whole record.
 	if (!c.fitPeriod) return;
 	const segs = c.fitPeriod.segments;
-	const window = (w: typeof c.fitWindow) => (w ? [w.fromWaterYear, w.toWaterYear] : ['no shared days', '']);
+	const window = (w: typeof c.fitWindow) => (w ? [waterYearLabel(w.fromWaterYear), waterYearLabel(w.toWaterYear)] : ['no shared days', '']);
 	yield csvRow(['Fit period', fitPeriodText(c.fitPeriod)]);
 	yield csvRow([segs.length ? 'All ranges together: fitted on water years' : 'Fitted on water years', ...window(c.fitWindow)]);
 	if (!segs.length) return;
@@ -376,15 +376,15 @@ export function* chirpsFactorLines(c: RunSummary['chirpsCorrection']): Generator
 	for (const s of segs) {
 		yield csvRow([
 			'Fit range',
-			s.fromWaterYear,
-			s.toWaterYear,
+			waterYearLabel(s.fromWaterYear),
+			waterYearLabel(s.toWaterYear),
 			'reason',
 			s.reason,
 			'fitted on water years',
 			...window(s.fitWindow),
 			'fills water years',
-			s.fillFrom ?? 'record start',
-			s.fillTo ?? 'record end'
+			typeof s.fillFrom === 'number' ? waterYearLabel(s.fillFrom) : 'record start',
+			typeof s.fillTo === 'number' ? waterYearLabel(s.fillTo) : 'record end'
 		]);
 		yield csvRow(header);
 		yield* monthRows(s.months, s.pooled, s.fallbackDays);
@@ -408,16 +408,16 @@ export function* doubleMassLines(dm: NonNullable<RunSummary['dataQuality']>['dou
 	}
 	yield csvRow(['Whole-record slope: catchment / CHIRPS (×)', dm.wholeSlope]);
 	yield csvRow(['Segment from water year', 'to water year', 'Years', 'Shared days', 'Slope (×)']);
-	for (const s of dm.segments) yield csvRow([s.fromWaterYear, s.toWaterYear, s.years, s.days, s.slope]);
+	for (const s of dm.segments) yield csvRow([waterYearLabel(s.fromWaterYear), waterYearLabel(s.toWaterYear), s.years, s.days, s.slope]);
 	if (dm.breaks.length) {
 		yield csvRow(['Break after water year', 'Slope before (×)', 'Slope after (×)', 'Change (%)', 'Pettitt p', 'BIC gain']);
-		for (const b of dm.breaks) yield csvRow([b.afterWaterYear, b.slopeBefore, b.slopeAfter, b.change * 100, b.pettittP, b.bicGain]);
+		for (const b of dm.breaks) yield csvRow([waterYearLabel(b.afterWaterYear), b.slopeBefore, b.slopeAfter, b.change * 100, b.pettittP, b.bicGain]);
 	} else {
 		yield csvRow(['No break found']);
 	}
 	yield csvRow(['Water year', 'Shared days', 'Catchment rain (mm)', 'CHIRPS (mm)', 'Ratio (×)', 'Cumulative catchment (mm)', 'Cumulative CHIRPS (mm)', 'Residual (%)']);
-	for (const y of dm.years) yield csvRow([y.waterYear, y.days, y.catchmentMm, y.chirpsMm, y.ratio, y.cumCatchmentMm, y.cumChirpsMm, y.residualPct]);
-	if (dm.skippedYears.length) yield csvRow(['Water years too short to judge', dm.skippedYears.join(' ')]);
+	for (const y of dm.years) yield csvRow([waterYearLabel(y.waterYear), y.days, y.catchmentMm, y.chirpsMm, y.ratio, y.cumCatchmentMm, y.cumChirpsMm, y.residualPct]);
+	if (dm.skippedYears.length) yield csvRow(['Water years too short to judge', dm.skippedYears.map(waterYearLabel).join(' ')]);
 }
 
 type Plausibility = NonNullable<RunSummary['plausibility']>;
@@ -555,12 +555,12 @@ function* flowDoubleMassLines(dm: Plausibility['flowDoubleMass']): Generator<str
 	yield csvRow(['Record', RECORD_TEXT[dm.flowKind]]);
 	yield csvRow(['Whole-record slope: observed / rain (runoff ratio)', dm.wholeSlope]);
 	yield csvRow(['Segment from water year', 'to water year', 'Years', 'Days', 'Slope']);
-	for (const s of dm.segments) yield csvRow([s.fromWaterYear, s.toWaterYear, s.years, s.days, s.slope]);
+	for (const s of dm.segments) yield csvRow([waterYearLabel(s.fromWaterYear), waterYearLabel(s.toWaterYear), s.years, s.days, s.slope]);
 	if (dm.breaks.length) {
 		yield csvRow(['Break after water year', 'Slope before', 'Slope after', 'Change (%)', 'Pettitt p', 'BIC gain', 'Simulated slope before', 'Simulated slope after', 'Beyond the model (%)', 'Dry season beyond the model (%)', 'Wet season beyond the model (%)', 'Points to']);
 		for (const b of dm.breaks) {
 			yield csvRow([
-				b.afterWaterYear,
+				waterYearLabel(b.afterWaterYear),
 				b.slopeBefore,
 				b.slopeAfter,
 				pct(b.change) as Cell,
@@ -578,8 +578,8 @@ function* flowDoubleMassLines(dm: Plausibility['flowDoubleMass']): Generator<str
 		yield csvRow(['No break found']);
 	}
 	yield csvRow(['Water year', 'Days', 'Rain (mm)', 'Observed (mm)', 'Simulated (mm)', 'Ratio', 'Cumulative rain (mm)', 'Cumulative observed (mm)', 'Cumulative simulated (mm)']);
-	for (const y of dm.years) yield csvRow([y.waterYear, y.days, y.rainMm, y.observedMm, y.simulatedMm, y.ratio, y.cumRainMm, y.cumObservedMm, y.cumSimulatedMm]);
-	if (dm.skippedYears.length) yield csvRow(['Water years too short to judge', dm.skippedYears.join(' ')]);
+	for (const y of dm.years) yield csvRow([waterYearLabel(y.waterYear), y.days, y.rainMm, y.observedMm, y.simulatedMm, y.ratio, y.cumRainMm, y.cumObservedMm, y.cumSimulatedMm]);
+	if (dm.skippedYears.length) yield csvRow(['Water years too short to judge', dm.skippedYears.map(waterYearLabel).join(' ')]);
 }
 
 function* lowFlowLines(lf: Plausibility['lowFlow']): Generator<string> {
