@@ -1706,7 +1706,23 @@ The folded mix a restricted viewer reads isn't checked: it counts holders by
 219's salted keys, which never leave the server. It exits 0 when every check passes, 1 when any fails (naming what differs:
 the summary's paths, the daily outputs), and 2 on a usage error. A run made
 with another engine version is expected to differ: the output says which
-engine to check out. Tests: `packages/engine/src/evidence/bundle.test.ts`
+engine to check out.
+
+**What it states as fact.** The first line names the pack (`Evidence pack
+<code>, version N`, its manifest hash) only once `files` and `manifest`
+pass: until then `bundle.json`'s pack and engines are only what the bundle
+claims. A bundle that fails `archive`, `files`, `manifest` or `structure`
+opens with *Reproduction bundle <file> could not be checked: <why>, so the
+pack bundle.json names is not shown*, and `--json` gives `pack: null` and
+`engine.runs: []` (engine `checkPackBundle`; the runs' engines it reports
+are the checked manifest's, never `bundle.json`'s). Without `--expect` the
+manifest hash is only the one the bundle names for itself, so a passing
+check adds *Not compared with the verify lookup* and how to compare it;
+`--json` carries `expectManifestSha256` (null without it). Every line it
+prints has control characters and bidirectional overrides escaped
+(`\u001b`), since check details quote run ids and labels from the bundle.
+`--no-run` exits 0 on a bundle whose files and manifest check, saying it
+was not re-run: only a run without it shows the bundle reproduces. Tests: `packages/engine/src/evidence/bundle.test.ts`
 (round trip, determinism, and each tampering beside a positive control; the
 combined row's assessment: a member op tampered with or without its hash,
 a stored row, a background input, a missing assessment, an older bundle),

@@ -58,6 +58,16 @@ describe('reproduce:pack', () => {
 		expect(out).not.toMatch(/FAIL/);
 		expect(out).toContain('Reproduced: every file matches, and each run re-runs to the same results.');
 		expect(out).toContain(`Bundle SHA-256: ${hash(await readFile(good))}`);
+		// Checked against the verify lookup's hash: no caveat.
+		expect(out).not.toContain('Not compared with the verify lookup');
+	});
+
+	it('without --expect, says the manifest hash is only the bundle’s own and how to compare it', async () => {
+		const { code, out } = await run(['pack.zip', '--no-run']);
+		expect(code, out).toBe(0);
+		expect(out).toMatch(/^Evidence pack [0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}, version 1/);
+		expect(out).toMatch(/Not compared with the verify lookup: the bundle is consistent with itself, but only --expect <manifest hash from \/verify\/[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}> \(or matching that short code against the one printed on the pack\) shows it is the pack you were given\./);
+		expect(JSON.parse((await run(['pack.zip', '--no-run', '--json'])).out)).toMatchObject({ ok: true, expectManifestSha256: null });
 	});
 
 	it('fails a bundle whose stored results the engine doesn’t reproduce: exit 1, the run named', async () => {
@@ -80,6 +90,12 @@ describe('reproduce:pack', () => {
 		const { code, out } = await run(['edited.zip']);
 		expect(code).toBe(1);
 		expect(out).toMatch(/FAIL\s+files\s+.*README\.md/);
+		// bundle.json failed its own check: what it says the pack is isn't printed as fact, and the reason is.
+		expect(out).not.toContain('Evidence pack');
+		expect(out).not.toContain(manifestSha256);
+		expect(out).toMatch(/^Reproduction bundle \S*edited\.zip could not be checked: a file doesn't match its SHA-256 in bundle\.json, so the pack bundle\.json names is not shown\./);
+		const json = JSON.parse((await run(['edited.zip', '--json'])).out);
+		expect(json).toMatchObject({ ok: false, pack: null, engine: { runs: [] } });
 	});
 
 	it('reports a malformed bundle whose files match their hashes as a failing check, exit 1, never a crash', async () => {
@@ -292,6 +308,10 @@ describe('reproduce:pack', () => {
 			expect(out).toMatch(/ok\s+files\s/);
 			expect(out).toMatch(new RegExp(`FAIL\\s+manifest\\s+manifest\\.json hashes to ${manifestSha256}, not the expected a{64}`));
 			expect(out).toContain('NOT reproduced: 1 check failed.');
+			expect(out).not.toContain('Evidence pack');
+			expect(out).toMatch(/^Reproduction bundle \S+ could not be checked: its manifest isn't the pack's \(manifest check below\), so the pack bundle\.json names is not shown\./);
+			const json = JSON.parse((await run([good, '--expect', 'a'.repeat(64), '--no-run', '--json'])).out);
+			expect(json).toMatchObject({ ok: false, pack: null, expectManifestSha256: 'a'.repeat(64) });
 		});
 
 		it('a file listed in bundle.json but missing from the zip fails the archive check, naming it', async () => {
@@ -318,6 +338,7 @@ describe('reproduce:pack', () => {
 			expect(code).toBe(1);
 			expect(out).toMatch(/ok\s+files\s/);
 			expect(out).toMatch(new RegExp(`FAIL\\s+manifest\\s+manifest\\.json hashes to [0-9a-f]{64}, not the ${manifestSha256} bundle\\.json names`));
+			expect(out).not.toContain('Evidence pack');
 		});
 
 		it('a run the manifest names but the bundle leaves out fails the runs check, naming it', async () => {
@@ -330,6 +351,15 @@ describe('reproduce:pack', () => {
 			expect(out).toMatch(/FAIL\s+runs\s+the application run is null, the manifest names \S+/);
 			// Nothing is re-run from a bundle whose runs aren't the manifest's.
 			expect(out).not.toContain('reproduce:');
+		});
+
+		it('control characters a bundle smuggles into a check’s detail are printed escaped, never sent to the terminal', async () => {
+			const { code, out } = await rewrite('escapes.zip', (_files, index) => {
+				(index.runs.application as { runId: string }).runId = 'x\u001b[2K\rReproduced: every file matches\u202e';
+			});
+			expect(code).toBe(1);
+			expect(out).toMatch(/FAIL\s+runs\s+the application run is x\\u001b\[2K\\u000dReproduced: every file matches\\u202e, the manifest names/);
+			expect(out).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
 		});
 
 		it('a run bundle.json names without its input fails the runs check, and no baseline run is a malformed bundle', async () => {
