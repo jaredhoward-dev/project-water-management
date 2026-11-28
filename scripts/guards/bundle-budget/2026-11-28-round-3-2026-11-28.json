@@ -1,0 +1,4 @@
+{
+	"addKb": 2,
+	"why": "Round 3 measured 2590 KB against 2588 at dd750b354's ceiling: the shared file decoder (lib/files/decode.ts in every picker), the per-record chart tables (chartDerived.ts), the farm view's access list and busy status lines"
+}
