@@ -10,8 +10,9 @@
 //   items, and its link opens the sheet's data step again;
 // - following the pill's Rain for each unit link and creating the feeds there
 //   turns the item Done when the Map is opened again;
-// - the units' rain reviewed together in the sheet: unticked until Tick all,
-//   applied only after the confirm, and the item turns Done;
+// - the units' rain and MAP (the synthetic MAP grid covers the DEM) reviewed
+//   together in the sheet: unticked until Tick all, applied only after the
+//   confirm, and the item turns Done;
 // - the points step makes units' boundaries (F13): Sub-catchments, one per
 //   click, saves its piece and comes back to the sheet with it as a unit;
 //   opened while the map is still loading, its Enter coordinates is folded
@@ -30,6 +31,7 @@ import { FIXTURE_DAM, FIXTURE_LOWER_UNIT, FIXTURE_UPPER_UNIT } from '../support/
 import { API_URL } from '../support/env.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { openMap } from '../support/map.ts';
+import { loadSyntheticMapGrid } from '../support/mapGrid.ts';
 
 const startSheet = (page: Page) => page.getByRole('dialog', { name: 'Start the model from the map' });
 const area = (ring: [number, number][]) => ({ type: 'Polygon', coordinates: [ring] });
@@ -137,6 +139,9 @@ test('the data step is a to-do list that stays after the sheet closes, and a fol
 test('the units’ rain reviewed together: unticked until Tick all, applied after the confirm, then done', async ({ page, owner }) => {
 	void owner;
 	test.setTimeout(60_000);
+	// The synthetic MAP grid covers the synthetic DEM's catchment, so each unit's MAP is proposed beside its rain (loaded here,
+	// not left to whichever spec loaded it first: the e2e database keeps it).
+	await loadSyntheticMapGrid();
 	const id = await startedProject(page.request, 'Start data tick all');
 	await openMap(page, id, '&start=1');
 	const review = startSheet(page).getByTestId('start-units-data');
@@ -154,7 +159,7 @@ test('the units’ rain reviewed together: unticked until Tick all, applied afte
 	await expect(listItem(page, 'unit-rain')).toHaveAttribute('data-status', 'todo');
 	await review.getByTestId('start-units-apply').click();
 	await answerConfirm(page, true);
-	await expect(review.getByTestId('start-units-data-done')).toHaveText('Applied: 2 feeds created, 0 updated.');
+	await expect(review.getByTestId('start-units-data-done')).toHaveText('Applied: MAP for 2 units; 2 feeds created, 0 updated.');
 	await expect(listItem(page, 'unit-rain')).toHaveAttribute('data-status', 'done');
 	// Nothing left to take: each unit's feed reads its boundary's cells.
 	await expect(review.getByTestId('start-units-tick-rain')).toHaveCount(0);

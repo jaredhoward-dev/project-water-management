@@ -7,26 +7,27 @@
 // - Start from the map: Delineate the catchment from its outlet, Sub-catchments
 //   with one click below the dam (two pieces: above the dam, and the outlet's),
 //   a dam placed inside the upper piece, the proposal ticked and applied.
-// - The data step: the units' rain reviewed together (Tick all, Apply), after
-//   which Rain for each unit is Done (no sliver "rest of the catchment" left
-//   without land to read rain for: start.ts REST_SLIVER); Rain from the
-//   boundary from its link (Apply), then Done.
+// - The data step: the units' rain and MAP reviewed together (Tick all,
+//   Apply), after which Rain for each unit and MAP for each unit are Done (no
+//   sliver "rest of the catchment" left without land to read rain for:
+//   start.ts REST_SLIVER); Rain from the boundary from its link (Apply), then
+//   Done. The synthetic MAP grid and CHIRPS fixtures (and their committed
+//   copy) cover the synthetic DEM's catchment, so each unit's MAP is proposed
+//   and the feeds Start created fetch offline (scoped worker ticks,
+//   FEED_SOURCE=fixtures), as they would read CHIRPS in production.
 // - What a user types by hand: the A-pan row and the dam's volume (the list
-//   says both are the user's to enter), and a rain record. The synthetic
-//   CHIRPS fixture and its committed copy cover 21.0–25.4° E only, west of the
-//   synthetic DEM (20.6–20.9° E), so the feeds Start creates can't read rain
-//   offline here; a rain record the owner loads stands in for their first
-//   fetch (in production the feeds read CHIRPS over the same cells).
+//   says both are the user's to enter).
 // - Run the model from Runs & results, open its report, and (with MinIO and
 //   Mailpit up, as CI has them) Email me the PDF, rendered by a worker tick.
 import type { Page } from '@playwright/test';
-import { putSeries, updateSettings } from '../support/api.ts';
+import { updateSettings } from '../support/api.ts';
 import { answerConfirm } from '../support/confirm.ts';
 import { FIXTURE_DAM, FIXTURE_OUTLET } from '../support/dem.ts';
 import { API_URL } from '../support/env.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { runJobsTick } from '../support/jobs.ts';
 import { openMap } from '../support/map.ts';
+import { loadSyntheticMapGrid } from '../support/mapGrid.ts';
 
 const startSheet = (page: Page) => page.getByRole('dialog', { name: 'Start the model from the map' });
 const bar = (page: Page) => page.getByTestId('map-draw-bar');
@@ -41,13 +42,16 @@ const reachable = (url: string) =>
 		.then((r) => r.ok)
 		.catch(() => false);
 
-const DAY_MS = 86_400_000;
-const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** The project's feeds, as Data feeds lists them. */
+const feedsOf = async (page: Page, id: string) =>
+	((await (await page.request.get(`${API_URL}/projects/${id}/feeds`)).json()) as { feeds: { name: string; lastDataDate: string | null; lastError: string | null }[] }).feeds;
 
 test('a fresh owner goes from an empty project to a report: delineate, sub-catchments, a dam, Start, the data list, a run, its report', async ({ page, owner }) => {
 	void owner;
 	// One chain (each stage needs the last): a delineation, a routed proposal, two data proposals, a run, a report.
 	test.setTimeout(180_000);
+	// The synthetic MAP grid the units' MAP is proposed from (it covers the synthetic DEM's catchment).
+	await loadSyntheticMapGrid();
 
 	// 1. A new project, guided (the default): it opens on its Map, at Start from the map's first step.
 	await page.goto('/');
@@ -110,15 +114,18 @@ test('a fresh owner goes from an empty project to a report: delineate, sub-catch
 	await expect(page.getByTestId('map-notice')).toContainText('Started the model from the map.');
 	for (const item of ['unit-rain', 'rain', 'evaporation', 'dams', 'run']) await expect(listItem(page, item)).toHaveAttribute('data-status', 'todo');
 
-	// 6. The units' rain, reviewed together: Tick all, Apply (after the confirm), and the item is Done for every unit with land.
+	// 6. The units' rain and MAP, reviewed together: Tick all, Apply (after the confirm), and both items are Done for every unit with land.
 	const units = startSheet(page).getByTestId('start-units-data');
 	await expect(units).toHaveAttribute('data-ready', 'true');
 	await expect(units.getByTestId('start-units-tick-rain')).toHaveCount(2);
+	await expect(units.getByTestId('start-units-tick-map')).toHaveCount(2);
+	await expect(units).toContainText('MAP: ');
 	await units.getByTestId('start-units-tick-all').click();
 	await units.getByTestId('start-units-apply').click();
-	await answerConfirm(page, true, '2 units get their own CHIRPS feeds (rnl)');
-	await expect(units.getByTestId('start-units-data-done')).toHaveText('Applied: 2 feeds created, 0 updated.');
+	await answerConfirm(page, true, '2 units get their MAP from the MAP grid synthetic');
+	await expect(units.getByTestId('start-units-data-done')).toHaveText('Applied: MAP for 2 units; 2 feeds created, 0 updated.');
 	await expect(listItem(page, 'unit-rain')).toHaveAttribute('data-status', 'done');
+	await expect(listItem(page, 'unit-map')).toHaveAttribute('data-status', 'done');
 
 	// 7. Rain from the boundary, from its link: Apply on Data feeds, and the item is Done back on the Map.
 	await startSheet(page).getByRole('link', { name: 'Rain from the boundary' }).click();
@@ -128,17 +135,21 @@ test('a fresh owner goes from an empty project to a report: delineate, sub-catch
 	await openMap(page, id, '&start=1');
 	await expect(listItem(page, 'rain')).toHaveAttribute('data-status', 'done');
 
-	// 8. By hand: the monthly A-pan, the dam's volume, and a rain record (see the header: no offline CHIRPS over the DEM).
+	// 8. The feeds Start created fetch (fixtures, no network): a few scoped ticks, never another spec's jobs.
+	for (let i = 0; i < 6 && (await feedsOf(page, id)).some((f) => !f.lastDataDate); i++) await runJobsTick({ projects: [id] });
+	const feeds = await feedsOf(page, id);
+	expect(feeds, 'the boundary’s feed and one per unit').toHaveLength(3);
+	for (const f of feeds) expect(f, f.name).toMatchObject({ lastError: null, lastDataDate: expect.any(String) });
+
+	// By hand: the monthly A-pan and the dam's volume (the list says both are the user's to enter).
 	await updateSettings(page.request, id, { apanMm: [150, 180, 220, 230, 190, 160, 110, 80, 60, 60, 80, 110] });
 	const model = await (await page.request.get(`${API_URL}/projects/${id}/model`)).json();
 	const upper = model.nodes.find((n: { name: string }) => n.name === 'Sub-catchment 1');
 	expect(upper, 'the upper piece is a unit').toBeTruthy();
+	expect(upper.mapMm, 'its MAP, from the grid').toBeGreaterThan(300);
 	upper.damCapacityM3 = 2_000_000;
 	upper.pctRunoffToDam = 0.5;
 	expect((await page.request.put(`${API_URL}/projects/${id}/model`, { data: model })).status()).toBe(200);
-	const today = Date.parse(`${isoDay(Date.now())}T00:00:00Z`);
-	const days = 3 * 365;
-	await putSeries(page.request, id, { kind: 'rain_catchment_mm', unit: 'mm', startDate: isoDay(today - (days + 10) * DAY_MS), values: Array.from({ length: days }, (_, t) => (t % 5 === 0 ? 12 + (t % 37) : t % 11 === 0 ? 3 : 0)) });
 	await openMap(page, id, '&start=1');
 	await expect(listItem(page, 'evaporation')).toHaveAttribute('data-status', 'done');
 	await expect(listItem(page, 'dams')).toHaveAttribute('data-status', 'done');
