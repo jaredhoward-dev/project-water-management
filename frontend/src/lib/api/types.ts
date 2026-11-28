@@ -4842,6 +4842,12 @@ export interface AccountPlan {
 	/** No live subscription: the account is on Free. */
 	subscription: Subscription | null;
 	/**
+	 * 433: with nothing live, a subscription lapsed past the dunning limit (405) or a provider trial paused for want
+	 * of a payment method (433), which the provider still holds: the plan stays Free, and the Plan page says it is
+	 * overdue and offers Manage billing (checkout refuses beside it, 425). Null otherwise; absent from an older API.
+	 */
+	lapsed?: (Subscription & { planCode: string; pastDueSince: string | null }) | null;
+	/**
 	 * A team account's editor seats in use (332): the distinct people with editor or owner on its projects; and the
 	 * share (1–100 %) of its monthly assistant dollars one member may use on a per-seat plan (339; default 50, a team
 	 * admin sets it with POST …/plan/assistant-share). null on a person's account. `overSeats` (403, issue #926): more
