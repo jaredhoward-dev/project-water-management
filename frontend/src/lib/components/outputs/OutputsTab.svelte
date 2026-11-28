@@ -66,12 +66,17 @@
 	const pick = $derived(pickRiverRun(runs, page.url.searchParams.get('run')));
 	const ordered = $derived([...(runs ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
 
-	// A run picked is a new history entry, so Back returns to the run before.
-	function choose(id: string) {
+	// A run picked is a new history entry, so Back returns to the run before. The leave guard can cancel it (Stay over
+	// a field holding text it can't take): the page then still shows the run before, so the menu goes back to naming it
+	// (a select whose bound value didn't change keeps whatever the person picked).
+	function choose(select: HTMLSelectElement) {
 		const url = new URL(page.url.href);
-		url.searchParams.set('run', id);
+		url.searchParams.set('run', select.value);
 		url.hash = '';
-		guardedGoto(url, { reset: false });
+		const settle = () => {
+			if (pick && select.value !== pick.run.id) select.value = pick.run.id;
+		};
+		guardedGoto(url, { reset: false }).then(settle, settle);
 	}
 
 	// --- the run's record, through the run pages' cache. The one on screen stays (busy) until the next is in. ---
@@ -145,7 +150,7 @@
 		<!-- As EWR's picker: the name is for screen readers beside the title, and shows over the select in a phone's More actions list. -->
 		<label class="run-pick">
 			<span class="visually-hidden">Run</span>
-			<select aria-label="Run" value={pick.run.id} onchange={(e) => choose(e.currentTarget.value)}>
+			<select aria-label="Run" value={pick.run.id} onchange={(e) => choose(e.currentTarget)}>
 				{#each ordered as r, i (r.id)}<option value={r.id}>{runOptionLabel(r, (iso) => fmtWhen(iso), i === 0)}</option>{/each}
 			</select>
 		</label>

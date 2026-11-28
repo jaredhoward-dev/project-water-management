@@ -10812,7 +10812,11 @@ run and lays them out.
   history), beside **Open in Runs & results**. Like the other run pages it is
   in `tabLinks.ts` `RUN_TABS`, so the sidebar carries a run picked elsewhere.
   Another run picked keeps the page on screen, `aria-busy`, its controls
-  inert, until its record is in (through `runs/cache.ts` `runDetail`).
+  inert, until its record is in (through `runs/cache.ts` `runDetail`); a
+  status line in the header (`outputs-busy`) says so in words, and nothing
+  dims but the inert controls. A pick the leave guard stops (**Stay** over a
+  field holding text it can't take) puts the **Run** menu back on the run
+  still shown.
 - **An index at the top** (`common/SectionNav`, one group, *Planning
   outputs*), each link its section's heading word for word. Under it the five
   sections, one card each in one column, in the index's order; on a phone
@@ -10850,7 +10854,8 @@ run and lays them out.
 - **No run yet:** one "No run yet" panel and, for editors, **Run the model**.
 - Pinned by `e2e/tests/outputs-page.spec.ts` (the sidebar row, the index
   links, each output with a positive control, the empty states, a viewer, a
-  phone, axe). Its sidebar row fits the 1440 × 960 budget (`app-sidebar.spec.ts`)
+  phone, axe, the busy line while another run's record loads and a record
+  that fails, Stay on a run pick). Its sidebar row fits the 1440 × 960 budget (`app-sidebar.spec.ts`)
   because the rows went from 32 px to 30 px (§ App shell).
 
 ## Hydrological units
