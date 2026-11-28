@@ -7574,8 +7574,18 @@ that from costing more as a project gains series:
   arriving doesn't run them again (`chartDerived.test.ts`), and the Preview
   all data dialog's per-series quality flags (`preview.ts` `rowFlagsOf`,
   keyed on the record and `settings.dataQuality`; `previewFlags.test.ts`).
-  The dialog still rebuilds its rows, and the run's derived rain columns,
-  on each arrival while it is open.
+- The Preview all data dialog keeps one rows builder for its life
+  (`preview.ts` `previewRowsBuilder`). It runs the derived rain columns
+  (`prepareRun` over the whole record) again only when a record a run reads
+  (the first of each kind, or a gap-filling product's input) or the settings
+  change, the settings compared by content so one edited in place still
+  counts. Each series' cells are made once per values object, and a row's
+  cells only when the row is read: the grid draws only the rows in view, and
+  a filter reads them all. A series arriving while the dialog is open used to
+  rebuild every cell of every row and prepare the run again; now it costs
+  one small object per day and that series' own cells
+  (`previewRows.test.ts` counts the `prepareRun` calls and checks the cells
+  are reused).
 - `LineChart` holds its `series`, `shade`, `lanes` and `band` props through
   `charts/stableProp.ts`: an inline prop that re-evaluates to the same
   content keeps its identity, so the chart is not realigned and rebuilt in

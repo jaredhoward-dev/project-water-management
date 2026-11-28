@@ -184,10 +184,8 @@ type DerivedByDate = Map<string, Omit<PreviewDerivedCell, 'excluded' | 'exclusio
  * the table still shows the raw series columns then, just none of the
  * rain-derived ones.
  */
-function buildDerivedByDate(list: readonly SeriesMeta[], valuesById: Readonly<Record<string, Daily>>, settings: ProjectSettings, extra: Readonly<Record<string, DailySeries>> = {}): DerivedByDate {
+function buildDerivedByDate(series: ModelInput['series'], settings: ProjectSettings): DerivedByDate {
 	const out: DerivedByDate = new Map();
-	// The gap-filling products' input series (issue #604 R4-E, series/gapRain.ts gapRainInputSeries): beside the stored ones, as a run reads them.
-	const series = { ...firstByKind(list, valuesById), ...extra } as ModelInput['series'];
 	// A rain-source period's series counts as rain too (engine ≥ 1.69.0, hasRainInput).
 	if (!hasRainInput(series, settings.rainSource)) return out;
 
@@ -226,6 +224,28 @@ function buildDerivedByDate(list: readonly SeriesMeta[], valuesById: Readonly<Re
 }
 
 /**
+ * buildDerivedByDate, run again only when what it reads changed: the records a run would read (the first of each
+ * kind, and the gap-filling products' inputs, by identity: a values object is never changed once it lands) and the
+ * settings by content (a JSON key, so a `$state` settings object edited in place still reads as a change). The
+ * preview dialog, open while the Data tab loads, rebuilt its rows on each arriving series and ran prepareRun over the
+ * whole record every time, though the records it reads are only the first of each kind (docs/ui.md § Series tab
+ * performance). One entry: the dialog asks again only after one of its inputs changed.
+ */
+function derivedMemo() {
+	let held: { refs: [string, unknown][]; settingsKey: string; result: DerivedByDate } | null = null;
+	return (list: readonly SeriesMeta[], valuesById: Readonly<Record<string, Daily>>, settings: ProjectSettings, extra: Readonly<Record<string, DailySeries>>): DerivedByDate => {
+		// The gap-filling products' input series (issue #604 R4-E, series/gapRain.ts gapRainInputSeries): beside the stored ones, as a run reads them.
+		const series = { ...firstByKind(list, valuesById), ...extra } as ModelInput['series'];
+		const refs = Object.entries(series) as [string, unknown][];
+		const settingsKey = JSON.stringify(settings);
+		if (held && held.settingsKey === settingsKey && held.refs.length === refs.length && held.refs.every(([k, v], i) => refs[i]![0] === k && refs[i]![1] === v)) return held.result;
+		const result = buildDerivedByDate(series, settings);
+		held = { refs, settingsKey, result };
+		return result;
+	};
+}
+
+/**
  * A series' quality flags under the project's data-quality limits (engine ≥ 1.20.0, as a run applies them), or null
  * for a kind the engine doesn't check. Worked out once per values object, kind and `settings.dataQuality` (perValues):
  * the preview dialog, open while the tab loads, rebuilds its rows as each series' values arrive, and ran every
@@ -235,59 +255,91 @@ export const rowFlagsOf = perValues((d: Daily, kind: string, dataQuality: Projec
 	(SERIES_KINDS as readonly string[]).includes(kind) ? seriesRowFlags(kind as SeriesKind, d, resolveDataQuality(dataQuality)) : null
 );
 
+type RowFlags = ReturnType<typeof seriesRowFlags> | null;
+
+/** A series' cells by index into its own record, each made the first time a row asks for it. */
+interface SeriesColumn {
+	d0: number;
+	at: (i: number) => PreviewSeriesCell;
+	/** The cell of a day outside the record: missing. */
+	outside: PreviewSeriesCell;
+}
+
 /**
- * One row per day across the union of every series in `list` that has loaded
- * values (min start to max end), joining each series' own value + quality
- * flags (engine `seriesRowFlags` — the same rules `checkSeries` reports, not
- * reimplemented) and the derived "how the model used it" columns.
+ * A series' column of cells, once per values object, flow or not and flags object (perValues; the flags come from
+ * rowFlagsOf, itself once per record and limits). The dialog rebuilt every cell of every series on each arriving
+ * series; now a series' cells are made once, and only for the days a row is read on (docs/ui.md § Series tab
+ * performance).
  */
-export function buildPreviewRows(list: readonly SeriesMeta[], valuesById: Readonly<Record<string, Daily>>, settings: ProjectSettings, extra: Readonly<Record<string, DailySeries>> = {}): PreviewRow[] {
-	const withData = list.filter((s) => valuesById[s.id]);
-	if (withData.length === 0) return [];
-
-	let minDay = Infinity;
-	let maxDay = -Infinity;
-	for (const s of withData) {
-		const d = valuesById[s.id]!;
-		const d0 = toEpochDay(d.startDate);
-		minDay = Math.min(minDay, d0);
-		maxDay = Math.max(maxDay, d0 + d.values.length - 1);
-	}
-
-	// Each series' flags, once per values object (rowFlagsOf): the dialog rebuilds the rows as each series arrives.
-	const flagsById = new Map<string, ReturnType<typeof seriesRowFlags> | null>();
-	for (const s of withData) flagsById.set(s.id, rowFlagsOf(valuesById[s.id]!, s.kind, settings.dataQuality));
-
-	const derivedByDate = buildDerivedByDate(list, valuesById, settings, extra);
-	const exclusions = exclusionRanges(settings.calibrationExclusions ?? []);
-
-	const rows: PreviewRow[] = [];
-	for (let day = minDay; day <= maxDay; day++) {
-		const date = fromEpochDay(day);
-		const seriesCells: Record<string, PreviewSeriesCell> = {};
-		for (const s of withData) {
-			const d = valuesById[s.id]!;
-			const d0 = toEpochDay(d.startDate);
-			const i = day - d0;
-			const inRange = i >= 0 && i < d.values.length;
-			const raw = inRange ? d.values[i] : null;
+const seriesColumnOf = perValues((d: Daily, flow: boolean, f: RowFlags): SeriesColumn => {
+	const cells: PreviewSeriesCell[] = [];
+	return {
+		d0: toEpochDay(d.startDate),
+		outside: { value: null, flags: ['missing'], m3Day: null },
+		at: (i) => {
+			const hit = cells[i];
+			if (hit) return hit;
+			const raw = d.values[i];
 			const value = raw == null || !Number.isFinite(raw) ? null : raw;
 			const flags: PreviewFlag[] = [];
 			if (value === null) flags.push('missing');
-			const f = inRange ? flagsById.get(s.id) : null;
 			if (f) {
 				if (f.negative[i]) flags.push('negative');
 				if (f.outlier[i]) flags.push('outlier');
 				if (f.flatline[i]) flags.push('flatline');
 			}
-			seriesCells[s.id] = { value, flags, m3Day: value !== null && s.kind.startsWith('flow_') ? value * SEC_PER_DAY : null };
+			const cell = { value, flags, m3Day: value !== null && flow ? value * SEC_PER_DAY : null };
+			cells[i] = cell;
+			return cell;
 		}
-		const drv = derivedByDate.get(date);
-		const excl = exclusions.find((r) => r.start <= date && date <= r.end);
-		rows.push({
-			date,
-			series: seriesCells,
-			derived: {
+	};
+});
+
+/**
+ * A builder of the preview rows (buildPreviewRows) that keeps what it worked out between calls, for a caller that
+ * rebuilds as its inputs change (the dialog, open while the Data tab loads its series one at a time):
+ *
+ * - the run's derived rain columns (prepareRun over the whole record) only when the records a run reads or the
+ *   settings changed (derivedMemo);
+ * - each series' cells once per values object (seriesColumnOf), not again for every arriving series;
+ * - a row's series cells only when the row is read (the grid draws only the rows in view; a filter reads them all).
+ *
+ * A call is then O(days) small row objects, not O(days × series) cells and a model preparation.
+ */
+export function previewRowsBuilder() {
+	const derivedOf = derivedMemo();
+	// The rows' derived cells by date, for one derived table: a new table (new records or any settings change, the
+	// exclusions among them) starts afresh.
+	let derivedCells: { derived: DerivedByDate; byDate: Map<string, PreviewDerivedCell> } | null = null;
+	return (list: readonly SeriesMeta[], valuesById: Readonly<Record<string, Daily>>, settings: ProjectSettings, extra: Readonly<Record<string, DailySeries>> = {}): PreviewRow[] => {
+		const withData = list.filter((s) => valuesById[s.id]);
+		if (withData.length === 0) return [];
+
+		let minDay = Infinity;
+		let maxDay = -Infinity;
+		for (const s of withData) {
+			const d = valuesById[s.id]!;
+			const d0 = toEpochDay(d.startDate);
+			minDay = Math.min(minDay, d0);
+			maxDay = Math.max(maxDay, d0 + d.values.length - 1);
+		}
+
+		// Each series' flags, once per values object (rowFlagsOf), and its cells, once per values object and flags (seriesColumnOf).
+		const columns = withData.map((s) => {
+			const d = valuesById[s.id]!;
+			return [s.id, seriesColumnOf(d, s.kind.startsWith('flow_'), rowFlagsOf(d, s.kind, settings.dataQuality)), d.values.length] as const;
+		});
+
+		const derived = derivedOf(list, valuesById, settings, extra);
+		const exclusions = exclusionRanges(settings.calibrationExclusions ?? []);
+		if (!derivedCells || derivedCells.derived !== derived) derivedCells = { derived, byDate: new Map() };
+		const byDate = derivedCells.byDate;
+		const derivedCell = (date: string): PreviewDerivedCell => {
+			const hit = byDate.get(date);
+			if (hit) return hit;
+			const drv = derived.get(date);
+			const excl = exclusions.find((r) => r.start <= date && date <= r.end);
+			const cell: PreviewDerivedCell = {
 				rainUsedMm: drv?.rainUsedMm ?? null,
 				rainSource: drv?.rainSource ?? null,
 				rainSourceVersion: drv?.rainSourceVersion ?? null,
@@ -295,10 +347,46 @@ export function buildPreviewRows(list: readonly SeriesMeta[], valuesById: Readon
 				chirpsCorrectedMm: drv?.chirpsCorrectedMm ?? null,
 				excluded: excl !== undefined,
 				exclusionReason: excl?.reason ?? null
+			};
+			byDate.set(date, cell);
+			return cell;
+		};
+		const seriesOn = (day: number): Record<string, PreviewSeriesCell> => {
+			const out: Record<string, PreviewSeriesCell> = {};
+			for (const [id, col, length] of columns) {
+				const i = day - col.d0;
+				out[id] = i >= 0 && i < length ? col.at(i) : col.outside;
 			}
-		});
-	}
-	return rows;
+			return out;
+		};
+
+		const rows: PreviewRow[] = [];
+		for (let day = minDay; day <= maxDay; day++) {
+			const date = fromEpochDay(day);
+			rows.push({
+				date,
+				// Made on first read, then kept on the row (an own data property from then on).
+				get series() {
+					const value = seriesOn(day);
+					Object.defineProperty(this, 'series', { value, enumerable: true, writable: true, configurable: true });
+					return value;
+				},
+				derived: derivedCell(date)
+			});
+		}
+		return rows;
+	};
+}
+
+/**
+ * One row per day across the union of every series in `list` that has loaded
+ * values (min start to max end), joining each series' own value + quality
+ * flags (engine `seriesRowFlags` — the same rules `checkSeries` reports, not
+ * reimplemented) and the derived "how the model used it" columns. A caller that
+ * rebuilds as its inputs change keeps one previewRowsBuilder instead.
+ */
+export function buildPreviewRows(list: readonly SeriesMeta[], valuesById: Readonly<Record<string, Daily>>, settings: ProjectSettings, extra: Readonly<Record<string, DailySeries>> = {}): PreviewRow[] {
+	return previewRowsBuilder()(list, valuesById, settings, extra);
 }
 
 export interface PreviewFilterState {
