@@ -1542,6 +1542,12 @@ Interaction details that bit:
   The hover read-out under the chart ("Date: 1 Oct 2021") goes through
   `fmtDay` too; it read "2021-10-01" under day-first ticks until issue #521.
   `river-page.spec.ts` hovers the flow chart and pins the Date row day first.
+- **Never give your own element a uPlot class name** (`uplot`, `u-*`).
+  uPlot's stylesheet is global, loads with the first line chart and stays for
+  the visit; its `.uplot { width: min-content }` shrank the Allocations tab's
+  SVG use chart, then classed `uplot`, to a column one word wide, but only
+  after another tab had drawn a line chart. `allocations-page.spec.ts` adds
+  uPlot's stylesheet before measuring that chart.
 - **A table shown day first finds days as it shows them.** The Data page's
   preview and Download → Preview searched by ISO prefix ("2015-03"), which
   stopped matching what the rows said once they read "14 Mar 2015". Read the
