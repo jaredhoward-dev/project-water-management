@@ -18,7 +18,7 @@ import { recordAudit } from '../history/record.js';
 import { readJson } from '../http/body.js';
 import { ApiError, mustChange } from '../http/errors.js';
 import { wakeWorker } from '../jobs/wake.js';
-import { requireRole, UUID } from '../projects/access.js';
+import { rank, requireRole, UUID } from '../projects/access.js';
 import { allocationUnitsHidden } from '../allocations/viewerUnits.js';
 import { isValidTimeZone, nextFireAt } from './due.js';
 import { downloadUrl, REPORT_RETENTION_DAYS, reportFileName } from './storage.js';
@@ -175,7 +175,7 @@ export const reportRoutes = new Hono<AuthEnv>()
 			else if (Array.isArray(body.email)) {
 				const others = body.email.filter((u) => u !== userId);
 				// A viewer may email the PDF to themselves; sending it to others is an editor's call.
-				if (others.length && role === 'viewer') throw new ApiError(403, 'only editors and owners can email a report to other members');
+				if (others.length && rank[role] < rank.editor) throw new ApiError(403, 'only editors and owners can email a report to other members');
 				emailTo = [...(body.email.includes(userId) ? [userId] : []), ...(await checkRecipients(db, id, others))];
 			}
 			return createReport(db, { projectId: id, runId: run.id, againstRunId, emailTo });

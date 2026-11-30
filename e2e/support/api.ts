@@ -22,7 +22,7 @@ export interface TestUser {
 }
 
 /** 'contributor': a licence applicant (WP-3.3). */
-export type Role = 'contributor' | 'viewer' | 'editor' | 'owner';
+export type Role = 'contributor' | 'viewer' | 'analyst' | 'editor' | 'owner';
 
 async function json<T>(res: Awaited<ReturnType<APIRequestContext['get']>>, status: number): Promise<T> {
 	expect(res.status(), `${res.url()} → ${await res.text()}`).toBe(status);

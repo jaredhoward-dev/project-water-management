@@ -536,7 +536,7 @@
 		const p = project;
 		const list = series;
 		const r = runs;
-		if (!p || !list || !r || !['owner', 'editor', 'viewer'].includes(p.role ?? '')) {
+		if (!p || !list || !r || !hasRole(p.role, 'viewer')) {
 			warningsOpen = null;
 			// Not loaded yet: the reads are still to come. Loaded, for a role that has no Warnings count: none will be made.
 			warningsSettled = !!(p && list && r);
@@ -1193,9 +1193,16 @@
 						<circle cx="10" cy="10" r="2.6" fill="currentColor" />
 					</svg>
 					<span>
-						<strong>View only.</strong>
-						<span class="ro-long">You have view-only access to this project. You can explore every input and
-						result; ask the project owner for editor access to change anything or run the model.</span>
+						{#if project?.role === 'analyst'}
+							<!-- An analyst (issue #960): reads as a viewer does, and makes and runs scenarios. -->
+							<strong>Analyst.</strong>
+							<span class="ro-long">You can explore every input and result, and make and run scenarios; ask the project owner for
+							editor access to change the model or run it.</span>
+						{:else}
+							<strong>View only.</strong>
+							<span class="ro-long">You have view-only access to this project. You can explore every input and
+							result; ask the project owner for editor access to change anything or run the model.</span>
+						{/if}
 						<!-- A phone's one line (the role badge in the bar says it too); a screen reader reads the sentence above. -->
 						<span class="ro-short" aria-hidden="true">Ask the owner to edit.</span>
 					</span>
@@ -1428,7 +1435,7 @@
 				{:else if tab === 'scenarios'}
 					{#key scenariosKey}
 						<Lazy load={LOAD.scenarios}>
-							{#snippet children(ScenariosTab)}<ScenariosTab {projectId} {runs} {canEdit} actsForAuthority={project?.actsForAuthority ?? false} onRunsChange={setRuns} reloadRuns={loadRuns} />{/snippet}
+							{#snippet children(ScenariosTab)}<ScenariosTab {projectId} {runs} {canEdit} analyst={project?.role === 'analyst'} actsForAuthority={project?.actsForAuthority ?? false} onRunsChange={setRuns} reloadRuns={loadRuns} />{/snippet}
 						</Lazy>
 					{/key}
 				{:else if tab === 'allocations'}

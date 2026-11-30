@@ -64,6 +64,7 @@
 		data,
 		runs,
 		canEdit,
+		analyst = false,
 		actsForAuthority = false,
 		applicant = false,
 		onchange,
@@ -75,6 +76,8 @@
 		runs: RunMeta[];
 		/** An editor or owner of the project. */
 		canEdit: boolean;
+		/** An analyst (issue #960): runs any team scenario, changes and deletes only the ones they made, never moves a status. */
+		analyst?: boolean;
 		/** The caller acts for the responsible authority (163): with canEdit, they record its decision. */
 		actsForAuthority?: boolean;
 		/** The caller is an applicant (the contributor role): the applicant projection of the base, no comparison. */
@@ -87,10 +90,12 @@
 	const s = $derived(data.scenario);
 	const isApplication = $derived(s.origin === 'applicant');
 	const isOwner = $derived(!!session.user && session.user.id === s.ownerUserId);
-	/** Who changes it: an editor on a team scenario, only its owner on an application. */
-	const canChange = $derived(isApplication ? isOwner : canEdit);
-	/** Who runs it: an editor; on an application also its owner and the people it's shared with. */
-	const canRun = $derived(canEdit || (isApplication && applicant));
+	/** Who changes it: an editor (or the analyst who made it, while a draft) on a team scenario, only its owner on an application. */
+	const canChange = $derived(isApplication ? isOwner : canEdit || (analyst && isOwner && s.status === 'draft'));
+	/** Who moves a team scenario's status (submit, withdraw, back to draft): an editor, never an analyst. */
+	const canMove = $derived(!isApplication && canEdit);
+	/** Who runs it: an editor; an analyst any team scenario; on an application also its owner and the people it's shared with. */
+	const canRun = $derived(canEdit || (isApplication ? applicant : analyst));
 	const editable = $derived(canChange && s.status === 'draft');
 	/** Nodes the applicant sees only by kind and an anonymous name: their values are blank, not the base's. */
 	let anonymised = $state.raw(new Set<string>());
@@ -434,7 +439,7 @@
 						>{running ? 'Running…' : 'Run scenario'}</button
 					>
 				{/if}
-				{#if canChange && !isApplication}
+				{#if canMove}
 					{#each SCENARIO_STATUS_MOVES[s.status] as to (to)}
 						<button type="button" class="btn" disabled={busy} onclick={() => move(to)}>{MOVE_LABEL[to]}</button>
 					{/each}
@@ -622,7 +627,7 @@
 				scenarioId={s.id}
 				scenarioName={s.name}
 				alternatives={data.alternatives ?? []}
-				{editable}
+				editable={editable && (isApplication || canEdit)}
 				frozen={canChange && s.status !== 'draft'}
 				onsaved={(list) => onchange({ ...data, alternatives: list })}
 			/>

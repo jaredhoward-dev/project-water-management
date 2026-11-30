@@ -237,6 +237,7 @@ const ROLE_NAME: Readonly<Record<string, string>> = {
 	farmer: 'farmer',
 	contributor: 'applicant',
 	viewer: 'viewer',
+	analyst: 'analyst',
 	editor: 'editor',
 	owner: 'owner',
 	member: 'editor',

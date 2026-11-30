@@ -39,7 +39,7 @@ async function assertNotLastAdmin(db: Db, teamId: string, userId: string) {
 }
 
 /** The project role a team role gives on every team project (app_project_role, 008_team_viewer). */
-const PROJECT_ROLE: Record<TeamRole, string> = { viewer: 'viewer', member: 'editor', admin: 'owner' };
+const PROJECT_ROLE: Record<TeamRole, string> = { viewer: 'viewer', analyst: 'analyst', member: 'editor', admin: 'owner' };
 
 /** A team member as a team_member.* audit subject names them: the team, the person, their team role and what it makes them here. */
 export async function memberSubject(db: Db, teamId: string, userId: string): Promise<Record<string, unknown> | null> {

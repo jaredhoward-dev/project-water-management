@@ -66,11 +66,13 @@ import type { ImportNote, UnmappedItem } from '#lib/spreadsheet/import/report.js
  * licence applicant) sit below viewer: a farmer reads only the farms linked
  * to them, an applicant their own applications on the published baseline,
  * and every workspace control that asks for viewer or above hides itself
- * (hasRole).
+ * (hasRole). `analyst` (issue #960) sits between viewer and editor: reads
+ * what a viewer reads and makes and runs team scenarios, never changing the
+ * model or its data (every control asking for editor hides itself).
  */
-export type Role = 'farmer' | 'contributor' | 'viewer' | 'editor' | 'owner';
+export type Role = 'farmer' | 'contributor' | 'viewer' | 'analyst' | 'editor' | 'owner';
 /** The roles a member can be given in the Members panel; farmers are managed apart (FarmersPanel). */
-export const ROLES: readonly Role[] = ['contributor', 'viewer', 'editor', 'owner'];
+export const ROLES: readonly Role[] = ['contributor', 'viewer', 'analyst', 'editor', 'owner'];
 /** How a role reads (a `contributor` is an applicant, a team `admin` an owner): ./roleLabels.ts. */
 
 /** What a deletion would leave with no owner or admin: DELETE /auth/me's 409 `account_sole_holder` details (issue #112). */
@@ -500,12 +502,13 @@ export interface BulkFarmerResult {
 }
 
 /**
- * Team roles, lowest first: on every team project a viewer is a viewer, a
- * member an editor and an admin an owner (docs/data-model.md § Teams). The UI
- * shows them by those project names (roleLabel, ./roleLabels.ts).
+ * Team roles, lowest first: on every team project a viewer is a viewer, an
+ * analyst an analyst, a member an editor and an admin an owner
+ * (docs/data-model.md § Teams). The UI shows them by those project names
+ * (roleLabel, ./roleLabels.ts).
  */
-export type TeamRole = 'viewer' | 'member' | 'admin';
-export const TEAM_ROLES: readonly TeamRole[] = ['viewer', 'member', 'admin'];
+export type TeamRole = 'viewer' | 'analyst' | 'member' | 'admin';
+export const TEAM_ROLES: readonly TeamRole[] = ['viewer', 'analyst', 'member', 'admin'];
 
 export interface Team {
 	id: string;
@@ -560,7 +563,7 @@ export type PortfolioEwrStatus = 'green' | 'amber' | 'red' | 'unknown';
 export interface PortfolioProject {
 	id: string;
 	name: string;
-	role: 'viewer' | 'editor' | 'owner';
+	role: 'viewer' | 'analyst' | 'editor' | 'owner';
 	/** The project's time zone (IANA) and the calendar day there when the server answered: the day the ages count to. */
 	timeZone: string;
 	today: string;
@@ -656,7 +659,7 @@ export interface AlertChoice {
 export interface ProjectAlerts {
 	id: string;
 	name: string;
-	role: 'farmer' | 'viewer' | 'editor' | 'owner';
+	role: 'farmer' | 'viewer' | 'analyst' | 'editor' | 'owner';
 	/** Every alert email for the catchment is off (a digest's unsubscribe). */
 	muted: boolean;
 	choices: AlertChoice[];
@@ -807,7 +810,7 @@ export interface MyInvite {
 	targetId: string;
 	/** The project's or team's name. */
 	name: string;
-	/** The project role (viewer, editor, owner, farmer, contributor) or team role (viewer, member, admin) it gives. */
+	/** The project role (viewer, analyst, editor, owner, farmer, contributor) or team role (viewer, analyst, member, admin) it gives. */
 	role: string;
 	invitedBy: string;
 	/** A farmer or applicant invite's farms, by name. */
@@ -1587,14 +1590,14 @@ export interface ScenarioAlternative {
 /** A run the caller may cite as an alternative: one of their own other scenarios' runs on the scenario's base run (298). */
 export type AlternativeCandidate = Omit<ScenarioAlternative, 'position' | 'label'>;
 
-const RANK: Record<Role, number> = { farmer: -2, contributor: -1, viewer: 0, editor: 1, owner: 2 };
+const RANK: Record<Role, number> = { farmer: -2, contributor: -1, viewer: 0, analyst: 1, editor: 2, owner: 3 };
 
 /** True when `role` is at least `min`. */
 export function hasRole(role: Role | undefined | null, min: Role): boolean {
 	return role != null && RANK[role] >= RANK[min];
 }
 
-const TEAM_RANK: Record<TeamRole, number> = { viewer: 0, member: 1, admin: 2 };
+const TEAM_RANK: Record<TeamRole, number> = { viewer: 0, analyst: 1, member: 2, admin: 3 };
 
 /**
  * True when team `role` is at least `min`. An unknown role is never enough, so

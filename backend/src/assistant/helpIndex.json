@@ -883,6 +883,7 @@
 				"view only",
 				"owner",
 				"editor",
+				"analyst",
 				"viewer",
 				"team admin",
 				"farmer",
@@ -890,7 +891,7 @@
 			],
 			"url": "/help/glossary/basics#roles",
 			"summary": "Viewers read everything; editors also change the model, upload data and run it; owners also manage members.",
-			"text": "Each person has a role on each project. A viewer sees every input and result, can fit the runoff model to explore and download results, but can’t save or run; the workspace says “View only”. An editor changes settings and model data, uploads series, runs the model, writes run notes and nominates the evidence run. An owner also adds and removes members, changes roles and deletes the project. A project can belong to a team. Team roles use the same names: a team’s owners own every team project, its editors edit them and its viewers view them, and a team owner also manages the team. Someone who is both a direct member and a team member gets the higher of the two roles. Two roles see far less. A farmer reads only the farms linked to them. An applicant (a licence applicant or their consultant) reads what a farmer with the same links reads, plus their own licence applications on the published baseline; they never see the model."
+			"text": "Each person has a role on each project. A viewer sees every input and result, can fit the runoff model to explore and download results, but can’t save or run; the workspace says “View only”. An analyst reads what a viewer reads and also makes and runs scenarios: they run any team scenario and change or delete the ones they made, but never the model, its data, its base runs or a scenario’s status, and never publish, submit, sign or issue anything. An editor changes settings and model data, uploads series, runs the model, writes run notes and nominates the evidence run. An owner also adds and removes members, changes roles and deletes the project. A project can belong to a team. Team roles use the same names: a team’s owners own every team project, its editors edit them, its analysts run scenarios on them and its viewers view them, and a team owner also manages the team. Someone who is both a direct member and a team member gets the higher of the two roles. Two roles see far less. A farmer reads only the farms linked to them. An applicant (a licence applicant or their consultant) reads what a farmer with the same links reads, plus their own licence applications on the published baseline; they never see the model."
 		},
 		{
 			"kind": "glossary",
@@ -945,7 +946,7 @@
 			],
 			"url": "/help/glossary/basics#team",
 			"summary": "A group that owns catchments together: each member has the same role on every team project as they hold in the team.",
-			"text": "A team holds catchments for a consultancy, a department or a WUA. Everyone in it gets every team project with the role they hold in the team: a viewer reads every team project and its runs, an editor edits them (model, data and runs), and an owner owns them (delete, share, move) and manages the team. Someone also shared a project directly gets the higher of the two roles. A project without a team is personal: only the people listed under Members on its Project page can open it. An owner moves a project into a team, or back to personal, from the Team panel on the Project page; an owner only through the team must first add themselves as a direct owner to make it personal. Only teams where you are an editor or owner are offered, for a new project, a move or a copy. The team page lists its projects worst first by their EWR status and holds its members. Team settings hold the name, the EWR traffic-light thresholds, the privacy contact, and leaving or deleting the team; the only owner has to hand over before leaving."
+			"text": "A team holds catchments for a consultancy, a department or a WUA. Everyone in it gets every team project with the role they hold in the team: a viewer reads every team project and its runs, an analyst also makes and runs scenarios on them, an editor edits them (model, data and runs), and an owner owns them (delete, share, move) and manages the team. Someone also shared a project directly gets the higher of the two roles. A project without a team is personal: only the people listed under Members on its Project page can open it. An owner moves a project into a team, or back to personal, from the Team panel on the Project page; an owner only through the team must first add themselves as a direct owner to make it personal. Only teams where you are an editor or owner are offered, for a new project, a move or a copy. The team page lists its projects worst first by their EWR status and holds its members. Team settings hold the name, the EWR traffic-light thresholds, the privacy contact, and leaving or deleting the team; the only owner has to hand over before leaving."
 		},
 		{
 			"kind": "glossary",

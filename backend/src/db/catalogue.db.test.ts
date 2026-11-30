@@ -522,6 +522,7 @@ const SCENARIO_ID_NULL_TESTS = new Map<string, string>([
 	['function model_run_scenario_same_project', 'link: a set scenario is of the run’s project'],
 	['function yield_result_guard', 'yield_result.scenario_id'],
 	['policy evidence_pack.evidence_pack_select', 'evidence_pack.scenario_id'],
+	['policy model_run.model_run_insert_analyst', 'link: an analyst inserts only a run of a live team scenario (435)'],
 	['policy model_run.model_run_insert_contributor', 'link: a contributor inserts only a run of a live application'],
 	['policy model_run.model_run_select', 'access: a run with no live scenario is its project’s viewers’ (045)'],
 	['policy note.note_insert', 'note.scenario_id'],

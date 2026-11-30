@@ -2209,16 +2209,17 @@ In short:
   new series' site only from a feed of the same project (SECURITY INVOKER,
   under the writer's RLS).
 
-- Roles are **viewer < editor < owner**, per project (with `farmer` and
+- Roles are **viewer < analyst < editor < owner**, per project (with `farmer` and
   `contributor` below viewer, WP-2.1 and WP-3.3: see below). A team grants one of
-  them on every team project: team **viewer → viewer**, **member → editor**,
-  **admin → owner** (`app_project_role()`, 008_team_viewer). The mapping is
+  them on every team project: team **viewer → viewer**, **analyst → analyst**,
+  **member → editor**, **admin → owner** (`app_project_role()`, 008_team_viewer,
+  435_analyst_scope). The mapping is
   explicit and an unrecognised team role grants nothing, in SQL
   (`app_project_role`), the API (`hasTeamRole`) and the UI, so a role added
   later can't silently become an editor. `backend/src/teams/teams.security.db.test.ts`
   guards it from the live `team_role` and `project_role` enums: a new team
   role fails until its mapping is pinned there, every team role × direct role
-  pair resolves to the higher of the two, and a team role the mapping doesn't
+  pair (an analyst's included) resolves to the higher of the two, and a team role the mapping doesn't
   name (a renamed enum value, rolled back) grants nothing. It also proves that
   losing the team (removed, left, the team deleted, the project moved out)
   leaves the user no row of the project in any `project_id` table, not even
@@ -2239,8 +2240,11 @@ In short:
   from everything above them and nothing changes; a farmer gets `403` from
   every contributor route; a farmer or contributor asking an allowed route
   for an id that isn't there gets `404`; an editor gets `403` from every
-  owner-only route; the farmer, the contributor, the editor and the owner
-  pass their own checks (positive controls). This replaced the older
+  owner-only route; an analyst passes every check a viewer passes, gets
+  `403` from every route above viewer, and gets what a viewer gets from each
+  lower-role write except `ANALYST_WRITES` (making a scenario, running one),
+  leaving the baseline unchanged; the farmer, the contributor, the editor and
+  the owner pass their own checks (positive controls). This replaced the older
   per-role sweeps in `farms.db.test.ts` and `applications.db.test.ts`,
   which sent empty bodies and accepted `400`, so a route that validates
   before its role check never reached it.
@@ -2257,6 +2261,38 @@ In short:
   "false" and looks cheaper than the generic plan, so PL/pgSQL's plan cache
   plans it again on every call (~150 µs a row; the ingest key sweep over
   every table timed out in CI). `role-check.db.perf.test.ts` guards it.
+- **The analyst** (434_analyst_role, 435_analyst_scope, issue #960) sits
+  between viewer and editor, so every `app_has_role(…, 'viewer')` read admits
+  one and every `app_has_role(…, 'editor')` write refuses one without being
+  touched. An analyst reads everything a viewer reads (the allocation
+  switch, alert defaults and the "Show model inputs" toggle are a viewer's)
+  and may: make team scenarios, run **any** team scenario, and edit, rebase
+  and delete only the team scenarios they made, while each is a draft. They
+  may not change the model, series, settings, map, allocations, feeds or
+  members, run the base model, move a scenario's status (submit, withdraw,
+  reopen, decide), publish, sign or issue anything, make applications or
+  evidence packs, run sweeps or set a scenario's mitigation alternatives.
+  The writes are extra permissive policies only: `scenario_insert_analyst`,
+  `scenario_update_analyst` (their own team draft, before and after, so no
+  status move passes), `scenario_delete_analyst`, `model_run_insert_analyst`
+  (a manual, unpinned run of a team scenario of the project, made by them; a
+  base run, `scenario_id` NULL, still needs an editor), and
+  `run_series_insert_analyst` / `run_input_series_insert_analyst` (the rows of
+  a scenario run they made in this transaction, `app_own_new_scenario_run`).
+  The API checks the same (`scenarios/routes.ts` `assertCanEdit`, the runs
+  route's `authorize`). An analyst can't trim the project's runs (an editor's
+  base runs among them): their own scenario runs are capped at
+  `ANALYST_RUNS_KEPT` (10) per project by `app_trim_analyst_runs` (SECURITY
+  DEFINER, deletes only the caller's own scenario runs that nothing keeps).
+  Kept from each farm's volume (#523 G1), an analyst writes no op that sets
+  one (`403`), nor replaces the ops of a scenario that holds one (`409`).
+  An analyst holds no seat (the seat counters list editor-level roles only).
+  Tests: `role-ladder.db.test.ts` (each route), `below-editor.security.db.test.ts`
+  (RLS over every project table: only their own team scenarios beyond a
+  viewer's rows), `teams.security.db.test.ts` (team × direct pairs) and
+  `scenarios/analyst.security.db.test.ts` (make and run, the baseline through
+  the API and RLS, another person's scenario, status moves, the cap, team
+  analysts).
 - **Leaving a team, or being removed from it, takes its projects** (operator
   decision, 2026-11-24; `backend/src/teams/leaveProjects.ts`). Until then a
   member who created a team project stayed its direct owner after they left

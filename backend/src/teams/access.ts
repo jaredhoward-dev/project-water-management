@@ -3,11 +3,11 @@ import { ApiError } from '../http/errors.js';
 import { UUID } from '../projects/access.js';
 import { requireTeamStepUp } from '../auth/stepUp.js';
 
-/** Team roles, lowest first: viewer → project viewer, member → editor, admin → owner. */
-export const TEAM_ROLES = ['viewer', 'member', 'admin'] as const;
+/** Team roles, lowest first: viewer → project viewer, analyst → analyst (434, issue #960), member → editor, admin → owner. */
+export const TEAM_ROLES = ['viewer', 'analyst', 'member', 'admin'] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];
 
-const RANK: Record<TeamRole, number> = { viewer: 0, member: 1, admin: 2 };
+const RANK: Record<TeamRole, number> = { viewer: 0, analyst: 1, member: 2, admin: 3 };
 
 /** True when `role` is at least `min`. An unknown or missing role is never enough. */
 export function hasTeamRole(role: string | null | undefined, min: TeamRole): boolean {

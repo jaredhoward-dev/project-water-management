@@ -106,7 +106,7 @@ export const ALERT_MODES = ['immediate', 'daily_digest', 'off'] as const;
 export type AlertMode = (typeof ALERT_MODES)[number];
 
 /** The project roles as the audience uses them (051 alert_audience). */
-export type AudienceRole = 'farmer' | 'contributor' | 'viewer' | 'editor' | 'owner';
+export type AudienceRole = 'farmer' | 'contributor' | 'viewer' | 'analyst' | 'editor' | 'owner';
 
 /**
  * The kinds a role can get, and the default mode of each (051 alert_audience,
@@ -122,7 +122,7 @@ export function defaultMode(role: AudienceRole, kind: AlertKind): AlertMode | nu
 			return role === 'farmer' || up ? 'immediate' : 'off';
 		case 'ewr_forecast_fail':
 		case 'farms_short':
-			return up ? 'immediate' : role === 'viewer' ? 'off' : null;
+			return up ? 'immediate' : role === 'viewer' || role === 'analyst' ? 'off' : null;
 		case 'data_stale':
 			return up ? 'immediate' : null;
 		case 'restriction_published':
