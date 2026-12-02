@@ -113,24 +113,19 @@ What was checked (September 2026):
   the privacy notice and sub-processor list and has to be justified; keeping
   the data in af-south-1 removes that question entirely, and the client may
   simply require it (plan question 15).
-- **The assistant is the one exception, even in af-south-1** (issue #610,
-  [§ The assistant](#the-assistant)). Bedrock offers Anthropic's Claude
-  models in af-south-1 only through *global* cross-Region inference: In-Region
-  and geographic (Geo) inference are "not supported" there for Claude Haiku
-  5.5, Sonnet 5.5 and Opus 5.5, Global is
-  ([Bedrock, Regional availability](https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html);
-  [Claude Sonnet 5.5's model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html),
-  read 2026-10-27). A global profile "routes your requests to supported
-  commercial AWS Regions worldwide", on AWS's network, encrypted between
-  regions, with CloudTrail logging each call in the source region
-  ([Global cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html);
-  [Cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/cross-region-inference.html)).
-  So a turn's prompt and the project data its tools read leave South Africa
-  while it is answered: an s72 transfer, recorded in
+- **The assistant is the one exception, even in af-south-1** (issues #610,
+  #965, [§ The assistant](#the-assistant)). Its model is Anthropic's Claude
+  through the Anthropic API, the estate standard for calling Claude
+  (2026-12-01; it was Amazon Bedrock before, [plan.md](./plan.md)
+  decisions). Anthropic is in the United States; under the API's default
+  `inference_geo`, `global`, inference "may run in any available
+  geography", and a workspace can be held to `us` at 1.1 × the price
+  ([Data residency](https://platform.claude.com/docs/en/manage-claude/data-residency),
+  read 2026-12-01). No geography in Africa is offered. So a turn's prompt
+  and the project data its tools read leave South Africa while it is
+  answered: an s72 transfer to a sub-processor (Anthropic), recorded in
   [security.md § Personal information (POPIA)](./security.md#personal-information-popia)
-  and disclosed in Privacy §6. No new sub-processor (Bedrock is AWS, and the
-  model provider never sees prompts:
-  [Bedrock data protection](https://docs.aws.amazon.com/bedrock/latest/userguide/data-protection.html)).
+  and disclosed in Privacy §5–§6. Everything else stays in af-south-1.
 - **Latency.** Users are in South Africa. Cape Town is roughly 20–50 ms from
   most of the country versus ~150–200 ms to Ireland. Static files come from
   CloudFront edges either way (Terraform uses **PriceClass_All**, the only
@@ -1014,7 +1009,8 @@ function threw, though its line and column point into one long minified line.
 | fetcher `lambda-fetcher.mjs` | 2.03 MB → 0.99 MB | 343 KB → 256 KB |
 | renderer `lambda-renderer.mjs` (image; gzip) | 2.33 MB → 1.16 MB | 390 KB → 296 KB |
 | migrate `lambda-migrate.mjs` | 202 KB → 99 KB | 191 KB → 180 KB (mostly SQL) |
-| assistant `lambda-assistant.mjs` | the API's bundle plus the Bedrock client (issue #610; not yet measured) | – |
+| assistant `lambda-assistant.mjs` | the API's bundle plus the Lambda client that invokes the model proxy (issue #965; not yet measured) | – |
+| model proxy `lambda-model.mjs` | the Anthropic SDK and the request check, no database (issue #965; not yet measured) | – |
 
 **Source maps are not shipped.** The `.map` files land in
 `backend/dist/sourcemaps/`, and `deploy-backend.yml` uploads them as the
@@ -4782,7 +4778,7 @@ with `available: false` and the page shows no chat.
 `/projects/:id/assistant` and below (every other path is a 404, so the
 longer timeout and the model permission can't be used for any other
 route), in the API's private subnets with its own security group (Postgres,
-the Secrets Manager endpoint, the Bedrock endpoint). It exists because a
+the Secrets Manager endpoint, the Lambda endpoint to the model proxy). It exists because a
 turn (up to 6 model calls with tool reads between) runs past the API's
 30 s. It has:
 
@@ -4816,48 +4812,52 @@ turn (up to 6 model calls with tool reads between) runs past the API's
   carries the same `ASSISTANT_*` values so it shows what the assistant
   enforces;
 - its own runtime secret: the session key, its `water_app` connection
-  (`application_name=assistant`) and the CloudFront header. No model key.
+  (`application_name=assistant`) and the CloudFront header. No model key:
+  only the model proxy holds it (below).
 
-**How it reaches the model.** Amazon Bedrock, through a `bedrock-runtime`
-interface VPC endpoint with private DNS (~$9.56/month in af-south-1 per AZ,
-`bedrock_endpoint_az_count`): no NAT, no internet gateway, no API key. The
-assistant's role may call one model (`assistant_model_id`, default
-`global.anthropic.claude-sonnet-5-5`) with `bedrock:InvokeModel` and
-`bedrock:InvokeModelWithResponseStream`, in AWS's documented three-part shape
-for a global profile: the inference profile in af-south-1 (requested in
-af-south-1), the model in af-south-1 (requested in af-south-1) and the
-region-less model (`aws:RequestedRegion` = `unspecified`, which is how
-Bedrock evaluates the global routing), the last two only through that
-profile (`bedrock:InferenceProfileArn`). The id carries no date or version
-suffix: [the model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html)
-lists `global.anthropic.claude-sonnet-5-5` as the global inference id and
-af-south-1 as a Global source region (read 2026-10-27). The endpoint
-policy lets only that role make those calls on that model. The production
-check allows only `off` or `bedrock` as the provider on the API and only
-`bedrock` on the assistant, and refuses on both a model id that isn't
-Anthropic's on Bedrock, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and
-`OLLAMA_URL`, and on the assistant a region other than the Lambda's own
-(where its endpoint is).
+**How it reaches the model.** Through the model proxy, its own Lambda
+`water-management-assistant-model` (`backend/src/lambda-model.ts`, the
+`model.zip` bundle), **outside the VPC**: the private subnets have no route
+to the internet, and a NAT gateway is ruled out (a fixed monthly charge,
+and the whole VPC opened). The assistant invokes it with
+`InvokeWithResponseStream` through a Lambda interface VPC endpoint with
+private DNS (~$9.56/month in af-south-1 per AZ, `lambda_endpoint_az_count`),
+whose policy and security group admit only the assistant's role, and only
+for that one function; the function's own permission names the same role.
+The proxy makes one call to `api.anthropic.com` per invocation with the
+official SDK (`@anthropic-ai/sdk`) and streams the events back as NDJSON
+(`ASSISTANT_MODEL_FUNCTION` on the assistant names it). It holds the API key
+in its own runtime secret (`model`: `ANTHROPIC_API_KEY`, the sops key
+`anthropic_api_key`; never its environment), has no database, no tools and
+no other permission, calls only its own `ASSISTANT_MODEL`
+(`assistant_model_id`, default `claude-sonnet-5-5`, a bare id: the request
+carries no model) and refuses a request past its bounds (security.md §
+Assistant). The key belongs to the `icwbt` workspace in the estate's
+Anthropic organization (platform.claude.com), which has its own monthly
+spend limit. The production check allows `anthropic` on the assistant only
+with `ASSISTANT_MODEL_FUNCTION` set, never `ANTHROPIC_API_KEY` on the
+assistant or the API, and only `off` or `anthropic` on the API, which
+answers the status and never calls a model.
 
-**The model is answered outside South Africa.** From af-south-1, Claude is
-offered only through Bedrock's global cross-Region inference (§ Region
-recommendation), so each call may run in any commercial AWS region. That is
-recorded as an s72 transfer in
+**The model is answered outside South Africa.** Each call goes to Anthropic
+in the United States and, on the workspace's default global routing, may
+run in any geography Anthropic serves from (§ Region recommendation). That
+is recorded as an s72 transfer in
 [security.md § Personal information (POPIA)](./security.md#personal-information-popia),
-disclosed in Privacy §5–§6 (`LEGAL_VERSION` 2026-10-27), and named in the
-operator agreement (§ 11, clause 6.1). CloudTrail's `additionalEventData.inferenceRegion`
-on each `ConverseStream` event (eventSource `bedrock.amazonaws.com`; the
-IAM action is still `InvokeModelWithResponseStream`) shows where each call ran. If a model is ever served In-Region in
-af-south-1, set `assistant_model_id` to its plain `anthropic.…` id: the IAM
-policy follows (the in-region shape), and the transfer goes away.
+disclosed in Privacy §5–§6 (`LEGAL_VERSION` 2026-12-01), and named in the
+operator agreement (clause 6.1 and 11.4). Each response's `usage` carries
+the `inference_geo` it ran under. Whether to hold the workspace to `us`
+(Data residency settings, 1.1 × the price) is an open operator decision
+(legal-status.md, the assistant's decisions, item 5).
 
 **Cost controls.** Every token cap counts **weighted tokens**: input + 5 ×
 output, because the model's output costs five times its input
 (`OUTPUT_TOKEN_WEIGHT`), so a cap is dollars at the input price. Claude
-Sonnet 5.5 through the global profile from af-south-1 costs $2.00 per
-million input and $10.00 per million output tokens (AWS Price List API,
-`AmazonBedrockFoundationModels`, af-south-1, read 2026-10-27;
-`assistant_input_usd_per_million`). In the app, each reserved before a turn
+Sonnet 5.5 on the Anthropic API costs $2.00 per million input and $10.00
+per million output tokens, $0.10 a cache read and $2.50 a 5-minute cache
+write ([Pricing](https://platform.claude.com/docs/en/about-claude/pricing),
+read 2026-12-01, the `global` rate; `us` is 1.1 ×;
+`assistant_input_usd_per_million`, `assistant/pricing.ts`). In the app, each reserved before a turn
 (the turn's budget is what every cap has left, never more) and settled after
 it: 2 M a project a month (`assistant_tokens_per_month`),
 1 M a person a month across projects (`assistant_tokens_per_user_month`),
@@ -4871,22 +4871,20 @@ since each call resends the transcript), 4 tool calls a model call
 (`assistant_max_tool_calls_per_hop`), 1,024 output tokens a call, 12,000
 characters a tool result and 40,000 of conversation (all pinned in the
 Lambda's environment, the bounds checked by Terraform and by the
-production check alike). In AWS:
-the reserved concurrency above, and a third budget,
-`water-management-assistant`, USD 100 a month (`assistant_budget_monthly_usd`;
-issue #641 sizes it as the $30 Free pool + $15 a paid seat + a margin, so
-raise it by $15 a paid seat as subscriptions grow;
-ACTUAL 80% and 100% to the us-east-1 alerts topic), on the account's **AWS
-Marketplace** charges: Anthropic's models on Bedrock are billed through AWS
-Marketplace, "under the model provider (not under Amazon Bedrock)", and
-nothing else in the account is. A third budget costs about $0.62 a month;
-Marketplace charges can lag a further 12–24 hours behind other billing
-data, so the app's caps are what stop a runaway and the hourly token alarm
-below is what reports one. With the assistant on, raise
-`budget_monthly_usd` by `assistant_budget_monthly_usd` (~$210 on the
-defaults): the account budget includes the model spend, and the
-assistant's ~$11 of fixed cost would otherwise put af-south-1's idle on the
-ACTUAL 80% line every month (infra/README.md § Cost).
+production check alike). Outside the app: the reserved concurrency above
+(the proxy's is the same, `assistant_reserved_concurrency`), and the `icwbt`
+workspace's **monthly spend limit** at Anthropic, the hard stop: past it
+the API refuses every call (a 400 `invalid_request_error`, which the
+`assistant-provider-failed` alarm counts), whatever the app's counters say.
+Set it at `assistant_budget_monthly_usd` (USD 100 by default; issue #641
+sizes it as the $30 Free pool + $15 a paid seat + a margin, so raise both
+by $15 a paid seat as subscriptions grow). The model is billed by
+Anthropic, not on the AWS bill, so the AWS budgets don't see it: the
+workspace's usage and cost pages do, and the hourly token alarm below
+reports a runaway in the hour it happens. With the assistant on, raise
+`budget_monthly_usd` only by its fixed AWS cost (~$11, deployment-tiers.md
+§ The assistant), so af-south-1's idle stays off the ACTUAL 80% line
+(infra/README.md § Cost).
 
 **Alarms** (`alarms.tf`, only while it exists). On the essential tier:
 `assistant-errors` (any failed invocation: an init failure such as a
@@ -4895,8 +4893,11 @@ inside a turn is an error event to the page), `assistant-throttles` (any
 429 at the reserved concurrency), `assistant-charge-failed` (any turn whose
 tokens weren't charged, which would leave every cap counting nothing),
 `assistant-provider-failed` (more than 3 failed model calls in 15 minutes:
-a wrong model id, model access not enabled, a quota or IAM problem; the
-invocation is still a 200) and `assistant-tokens-hourly` (the turns'
+Anthropic's errors: `authentication_error` is the key, `rate_limit_error`
+the workspace's limits, a 400 `invalid_request_error` the spend limit or a
+wrong model id; the invocation is still a 200), the proxy's own errors
+and throttles (`assistant-model-errors`, `assistant-model-throttles`),
+`assistant-tokens-hourly` (the turns'
 weighted tokens summed over an hour above `assistant_tokens_alarm_per_hour`,
 2 M ≈ $4 an hour, about 10× the expected use: the spend signal that doesn't
 wait for billing), and `assistant-free-pool-50` and `assistant-free-pool-80`
@@ -4911,36 +4912,36 @@ minutes), and its direct-traffic refusals count toward
 `origin-secret-rejected`. Each turn logs one `assistant_turn` line (its
 token counts and how it ended); prompts and answers are never logged.
 
-**Bedrock invocation logging stays off.** "No transcript is kept anywhere"
-([security.md](./security.md)) holds only while Bedrock's **model
-invocation logging** is off in the account's region. It is an account-level
-setting Terraform doesn't manage (its resource can only turn logging on),
-so `infra/scripts/postapply-check.sh` asserts it: `assistant-logging` fails
-if `aws bedrock get-model-invocation-logging-configuration --region
-af-south-1` returns a `loggingConfig`. Never turn it on in this account;
-if the check fails, `aws bedrock delete-model-invocation-logging-configuration
---region af-south-1` turns it off. The same script's `assistant-budget`
-warns until the assistant's budget has seen a charge: re-run it a day or
-two after the first model call, and if it stays at $0 after real use, the
-`BillingEntity = AWS Marketplace` filter misses the model's charge (Cost
-Explorer, group by Billing entity, shows where it went). Its
-`assistant-quota` prints the account's Bedrock tokens-per-minute quota
-for the model's global profile (Service Quotas): record it in the release
-checkpoint, since it is the most the assistant can spend a minute (output
-tokens count 5× against it too).
+**No transcript on either side of ours.** The app keeps no prompt or
+answer, and neither Lambda logs one (security.md § Assistant). Anthropic
+keeps a call's input and output up to 30 days, longer only if its
+automated safety checks flag it (security.md § Personal information
+(POPIA)). `infra/scripts/postapply-check.sh` checks the proxy exists with
+the expected environment names (never values) and that the assistant runs
+`ASSISTANT_PROVIDER=anthropic` with `ASSISTANT_MODEL_FUNCTION`.
 
-**Turning it on.** The operator steps are in
+**Turning it on.** The operator's steps, in order, are in
 [followups.md § Blocking releases (operator)](./followups.md#blocking-releases-operator):
-enable the model in the Bedrock console and run its first invocation there,
-check the endpoint service exists in the account's region, then set
-`assistant_enabled = true` (and `budget_monthly_usd` raised, above) and
-apply, set the GitHub variable `ASSISTANT_FUNCTION_NAME` (the
-`assistant_function_name` output; unset, the deploy uses the same
-conventional name), release `backend@…` so the deploy uploads its code,
-then run `infra/scripts/postapply-check.sh` (the three `assistant-*`
-checks above). The account's Lambda
-concurrency quota must cover the extra reservation (infra/README.md §
-Operator steps).
+
+1. Create the workspace `icwbt` in the estate's Anthropic organization at
+   platform.claude.com, set its monthly spend limit (above), create its API
+   key, and add the vendor registry row.
+2. Put the key in `infra-secrets/water-management/prod.sops.yaml` as
+   `anthropic_api_key` (Terraform refuses one that isn't `sk-ant-…`) and
+   bump `runtime_secret_version`.
+3. Set `assistant_enabled = true` (and `budget_monthly_usd` raised, above),
+   plan and apply through `scripts/tf.sh`.
+4. Re-run the templates repo's `scripts/export-tf-vars.sh infra/` so the
+   repository variables `ASSISTANT_FUNCTION_NAME` and
+   `ASSISTANT_MODEL_FUNCTION_NAME` exist (the `assistant_function_name` and
+   `assistant_model_function_name` outputs; the deploy skips each Lambda's
+   code until its variable exists), then release `backend@…`.
+5. Run `infra/scripts/postapply-check.sh`, ask one question in a project,
+   then check the workspace's usage page shows the call and the
+   `assistant-*` alarms are OK.
+
+The account's Lambda concurrency quota must cover the extra reservations
+(the assistant's and the proxy's; infra/README.md § Operator steps).
 
 ## Read-only production checks
 

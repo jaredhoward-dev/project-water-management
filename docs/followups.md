@@ -84,59 +84,47 @@ ORDER BY ts.project_id, ts.kind, ts.name;
 
 The checklist for these is issue #62; the history scrub is #63.
 
-- [ ] **Turn the AI assistant on in production (issue #610).** Built off
-      (`assistant_enabled = false`), so nothing here blocks a release until
-      the chat is wanted. Then, in order (operator; [deployment.md § The
-      assistant](./deployment.md#the-assistant)):
-      1. Confirm the privacy notice that names the model (`LEGAL_VERSION`
-         2026-10-27, Privacy §3–§7) is live with the `web@` release that
+- [ ] **Turn the AI assistant on in production (issues #610, #965).** Built
+      off (`assistant_enabled = false`), so nothing here blocks a release
+      until the chat is wanted. Then, in order (operator; [deployment.md §
+      The assistant](./deployment.md#the-assistant)):
+      1. Confirm the privacy notice that names Anthropic (`LEGAL_VERSION`
+         2026-12-01, Privacy §5–§7) is live with the `web@` release that
          ships the panel, and that the client accepts the transfer below
-         (operator agreement § 11, clause 6.1).
-      2. In the Bedrock console in af-south-1, open the model catalogue,
-         choose Claude Sonnet 5.5 and submit Anthropic's first-time use-case
-         form if it asks; then run one prompt in the playground with the
-         global profile `global.anthropic.claude-sonnet-5-5`. Anthropic's
-         models are sold through AWS Marketplace, and the first call
-         subscribes the account (it needs `aws-marketplace:Subscribe`,
-         which the assistant's role deliberately lacks), so the first call
-         must be the operator's.
-      3. Check the endpoint service exists in the account:
-         `aws ec2 describe-vpc-endpoint-services --region af-south-1 --service-names com.amazonaws.af-south-1.bedrock-runtime --query 'ServiceDetails[0].ServiceName' --output text`
-         (expect the name back), and that the Lambda concurrency quota
-         covers 2 more reserved (infra/README.md § Operator steps).
-      4. Set `assistant_enabled = true` in `prod.tfvars.sops`, plan, and apply
-         through `scripts/tf.sh`.
-      5. Re-run `~/github/templates/scripts/export-tf-vars.sh infra/` so the
-         repository variable `ASSISTANT_FUNCTION_NAME` exists, then release
-         `backend@…`: the deploy skips the assistant until both exist.
-      6. Ask one question in a project; check CloudTrail's
-         `additionalEventData.inferenceRegion` on the `ConverseStream` event
-         (eventSource `bedrock.amazonaws.com`; where it ran) and that the `assistant-*` alarms are OK.
+         (operator agreement clause 6.1 and 11.4).
+      2. Create the workspace `icwbt` in the estate's Anthropic organization
+         at platform.claude.com, set its monthly spend limit (at
+         `assistant_budget_monthly_usd`, $100), create its API key, and add
+         the vendor registry row (Anthropic, workspace `icwbt`).
+      3. Put the key in `infra-secrets/water-management/prod.sops.yaml` as
+         `anthropic_api_key`, and bump `runtime_secret_version`.
+      4. Set `assistant_enabled = true` in `prod.tfvars.sops` (and
+         `budget_monthly_usd` raised by the fixed cost, deployment-tiers.md
+         § The assistant), plan, and apply through `scripts/tf.sh`. Check
+         the Lambda concurrency quota covers the two new reservations
+         (infra/README.md § Operator steps).
+      5. Re-run the templates repo's `scripts/export-tf-vars.sh infra/` so
+         the repository variables `ASSISTANT_FUNCTION_NAME` and
+         `ASSISTANT_MODEL_FUNCTION_NAME` exist, then release `backend@…`:
+         the deploy skips each Lambda's code until its variable exists.
+      6. Run `infra/scripts/postapply-check.sh`, ask one question in a
+         project, then check the workspace's usage page shows the call and
+         that the `assistant-*` alarms are OK.
       Trigger: the release that turns the chat on.
 - [ ] **The assistant's legal decisions (issue #610, counsel and the
       operator; docs/legal-status.md § Other open items).** Before
-      `assistant_enabled = true`: (1) the transfer's s72 basis, AWS's DPA
-      and s72(1)(c)–(d) or consent at first use (s72(1)(b)), which would
-      need a first-use consent step in the panel; (2) operator agreement
+      `assistant_enabled = true`: (1) the transfer's s72 basis, now to
+      Anthropic in the US (issue #965): Anthropic's DPA (EU clauses, no
+      POPIA mechanism named) and s72(1)(c)–(d), or consent at first use
+      (s72(1)(b)), which would need a first-use consent step in the panel; (2) operator agreement
       clause 11.4 promises a Client its projects can be kept off, but the
       switch is deployment-wide: confirm, narrow 11.4, or build a
       per-project switch first; (3) the Terms don't mention the assistant
       while the notice rests it on the agreement; (4) move `LEGAL_VERSION`
-      to the release that turns it on. Trigger: before step 1 above.
-- [ ] **If Bedrock's Claude ever stops being reachable from af-south-1
-      (issue #610, open decision).** On 2026-10-27 af-south-1 offers
-      Anthropic's models through the global inference profile only
-      (deployment.md § Region recommendation). If that route closes, the
-      fallback is the Anthropic API through an **out-of-VPC proxy Lambda**
-      holding the key in its own runtime secret, invoked by the assistant
-      through a Lambda interface endpoint: a new sub-processor (Anthropic),
-      its own s72 record, the key in `infra-secrets/water-management/prod.sops.yaml`,
-      and `ASSISTANT_PROVIDER=anthropic` allowed by `config/production.ts`
-      for the assistant (refused today). Not a NAT gateway: a fixed monthly
-      charge, and the whole VPC opened to the internet. Trigger: the global
-      profile missing from Bedrock's af-south-1 availability, or the client
-      refusing the global routing's transfer.
-
+      (2026-12-01 now) to the release that turns it on, if later; (5) the
+      operator: hold the `icwbt` workspace to US-only inference
+      (`inference_geo` `us`, 1.1 × the price, priced in
+      `assistant/pricing.ts`) or keep the default global routing. Trigger: before step 1 above.
 - [ ] **Runs on the rejected reference-gauge formula (issue #500,
       engine 1.80.0–1.84.0).** Those engines levelled a unit's CHIRPS with a
       reference gauge set by × unit MAP ÷ the reference unit's MAP, which the
@@ -1045,10 +1033,10 @@ are #641's checklist. Open items from building it:
       `backend@` release carrying 324 is in production and no older
       backend can be rolled back to.
 - [ ] **Re-check Haiku 5.5's price before it runs.** `assistant/pricing.ts`
-      prices it flat from #641's AWS Price List figures; the Anthropic API
-      prices long prompts higher, and Bedrock's long-prompt rate wasn't
-      checked. Durable fix: read the Bedrock price for the model id the
-      deployment calls and update the table and its test. Trigger:
+      prices it flat; the Anthropic API prices Haiku 5.5's prompts over
+      100,000 tokens higher (Pricing, Long context pricing). Durable fix:
+      read the Anthropic API's price tiers for the model id the deployment
+      calls and price the long-prompt tier in the table and its test. Trigger:
       `assistant_free_model_id` (or any setting) pointing at Haiku 5.5.
 - [ ] **Drop the 8-argument `app_assistant_begin`.** Migration 336 keeps
       264's form as a wrapper (no price, no Free day or pool) so a backend
