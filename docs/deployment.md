@@ -4924,19 +4924,28 @@ the expected environment names (never values) and that the assistant runs
 [followups.md § Blocking releases (operator)](./followups.md#blocking-releases-operator):
 
 1. Create the workspace `icwbt` in the estate's Anthropic organization at
-   platform.claude.com, set its monthly spend limit (above), create its API
-   key, and add the vendor registry row.
+   platform.claude.com, set its monthly spend limit to
+   `assistant_budget_monthly_usd` (the organization's own limit caps it too),
+   create its API key on a service account (not a person), and add the
+   vendor registry row.
 2. Put the key in `infra-secrets/water-management/prod.sops.yaml` as
-   `anthropic_api_key` (Terraform refuses one that isn't `sk-ant-…`) and
-   bump `runtime_secret_version`.
-3. Set `assistant_enabled = true` (and `budget_monthly_usd` raised, above),
-   plan and apply through `scripts/tf.sh`.
-4. Re-run the templates repo's `scripts/export-tf-vars.sh infra/` so the
+   `anthropic_api_key` (Terraform refuses one that isn't `sk-ant-…`; it may
+   sit there while the assistant is off, unused). `tf.sh` takes
+   `runtime_secret_version` from the file's save time, so nothing is bumped
+   by hand.
+3. **Release `backend@…` first,** with this code. The API it replaces refuses
+   `ASSISTANT_PROVIDER=anthropic` at start, so an apply before this release
+   would stop the API; the new API accepts both the old settings and the new.
+4. Set `assistant_enabled = true` and `assistant_budget_monthly_usd` to the
+   spend limit (and `budget_monthly_usd` raised, above) in `prod.tfvars.sops`,
+   plan and apply through `scripts/tf.sh`. The apply creates the assistant
+   and the proxy on placeholder code.
+5. Re-run the templates repo's `scripts/export-tf-vars.sh infra/` so the
    repository variables `ASSISTANT_FUNCTION_NAME` and
    `ASSISTANT_MODEL_FUNCTION_NAME` exist (the `assistant_function_name` and
-   `assistant_model_function_name` outputs; the deploy skips each Lambda's
-   code until its variable exists), then release `backend@…`.
-5. Run `infra/scripts/postapply-check.sh`, ask one question in a project,
+   `assistant_model_function_name` outputs), then deploy `backend@…` again
+   (a new release, or re-run the last deploy) so both Lambdas get their code.
+6. Run `infra/scripts/postapply-check.sh`, ask one question in a project,
    then check the workspace's usage page shows the call and the
    `assistant-*` alarms are OK.
 

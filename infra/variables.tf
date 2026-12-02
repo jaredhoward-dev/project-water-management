@@ -216,7 +216,7 @@ variable "billing_webhook_secret" {
 }
 
 variable "anthropic_api_key" {
-  description = "The project's Anthropic API key (ANTHROPIC_API_KEY; issue #965): the assistant's model proxy only, in its runtime secret (secrets.tf), never an environment. sops key anthropic_api_key: a key of this project's own workspace (icwbt) in the owner's Anthropic organization, which carries the monthly spend limit. Required while assistant_enabled; must be empty (left out of prod.sops.yaml) while it is off."
+  description = "The project's Anthropic API key (ANTHROPIC_API_KEY; issue #965): the assistant's model proxy only, in its runtime secret (secrets.tf), never an environment. sops key anthropic_api_key: a key of this project's own workspace (icwbt) in the owner's Anthropic organization, which carries the monthly spend limit. Required while assistant_enabled; while it is off it may be set (unused: no runtime secret holds it), so the key can be stored before the turn-on apply."
   type        = string
   default     = ""
   sensitive   = true
@@ -229,10 +229,6 @@ variable "anthropic_api_key" {
   validation {
     condition     = !var.assistant_enabled || can(regex("^sk-ant-\\S+$", var.anthropic_api_key))
     error_message = "assistant_enabled = true needs anthropic_api_key (sk-ant-…) in prod.sops.yaml (docs/deployment.md § The assistant)."
-  }
-  validation {
-    condition     = var.assistant_enabled || var.anthropic_api_key == ""
-    error_message = "anthropic_api_key must be empty while assistant_enabled is false: remove it from prod.sops.yaml, or turn the assistant on."
   }
 }
 

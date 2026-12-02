@@ -1544,14 +1544,19 @@ run "refuses_a_key_with_whitespace" {
   expect_failures = [var.anthropic_api_key]
 }
 
-run "off_refuses_a_key" {
+# The key may be stored before the turn-on apply: while the assistant is off it
+# is accepted and unused, since no runtime secret, proxy or role exists.
+run "off_accepts_a_stored_key_unused" {
   command = plan
 
   variables {
     anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
   }
 
-  expect_failures = [var.anthropic_api_key]
+  assert {
+    condition     = !contains(keys(aws_secretsmanager_secret.runtime), "model") && length(aws_lambda_function.assistant_model) == 0
+    error_message = "Off, a stored key creates nothing: no model runtime secret and no proxy."
+  }
 }
 
 run "refuses_unreserved_assistant_concurrency" {

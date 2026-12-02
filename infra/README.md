@@ -267,23 +267,27 @@ browser ──HTTPS──► CloudFront + WAF (us-east-1 ACL)      icwbt.jaredho
   1. In the Anthropic Console (platform.claude.com), in the owner's
      organization, open the project's own workspace (`icwbt`), set its
      monthly spend limit to `assistant_budget_monthly_usd` (USD 100 on the
-     defaults), and create an API key in that workspace. The key is shown
+     defaults; the organization's own limit caps it too), and create an API
+     key in that workspace, on a service account, not a person. The key is shown
      once: put it straight into the sops file, never a terminal or a note.
   2. Add `anthropic_api_key` to `prod.sops.yaml` (`prod.sops.yaml.example`
-     shows the line) and set `assistant_enabled = true` in
-     `prod.tfvars.sops`, in the same change: the plan refuses the key while
-     the assistant is off, and the switch without the key. Raise
+     shows the line). It may sit there while the assistant is off (unused;
+     the plan refuses only the switch without the key). The sops edit
+     rewrites the runtime secrets (`tf.sh` takes `runtime_secret_version`
+     from the file's `sops.lastmodified`); nothing to bump by hand.
+     **Release `backend@…` with this code before the apply:** the API it
+     replaces refuses `ASSISTANT_PROVIDER=anthropic` at start.
+     Then set `assistant_enabled = true` and `assistant_budget_monthly_usd`
+     to the workspace's spend limit in `prod.tfvars.sops`, and raise
      `budget_monthly_usd` by ~$10 for the assistant's fixed AWS cost
-     (§ Cost). The sops edit itself rewrites the runtime secrets
-     (`tf.sh` takes `runtime_secret_version` from the file's
-     `sops.lastmodified`); nothing to bump by hand.
+     (§ Cost).
   3. Check the Lambda quota covers the assistant's 2 and the proxy's 2
      (step 3; `scripts/preapply-check.sh` counts both), then plan and apply
      through `scripts/tf.sh`.
   4. Re-run the templates repo's `export-tf-vars.sh infra/` so the
      repository variables `ASSISTANT_FUNCTION_NAME` and
      `ASSISTANT_MODEL_FUNCTION_NAME` exist (from the outputs of the same
-     names), then release `backend@…`: the deploy updates the proxy, then
+     names), then deploy `backend@…` again: the deploy updates the proxy, then
      the assistant (each step tries its conventional name when its variable
      is unset, and skips with a notice while the function doesn't exist).
   5. Run `scripts/postapply-check.sh`: `assistant-config` (the assistant

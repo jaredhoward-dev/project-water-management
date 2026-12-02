@@ -92,21 +92,24 @@ The checklist for these is issue #62; the history scrub is #63.
          2026-12-01, Privacy §5–§7) is live with the `web@` release that
          ships the panel, and that the client accepts the transfer below
          (operator agreement clause 6.1 and 11.4).
-      2. Create the workspace `icwbt` in the estate's Anthropic organization
-         at platform.claude.com, set its monthly spend limit (at
-         `assistant_budget_monthly_usd`, $100), create its API key, and add
-         the vendor registry row (Anthropic, workspace `icwbt`).
-      3. Put the key in `infra-secrets/water-management/prod.sops.yaml` as
-         `anthropic_api_key`, and bump `runtime_secret_version`.
-      4. Set `assistant_enabled = true` in `prod.tfvars.sops` (and
-         `budget_monthly_usd` raised by the fixed cost, deployment-tiers.md
-         § The assistant), plan, and apply through `scripts/tf.sh`. Check
-         the Lambda concurrency quota covers the two new reservations
-         (infra/README.md § Operator steps).
+      2. Done 2026-12-01 (issue #965): the workspace `icwbt`, its $50
+         monthly spend limit (the organization's limit is also $50) with an
+         alert at $40, and its key on the service account `icwbt-prod`, in
+         `infra-secrets/water-management/prod.sops.yaml` as
+         `anthropic_api_key` (it may sit there while the assistant is off).
+         Still to do: the vendor registry row (Anthropic, workspace `icwbt`).
+      3. Release `backend@…` with this code first: the API it replaces
+         refuses `ASSISTANT_PROVIDER=anthropic`, so the apply must follow.
+      4. Set `assistant_enabled = true` and `assistant_budget_monthly_usd =
+         50` (the spend limit) in `prod.tfvars.sops`, raise
+         `budget_monthly_usd` by the fixed cost (deployment-tiers.md § The
+         assistant), check the Lambda concurrency quota covers the two new
+         reservations (infra/README.md § Operator steps), then plan and
+         apply through `scripts/tf.sh`.
       5. Re-run the templates repo's `scripts/export-tf-vars.sh infra/` so
          the repository variables `ASSISTANT_FUNCTION_NAME` and
-         `ASSISTANT_MODEL_FUNCTION_NAME` exist, then release `backend@…`:
-         the deploy skips each Lambda's code until its variable exists.
+         `ASSISTANT_MODEL_FUNCTION_NAME` exist, then deploy `backend@…`
+         again so the assistant and the proxy get their code.
       6. Run `infra/scripts/postapply-check.sh`, ask one question in a
          project, then check the workspace's usage page shows the call and
          that the `assistant-*` alarms are OK.
