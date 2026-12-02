@@ -8,12 +8,17 @@
 // On a phone it stacks. A dam beside the river's surface use is the take at the river intake, its draws shown
 // beside it, not added (engine 1.82.0, issue #513); a dam on the river shows its losses beside its use, not counted
 // (engine 1.83.0, #507 item 7). Synthetic data only.
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { expectNoViolations } from '../support/a11y.ts';
 import { addAllocation, compareCard, openAllocations, seedManyAllocations, volumesCard } from '../support/allocations.ts';
 import { addMember, createProject, createRun, node, putModel, putSeries, seedRunnableProject, syntheticRain, updateSettings } from '../support/api.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { expectNoSidewaysScroll } from '../support/reflow.ts';
+
+// uPlot's own stylesheet, which the app loads with its first line chart and keeps for the rest of the visit.
+const UPLOT_CSS = createRequire(fileURLToPath(new URL('../../frontend/package.json', import.meta.url))).resolve('uplot/dist/uPlot.min.css');
 
 const header = (page: Page) => page.getByTestId('section-header');
 const detail = (page: Page) => page.getByTestId('allocation-unit');
@@ -391,7 +396,9 @@ test('the over/under-use chart: every unit and source with a volume in the listâ
 	await page.emulateMedia({ colorScheme: 'light' });
 
 	// Drawn px for px at its box's width, so its text stays 11 px: at 1440, and on a phone, where each label takes
-	// its own line above its marks.
+	// its own line above its marks. With uPlot's stylesheet on the page, as after any line chart on another tab: its
+	// global .uplot rule once shrank this figure to its narrowest word.
+	await page.addStyleTag({ path: UPLOT_CSS });
 	for (const [label, viewport] of [
 		['desktop', { width: 1440, height: 960 }],
 		['phone', { width: 390, height: 844 }]
@@ -401,6 +408,9 @@ test('the over/under-use chart: every unit and source with a volume in the listâ
 		await expect
 			.poll(() => figure.evaluate((f) => Math.abs(Number(f.getAttribute('data-width')) - Math.round(f.clientWidth))), { message: label })
 			.toBeLessThanOrEqual(1);
+		// The whole width of its box (up to its 900 px cap), not a column the width of its caption's longest word.
+		const fill = await figure.evaluate((f) => ({ own: f.getBoundingClientRect().width, box: f.parentElement!.clientWidth }));
+		expect(fill.own, label).toBeGreaterThanOrEqual(Math.min(900, fill.box) - 1);
 		const smallest = await plot.locator('svg text').evaluateAll((ts) => Math.min(...ts.map((t) => t.getBoundingClientRect().height)));
 		expect(smallest, label).toBeGreaterThanOrEqual(11);
 		const firstLabel = await labels.first().boundingBox();
