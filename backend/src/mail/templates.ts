@@ -10,6 +10,7 @@ import { PLAN_ENDED_GRACE_DAYS } from '@water-management/engine/plans';
 import { DEFAULT_TIME_ZONE } from '../projects/timeZone.js';
 import { LOCALES, mailT, mailLanguage, type Locale, type MailTranslator } from './i18n/index.js';
 import type { Mail, MailKind } from './transport.js';
+import { PLAIN_RUN_REACHES, type ErratumReach, type Reach } from '../errata/reach.js';
 
 // The farmer-facing emails (verify, reset, the farmer invite) take their
 // words from the catalogue in ./i18n (WP-2.5). The workspace's own emails
@@ -514,60 +515,156 @@ export type ErratumNoticeFacts = {
 	projectName: string;
 	/**
 	 * Every erratum the owner is told about in this email, oldest id first: each
-	 * with what docs/engine-errata.md says (the engine's ENGINE_ERRATA) and how
-	 * many of the project's runs were made by an affected engine (or with an
-	 * affected fit) when it was swept. At least one.
+	 * with what docs/engine-errata.md says (the engine's ENGINE_ERRATA) and what
+	 * of the project it reaches (errata/reach.ts: the things of its kind made on
+	 * an affected engine, counted as the recipient). At least one.
 	 */
 	errata: {
 		erratum: { id: string; keyedOn: 'run' | 'fit'; firstAffected: string; fixedIn: string | null; severity: string; appliesWhen: string; summary: string };
-		runCount: number;
+		reach: ErratumReach;
 	}[];
 };
 
-/** One erratum's paragraphs: what goes wrong, when, which runs, and what to do. */
-function erratumParagraphs(projectName: string, e: ErratumNoticeFacts['errata'][number]['erratum'], runCount: number): string[] {
-	const runs = `${runCount} ${runCount === 1 ? 'run' : 'runs'}`;
-	const range = `${e.firstAffected}${e.fixedIn ? ` up to (not including) ${e.fixedIn}` : ' or later'}`;
-	const made =
-		e.keyedOn === 'fit'
-			? `${runs} in ${projectName} ${runCount === 1 ? 'uses' : 'use'} parameters from an automatic calibration made by engine ${range}, which had this bug.`
-			: `${runs} in ${projectName} ${runCount === 1 ? 'was' : 'were'} made by engine ${range}, which had this bug.`;
+type NoticeErratum = ErratumNoticeFacts['errata'][number]['erratum'];
+
+const severity = (e: NoticeErratum) => `severity ${e.severity.toLowerCase()}`;
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const wasWere = (n: number) => (n === 1 ? 'was' : 'were');
+
+/**
+ * The engines an erratum's range covers, after "made by", "run on" or "built
+ * on": the docs' 0.0.0 (present since the first recorded engine) in words.
+ */
+export function engineRange(e: Pick<NoticeErratum, 'firstAffected' | 'fixedIn'>): string {
+	const upTo = e.fixedIn ? ` up to (not including) ${e.fixedIn}` : '';
+	if (e.firstAffected === '0.0.0') return e.fixedIn ? `any engine since the first,${upTo}` : 'any engine since the first';
+	return `engine ${e.firstAffected}${e.fixedIn ? upTo : ' or later'}`;
+}
+
+/** What the reach is, in the summary's "they reach only …". */
+const REACH_NOUN: Record<Exclude<Reach, 'run' | 'ensemble'>, string> = {
+	scenario: 'scenarios',
+	application: 'applications',
+	cumulative: 'cumulative impacts',
+	paired: 'paired uncertainty bands',
+	outlook: 'seasonal outlooks',
+	evidence: 'evidence reports'
+};
+
+/** How much of the project one erratum reaches, on an affected engine (errata/reach.ts says what can be told). */
+function reachSentence(projectName: string, e: NoticeErratum, r: ErratumReach): string {
+	const on = engineRange(e);
+	const P = projectName;
+	const plainSafe = ' A plain run is unaffected.';
+	switch (r.reach) {
+		case 'run':
+			return e.keyedOn === 'fit'
+				? `${count(r.count, 'run', 'runs')} in ${P} ${r.count === 1 ? 'uses' : 'use'} parameters from an automatic calibration made by ${on}.`
+				: `${count(r.count, 'run', 'runs')} in ${P} ${wasWere(r.count)} made by ${on}.`;
+		case 'ensemble':
+			return `${count(r.count, 'uncertainty ensemble', 'uncertainty ensembles')} in ${P} ${wasWere(r.count)} run on ${on}. It changes the band, not the run's own figures.`;
+		case 'paired':
+			return `${count(r.count, 'paired uncertainty band', 'paired uncertainty bands')} in ${P} ${wasWere(r.count)} run on ${on} against a baseline ensemble stored on another engine.${plainSafe}`;
+		case 'scenario': {
+			const runs = r.count - r.also;
+			const what = r.also ? `${count(runs, 'scenario run', 'scenario runs')} and ${count(r.also, 'cumulative impact', 'cumulative impacts')}` : count(runs, 'scenario run', 'scenario runs');
+			const submitted = r.submittedApplications ? ` (${r.submittedApplications} from a submitted application)` : '';
+			return `${what}${submitted} in ${P} ${wasWere(r.count)} made on ${on}.${plainSafe}`;
+		}
+		case 'application': {
+			const submitted = r.submittedApplications ? `, ${r.submittedApplications} of them from a submitted application` : '';
+			const packs = r.also ? ` ${count(r.also, 'evidence pack', 'evidence packs')} of an application ${wasWere(r.also)} built from one or on that engine (${r.issuedPacks} still issued).` : '';
+			return `${count(r.count, 'application run', 'application runs')} (scenario runs classed against an applicant's units) in ${P} ${wasWere(r.count)} made on ${on}${submitted}.${packs}${plainSafe}`;
+		}
+		case 'cumulative':
+			return `${count(r.count, 'cumulative impact assessment', 'cumulative impact assessments')} in ${P} ${wasWere(r.count)} run on ${on}.${plainSafe}`;
+		case 'outlook': {
+			const published = r.publishedOutlooks ? `, and ${count(r.publishedOutlooks, 'publication', 'publications')} to farmers came from that engine` : '';
+			return `${count(r.count, 'seasonal outlook', 'seasonal outlooks')} in ${P} ${wasWere(r.count)} made on ${on}${published}.${plainSafe}`;
+		}
+		case 'evidence':
+			return r.count
+				? `${count(r.count, 'evidence pack', 'evidence packs')} of ${P} ${wasWere(r.count)} built on ${on} (${r.issuedPacks} still issued).`
+				: `No evidence pack of ${P} was built on ${on}; it matters only for an evidence report printed from the app on that engine, which isn't recorded (${count(r.engineRuns, 'run', 'runs')} of ${P} ${wasWere(r.engineRuns)} made on it).`;
+	}
+}
+
+/** One erratum's paragraphs: what goes wrong (after `lead`, which names it), when, what of the project it reaches, and the fix. */
+function erratumParagraphs(projectName: string, e: NoticeErratum, r: ErratumReach, lead: string): string[] {
 	return [
-		`We confirmed a bug in the model engine (${e.id}, severity ${e.severity.toLowerCase()}): ${e.summary}.`,
+		`${lead}: ${e.summary}.`,
 		`It changes results only when: ${e.appliesWhen}.`,
-		made,
-		e.fixedIn
-			? `It is fixed in engine ${e.fixedIn}. Check whether the conditions apply to your catchment; if they do, re-run on the current engine and compare the two runs. The affected runs are marked in the app, and their validation statement, sign-off and evidence report list ${e.id}.`
-			: `It is not fixed yet. Check whether the conditions apply to your catchment; if they do, treat the affected figures with care until it is. The affected runs are marked in the app, and their validation statement, sign-off and evidence report list ${e.id}.`
+		reachSentence(projectName, e, r),
+		e.fixedIn ? `It is fixed in engine ${e.fixedIn}.` : 'It is not fixed yet.'
 	];
+}
+
+/** The issued work any listed erratum reaches, by kind, with the errata that reach it; empty for none. */
+function issuedWork(errata: ErratumNoticeFacts['errata']): string[] {
+	const kinds: [string, (r: ErratumReach) => boolean][] = [
+		['issued evidence packs', (r) => r.issuedPacks > 0],
+		['submitted applications', (r) => r.submittedApplications > 0],
+		['outlooks published to farmers', (r) => r.publishedOutlooks > 0]
+	];
+	return kinds.flatMap(([what, keep]) => {
+		const ids = errata.filter((x) => keep(x.reach)).map((x) => x.erratum.id);
+		return ids.length ? [`${what} (${listText(ids)})`] : [];
+	});
 }
 
 /**
  * Confirmed engine bugs may affect results in a project (issue #103, the
  * known-defect procedure; docs/legal/known-defect-procedure.md). Sent by the
  * worker (errata/notices.ts) once per owner and project for each sweep,
- * listing every erratum newly found to touch the project's runs (411: a
- * release that adds five errata sends one email, not five), built as its
- * recipient. Each erratum says what goes wrong, when it changes results, how
- * many runs may be affected and what to do; it never says the results *are*
- * wrong, since a run is affected only when the erratum's conditions hold.
- * English, as the workspace is.
+ * listing every erratum newly found to touch the project (411: a release
+ * that adds five errata sends one email, not five), built as its recipient.
+ * Several errata open with a summary (issue #974): how many can change a
+ * plain run, whether issued work is involved, and the one thing to do; then
+ * each erratum says what goes wrong, when, how much of the project it
+ * reaches (only the things of its kind: errata/reach.ts) and its fix. It
+ * never says the results *are* wrong, since a thing is affected only when
+ * the erratum's conditions hold. English, as the workspace is.
  */
 export function erratumNoticeMail(to: string, f: ErratumNoticeFacts): Mail {
 	if (f.errata.length === 0) throw new Error('an erratum notice lists at least one erratum');
 	const ids = f.errata.map((x) => x.erratum.id);
 	const one = f.errata.length === 1;
-	const closing =
-		'If a run you published, signed or put in an evidence pack is affected, consider telling the people who rely on it. An issued pack keeps its own record, and its verify page lists the errata found since it was issued.';
-	const paragraphs = one
-		? erratumParagraphs(f.projectName, f.errata[0]!.erratum, f.errata[0]!.runCount)
-		: [
-				`We confirmed ${f.errata.length} bugs in the model engine that may affect runs in ${f.projectName}: ${listText(ids)}. Each is described below.`,
-				...f.errata.flatMap((x, i) => [`${i + 1} of ${f.errata.length}: ${x.erratum.id}`, ...erratumParagraphs(f.projectName, x.erratum, x.runCount)])
-			];
+	const issued = issuedWork(f.errata);
+	const issuedLine = issued.length
+		? `Issued work is involved: ${listText(issued)}.`
+		: `No issued evidence pack, submitted application or published outlook of ${f.projectName} was made on an affected engine.`;
+	const action = issued.length
+		? 'What to do: start with that issued work. Check each bug’s conditions; where they hold, re-run on the current engine and compare, and supersede an issued pack whose figures change.'
+		: `What to do: check whether each bug’s conditions hold in ${f.projectName}; only where they do, re-run on the current engine and compare.`;
+	const closing = [
+		'Every run made by an affected engine is marked May be affected in the app, whatever the bug reaches, and its validation statement, sign-off and evidence report list the bug.',
+		'If something you published, signed or put in an evidence pack is affected, consider telling the people who rely on it. An issued pack keeps its own record, and its verify page lists the errata found since it was issued.'
+	];
+	let paragraphs: string[];
+	if (one) {
+		const x = f.errata[0]!;
+		paragraphs = [...erratumParagraphs(f.projectName, x.erratum, x.reach, `We confirmed a bug in the model engine (${x.erratum.id}, ${severity(x.erratum)})`), issuedLine, action];
+	} else {
+		const plain = f.errata.filter((x) => PLAIN_RUN_REACHES.has(x.reach.reach)).map((x) => x.erratum.id);
+		const kinds = [...new Set(f.errata.map((x) => x.reach.reach).filter((r): r is keyof typeof REACH_NOUN => r in REACH_NOUN))].map((r) => REACH_NOUN[r]);
+		const plainLine =
+			plain.length === f.errata.length
+				? `Each of them can change a plain run or its uncertainty band.`
+				: plain.length
+					? `${plain.length} of them can change a plain run or its uncertainty band (${listText(plain)}); the other ${f.errata.length - plain.length} reach only ${listText(kinds)}.`
+					: `None of them changes a plain run: they reach only ${listText(kinds)}.`;
+		paragraphs = [
+			`We confirmed ${f.errata.length} bugs in the model engine that may affect results in ${f.projectName}: ${listText(ids)}.`,
+			plainLine,
+			issuedLine,
+			action,
+			'Each bug in detail:',
+			...f.errata.flatMap((x, i) => erratumParagraphs(f.projectName, x.erratum, x.reach, `${i + 1} of ${f.errata.length} (${x.erratum.id}, ${severity(x.erratum)})`))
+		];
+	}
 	return render('erratum_notice', to, one ? `Known engine bug ${ids[0]} may affect ${f.projectName} — ${PRODUCT}` : `${f.errata.length} known engine bugs may affect ${f.projectName} — ${PRODUCT}`, {
 		heading: one ? `A known engine bug may affect results in ${f.projectName}` : `Known engine bugs may affect results in ${f.projectName}`,
-		paragraphs: [...paragraphs, closing],
+		paragraphs: [...paragraphs, ...closing],
 		action: { label: 'Open the runs', url: sitePage(`/projects/${encodeURIComponent(f.projectId)}?tab=runs`) },
 		footer: [`You get this email because you own ${f.projectName}. The list of known engine bugs is published with the methodology (docs/engine-errata.md).`]
 	});

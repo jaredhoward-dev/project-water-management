@@ -1930,7 +1930,10 @@ were swept and who was mailed.
   own series), only `app_erratum_sweep` writes it.
 - **`erratum_notice`**: one notice per erratum, project and recipient, ever (411: the notices a sweep claims for one owner and project go out as one email listing every erratum, each keeping its own outcome)
   (the primary key), with `run_count` (the project's runs in range when
-  swept) and pack_notice's life (pending → sending → sent | skipped |
+  swept; the email no longer prints it: since issue #974 it counts, as the
+  recipient at send time, only the things each erratum reaches, from the
+  tables below, backend `errata/reach.ts`, and settles a notice whose
+  erratum reaches nothing in the project as skipped) and pack_notice's life (pending → sending → sent | skipped |
   failed). Personal: cascades with the account, in the data export
   (`erratumNotices`), purged **30 days** after it is settled. RLS: SELECT
   your own rows (`erratum_notice_own`); `water_app` holds `SELECT` only.
@@ -1943,6 +1946,13 @@ were swept and who was mailed.
   `inputs.settings.fitRecord.engineVersion`) is in [first affected, fixed
   in), compared numerically (`engine_version_key`), and queues each owner
   (project owner or team admin) with a confirmed, unsuppressed address.
+- **What an erratum reaches** (issue #974, `errata/reach.ts`, no SQL of its
+  own): read under the recipient's RLS when the email is built, grouped by
+  engine: `model_run` (`from_scenario`, `inputs.scenario.ownedNodeIds`, the
+  scenario's `status`, `run_fit_engine_versions`), `run_uncertainty` (paired
+  or not, and its baseline's engine), `assessment`, `seasonal_outlook` and
+  `outlook_publication` (completed ones, by their own `engine_version`), and
+  `evidence_pack` (its engine, its scenario run's, issued or not).
 - **`app_erratum_notice_claim`**, **`app_erratum_notice_finish`**,
   **`app_purge_erratum_notices(age ≥ 30 days)`**: as pack notices'.
 - Guards: `errata/notices.db.test.ts`, the catalogue (`READ_ONLY`,

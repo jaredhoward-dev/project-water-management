@@ -133,8 +133,11 @@
 			if (runId === s.baseRunId) baseError = msg(e);
 		}
 	}
+	// Keyed on the id alone: every re-read of the scenario (a save, a status move) replaces `s`, and an effect on `s`
+	// reloaded the same base, blanking it meanwhile, so the Yield panel and the change form unmounted and came back.
+	const baseRunId = $derived(s.baseRunId);
 	$effect(() => {
-		const id = s.baseRunId;
+		const id = baseRunId;
 		untrack(() => loadBase(id));
 	});
 	const baseInput = $derived(baseRun ? snapshotInput(baseRun.model, baseRun.settings) : null);

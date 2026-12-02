@@ -36,7 +36,10 @@ those.
 one), what it is keyed on, the first affected version, the version that fixed
 it (`open` while it isn't), the conditions under which results change, and where it is
 documented. Then run `pnpm gen:liability`;
-`packages/engine/src/liability/errata.test.ts` fails until you do.
+`packages/engine/src/liability/errata.test.ts` fails until you do. Then put
+its id on its line of [§ What each erratum reaches](#what-each-erratum-reaches)
+and in backend `errata/reach.ts` (`ERRATUM_REACH`); `errata/reach.test.ts`
+fails until both name it.
 
 **What a new row does** ([legal/known-defect-procedure.md](./legal/known-defect-procedure.md),
 issue #103). Once the release that carries it is deployed, every run in its
@@ -44,7 +47,11 @@ range is tagged **May be affected** in the run list and its header (the API's
 `errata` on each run), and on the next worker tick each project holding such
 a run has its owners emailed once (153_erratum_notices): one email per owner
 and project lists every new erratum that touches it, so a release that adds
-several rows sends one email per catchment, not one per row (411). Changing
+several rows sends one email per catchment, not one per row (411). The email
+counts, for each erratum, only the things of its kind made on an affected
+engine ([§ What each erratum reaches](#what-each-erratum-reaches)), leaves out
+an erratum that reaches nothing in the project, and opens with a summary when
+it lists several (issue #974). Changing
 a row's range later sweeps again, mailing only owners not mailed about it
 before.
 
@@ -53,7 +60,12 @@ applications, paired bands, cumulative impacts and evidence packs. A plain
 catchment run on an affected engine is unaffected by them (base runs on
 1.117.0 and 1.123.0 agree exactly, for every example catchment and 150
 random networks), though the version range still tags it **May be
-affected**. Each row's *What goes wrong* ends with what to do.
+affected**. Each row's *What goes wrong* ends with what to do. The same holds
+for ER-38 … ER-43 and ER-46; of the release that added ER-32 … ER-46, only
+ER-44 (an ensemble's band) and ER-45 can change what a plain run shows.
+
+**First affected 0.0.0** means the behaviour was there in the first recorded
+engine. The email says "any engine since the first", never 0.0.0.
 
 ## Errata
 
@@ -105,3 +117,25 @@ affected**. Each row's *What goes wrong* ends with what to do.
 | ER-44 | run | 0.26.0 | 1.123.4 | Low | An uncertainty ensemble that varies the observed record (`records`, the default when a project has both a gauge and a logger record) where one record has no scored day before the split date (it starts after the primary record's median scored day) | Every member sampled to be judged on that record was rejected on skill, though it was never scored, so the ensemble kept about half the members it should have (more often fell below the 30-member gate, with no percentiles), and the rejection counts blamed skill. What to do: re-run the ensemble on the current engine, which leaves that record out by default (with a note) and refuses it when asked for by name. An ensemble on one record is unaffected | model.md §2.10e (*Held-out coverage*) |
 | ER-45 | run | 1.106.0 | 1.123.4 | Low | A calibration location at a gauge (a ticked row of `settings.calibrationZones`) whose calibration window ends before it starts, or names a day that doesn't exist (only through an import or settings saved before the API checked calendar days) | The top-level window in either case scores the whole record (warned), but the row's didn't: a reversed window scored no day, so the run's statistics at that gauge read "not computed" and a fit there was refused for having no observed days; an impossible day failed the whole run. What to do: re-run on the current engine, which reads the row's window as the top level's and warns (`calibration.zone.windowReversed`); swap the window's dates if the whole record isn't what was meant, and refit that location | model.md §2.10n (a row's window) |
 | ER-46 | run | 1.77.0 | 1.123.4 | Low | An evidence report whose runs' daily outlet EWR came from the Desktop Reserve Model (`settings.ewrDailySource` a TAB file or percentile tables, engine ≥ 1.77.0); or, on engine ≥ 1.116.0, the daily EWR's months met (`ewrDailyMonths`) of a forecast run whose tail completes a calendar month after the one it starts inside (a forecast series longer than a month, as an upload can be; the 16-day feed's can't), with months not met on both sides of that month. A day whose EWR or simulated outflow isn't a finite number is now unassessed too (never met), but no known input produces one, since the pragmatic EWR and the DRM tables are read as finite numbers, so that part changes no run | The report's days below the EWR, shortfall, first-site-below-the-works and served-while-failing rows, and page 1's combined row, named the pragmatic EWR as their basis though the runs were judged against the DRM table: the figures were right, the requirement they were said to be judged by was not. And the longest run of months not met counted across the month the tail starts inside, which isn't assessed, so two separate runs of months not met read as one longer run. What to do: rebuild the evidence report on the current engine, which names the DRM table, and re-issue (supersede) any pack made from it; re-run a forecast run to recount its longest run. The days not met, the shortfall and the months met are unaffected | design/evidence-report.md (each measure's basis, `basisDaily`); model.md §2.9h (`longestNotMetRun`, `unassessedMonths`), §2.4 (the outlet test, `outletEwrDays`) |
+
+## What each erratum reaches
+
+What kind of thing each erratum can change, so what the known-defect email
+counts for it in a project (issue #974, backend `errata/reach.ts`, which
+`errata/reach.test.ts` holds to this table). Each count is of the things made
+on an affected engine; the row's *Applies when* says which of them actually
+change, which the stored data can't test. The engine that decides is the
+thing's own (a pack's, an outlook's, an ensemble's), except for runs. Kept
+apart from the errata table because that table's columns are printed into
+hashed statements.
+
+| Reach | Errata | Counted in the email | Can change a plain run |
+| --- | --- | --- | --- |
+| `run` | ER-1, ER-2, ER-3, ER-4, ER-5, ER-6, ER-7, ER-8, ER-9, ER-10, ER-11, ER-12, ER-13, ER-14, ER-15, ER-16, ER-17, ER-18, ER-19, ER-20, ER-21, ER-22, ER-24, ER-25, ER-26, ER-27, ER-28, ER-29, ER-31, ER-45 | Runs made by an affected engine (a `fit` erratum: runs whose parameters came from an affected fit) | yes |
+| `ensemble` | ER-30, ER-44 | Uncertainty ensembles run on an affected engine | its band, not its figures |
+| `paired` | ER-34 | Paired uncertainty bands run on an affected engine whose baseline ensemble was stored on another engine | no |
+| `scenario` | ER-37, ER-40 | Scenario runs made by an affected engine, and cumulative impacts run on one | no |
+| `application` | ER-32, ER-33, ER-39 | Scenario runs classed against an applicant's units (`ownedNodeIds`) made by an affected engine, those of a submitted or decided application, and the application packs built on or from one | no |
+| `cumulative` | ER-36 | Cumulative impact assessments run on an affected engine | no |
+| `outlook` | ER-23, ER-41, ER-42, ER-43 | Seasonal outlooks made on an affected engine, and the publications to farmers from one | no |
+| `evidence` | ER-35, ER-38, ER-46 | Evidence packs built on an affected engine, and which are still issued (an evidence report printed without a pack isn't recorded, so the erratum is mentioned while any run is on an affected engine) | no |
