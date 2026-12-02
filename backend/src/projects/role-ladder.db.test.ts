@@ -19,7 +19,11 @@
 //     none of the owner's data changes; a farmer gets 403 from every
 //     contributor route; an editor gets 403 from every owner-only route;
 //   - a farmer or contributor asking an allowed route for an id that isn't
-//     there gets 404, never data.
+//     there gets 404, never data;
+//   - an analyst (434/435, issue #960) passes every check a viewer passes,
+//     gets 403 from every route above viewer, gets what a viewer gets from
+//     each lower-role write except ANALYST_WRITES, and changes nothing of the
+//     baseline while making and running a scenario of their own.
 //
 // Positive controls (CLAUDE.md rule 5): the farmer passes the role check of
 // every farmer route, the contributor of every farmer and contributor route,
@@ -99,6 +103,17 @@ const LOWER_ROLE_WRITES = new Map<string, { why: string; viewer: number }>([
 	['POST /projects/:id/packs/:packId/signoffs', { why: 'an editor, or the application’s appointed specialist (app_pack_specialist, 167); a viewer signs nothing', viewer: 403 }],
 	// The assistant (262, issue #610): a viewer chats read-only (its tools run read-only as them); the sweep runs with ASSISTANT_PROVIDER off, so 404 assistant_off.
 	['POST /projects/:id/assistant/messages', { why: 'a viewer asks the assistant; it only reads, as them, and writes only their usage counters', viewer: 404 }]
+]);
+
+/**
+ * The lower-role writes where an analyst gets something other than a viewer
+ * (435, issue #960), why, and what the sweep's analyst gets. They act on the
+ * owner's rows, as the viewer does: the owner's team scenario isn't theirs to
+ * change, so of the scenario writes only making one and running one pass.
+ */
+const ANALYST_WRITES = new Map<string, { why: string; analyst: number }>([
+	['POST /projects/:id/scenarios', { why: 'an analyst makes a team scenario, theirs to change (scenario_insert_analyst)', analyst: 201 }],
+	['POST /projects/:id/scenarios/:sid/runs', { why: 'an analyst runs any team scenario; the run is theirs, under their own cap (model_run_insert_analyst)', analyst: 201 }]
 ]);
 
 /** Routes only an owner may call, and why. */
@@ -294,11 +309,14 @@ async function snapshot() {
 const minRole = new Map<string, Role>();
 const viewerStatus = new Map<string, number>();
 let before: Awaited<ReturnType<typeof snapshot>>;
+let analyst: User;
 
 afterAll(() => clearLadderJobs(ctx));
 
 beforeAll(async () => {
 	Object.assign(ctx, await buildLadder('L'));
+	analyst = await signUp('Lanalyst');
+	expect((await ctx.owner.call('POST', `/projects/${ctx.projectId}/members`, { email: analyst.email, role: 'analyst' })).status).toBe(201);
 	before = await snapshot();
 
 	// The inventory: every route as the viewer, recording the role it asks for.
@@ -320,7 +338,7 @@ describe('the role ladder inventory', () => {
 	});
 
 	it('lists no route that no longer exists', () => {
-		for (const r of [...LOWER_ROLE_WRITES.keys(), ...OWNER_ONLY.keys(), ...EDITOR_READS.keys(), ...BELOW_VIEWER.keys(), ...Object.keys(SAMPLE)]) expect(routes, r).toContain(r);
+		for (const r of [...LOWER_ROLE_WRITES.keys(), ...ANALYST_WRITES.keys(), ...OWNER_ONLY.keys(), ...EDITOR_READS.keys(), ...BELOW_VIEWER.keys(), ...Object.keys(SAMPLE)]) expect(routes, r).toContain(r);
 	});
 
 	it('needs editor for every write but the listed lower-role ones', () => {
@@ -342,7 +360,7 @@ describe('the role ladder inventory', () => {
 	});
 
 	it('gives every allowlist entry a reason', () => {
-		for (const [r, e] of [...LOWER_ROLE_WRITES, ...BELOW_VIEWER]) expect(e.why.length, r).toBeGreaterThan(20);
+		for (const [r, e] of [...LOWER_ROLE_WRITES, ...ANALYST_WRITES, ...BELOW_VIEWER]) expect(e.why.length, r).toBeGreaterThan(20);
 		for (const [r, why] of [...OWNER_ONLY, ...EDITOR_READS]) expect(why.length, r).toBeGreaterThan(20);
 	});
 });
@@ -391,6 +409,63 @@ describe('lower roles are refused what is above them', () => {
 	});
 });
 
+// After the viewer's snapshot tests and before the editor's sweep (which
+// deletes the owner's scenario and note for real): the analyst's sweep writes
+// what an analyst may (a scenario, a run of one), on the rows the viewer's did.
+describe('an analyst reads as a viewer and writes only team scenarios', () => {
+	const status = new Map<string, number>();
+	const failed = new Map<string, string | undefined>();
+	let start: Awaited<ReturnType<typeof snapshot>>;
+	beforeAll(async () => {
+		start = await snapshot();
+		for (const route of routes) {
+			const r = await probe(analyst, route);
+			status.set(route, r.status);
+			failed.set(route, r.checks.find((c) => !c.ok)?.min);
+		}
+	}, 120_000);
+
+	it('lists only lower-role writes (the analyst writes nothing an editor route guards)', () => {
+		for (const r of ANALYST_WRITES.keys()) expect(LOWER_ROLE_WRITES.has(r), r).toBe(true);
+	});
+
+	it('answers the analyst 403 on every route that needs editor or owner, at that check', () => {
+		const above = routes.filter((r) => rank[minRole.get(r)!] > rank.viewer);
+		expect(above.length).toBeGreaterThan(50);
+		expect(above.filter((r) => status.get(r) !== 403 || failed.get(r) !== minRole.get(r)).map((r) => `${r} → ${status.get(r)} (${failed.get(r)})`)).toEqual([]);
+	});
+
+	it('positive control: passes the role check of every route a viewer passes', () => {
+		const reads = routes.filter((r) => minRole.has(r) && rank[minRole.get(r)!] <= rank.viewer);
+		expect(reads.length).toBeGreaterThan(50);
+		expect(reads.filter((r) => failed.get(r) !== undefined).map((r) => `${r} → ${status.get(r)}`)).toEqual([]);
+	});
+
+	it('gets what a viewer gets from each lower-role write, but the listed analyst writes', () => {
+		const got = [...LOWER_ROLE_WRITES].map(([r]) => [r, status.get(r)]);
+		expect(got).toEqual([...LOWER_ROLE_WRITES].map(([r, e]) => [r, ANALYST_WRITES.get(r)?.analyst ?? e.viewer]));
+	});
+
+	it('left the baseline as it was: one more scenario and one more scenario run, both theirs', async () => {
+		const now = await snapshot();
+		const { scenarios: s0, runs: r0, project: p0, ...rest0 } = start;
+		const { scenarios: s1, runs: r1, project: p1, ...rest1 } = now;
+		expect(rest1).toEqual(rest0);
+		// The project's last run is any run's, a scenario's included.
+		expect({ ...p1, lastRunAt: null }).toEqual({ ...p0, lastRunAt: null });
+		// Their scenario and run (positive control: the sweep did write); every other row as it was.
+		const made = s1.scenarios.filter((x: { id: string }) => !s0.scenarios.some((y: { id: string }) => y.id === x.id));
+		expect(made.map((x: { ownerUserId: string; origin: string }) => [x.ownerUserId, x.origin])).toEqual([[analyst.id, 'team']]);
+		// The owner's scenario they ran gained a run (runCount, lastRun); nothing else of it moved.
+		const bare = (l: { id: string; runCount?: number; lastRun?: unknown }[]) => l.map(({ runCount: _n, lastRun: _l, ...x }) => x);
+		expect(bare(s1.scenarios.filter((x: { id: string }) => s0.scenarios.some((y: { id: string }) => y.id === x.id)))).toEqual(bare(s0.scenarios));
+		const newRuns = r1.filter(([id]: [string]) => !r0.some(([x]: [string]) => x === id)).map(([id]: [string]) => id);
+		expect(newRuns).toHaveLength(1);
+		expect(await asOwner('SELECT created_by, scenario_id FROM model_run WHERE id = $1', [newRuns[0]])).toEqual([{ created_by: analyst.id, scenario_id: ctx.ids.sid }]);
+		expect(r1.filter(([id]: [string]) => r0.some(([x]: [string]) => x === id))).toEqual(r0);
+	});
+});
+
 describe('an editor is refused the owner-only routes', () => {
 	it('answers the editor 403 on every owner-only route, at the owner check', async () => {
 		const wrong: string[] = [];
@@ -411,7 +486,8 @@ describe('an editor is refused the owner-only routes', () => {
 	it('left the owner-only state as it was', async () => {
 		const now = await snapshot();
 		for (const k of ['members', 'invites', 'farmers', 'feeds', 'shareLinks', 'keys'] as const) expect(now[k], k).toEqual(before[k]);
-		expect(now.project).toEqual(before.project);
+		// The analyst's scenario run (above) moved the project's last run; nothing else of it.
+		expect({ ...now.project, lastRunAt: null }).toEqual({ ...before.project, lastRunAt: null });
 	});
 
 	it('positive control: the editor passes the role check of every route that needs editor or less', async () => {

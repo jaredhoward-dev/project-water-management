@@ -1,6 +1,7 @@
 // Tabs by role (issue #6, docs/ui.md § Tabs by role, lib/workspace/tabs.ts):
-// owners and editors see every tab; a viewer sees Overview, Data and Runs &
-// results, with the model inputs behind "Show model inputs". Presentation
+// owners and editors see every tab; a viewer (and an analyst, issue #960)
+// sees Overview, Data and Runs & results, with the model inputs behind "Show
+// model inputs". Presentation
 // only: a deep link to a hidden tab still opens it. On top of the role, History
 // and Applications are hidden until a person chooses their own sections
 // (DEFAULT_HIDDEN_TABS, Allocations showing since issue #444;
@@ -102,6 +103,20 @@ test('a viewer sees the short tab set and turns on "Show model inputs"', async (
 	await expect(strip(v).getByRole('link', { name: 'Network' })).toHaveAttribute('aria-current', 'page');
 	await strip(v).getByRole('link', { name: 'Summary' }).click();
 	await expect.poll(() => tabNames(v)).toEqual(SHORT);
+});
+
+test('an analyst sees a viewer’s tabs and toggle (issue #960)', async ({ page, owner, signIn }) => {
+	void owner;
+	const project = await createProject(page.request, 'Tabs for an analyst');
+	const analyst = await signIn('Tabs analyst');
+	await addMember(page.request, project.id, analyst.user.email, 'analyst');
+	const a = analyst.page;
+	await showAllSections(a.request);
+	await a.goto(`/projects/${project.id}`);
+	await expect.poll(() => tabNames(a)).toEqual(SHORT);
+	await expect(toggle(a)).not.toBeChecked();
+	await toggle(a).check();
+	await expect.poll(() => tabNames(a)).toEqual(VIEWER_ALL);
 });
 
 test('a deep link to a hidden tab still opens it for a viewer', async ({ page, owner, signIn }) => {

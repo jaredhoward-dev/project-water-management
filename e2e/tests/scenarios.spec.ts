@@ -10,7 +10,8 @@
 // change at a time (an edit group: the half-made edit says why, the finished
 // one applies); override mode records table edits, and text a number field
 // can't take there blocks its Record without reaching the page's save bar; a
-// viewer reads it all but changes nothing.
+// viewer reads it all but changes nothing; an analyst runs an editor's
+// scenario but changes only their own (issue #960).
 // Axe-scanned in both themes and on a phone.
 import type { Page } from '@playwright/test';
 import { expectNoViolations } from '../support/a11y.ts';
@@ -511,6 +512,44 @@ test('a viewer reads a scenario and its comparison but changes nothing', async (
 	await expect(viewer.page.getByTestId('proposer-summary')).toHaveText('Upper farm');
 	await openDetails(viewer.page, 'proposer-fold');
 	await expect(viewer.page.getByRole('group', { name: "The proposer's hydrological units" }).getByLabel('Upper farm')).toBeDisabled();
+});
+
+test('an analyst runs an editor’s scenario without changing it, and changes only the one they made (issue #960)', async ({ page, owner, signIn }) => {
+	void owner;
+	const { project, runId, upper, scenarioId } = await seedScenario(page, 'Scenario analyst');
+	const analyst = await signIn('Scenario analyst');
+	await addMember(page.request, project.id, analyst.user.email, 'analyst');
+	const a = analyst.page;
+
+	// The owner's scenario: they run it, and nothing else.
+	await a.goto(`/projects/${project.id}?tab=scenarios&scenario=${scenarioId}`);
+	await expect(a.getByText('Analyst.', { exact: true })).toBeVisible();
+	await expect(changes(a).getByRole('listitem')).toContainText(RAISE);
+	for (const name of ['Undo', 'Submit', 'Delete scenario', 'Rename', 'Edit in the model tables']) {
+		await expect(a.getByRole('button', { name, exact: true })).toHaveCount(0);
+	}
+	await expect(changes(a).getByRole('button', { name: /^Remove change/ })).toHaveCount(0);
+	await a.getByRole('button', { name: 'Run scenario' }).click();
+	const compare = a.getByRole('region', { name: 'Scenario against its base' });
+	await expect(compare.getByRole('region', { name: 'Headline results' })).toBeVisible();
+
+	// Their own (made through the API as them): rename and delete, never a status move.
+	const res = await a.request.post(`${API_URL}/projects/${project.id}/scenarios`, {
+		data: { name: 'Analyst what-if', baseRunId: runId, ops: [{ op: 'node.set', nodeId: upper, field: 'damCapacityM3', value: 200_000 }] }
+	});
+	expect(res.status()).toBe(201);
+	const mine = ((await res.json()) as { scenario: { id: string } }).scenario.id;
+	await a.goto(`/projects/${project.id}?tab=scenarios&scenario=${mine}`);
+	await expect(a.getByRole('region', { name: 'Analyst what-if', exact: true })).toBeVisible();
+	await expect(a.getByRole('button', { name: 'Rename', exact: true })).toBeVisible();
+	await expect(a.getByRole('button', { name: 'Run scenario' })).toBeEnabled();
+	await expect(a.getByRole('button', { name: 'Submit', exact: true })).toHaveCount(0);
+	await a.getByRole('button', { name: 'Delete scenario' }).click();
+	await answerConfirm(a, true);
+	await expect(a).not.toHaveURL(new RegExp(`scenario=${mine}`));
+	// The Network stays read-only: no model edits for an analyst.
+	await a.goto(`/projects/${project.id}?tab=network`);
+	await expect(a.getByText('Analyst.', { exact: true })).toBeVisible();
 });
 
 test('submitting freezes a scenario; withdrawn, it can be deleted and its base is released', async ({ page, owner }) => {

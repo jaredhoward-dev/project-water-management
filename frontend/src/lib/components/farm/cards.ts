@@ -475,9 +475,12 @@ export const whoCanSee = () => ({
 	failed: t('Couldn’t load the names just now. Your WUA can tell you who these people are.')
 });
 
+// An analyst (issue #960) reads what a viewer reads; their scenarios change nothing a farmer sees.
+const CAN_READ = msg('WUA, can read');
 const ACCESS_ROLES = {
 	farmer: msg('linked to this hydrological unit'),
-	viewer: msg('WUA, can read'),
+	viewer: CAN_READ,
+	analyst: CAN_READ,
 	editor: msg('WUA, can change the model'),
 	owner: msg('WUA, manages who has access'),
 	unknown: msg('WUA')

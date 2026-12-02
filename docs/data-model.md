@@ -1930,7 +1930,10 @@ were swept and who was mailed.
   own series), only `app_erratum_sweep` writes it.
 - **`erratum_notice`**: one notice per erratum, project and recipient, ever (411: the notices a sweep claims for one owner and project go out as one email listing every erratum, each keeping its own outcome)
   (the primary key), with `run_count` (the project's runs in range when
-  swept) and pack_notice's life (pending → sending → sent | skipped |
+  swept; the email no longer prints it: since issue #974 it counts, as the
+  recipient at send time, only the things each erratum reaches, from the
+  tables below, backend `errata/reach.ts`, and settles a notice whose
+  erratum reaches nothing in the project as skipped) and pack_notice's life (pending → sending → sent | skipped |
   failed). Personal: cascades with the account, in the data export
   (`erratumNotices`), purged **30 days** after it is settled. RLS: SELECT
   your own rows (`erratum_notice_own`); `water_app` holds `SELECT` only.
@@ -1943,6 +1946,13 @@ were swept and who was mailed.
   `inputs.settings.fitRecord.engineVersion`) is in [first affected, fixed
   in), compared numerically (`engine_version_key`), and queues each owner
   (project owner or team admin) with a confirmed, unsuppressed address.
+- **What an erratum reaches** (issue #974, `errata/reach.ts`, no SQL of its
+  own): read under the recipient's RLS when the email is built, grouped by
+  engine: `model_run` (`from_scenario`, `inputs.scenario.ownedNodeIds`, the
+  scenario's `status`, `run_fit_engine_versions`), `run_uncertainty` (paired
+  or not, and its baseline's engine), `assessment`, `seasonal_outlook` and
+  `outlook_publication` (completed ones, by their own `engine_version`), and
+  `evidence_pack` (its engine, its scenario run's, issued or not).
 - **`app_erratum_notice_claim`**, **`app_erratum_notice_finish`**,
   **`app_purge_erratum_notices(age ≥ 30 days)`**: as pack notices'.
 - Guards: `errata/notices.db.test.ts`, the catalogue (`READ_ONLY`,
@@ -2632,6 +2642,7 @@ the import's own transaction ([api.md § Import report](./api.md#import-report))
 | `farmer` | Read only the farms linked to them (`farm_link`), and leave. Nothing of the model, series or runs (§ Farmers, 019/020) |
 | `contributor` | An applicant (WP-3.3). What a farmer with the same links reads, plus their own applications on the published baseline and those shared with them, their runs, and the published runs' catchment series. Nothing unpublished, no other farm's inputs, no other applicant's drafts (§ Applicants, 044/045) |
 | `viewer` | Read the project, its model, series, runs and members |
+| `analyst` | Everything a viewer can, plus make team scenarios, run any team scenario, and edit, rebase or delete the team scenarios they made while each is a draft. Never the model, series, settings or a base run, a status move, or anything published, signed or issued (§ Analysts, 434/435) |
 | `editor` | Everything a viewer can, plus change settings and model data, upload series, run the model, write a run's notes, delete runs |
 | `owner` | Everything an editor can, plus add/remove members, change roles, delete the project |
 
@@ -2645,6 +2656,48 @@ waits for the first to commit, re-reads, and is refused. The member routes
 lock the owner rows before their own `409` check for the same reason
 (docs/security.md § Authorization).
 
+### Analysts (434_analyst_role.sql, 435_analyst_scope.sql)
+
+An **analyst** (issue #960) reads every project a viewer reads and runs
+what-ifs on it, without changing its data or baseline. Ranked `farmer <
+contributor < viewer < analyst < editor < owner`; on teams `viewer <
+analyst < member < admin`, a team `analyst` mapping to a project `analyst`
+in `app_project_role`, `app_member_role`, `alert_user_role`,
+`alert_audience`, `pack_notice_audience`, `app_farm_access` and
+`app_accept_invites`' audit subject, each by name. `434` adds the two enum
+values alone (an enum value can't be used in the transaction that adds it,
+as for 019 and 044); `435` adds the rest:
+
+- **Above viewer, below editor**: every `app_has_role(…, 'viewer')` policy
+  admits an analyst and every `'editor'` one refuses them, untouched.
+- `scenario`: `scenario_insert_analyst` (`scenario_guard` makes it a
+  `team` scenario owned by them), `scenario_update_analyst` (their own
+  team scenario, `status = 'draft'` before and after, so they move no
+  status), `scenario_delete_analyst` (their own team scenario; the guard
+  still refuses a submitted or decided one). An editor's rights over every
+  team scenario are unchanged; `scenario_alternative` keeps 298's rule.
+- `model_run`: `model_run_insert_analyst`, a manual, unpinned run of a team
+  scenario of the project, `created_by` themselves. `run_series` and
+  `run_input_series`: `*_insert_analyst` for the rows of a scenario run they
+  made in this transaction (`app_own_new_scenario_run`, 046).
+  `app_store_series_blob` admits them. No update or delete of any run row.
+- `app_trim_analyst_runs(project, keep)`, `SECURITY DEFINER`, granted to
+  `water_app`: deletes the caller's own scenario runs (`from_scenario`)
+  past their newest `keep` that nothing keeps (`app_run_kept`), and nothing
+  for anyone but an analyst. The scenario run route calls it in place of
+  `trimRuns` (`ANALYST_RUNS_KEPT`, 10), which would delete the project's
+  oldest runs (an editor's base runs among them) and which an analyst can't
+  pass anyway (`model_run_delete` needs an editor).
+- Seats (323): an analyst holds none; the seat counters and guards list
+  `editor`, `owner`, `member` and `admin` only.
+- The delete reaches only their own **draft** that holds nobody else's work
+  (another person's note or yield, any mitigation alternative or decision
+  event): deleting a scenario cascades to those rows past RLS, so an analyst
+  can't wipe what an editor added. `app_scenario_holds_others_work(scenario)`
+  (`SECURITY DEFINER`, answering only for the caller's own scenario) reads
+  them past RLS, since an editor's note to the assessors is hidden from an
+  analyst. The route answers `409` first.
+
 ### Farmers (019_farmer_role.sql, 020_farm_scope.sql)
 
 A **farmer** (roadmap WP-2.1, issue #24; design
@@ -2655,7 +2708,7 @@ have several farmers, and a farmer several farms, in any number of projects.
 Only an owner adds or changes links (`POST` / `PUT /projects/:id/farmers`,
 [api.md](./api.md#farmers)).
 
-- **The role sorts below `viewer`** (`farmer < viewer < editor < owner`).
+- **The role sorts below `viewer`** (`farmer < contributor < viewer < analyst < editor < owner`).
   Every existing policy asks for `viewer` or above, so it refuses a farmer
   without being touched: a table nobody wrote a farmer policy for stays closed
   to farmers (fail closed). The backend's `requireRole` ranks it the same way,
@@ -2733,7 +2786,7 @@ Only an owner adds or changes links (`POST` / `PUT /projects/:id/farmers`,
 A **contributor** (roadmap WP-3.3) is a licence applicant or their
 consultant: a direct project member (`POST /projects/:id/members` with
 `role: 'contributor'`; the UI calls it "Applicant"), ranked `farmer <
-contributor < viewer < editor < owner`. `044_contributor_role.sql` adds the
+contributor < viewer < analyst < editor < owner`. `044_contributor_role.sql` adds the
 enum value alone (it can't be used in the transaction that adds it);
 `045_contributor_scope.sql` adds everything else, and
 `046_contributor_runs.sql` takes every run row (and other farms' run series)
@@ -3503,11 +3556,12 @@ may belong to a team (`project.team_id`):
 | Team role | Effective role on every team project |
 | --- | --- |
 | `viewer` | `viewer` (read-only: e.g. a WUA clerk or a client reviewer) |
+| `analyst` | `analyst` (reads, and makes and runs team scenarios; 434/435, § Analysts) |
 | `member` | `editor` |
 | `admin` | `owner` (and manages the team: rename, members, delete) |
 
 The mapping is one to one, so the UI shows a team role by the project role it
-gives: Viewer, Editor, Owner, one set of names for teams and projects
+gives: Viewer, Analyst, Editor, Owner, one set of names for teams and projects
 (`frontend/src/lib/api/roleLabels.ts`, issue #162). The enum values above are
 what the database and API store and send; only the display names are shared.
 
@@ -3568,11 +3622,13 @@ fields, and nothing else, to anyone with a role on the project; no row for a
 non-member, a project without a team, or a team without a contact.
 
 `app_project_role()` maps each team role explicitly and gives an unknown one no
-access (NULL), so a role added later can never fall through to `editor`. The
-enum is ordered `viewer < member < admin`. `008` adds `viewer` with `ALTER TYPE
+access (NULL), so a role added later can never fall through to `editor`
+(435 redefines it with `analyst → analyst`). The enum is ordered `viewer <
+analyst < member < admin`. `008` adds `viewer` with `ALTER TYPE
 … ADD VALUE` inside the migration runner's per-file transaction, which
 PostgreSQL allows as long as nothing in that transaction *uses* the new value:
-the mapping compares the role as text for that reason.
+the mapping compares the role as text for that reason. `434` adds `analyst`
+(`BEFORE 'member'`) in a file of its own and `435` uses it (§ Analysts).
 
 **`team.settings`** (055, roadmap WP-2.14, decision D11): a jsonb document,
 `'{}'` by default. Its one key so far is the portfolio's traffic-light
@@ -3624,7 +3680,8 @@ secret kept in `infra-secrets` (see [security.md](./security.md)).
 - Policies on `project`, `project_member` and every model-data table (`node`,
   `crop`, `crop_area`, `transfer`, `time_series`, `model_run`, `run_series`):
   SELECT needs `viewer`; INSERT/UPDATE/DELETE on model data and project UPDATE
-  need `editor`; member management and project delete need `owner`. Creating a
+  need `editor` (an analyst inserts only a run of a team scenario and its
+  series, § Analysts); member management and project delete need `owner`. Creating a
   project needs only `created_by` = the current user.
 - `run_nomination` (the evidence history): SELECT needs `viewer`, INSERT
   `editor`; there is no UPDATE or DELETE for anyone (see § Evidence nomination

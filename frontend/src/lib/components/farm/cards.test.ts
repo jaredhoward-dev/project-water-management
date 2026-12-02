@@ -473,6 +473,8 @@ describe('Who can see my hydrological unit', () => {
 		expect(accessLine({ displayName: 'Demo Farmer', role: 'farmer', you: true })).toBe('Demo Farmer (you) · linked to this hydrological unit');
 		expect(accessLine({ displayName: 'Demo Analyst', role: 'owner', you: false })).toBe('Demo Analyst · WUA, manages who has access');
 		expect(accessLine({ displayName: 'Clerk', role: 'viewer', you: false })).toBe('Clerk · WUA, can read');
+		// An analyst (issue #960) reads as a viewer does; their scenarios change nothing a farmer sees.
+		expect(accessLine({ displayName: 'Analyst', role: 'analyst', you: false })).toBe('Analyst · WUA, can read');
 		expect(accessLine({ displayName: 'Modeller', role: 'editor', you: false })).toBe('Modeller · WUA, can change the model');
 		expect(accessLine({ displayName: 'Someone', role: 'auditor', you: false })).toBe('Someone · WUA');
 	});

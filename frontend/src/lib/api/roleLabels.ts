@@ -1,9 +1,10 @@
 /**
  * How roles read in the UI (issue #162 item 27). The API keeps two sets of
- * values, project roles (`viewer` / `editor` / `owner`, plus `farmer` and
- * `contributor`) and team roles (`viewer` / `member` / `admin`), but a team
- * role *is* a project role on every team project (docs/data-model.md § Teams),
- * so people see one set of names everywhere: Viewer, Editor, Owner. A team
+ * values, project roles (`viewer` / `analyst` / `editor` / `owner`, plus
+ * `farmer` and `contributor`) and team roles (`viewer` / `analyst` / `member`
+ * / `admin`), but a team role *is* a project role on every team project
+ * (docs/data-model.md § Teams), so people see one set of names everywhere:
+ * Viewer, Analyst (issue #960), Editor, Owner. A team
  * `member` shows as an editor and a team `admin` as an owner. Only the words
  * change; the stored and sent values stay as they are.
  */
@@ -14,6 +15,7 @@ export const ROLE_LABEL: Readonly<Record<Role | TeamRole, string>> = {
 	farmer: 'farmer',
 	contributor: 'applicant',
 	viewer: 'viewer',
+	analyst: 'analyst',
 	editor: 'editor',
 	owner: 'owner',
 	member: 'editor',

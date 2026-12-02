@@ -112,6 +112,10 @@ describe('defaultMode (mirrors 051 alert_audience; alerts.db.test.ts checks the 
 		expect(defaultMode('viewer', 'farms_short')).toBe('off');
 		expect(defaultMode('farmer', 'farms_short')).toBeNull();
 	});
+
+	it('gives an analyst (435, issue #960) exactly a viewer’s defaults', () => {
+		expect(ALERT_KINDS.map((k) => defaultMode('analyst', k))).toEqual(ALERT_KINDS.map((k) => defaultMode('viewer', k)));
+	});
 });
 
 describe('a value that is not a number (a NaN or an infinity from a broken figure)', () => {

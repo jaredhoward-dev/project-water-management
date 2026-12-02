@@ -110,9 +110,17 @@ test('an applicant submits an application on the published baseline, and the ass
 	await expect(yieldPanel.getByTestId('yield-status')).toHaveText('Queued: waiting for the background worker.');
 	await yieldPanel.getByRole('button', { name: 'Cancel' }).click();
 	await expect(yieldPanel.getByTestId('yield-status')).toHaveText('Cancelled.');
+	// Submitting re-reads the scenario but keeps its base: no second fetch of the base, which blanked it meanwhile and
+	// took the Yield panel down under a reader of its unit (a TypeError from Svelte 5.58.1 on, #971).
+	const baseReads: string[] = [];
+	a.on('request', (r) => {
+		if (r.method() === 'GET' && /\/scenarios\/[^/]+\/base$/.test(new URL(r.url()).pathname)) baseReads.push(r.url());
+	});
 	await a.getByRole('button', { name: 'Submit to the assessors' }).click();
 	await answerConfirm(a, true, `Submit “${NAME}” to the assessors?`);
 	await expect(a.getByTestId('application-panel')).toContainText('Submitted: the assessors can see it');
+	await expect(yieldPanel.getByTestId('yield-status')).toHaveText('Cancelled.');
+	expect(baseReads).toEqual([]);
 	await expect(a.getByRole('form', { name: 'Add a change' })).toHaveCount(0);
 	await expect(a.getByText('Lower farm')).toHaveCount(0);
 	// Submitted, the WULA reference and the change's works are frozen with the changes.

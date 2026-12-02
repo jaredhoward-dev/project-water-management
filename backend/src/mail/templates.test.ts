@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REPORT_RETENTION_DAYS } from '@water-management/engine';
-import { accountDeletedMail, accountExistsMail, emailChangeTakenMail, erratumNoticeMail, licenceRecordMail, mfaCodeMail, mfaResetMail, resetWhen, escapeHtml, farmerInviteMail, inviteMail, listText, packNoticeMail, reportReadyMail, resetPasswordMail, roleName, siteLink, sitePage, verifyEmailMail, type ErratumNoticeFacts } from './templates.js';
+import { accountDeletedMail, accountExistsMail, emailChangeTakenMail, engineRange, erratumNoticeMail, licenceRecordMail, mfaCodeMail, mfaResetMail, resetWhen, escapeHtml, farmerInviteMail, inviteMail, listText, packNoticeMail, reportReadyMail, resetPasswordMail, roleName, siteLink, sitePage, verifyEmailMail, type ErratumNoticeFacts } from './templates.js';
 import { en } from './i18n/en.js';
+import type { ErratumReach, Reach } from '../errata/reach.js';
 
 const TOKEN = 'abcDEF123_-abcDEF123_-abcDEF123_-abcDEF1234';
 
@@ -95,6 +96,8 @@ describe('email templates', () => {
 		expect(t('member')).toContain('as an editor.');
 		expect(t('admin')).toContain('as an owner.');
 		expect(roleName('member')).toBe('editor');
+		// An analyst (issue #960), project or team, reads as the UI's label.
+		expect(roleName('analyst')).toBe('analyst');
 	});
 
 	it('escapeHtml covers the five HTML metacharacters', () => {
@@ -339,10 +342,20 @@ describe('accountDeletedMail (issue #112, POPIA s24(4))', () => {
 
 describe('erratumNoticeMail (issue #103, the known-defect procedure)', () => {
 	const erratum = { id: 'ER-7', keyedOn: 'run' as const, firstAffected: '0.16.0', fixedIn: '0.19.0', severity: 'Medium', appliesWhen: 'A transfer into a dam that loses water', summary: 'The dam was topped up short' };
-	const one = (e: ErratumNoticeFacts['errata'][number]['erratum'] = erratum, runCount = 3) => ({
+	const reach = (over: Partial<ErratumReach> = {}): ErratumReach => ({
+		reach: 'run',
+		count: 3,
+		also: 0,
+		engineRuns: 3,
+		issuedPacks: 0,
+		submittedApplications: 0,
+		publishedOutlooks: 0,
+		...over
+	});
+	const one = (e: ErratumNoticeFacts['errata'][number]['erratum'] = erratum, r: Partial<ErratumReach> = {}) => ({
 		projectId: 'p 1',
 		projectName: 'Upper dam',
-		errata: [{ erratum: e, runCount }]
+		errata: [{ erratum: e, reach: reach(r) }]
 	});
 
 	it('names the bug, when it changes results, the affected runs and the fix, and links the project’s runs', () => {
@@ -351,48 +364,105 @@ describe('erratumNoticeMail (issue #103, the known-defect procedure)', () => {
 		expect(m.text).toContain('A known engine bug may affect results in Upper dam');
 		expect(m.text).toContain('We confirmed a bug in the model engine (ER-7, severity medium): The dam was topped up short.');
 		expect(m.text).toContain('It changes results only when: A transfer into a dam that loses water.');
-		expect(m.text).toContain('3 runs in Upper dam were made by engine 0.16.0 up to (not including) 0.19.0, which had this bug.');
+		expect(m.text).toContain('3 runs in Upper dam were made by engine 0.16.0 up to (not including) 0.19.0.');
 		expect(m.text).toContain('It is fixed in engine 0.19.0.');
+		expect(m.text).toContain('No issued evidence pack, submitted application or published outlook of Upper dam was made on an affected engine.');
+		expect(m.text).toContain('What to do: check whether each bug’s conditions hold in Upper dam');
 		expect(m.text).toContain('/projects/p%201?tab=runs');
 		expect(m.text).toContain('You get this email because you own Upper dam.');
 		expect(m.text).not.toContain('1 of 1');
 	});
 
 	it('one run reads in the singular; an open erratum says it isn’t fixed yet', () => {
-		const m = erratumNoticeMail('o@example.com', one({ ...erratum, fixedIn: null }, 1));
-		expect(m.text).toContain('1 run in Upper dam was made by engine 0.16.0 or later, which had this bug.');
+		const m = erratumNoticeMail('o@example.com', one({ ...erratum, fixedIn: null }, { count: 1, engineRuns: 1 }));
+		expect(m.text).toContain('1 run in Upper dam was made by engine 0.16.0 or later.');
 		expect(m.text).toContain('It is not fixed yet.');
 		expect(m.text).not.toContain('fixed in engine');
+	});
+
+	it('a first affected 0.0.0 reads “since the first engine”, never 0.0.0 (issue #974)', () => {
+		const fixed = erratumNoticeMail('o@example.com', one({ ...erratum, firstAffected: '0.0.0' }));
+		expect(fixed.text).toContain('3 runs in Upper dam were made by any engine since the first, up to (not including) 0.19.0.');
+		const open = erratumNoticeMail('o@example.com', one({ ...erratum, firstAffected: '0.0.0', fixedIn: null }));
+		expect(open.text).toContain('were made by any engine since the first.');
+		for (const m of [fixed, open]) {
+			expect(m.text).not.toContain('0.0.0');
+			expect(m.html).not.toContain('0.0.0');
+		}
 	});
 
 	it('a fit erratum speaks of the calibration the parameters came from', () => {
 		const m = erratumNoticeMail('o@example.com', one({ ...erratum, keyedOn: 'fit' }));
 		expect(m.text).toContain('3 runs in Upper dam use parameters from an automatic calibration made by engine 0.16.0 up to (not including) 0.19.0');
-		expect(erratumNoticeMail('o@example.com', one({ ...erratum, keyedOn: 'fit' }, 1)).text).toContain('1 run in Upper dam uses parameters');
+		expect(erratumNoticeMail('o@example.com', one({ ...erratum, keyedOn: 'fit' }, { count: 1 })).text).toContain('1 run in Upper dam uses parameters');
 	});
 
-	it('several errata go in one email (411): the subject counts them, the intro names them all, and each keeps its own words, count and fix', () => {
+	it('counts only what the erratum reaches, says a plain run is unaffected where it is, and names the issued work (issue #974)', () => {
+		const text = (r: Partial<ErratumReach>) => erratumNoticeMail('o@example.com', one(erratum, { engineRuns: 21, ...r })).text;
+		expect(text({ reach: 'scenario', count: 3, also: 1 })).toContain('2 scenario runs and 1 cumulative impact in Upper dam were made on engine 0.16.0 up to (not including) 0.19.0. A plain run is unaffected.');
+		expect(text({ reach: 'application', count: 2, submittedApplications: 1, also: 1, issuedPacks: 1 })).toContain(
+			"2 application runs (scenario runs classed against an applicant's units) in Upper dam were made on engine 0.16.0 up to (not including) 0.19.0, 1 of them from a submitted application. 1 evidence pack of an application was built from one or on that engine (1 still issued). A plain run is unaffected."
+		);
+		expect(text({ reach: 'cumulative', count: 1 })).toContain('1 cumulative impact assessment in Upper dam was run on engine');
+		expect(text({ reach: 'ensemble', count: 2 })).toContain('2 uncertainty ensembles in Upper dam were run on engine 0.16.0 up to (not including) 0.19.0. It changes the band');
+		expect(text({ reach: 'paired', count: 1 })).toContain('1 paired uncertainty band in Upper dam was run on engine 0.16.0 up to (not including) 0.19.0 against a baseline ensemble stored on another engine.');
+		expect(text({ reach: 'outlook', count: 2, publishedOutlooks: 1 })).toContain('2 seasonal outlooks in Upper dam were made on engine 0.16.0 up to (not including) 0.19.0, and 1 publication to farmers came from that engine.');
+		expect(text({ reach: 'evidence', count: 1, issuedPacks: 1 })).toContain('1 evidence pack of Upper dam was built on engine 0.16.0 up to (not including) 0.19.0 (1 still issued).');
+		expect(text({ reach: 'evidence', count: 0 })).toContain("No evidence pack of Upper dam was built on engine 0.16.0 up to (not including) 0.19.0; it matters only for an evidence report printed from the app on that engine, which isn't recorded (21 runs of Upper dam were made on it).");
+		// The runs on the engine are never the count of a narrower reach.
+		for (const r of ['scenario', 'application', 'cumulative', 'ensemble', 'paired', 'outlook'] as const) expect(text({ reach: r, count: 1 })).not.toContain('21 runs');
+		const issued = text({ reach: 'evidence', count: 1, issuedPacks: 1 });
+		expect(issued).toContain('Issued work is involved: issued evidence packs (ER-7).');
+		expect(issued).toContain('What to do: start with that issued work.');
+	});
+
+	it('several errata go in one email (411), led by a summary: the plain-run errata, the issued work, the action; then each one (issue #974)', () => {
 		const errata = [
-			{ erratum, runCount: 3 },
-			{ erratum: { ...erratum, id: 'ER-8', fixedIn: null, summary: 'Spills were lost' }, runCount: 1 },
-			{ erratum: { ...erratum, id: 'ER-9', keyedOn: 'fit' as const, summary: 'The fit drifted' }, runCount: 2 }
+			{ erratum, reach: reach() },
+			{ erratum: { ...erratum, id: 'ER-8', fixedIn: null, summary: 'Spills were lost' }, reach: reach({ reach: 'ensemble', count: 1 }) },
+			{ erratum: { ...erratum, id: 'ER-9', keyedOn: 'fit' as const, summary: 'The fit drifted' }, reach: reach({ count: 2 }) },
+			{ erratum: { ...erratum, id: 'ER-10', summary: 'Classes were wrong' }, reach: reach({ reach: 'application', count: 1, submittedApplications: 1 }) },
+			{ erratum: { ...erratum, id: 'ER-11', firstAffected: '0.0.0', summary: 'The outlook leaked' }, reach: reach({ reach: 'outlook', count: 1, publishedOutlooks: 2 }) }
 		];
 		const m = erratumNoticeMail('o@example.com', { projectId: 'p 1', projectName: 'Upper dam', errata });
-		expect(m.subject).toBe('3 known engine bugs may affect Upper dam — IC-WBT');
+		expect(m.subject).toBe('5 known engine bugs may affect Upper dam — IC-WBT');
 		expect(m.text).toContain('Known engine bugs may affect results in Upper dam');
-		expect(m.text).toContain('We confirmed 3 bugs in the model engine that may affect runs in Upper dam: ER-7, ER-8 and ER-9.');
+		expect(m.text).toContain('We confirmed 5 bugs in the model engine that may affect results in Upper dam: ER-7, ER-8, ER-9, ER-10 and ER-11.');
+		expect(m.text).toContain('3 of them can change a plain run or its uncertainty band (ER-7, ER-8 and ER-9); the other 2 reach only applications and seasonal outlooks.');
+		expect(m.text).toContain('Issued work is involved: submitted applications (ER-10) and outlooks published to farmers (ER-11).');
 		const at = (s: string) => m.text.indexOf(s);
-		expect(at('1 of 3: ER-7')).toBeLessThan(at('2 of 3: ER-8'));
-		expect(at('2 of 3: ER-8')).toBeLessThan(at('3 of 3: ER-9'));
-		expect(m.text).toContain('(ER-7, severity medium): The dam was topped up short.');
+		// The summary comes before the detail.
+		expect(at('What to do: start with that issued work.')).toBeLessThan(at('1 of 5 (ER-7, severity medium): The dam was topped up short.'));
+		expect(at('1 of 5 (ER-7')).toBeLessThan(at('2 of 5 (ER-8'));
+		expect(at('4 of 5 (ER-10')).toBeLessThan(at('5 of 5 (ER-11'));
 		expect(m.text).toContain('3 runs in Upper dam were made by engine 0.16.0 up to (not including) 0.19.0');
-		expect(m.text).toContain('(ER-8, severity medium): Spills were lost.');
-		expect(m.text).toContain('1 run in Upper dam was made by engine 0.16.0 or later');
 		expect(m.text).toContain('2 runs in Upper dam use parameters from an automatic calibration');
-		// The closing advice, the link and the footer once, not once per erratum.
+		expect(m.text).toContain('1 seasonal outlook in Upper dam was made on any engine since the first, up to (not including) 0.19.0');
+		// The closing advice, the flag, the link and the footer once, not once per erratum.
 		expect(m.text.split('consider telling the people who rely on it').length).toBe(2);
+		expect(m.text.split('marked May be affected').length).toBe(2);
 		expect(m.text.split('You get this email because you own Upper dam.').length).toBe(2);
 		expect(m.text.split('/projects/p%201?tab=runs').length).toBe(2);
+	});
+
+	it('the summary says when none, or every one, can change a plain run, and when no issued work is involved', () => {
+		const two = (r: Reach) => [
+			{ erratum, reach: reach({ reach: r }) },
+			{ erratum: { ...erratum, id: 'ER-8' }, reach: reach({ reach: r }) }
+		];
+		const none = erratumNoticeMail('o@example.com', { projectId: 'p', projectName: 'Upper dam', errata: two('cumulative') }).text;
+		expect(none).toContain('None of them changes a plain run: they reach only cumulative impacts.');
+		expect(none).toContain('No issued evidence pack, submitted application or published outlook of Upper dam was made on an affected engine.');
+		expect(none).toContain('What to do: check whether each bug’s conditions hold in Upper dam; only where they do, re-run on the current engine and compare.');
+		const every = erratumNoticeMail('o@example.com', { projectId: 'p', projectName: 'Upper dam', errata: two('run') }).text;
+		expect(every).toContain('Each of them can change a plain run or its uncertainty band.');
+	});
+
+	it('engineRange: the range after “made by”, 0.0.0 in words', () => {
+		expect(engineRange({ firstAffected: '1.42.0', fixedIn: '1.121.0' })).toBe('engine 1.42.0 up to (not including) 1.121.0');
+		expect(engineRange({ firstAffected: '1.42.0', fixedIn: null })).toBe('engine 1.42.0 or later');
+		expect(engineRange({ firstAffected: '0.0.0', fixedIn: '1.121.0' })).toBe('any engine since the first, up to (not including) 1.121.0');
+		expect(engineRange({ firstAffected: '0.0.0', fixedIn: null })).toBe('any engine since the first');
 	});
 
 	it('refuses an email that lists no erratum', () => {

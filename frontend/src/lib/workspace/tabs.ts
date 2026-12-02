@@ -241,9 +241,16 @@ export interface TabPrefs {
 	hidden?: readonly string[];
 }
 
+/**
+ * A role that reads the workspace without changing the model: a viewer, or an
+ * analyst (issue #960), who also makes and runs scenarios. Both see the same
+ * tabs.
+ */
+const readsOnly = (role: Role | null | undefined): boolean => role === 'viewer' || role === 'analyst';
+
 /** True when this role gets the "Show model inputs" toggle at all. */
 export function hasModelInputsToggle(role: Role | null | undefined): boolean {
-	return role === 'viewer';
+	return readsOnly(role);
 }
 
 function groupOf(id: string): TabGroup {
@@ -254,8 +261,9 @@ function groupOf(id: string): TabGroup {
 
 /**
  * The tabs to show, in the order of `rendered` (the tabs the page renders,
- * all known tabs by default). Owners and editors see every tab. A viewer sees
- * the core tabs, plus the model inputs when `prefs.showModelInputs` is on.
+ * all known tabs by default). Owners and editors see every tab. A viewer or
+ * an analyst sees the core tabs, plus the model inputs when
+ * `prefs.showModelInputs` is on.
  * A LINKED_ONLY tab is never in the list (it opens from its links).
  * Anyone else (a farmer, whom the workspace redirects to the farm view, an
  * applicant, whom it shows the Applicant view, or no role yet) sees Overview
@@ -270,8 +278,8 @@ export function visibleTabs<T extends string = TabId>(
 	const seesInputs =
 		role === 'owner' ||
 		role === 'editor' ||
-		(role === 'viewer' && (prefs.showModelInputs ?? VIEWER_SEES_MODEL_INPUTS_BY_DEFAULT));
-	const seesCore = role === 'owner' || role === 'editor' || role === 'viewer';
+		(readsOnly(role) && (prefs.showModelInputs ?? VIEWER_SEES_MODEL_INPUTS_BY_DEFAULT));
+	const seesCore = role === 'owner' || role === 'editor' || readsOnly(role);
 	const assesses = role === 'owner' || role === 'editor';
 	const hidden = prefs.hidden ?? [];
 	return rendered.filter((id) => {

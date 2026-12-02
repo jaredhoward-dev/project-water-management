@@ -6,6 +6,9 @@
 //
 // Who may do what (RLS in 024/045 enforces the same underneath):
 //  - a team scenario: viewers read, editors write, as WP-3.2 built it;
+//    an analyst (434/435, issue #960) makes them, runs any team scenario,
+//    and edits, rebases and deletes only the drafts they made; status moves
+//    (submit, withdraw, reopen, decide) stay an editor's;
 //  - an application: its owner and the people they add (scenario_member)
 //    read it, editors once submitted, viewers once decided. Only its owner
 //    edits, submits, withdraws and reopens it; only an editor who isn't its
@@ -31,7 +34,7 @@ import { lockProjectRuns, runFailure, trimRuns } from '../runs/execute.js';
 import { RUN_META_SQL } from '../runs/routes.js';
 import { runUnverified, unverifiedScenarioRuns } from '../runs/stamp.js';
 import { projectBaseForApplicant } from './applicant.js';
-import { allocationUnitsHidden, redactRunAllocations } from '../allocations/viewerUnits.js';
+import { allocationUnitsHidden, redactRunAllocations, withheldAllocationOps } from '../allocations/viewerUnits.js';
 import { checkWithout, viewerScenario } from './viewerOps.js';
 import {
 	checkScenario,
@@ -40,6 +43,7 @@ import {
 	loadScenario,
 	runScenario,
 	SCENARIO_SELECT,
+	trimAnalystRuns,
 	trimApplicationRuns,
 	type ScenarioCheck,
 	type ScenarioRow
@@ -123,13 +127,45 @@ const commentsKept = () => new ApiError(409, 'this application drew public comme
 const frozen = (s: ScenarioRow) => new ApiError(409, `this scenario is ${s.status}, so its ops, owned hydrological units and base run can't change`);
 const isApplication = (s: ScenarioRow) => s.origin === 'applicant';
 
-/** Change a scenario's ops, name, base or status: an editor on a team scenario, the owner on an application. */
+/**
+ * Move a scenario's status, or change its alternatives or members: an editor
+ * on a team scenario, the owner on an application. Never an analyst on a
+ * team scenario (assertCanEdit is theirs).
+ */
 function assertCanChange(s: ScenarioRow, role: Role, userId: string) {
 	if (isApplication(s)) {
 		if (s.ownerUserId !== userId) throw new ApiError(403, 'only the applicant changes their application');
 	} else if (rank[role] < rank.editor) {
 		throw new ApiError(403, 'requires editor role');
 	}
+}
+
+/**
+ * Change a scenario's ops, name, description, owned units or base, or delete
+ * it: as assertCanChange, and also an analyst on a team scenario they made
+ * (435's scenario_update_analyst / scenario_delete_analyst hold the same).
+ */
+function assertCanEdit(s: ScenarioRow, role: Role, userId: string) {
+	if (!isApplication(s) && role === 'analyst') {
+		if (s.ownerUserId !== userId) throw new ApiError(403, 'an analyst changes only the scenarios they made');
+		// 435's policies reach their own drafts only: past draft it is the editors'.
+		if (s.status !== 'draft') throw new ApiError(409, `this scenario is ${s.status}: only an editor changes it now`);
+		return;
+	}
+	assertCanChange(s, role, userId);
+}
+
+/**
+ * An analyst kept from each farm's registered volume (D3, #523 G1) never
+ * writes an op that sets one: they would never read it back, and the next
+ * edit, made from the list as they read it, would drop it unseen. Nor do they
+ * replace the ops of a scenario that holds one (an editor set it before the
+ * owner turned the switch off): their list is short of it.
+ */
+async function assertOpsReadable(db: Db, projectId: string, role: Role, ops: readonly ScenarioOp[], stored: readonly ScenarioOp[] = []) {
+	if (role !== 'analyst' || !(await allocationUnitsHidden(db, projectId, role))) return;
+	if (withheldAllocationOps(stored).size) throw new ApiError(409, "this scenario sets a farm's registered volume, which you can't read here; ask an editor to change its changes");
+	if (withheldAllocationOps(ops).size) throw new ApiError(403, "setting a farm's registered volume needs an editor: this project keeps each farm's volume from viewers and analysts");
 }
 
 /** op_names as stored: an application keeps only its own nodes' names (047; its applicant sees the rest anonymised). */
@@ -257,9 +293,10 @@ export const scenarioRoutes = new Hono<AuthEnv>()
 		const body = CreateScenarioBody.parse(await readJson(c, { optional: true }));
 		return withUser(c.get('userId'), async (db) => {
 			const role = await requireRole(db, id, 'contributor');
-			// A viewer reads scenarios but makes none; a contributor makes applications.
-			if (role === 'viewer') throw new ApiError(403, 'requires editor role');
+			// A viewer reads scenarios but makes none; a contributor makes applications, an analyst team scenarios.
+			if (role === 'viewer') throw new ApiError(403, 'requires analyst role');
 			const applicant = role === 'contributor';
+			await assertOpsReadable(db, id, role, body.ops);
 			if (applicant && body.ownedNodeIds.length) throw new ApiError(403, "an applicant's own hydrological units are their farm links");
 			// Citing a run: not while a trim or delete of this project's runs is under way (it would miss the citation).
 			await lockProjectRuns(db, id);
@@ -351,9 +388,13 @@ export const scenarioRoutes = new Hono<AuthEnv>()
 			const role = await requireRole(db, id, 'contributor');
 			const userId = c.get('userId');
 			const s = await loadScenario(db, id, scenarioId(sid));
-			assertCanChange(s, role, userId);
+			assertCanEdit(s, role, userId);
+			// A team scenario's status moves are an editor's (an analyst edits their own drafts only).
+			if (!isApplication(s) && body.status !== undefined && body.status !== s.status && rank[role] < rank.editor)
+				throw new ApiError(403, "requires editor role: an analyst doesn't move a scenario's status");
 			// Checked against the stored ops: a name from before issue #385 they hold may stay (parsePatchOps).
 			const ops = body.ops === undefined ? undefined : parsePatchOps(body.ops, s.ops);
+			if (ops !== undefined) await assertOpsReadable(db, id, role, ops, s.ops);
 			if (isApplication(s)) {
 				if (body.ownedNodeIds !== undefined) throw new ApiError(403, "an application's own hydrological units are its owner's farm links");
 				if (body.status !== undefined && body.status !== s.status)
@@ -448,8 +489,14 @@ export const scenarioRoutes = new Hono<AuthEnv>()
 		return withUser(c.get('userId'), async (db) => {
 			const role = await requireRole(db, id, 'contributor');
 			const s = await loadScenario(db, id, scenarioId(sid));
-			assertCanChange(s, role, c.get('userId'));
+			assertCanEdit(s, role, c.get('userId'));
 			if (s.status === 'submitted' || s.status === 'decided') throw new ApiError(409, `a ${s.status} scenario can't be deleted`);
+			// An analyst's own draft goes only while nobody else's work hangs off it (its delete cascades;
+			// scenario_delete_analyst, 435, holds the same).
+			if (role === 'analyst') {
+				const { rows: others } = await db.query<{ yes: boolean | null }>('SELECT app_scenario_holds_others_work($1) AS yes', [sid]);
+				if (others[0]?.yes) throw new ApiError(409, "others have added notes, yields or alternatives to this scenario: ask an editor to delete it");
+			}
 			// Its base run stops being cited and may be trimmed: under the project's run lock, as a trim is.
 			await lockProjectRuns(db, id);
 			// A signed-off run stays the run that was signed, its scenario included
@@ -491,13 +538,16 @@ export const scenarioRoutes = new Hono<AuthEnv>()
 		const { id, sid } = c.req.param();
 		const body = ScenarioRunBody.parse(await readJson(c, { optional: true }));
 		// `terms: 'licensed'`: the terms of its licence in force (227/228), 409 without one (runOps).
-		// A team scenario: an editor runs it. An application: whoever reads it
-		// as its owner or a shared member, and the assessors; never a viewer.
+		// A team scenario: an analyst or editor runs it (an analyst any team
+		// scenario, not only their own: running changes nothing of it). An
+		// application: whoever reads it as its owner or a shared member, and the
+		// assessors; never a viewer or an analyst.
 		// Checked when the run is read and again when it is stored (runScenario).
 		const authorize = async (db: Db) => {
 			const role = await requireRole(db, id, 'contributor');
 			const scenario = await loadScenario(db, id, scenarioId(sid));
-			if (role === 'viewer' || (!isApplication(scenario) && rank[role] < rank.editor)) throw new ApiError(403, 'requires editor role');
+			if (isApplication(scenario) ? role === 'viewer' || role === 'analyst' : rank[role] < rank.analyst)
+				throw new ApiError(403, isApplication(scenario) ? 'requires editor role' : 'requires analyst role');
 			return { role, scenario };
 		};
 		const result = await runScenario(c.get('userId'), id, body.label, authorize, async (db, { id: runId, check, scenario: s }, role) => {
@@ -515,9 +565,17 @@ export const scenarioRoutes = new Hono<AuthEnv>()
 				const { applied, classified } = checkView(check, role);
 				return { run: rows[0], removedRunIds, applied, classified };
 			}
-			// A scenario run counts toward the cap like any other.
-			const removedRunIds = await trimRuns(db, id);
+			// A scenario run counts toward the cap like any other. An analyst can't trim
+			// the project's runs (an editor's base runs among them): their own cap
+			// on their own scenario runs instead (app_trim_analyst_runs, 435).
+			const removedRunIds = role === 'analyst' ? await trimAnalystRuns(db, id) : await trimRuns(db, id);
+			if (role === 'analyst' && removedRunIds.length) await recordAudit(db, id, 'run.deleted', { runIds: removedRunIds, reason: 'trimmed' });
 			const { rows } = await db.query(`SELECT ${RUN_META_SQL.meta}, r.summary ${RUN_META_SQL.from} WHERE r.id = $1`, [runId]);
+			// A viewer-level caller kept from each farm's volume (#523 G1): the run and the check as GET gives them.
+			if (rank[role] < rank.editor && (await allocationUnitsHidden(db, id, role))) {
+				const drop = withheldAllocationOps(s.ops);
+				return { run: redactRunAllocations(rows[0] ?? {}), removedRunIds, ...checkWithout(checkView(check, role), drop, s.ops) };
+			}
 			return { run: rows[0], removedRunIds, ...checkView(check, role) };
 		}, undefined, body.terms).catch(runFailure); // As POST …/runs: engine problems with the input are the user's to fix.
 		return c.json(result, 201);
@@ -528,7 +586,7 @@ export const scenarioRoutes = new Hono<AuthEnv>()
 		return withUser(c.get('userId'), async (db) => {
 			const role = await requireRole(db, id, 'contributor');
 			const current = await loadScenario(db, id, scenarioId(sid));
-			assertCanChange(current, role, c.get('userId'));
+			assertCanEdit(current, role, c.get('userId'));
 			// Lock first (as a trim and a scenario run do), then the new base's input.
 			if (!body.dryRun) await lockProjectRuns(db, id);
 			const base = await loadBaseInput(db, id, body.baseRunId, role);
@@ -545,7 +603,13 @@ export const scenarioRoutes = new Hono<AuthEnv>()
 				await db.query('UPDATE scenario SET op_names = $3 WHERE project_id = $1 AND id = $2', [id, sid, JSON.stringify(s.opNames)]);
 				await recordAudit(db, id, 'scenario.changed', subject(s, { fields: ['base_run_id'], baseRunId: body.baseRunId }));
 			}
-			return c.json({ scenario: applicantOpNames(s, role), ...checkView(checkScenario(base, s, await hiddenHolders(db, s)), role) });
+			const check = checkView(checkScenario(base, s, await hiddenHolders(db, s)), role);
+			// An analyst kept from each farm's volume (#523 G1) reads it as GET gives it.
+			if (role === 'analyst' && (await allocationUnitsHidden(db, id, role))) {
+				const { scenario, drop } = viewerScenario(applicantOpNames(s, role));
+				return c.json({ scenario, ...checkWithout(check, drop, s.ops) });
+			}
+			return c.json({ scenario: applicantOpNames(s, role), ...check });
 		});
 	})
 	// --- the mitigation alternatives (298_scenario_alternatives) -----------------------

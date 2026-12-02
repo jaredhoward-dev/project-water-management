@@ -73,7 +73,7 @@ type ProjectRow = {
 	/** When the reverse trial of the account it's billed to ends, for that account's owner only (349 app_project_trial_end), or null; getProject only. */
 	plan_trial_end?: Date | null;
 	/** The caller's role in the project's team (app_team_role, 026), or null for a direct member outside it; getProject only. */
-	team_role?: 'viewer' | 'member' | 'admin' | null;
+	team_role?: 'viewer' | 'analyst' | 'member' | 'admin' | null;
 };
 
 const summary = (r: ProjectRow) => ({
@@ -193,7 +193,7 @@ const PatchBody = z.object({
 const MEMBER_AUTHORITY_SQL = `m.user_id IN (SELECT a.user_id FROM app_authority_members(m.project_id) a) AS "actsForAuthority",
 	(SELECT CASE WHEN d.confirmed_at IS NULL THEN 'proposed' ELSE 'confirmed' END FROM authority_delegate d
 	 WHERE d.project_id = m.project_id AND d.user_id = m.user_id) AS authority`;
-const RoleEnum = z.enum(['contributor', 'viewer', 'editor', 'owner']);
+const RoleEnum = z.enum(['contributor', 'viewer', 'analyst', 'editor', 'owner']);
 const ImportQuery = z.object({
 	teamId: z.string().uuid().optional(),
 	/** `run=1`: run the model once after the import commits. */
@@ -491,7 +491,7 @@ export const projectRoutes = new Hono<AuthEnv>()
 			const src = await getProject(db, srcId);
 			const newId = crypto.randomUUID();
 			// The copy stays in the team only if the copier may add projects to it
-			// (team member or admin); a team viewer or a non-member gets a personal copy.
+			// (team member or admin); a team viewer or analyst, or a non-member, gets a personal copy.
 			let teamId: string | null = null;
 			if (src.team_id) {
 				const { rows } = await db.query<{ role: string | null }>('SELECT app_team_role($1) AS role', [src.team_id]);

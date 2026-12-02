@@ -254,6 +254,14 @@ test('override mode at 1280 × 800: a node table past its box fits above Edits t
 	await openScenarios(page, project.id);
 	await page.getByRole('button', { name: 'Edit in the model tables' }).click();
 	await expectNodeTableClearOfBars(page);
+	// The sticky header's controls stay 12 px above the rows, so a row scrolled part-way under the header leaves its
+	// inputs room for a 24 px target (WCAG 2.5.8; axe 4.14.1 flagged two inputs a row half under it, PR #971).
+	const gaps = await page.locator('.tables .table-wrap.net-wrap thead').evaluate((head) => {
+		const bottom = head.getBoundingClientRect().bottom;
+		return [...head.querySelectorAll('button, select, input, a')].map((c) => bottom - c.getBoundingClientRect().bottom);
+	});
+	expect(gaps.length).toBeGreaterThan(0);
+	expect(Math.min(...gaps)).toBeGreaterThanOrEqual(12);
 	await expectNoViolations(page);
 });
 
