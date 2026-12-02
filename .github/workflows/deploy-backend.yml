@@ -21,8 +21,9 @@ name: Deploy backend
 #              pointer to infra/README.md § Operator steps.
 #   build      no environment, no AWS. Runs the engine suite + soak
 #              (scripts/release/engine-build.mjs; its record goes into every
-#              bundle), installs deps and packages the five
-#              Lambda zips (API, migrate, worker, fetcher, assistant), and builds the
+#              bundle), installs deps and packages the six
+#              Lambda zips (API, migrate, worker, fetcher, assistant, the
+#              assistant's model proxy), and builds the
 #              report renderer's container image (backend/renderer.Dockerfile),
 #              saved as an artifact. Third-party npm code never runs in a job
 #              that holds AWS credentials.
@@ -35,8 +36,9 @@ name: Deploy backend
 #              `environment:production` subject the deploy role trusts.
 #              Migrations run BEFORE the API code is updated (expand/contract,
 #              CLAUDE.md rule 2); the worker's code follows the API's, and
-#              the fetcher's the worker's, and the assistant's (once
-#              infra/assistant.tf has created it) the fetcher's; then the renderer's image is
+#              the fetcher's the worker's, and the assistant's model proxy's
+#              and then the assistant's (once infra/assistant.tf has created
+#              them) the fetcher's; then the renderer's image is
 #              pushed to ECR as <version>-<sha12> and the renderer moved to
 #              it (skipped, with a
 #              notice, until the operator has created the function:
@@ -52,7 +54,7 @@ name: Deploy backend
 #
 # Rollback: an older tag with `rollback`
 #   gh workflow run deploy-backend.yml -f tag=backend@0.1.0 -f rollback=true
-# deploys only the tag's code (API, worker, fetcher, assistant, renderer,
+# deploys only the tag's code (API, worker, fetcher, model proxy, assistant, renderer,
 # ingest) and leaves the migrate Lambda alone: neither updated nor invoked.
 # An older release's migrate refuses a database holding migrations it has no
 # file for, and releases up to backend@0.26.2 can't be changed to skip them.
@@ -193,7 +195,8 @@ jobs:
       # backend/dist/lambda.zip (API) + backend/dist/migrate.zip (migrations +
       # owner-role runner) + backend/dist/worker.zip (background jobs) +
       # backend/dist/fetcher.zip (data feeds, outside the VPC) +
-      # backend/dist/assistant.zip (the AI assistant, issue #610).
+      # backend/dist/assistant.zip (the AI assistant, issue #610) +
+      # backend/dist/model.zip (the assistant's model proxy, issue #965).
       # Layouts documented in the script.
       - name: Build and package Lambdas
         run: infra/scripts/package-lambdas.sh
@@ -241,6 +244,7 @@ jobs:
             backend/dist/worker.zip
             backend/dist/fetcher.zip
             backend/dist/assistant.zip
+            backend/dist/model.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -428,6 +432,36 @@ jobs:
             --query 'CodeSha256' --output text
           aws lambda wait function-updated --function-name "$FETCHER_FUNCTION_NAME"
 
+      # The assistant's model proxy (infra/assistant.tf, issue #965), before
+      # the assistant: a new assistant calls it, and the proxy accepts the
+      # previous release's requests too (the versioned payload, v: 1). The
+      # same pattern as the assistant's below: it exists only once the
+      # operator has set assistant_enabled and applied, and until then this
+      # says so and skips. The ASSISTANT_MODEL_FUNCTION_NAME variable (the
+      # assistant_model_function_name output) names it; unset, the
+      # conventional name is tried, so a forgotten variable can't leave the
+      # proxy on its stub while the assistant moves on. Only
+      # ResourceNotFoundException means "not created yet".
+      - name: Update the assistant's model proxy Lambda code
+        env:
+          ASSISTANT_MODEL_FUNCTION_NAME: ${{ vars.ASSISTANT_MODEL_FUNCTION_NAME || 'water-management-assistant-model' }}
+        run: |
+          set -euo pipefail
+          if get_err=$(aws lambda get-function --function-name "$ASSISTANT_MODEL_FUNCTION_NAME" 2>&1 >/dev/null); then
+            aws lambda update-function-code \
+              --function-name "$ASSISTANT_MODEL_FUNCTION_NAME" \
+              --zip-file "fileb://dist/model.zip" \
+              --query 'CodeSha256' --output text
+            aws lambda wait function-updated --function-name "$ASSISTANT_MODEL_FUNCTION_NAME"
+          elif grep -q 'ResourceNotFoundException' <<<"$get_err"; then
+            echo "::notice::The assistant's model proxy Lambda doesn't exist yet (assistant_enabled is false): its code was not deployed (docs/deployment.md § The assistant)."
+          else
+            # Its error code only: the text names the deploy role and account.
+            code=$(grep -oE 'An error occurred \([A-Za-z]+\)' <<<"$get_err" | head -n 1 || true)
+            echo "::error::Could not read the model proxy Lambda ${ASSISTANT_MODEL_FUNCTION_NAME} (${code:-no AWS error code}, not a ResourceNotFoundException); its code was NOT updated."
+            exit 1
+          fi
+
       # The AI assistant (infra/assistant.tf): the API's app on its own
       # function, so the same code as the API, after it. It exists only once
       # the operator has set assistant_enabled and applied: until then this
@@ -606,4 +640,5 @@ jobs:
           mv dist/worker.zip "dist/backend-${VERSION}-worker.zip"
           mv dist/fetcher.zip "dist/backend-${VERSION}-fetcher.zip"
           mv dist/assistant.zip "dist/backend-${VERSION}-assistant.zip"
+          mv dist/model.zip "dist/backend-${VERSION}-model.zip"
           gh release upload "$RELEASE_TAG" dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
