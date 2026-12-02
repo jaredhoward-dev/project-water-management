@@ -1,6 +1,5 @@
 // The assistant's shared contract (issue #610): the provider interface every
-// adapter implements (providers/mock.ts, ollama.ts, anthropic.ts,
-// bedrock.ts), the tool shape the orchestrator dispatches (tools/*.ts), and
+// adapter implements (providers/mock.ts, ollama.ts, anthropic.ts), the tool shape the orchestrator dispatches (tools/*.ts), and
 // the wire format of the API (routes.ts) that the frontend mirrors in
 // frontend/src/lib/api/types.ts (there is no codegen, so change both).
 import type { ScenarioOp } from '@water-management/engine';
@@ -8,7 +7,7 @@ import type { Db } from '../db/tx.js';
 import type { ProposalGoal } from './settingKinds.js';
 
 /** Which model the assistant talks to (ASSISTANT_PROVIDER). `off`, the default, hides the chat. */
-export type AssistantProviderName = 'off' | 'mock' | 'ollama' | 'anthropic' | 'bedrock';
+export type AssistantProviderName = 'off' | 'mock' | 'ollama' | 'anthropic';
 
 /** One turn of the conversation the page keeps and sends back each time (no transcript is stored). */
 export interface ChatMessage {

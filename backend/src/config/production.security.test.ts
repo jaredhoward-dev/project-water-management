@@ -39,10 +39,19 @@ const ENTRY: Record<Role, string> = {
 	fetcher: 'lambda-fetcher.ts',
 	renderer: 'lambda-renderer.ts',
 	migrate: 'lambda-migrate.ts',
-	assistant: 'lambda-assistant.ts'
+	assistant: 'lambda-assistant.ts',
+	model: 'lambda-model.ts'
 };
 /** Terraform's aws_lambda_function resource for each role. */
-const TF_RESOURCE: Record<string, Role> = { backend: 'api', worker: 'worker', fetcher: 'fetcher', renderer: 'renderer', migrate: 'migrate', assistant: 'assistant' };
+const TF_RESOURCE: Record<string, Role> = {
+	backend: 'api',
+	worker: 'worker',
+	fetcher: 'fetcher',
+	renderer: 'renderer',
+	migrate: 'migrate',
+	assistant: 'assistant',
+	assistant_model: 'model'
+};
 /** Lambdas that run none of the backend's code, so none of SETTINGS applies (with why). */
 const NOT_BACKEND: Record<string, string> = {
 	ingest: 'the Python mirror ingest job (ingest/, issue #604): its own settings, checked by ingest/lambda_handler.py'
@@ -79,10 +88,14 @@ const PROD_SECRETS: Record<Role, Record<string, string>> = {
 	fetcher: { FEED_CREDENTIAL_PRIVATE_KEY: FEED_KEYS.privateKey },
 	renderer: {},
 	migrate: { WATER_APP_PASSWORD: 'a1'.repeat(16) },
-	assistant: { DATABASE_URL: `${DB_URL}&application_name=assistant`, AUTH_JWT_SECRET: 'f'.repeat(64), CLOUDFRONT_SHARED_SECRET: 'c'.repeat(48) }
+	assistant: { DATABASE_URL: `${DB_URL}&application_name=assistant`, AUTH_JWT_SECRET: 'f'.repeat(64), CLOUDFRONT_SHARED_SECRET: 'c'.repeat(48) },
+	// A key of the Anthropic API's shape, made up (never a real one in the repo).
+	model: { ANTHROPIC_API_KEY: `sk-ant-${'k'.repeat(40)}` }
 };
-/** The assistant's model: Claude through Bedrock's global inference profile, the only route from af-south-1 (docs/deployment.md § The assistant). */
-const MODEL = 'global.anthropic.claude-sonnet-5-5';
+/** The assistant's model: the Anthropic API's bare id (var.assistant_model_id), which the proxy calls and the assistant prices. */
+const MODEL = 'claude-sonnet-5-5';
+/** The model proxy Lambda the assistant invokes (infra/assistant.tf). */
+const MODEL_FUNCTION = 'water-management-assistant-model';
 const PROD: Record<Role, Record<string, string>> = {
 	api: {
 		...runtimeSecret('api'),
@@ -120,7 +133,7 @@ const PROD: Record<Role, Record<string, string>> = {
 		DEM_URL: 's3://water-management-tiles-000000000000/tiles/terrain.pmtiles',
 		WATER_URL: 's3://water-management-tiles-000000000000/tiles/water.pmtiles',
 		// The assistant's status (GET /projects/:id/assistant) is the API's: the same values as the assistant's own.
-		ASSISTANT_PROVIDER: 'bedrock',
+		ASSISTANT_PROVIDER: 'anthropic',
 		ASSISTANT_MODEL: MODEL,
 		ASSISTANT_TOKENS_PER_MONTH: '2000000',
 		ASSISTANT_TOKENS_PER_USER_MONTH: '1000000',
@@ -207,9 +220,9 @@ const PROD: Record<Role, Record<string, string>> = {
 		FEED_SOURCE: 'live',
 		FUTURE_YIELD: 'off',
 		BILLING_ENFORCED: 'true',
-		ASSISTANT_PROVIDER: 'bedrock',
+		ASSISTANT_PROVIDER: 'anthropic',
 		ASSISTANT_MODEL: MODEL,
-		ASSISTANT_BEDROCK_REGION: 'af-south-1',
+		ASSISTANT_MODEL_FUNCTION: MODEL_FUNCTION,
 		ASSISTANT_TOKENS_PER_MONTH: '2000000',
 		ASSISTANT_TOKENS_PER_USER_MONTH: '1000000',
 		ASSISTANT_TOKENS_PER_MONTH_TOTAL: '25000000',
@@ -225,6 +238,13 @@ const PROD: Record<Role, Record<string, string>> = {
 		ASSISTANT_FREE_MESSAGES_PER_DAY: '20',
 		ASSISTANT_FREE_POOL_USD_PER_MONTH: '30',
 		ASSISTANT_TURN_SECONDS: '105'
+	},
+	// The model proxy (lambda-model.ts): outside the VPC, its key in its runtime secret, the assistant's model and output cap.
+	model: {
+		...runtimeSecret('model'),
+		ASSISTANT_PROVIDER: 'anthropic',
+		ASSISTANT_MODEL: MODEL,
+		ASSISTANT_MAX_OUTPUT_TOKENS: '1024'
 	}
 };
 
@@ -494,7 +514,7 @@ describe('each Lambda refuses a missing or local-default setting', () => {
 			swept.push(name);
 			expect(problemNames(role, prod(role, { [name]: value })), `${role} ${name}=<dev value>`).toContain(name);
 		}
-		if (role !== 'migrate' && role !== 'fetcher') expect(swept.length).toBeGreaterThan(2);
+		if (role !== 'migrate' && role !== 'fetcher' && role !== 'model') expect(swept.length).toBeGreaterThan(2);
 	});
 
 	it('the named local defaults', () => {
@@ -579,12 +599,36 @@ describe('each Lambda refuses a missing or local-default setting', () => {
 			['assistant', 'ASSISTANT_PROVIDER', 'off'],
 			['assistant', 'ASSISTANT_PROVIDER', 'mock'],
 			['assistant', 'ASSISTANT_PROVIDER', 'ollama'],
-			['assistant', 'ASSISTANT_PROVIDER', 'anthropic'],
+			['assistant', 'ASSISTANT_PROVIDER', 'bedrock'],
+			['api', 'ASSISTANT_PROVIDER', 'mock'],
 			['api', 'ASSISTANT_PROVIDER', 'mock'],
 			['api', 'ASSISTANT_PROVIDER', 'ollama'],
 			['assistant', 'ASSISTANT_MODEL', undefined],
 			['assistant', 'ASSISTANT_MODEL', 'qwen2.5-coder:7b'],
-			['assistant', 'ASSISTANT_MODEL', 'claude-sonnet-5-5'],
+			['assistant', 'ASSISTANT_MODEL', 'global.anthropic.claude-sonnet-5-5'],
+			['assistant', 'ASSISTANT_MODEL', 'anthropic.claude-sonnet-5-5-v1:0'],
+			// The assistant has no route to the internet: it must invoke the proxy, and only the proxy calls the API.
+			['assistant', 'ASSISTANT_MODEL_FUNCTION', undefined],
+			['assistant', 'ASSISTANT_MODEL_FUNCTION', 'not a function name'],
+			['api', 'ASSISTANT_MODEL_FUNCTION', MODEL_FUNCTION],
+			['model', 'ASSISTANT_MODEL_FUNCTION', MODEL_FUNCTION],
+			// The proxy: the anthropic provider on a bare model id, with a key of the API's shape and nowhere else to send it.
+			['model', 'ASSISTANT_PROVIDER', undefined],
+			['model', 'ASSISTANT_PROVIDER', 'off'],
+			['model', 'ASSISTANT_PROVIDER', 'mock'],
+			['model', 'ASSISTANT_PROVIDER', 'bedrock'],
+			['model', 'ASSISTANT_MODEL', undefined],
+			['model', 'ASSISTANT_MODEL', 'global.anthropic.claude-sonnet-5-5'],
+			['model', 'ASSISTANT_MODEL', 'qwen2.5-coder:7b'],
+			['model', 'ASSISTANT_MAX_OUTPUT_TOKENS', undefined],
+			['model', 'ASSISTANT_MAX_OUTPUT_TOKENS', '100000'],
+			['model', 'ANTHROPIC_API_KEY', undefined],
+			['model', 'ANTHROPIC_API_KEY', 'not-a-key'],
+			['model', 'ANTHROPIC_API_KEY', `sk-ant-${'k'.repeat(20)} ${'k'.repeat(20)}`],
+			['model', 'ANTHROPIC_API_KEY', 'sk-ant-short'],
+			['model', 'ANTHROPIC_API_KEY', 'dev-only-anthropic-key-000000000000000000'],
+			['model', 'ANTHROPIC_BASE_URL', 'https://proxy.example.com'],
+			['model', 'OLLAMA_URL', 'https://ollama.example.com'],
 			['api', 'ASSISTANT_MODEL', 'qwen2.5-coder:7b'],
 			['assistant', 'ASSISTANT_TOKENS_PER_MONTH', 'lots'],
 			['assistant', 'ASSISTANT_TOKENS_PER_MONTH', '0'],
@@ -635,13 +679,13 @@ describe('each Lambda refuses a missing or local-default setting', () => {
 		for (const [role, name, value] of cases) expect(problemNames(role, prod(role, { [name]: value })), `${role} ${name}=${value}`).toContain(name);
 	});
 
-	it('the assistant calls Bedrock in its own region, and the API may keep the chat off or name the model without calling it (positive controls for the assistant refusals)', () => {
-		const region = (v: string | undefined, own = 'af-south-1') => problemNames('assistant', prod('assistant', { AWS_REGION: own, ASSISTANT_BEDROCK_REGION: v }));
-		expect(region('af-south-1')).toEqual([]);
-		for (const v of [undefined, '', 'us-east-1']) expect(region(v), String(v)).toContain('ASSISTANT_BEDROCK_REGION');
-		// Every Bedrock form the policy can name: in-region, a system profile (global or geo), an inference profile ARN.
-		for (const v of ['anthropic.claude-sonnet-5-5', MODEL, 'eu.anthropic.claude-sonnet-5-5', 'arn:aws:bedrock:af-south-1:000000000000:application-inference-profile/abc123'])
-			expect(problemNames('assistant', prod('assistant', { ASSISTANT_MODEL: v })), v).toEqual([]);
+	it('the assistant invokes the proxy, the proxy calls the API, and the API may keep the chat off or name the model without calling it (positive controls for the assistant refusals)', () => {
+		// The proxy by name or by ARN.
+		for (const v of [MODEL_FUNCTION, 'arn:aws:lambda:af-south-1:000000000000:function:water-management-assistant-model'])
+			expect(problemNames('assistant', prod('assistant', { ASSISTANT_MODEL_FUNCTION: v })), v).toEqual([]);
+		// Bare Anthropic API ids, on all three.
+		for (const v of [MODEL, 'claude-haiku-4-5', 'claude-opus-5-5'])
+			for (const role of ['assistant', 'model', 'api'] as const) expect(problemNames(role, prod(role, { ASSISTANT_MODEL: v })), `${role} ${v}`).toEqual([]);
 		// The API: released before the apply that sets them, it starts with the chat off.
 		expect(problemNames('api', prod('api', { ASSISTANT_PROVIDER: undefined, ASSISTANT_MODEL: undefined, ASSISTANT_TOKENS_PER_MONTH: undefined, ASSISTANT_MESSAGES_PER_HOUR: undefined }))).toEqual([]);
 		expect(problemNames('api', prod('api', { ASSISTANT_PROVIDER: 'off' }))).toEqual([]);
@@ -649,8 +693,16 @@ describe('each Lambda refuses a missing or local-default setting', () => {
 		expect(problemNames('assistant', prod('assistant', { ASSISTANT_MAX_HOPS: undefined, ASSISTANT_KEEPALIVE_SECONDS: undefined, ASSISTANT_TURN_SECONDS: undefined }))).toEqual([]);
 	});
 
-	it('the assistant holds only the secrets its routes need: no download-signing or TOTP key, no model key', () => {
+	it('a refused Anthropic key is named, never quoted', () => {
+		const key = `sk-ant-${'k'.repeat(20)} must-never-be-printed`;
+		const problems = productionEnvProblems('model', prod('model', { ANTHROPIC_API_KEY: key }));
+		expect(problems).toEqual(['ANTHROPIC_API_KEY has whitespace in it']);
+		expect(problems.join('\n')).not.toContain('must-never-be-printed');
+	});
+
+	it('the assistant holds only the secrets its routes need: no download-signing or TOTP key, no model key; the proxy holds the key alone', () => {
 		expect([...RUNTIME_SECRETS.assistant].sort()).toEqual(['AUTH_JWT_SECRET', 'CLOUDFRONT_SHARED_SECRET', 'DATABASE_URL']);
+		expect(RUNTIME_SECRETS.model).toEqual(['ANTHROPIC_API_KEY']);
 		expect(RUNTIME_SECRETS.api).toContain('CLOUDFRONT_PRIVATE_KEY'); // positive control
 	});
 
@@ -740,12 +792,28 @@ describe('each Lambda refuses a missing or local-default setting', () => {
 		fetcher: ['STATION_API_FEEDS', 'FEED_CREDENTIAL_PUBLIC_KEY', 'RUNTIME_SECRET_ARN', 'RUNTIME_SECRET_VERSION', 'FEED_CREDENTIAL_PRIVATE_KEY'],
 		renderer: [],
 		migrate: [],
-		assistant: ['BILLING_ENFORCED', 'ASSISTANT_FREE_USD_PER_DAY', 'ASSISTANT_FREE_MESSAGES_PER_DAY', 'ASSISTANT_FREE_POOL_USD_PER_MONTH']
+		assistant: ['BILLING_ENFORCED', 'ASSISTANT_FREE_USD_PER_DAY', 'ASSISTANT_FREE_MESSAGES_PER_DAY', 'ASSISTANT_FREE_POOL_USD_PER_MONTH'],
+		// New with issue #965: no release has run it, so there is no older env for it to start on.
+		model: []
 	};
 	it.each(ROLES)('%s: starts on the env the last release’s Terraform wrote (none of the keys added since)', (role) => {
 		for (const k of ADDED_SINCE_RELEASE[role]) expect(k in PROD[role] || k in PROD_SECRETS[role], `${role} ${k} is not in the fixture`).toBe(true);
 		const tagShaped = prod(role, Object.fromEntries(ADDED_SINCE_RELEASE[role].map((k) => [k, undefined])));
 		expect(productionEnvProblems(role, tagShaped)).toEqual([]);
+	});
+	// Issue #965 changes two values rather than adding keys: the last apply wrote the API ASSISTANT_PROVIDER=bedrock and
+	// a Bedrock model id. The API must still start on them (the code reads the gone provider as off); the assistant
+	// refuses them until the apply that moves it to the proxy (it has no route to the model otherwise).
+	it('the API starts on the Bedrock-era assistant settings, with the chat off; the assistant does not', async () => {
+		const bedrockEra = { ASSISTANT_PROVIDER: 'bedrock', ASSISTANT_MODEL: 'global.anthropic.claude-sonnet-5-5' };
+		expect(productionEnvProblems('api', prod('api', bedrockEra))).toEqual([]);
+		expect(assistantConfig(prod('api', bedrockEra)).provider).toBe('off');
+		expect(problemNames('assistant', prod('assistant', { ...bedrockEra, ASSISTANT_MODEL_FUNCTION: undefined }))).toEqual(
+			expect.arrayContaining(['ASSISTANT_PROVIDER', 'ASSISTANT_MODEL', 'ASSISTANT_MODEL_FUNCTION'])
+		);
+		// Positive control for the API's leniency: anything else is still refused.
+		for (const v of ['qwen2.5-coder:7b', 'arn:aws:bedrock:af-south-1:000000000000:application-inference-profile/abc123'])
+			expect(problemNames('api', prod('api', { ASSISTANT_MODEL: v })), v).toContain('ASSISTANT_MODEL');
 	});
 	it('unset BILLING_PROVIDER on the API is manual, never the mock (what the release-before-apply env serves)', () => {
 		const tagShaped = prod('api', Object.fromEntries(ADDED_SINCE_RELEASE.api.map((k) => [k, undefined])));

@@ -680,10 +680,10 @@ describe('the route reserves the turn’s budget', () => {
 describe('each turn’s cost (324_assistant_turn_cost)', () => {
 	it('records a hosted turn’s cost in micro-USD on its row, the cache priced apart (pricing.ts)', async () => {
 		vi.stubEnv('ASSISTANT_PROVIDER', 'mock');
-		vi.stubEnv('ASSISTANT_MODEL', 'global.anthropic.claude-sonnet-5-5');
-		// A Bedrock-shaped provider: 9,000 input of which 6,000 read from the cache and 2,000 written, 100 output.
+		vi.stubEnv('ASSISTANT_MODEL', 'claude-sonnet-5-5');
+		// A hosted provider: 9,000 input of which 6,000 read from the cache and 2,000 written, 100 output.
 		const hosted: AssistantProvider = {
-			name: 'bedrock',
+			name: 'anthropic',
 			async *complete(): AsyncIterable<ProviderEvent> {
 				yield { type: 'text', delta: 'Rain.' };
 				yield { type: 'usage', inputTokens: 9_000, outputTokens: 100, cacheReadTokens: 6_000, cacheWriteTokens: 2_000 };
@@ -696,7 +696,7 @@ describe('each turn’s cost (324_assistant_turn_cost)', () => {
 		// The caps still count every input token, the cache's included (shadow mode: nothing changes there).
 		expect(await usageRows()).toEqual([{ user_id: viewer.id, input: 9_000, output: 100, messages: 1 }]);
 		// A model the table hasn't: counted, not priced.
-		vi.stubEnv('ASSISTANT_MODEL', 'global.anthropic.claude-unpriced-9');
+		vi.stubEnv('ASSISTANT_MODEL', 'claude-unpriced-9');
 		await events(await post(viewer, ask()));
 		expect(await costRows()).toEqual([{ user_id: viewer.id, cache_read: 12_000, cache_write: 4_000, cost: 8_600, unpriced: 1 }]);
 	});

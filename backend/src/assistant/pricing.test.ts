@@ -1,7 +1,7 @@
 // A turn's cost in micro-USD from the per-model price table (pricing.ts; issue #641 Phase 1).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { costUsdMicros, MODEL_PRICES, modelPrice, pricedModelId, turnCostUsdMicros, type TurnTokens } from './pricing.js';
+import { costUsdMicros, MODEL_PRICES, modelPrice, turnCostUsdMicros, type TurnTokens } from './pricing.js';
 import { ANTHROPIC_DEFAULT_MODEL } from './providers/anthropic.js';
 import { turnModel } from './routes.js';
 
@@ -10,7 +10,7 @@ const none: TurnTokens = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, 
 const tokens = (t: Partial<TurnTokens>): TurnTokens => ({ ...none, ...t });
 
 describe('the price table', () => {
-	it('has Sonnet 5.5 at the recorded Bedrock price: $2 in, $10 out, $0.10 cache read, $2.50 cache write a million', () => {
+	it('has Sonnet 5.5 at the Anthropic API list price read 2026-12-01: $2 in, $10 out, $0.10 cache read, $2.50 cache write a million', () => {
 		expect(SONNET_55).toEqual({ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 });
 	});
 
@@ -32,24 +32,11 @@ describe('the price table', () => {
 	});
 });
 
-describe('pricedModelId', () => {
-	it('reads every form ASSISTANT_MODEL takes as the same model', () => {
-		for (const id of [
-			'claude-sonnet-5-5',
-			'anthropic.claude-sonnet-5-5',
-			'global.anthropic.claude-sonnet-5-5',
-			'eu.anthropic.claude-sonnet-5-5',
-			'anthropic.claude-sonnet-5-5-v1:0',
-			'us.anthropic.claude-sonnet-5-5-20260901-v1:0',
-			' claude-sonnet-5-5 '
-		])
-			expect(pricedModelId(id), id).toBe('claude-sonnet-5-5');
-	});
-
-	it('has no price for an unknown model or an application profile ARN, which names no model', () => {
-		expect(modelPrice('global.anthropic.claude-opus-5-5')).toBeNull();
-		expect(modelPrice('arn:aws:bedrock:af-south-1:000000000000:application-inference-profile/abc123')).toBeNull();
-		expect(modelPrice('')).toBeNull();
+describe('modelPrice', () => {
+	it('prices the bare Anthropic API ids, and nothing else (no Bedrock prefix, version or ARN form is read any more)', () => {
+		expect(modelPrice('claude-sonnet-5-5')).toBe(SONNET_55);
+		for (const id of ['global.anthropic.claude-sonnet-5-5', 'anthropic.claude-sonnet-5-5-v1:0', 'claude-sonnet-5-5-20260901', 'claude-opus-5-5', '', 'constructor', '__proto__'])
+			expect(modelPrice(id), id).toBeNull();
 	});
 });
 
@@ -90,9 +77,9 @@ describe('costUsdMicros', () => {
 describe('turnCostUsdMicros', () => {
 	const t = tokens({ inputTokens: 1_000, outputTokens: 100 });
 	it('prices a hosted model from the table and returns null for one it lacks', () => {
-		expect(turnCostUsdMicros('bedrock', 'global.anthropic.claude-sonnet-5-5', t)).toBe(3_000);
+		expect(turnCostUsdMicros('anthropic', 'claude-sonnet-5-5', t)).toBe(3_000);
 		expect(turnCostUsdMicros('anthropic', turnModel({ provider: 'anthropic', model: '' }), t)).toBe(3_000);
-		expect(turnCostUsdMicros('bedrock', 'global.anthropic.claude-unknown-9', t)).toBeNull();
+		expect(turnCostUsdMicros('anthropic', 'claude-unknown-9', t)).toBeNull();
 	});
 
 	it('costs nothing on the local providers', () => {

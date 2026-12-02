@@ -53,8 +53,12 @@ export const RUNTIME_SECRETS: Record<Role, readonly string[]> = {
 	// message's session), its RLS-bound connection, and the CloudFront header
 	// (its own Function URL is public by AWS design, like the API's). Not the
 	// download-signing or TOTP keys: it serves no report or sign-in route. No
-	// model key either: it calls Bedrock with its role's IAM permission.
+	// model key either: it invokes the model proxy with its role's IAM permission.
 	assistant: ['AUTH_JWT_SECRET', 'DATABASE_URL', 'CLOUDFRONT_SHARED_SECRET'],
+	// The model proxy (lambda-model.ts, issue #965): the Anthropic API key, and
+	// nothing else. No database, no session, no edge header (it has no Function
+	// URL; only the assistant's role may invoke it).
+	model: ['ANTHROPIC_API_KEY'],
 	// The key that opens station API feed credentials (feeds/credential.ts,
 	// issue #784): the fetcher alone opens them, and only while station API
 	// feeds are on (runtimeSecretKeys below; infra/secrets.tf creates its
