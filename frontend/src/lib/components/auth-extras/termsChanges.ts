@@ -23,6 +23,13 @@ export function changesSince<T>(changes: readonly TermsChange<T>[], accepted: st
 // (session.user.termsVersion) is shown every change since, so two versions landing between deploys never
 // hide the first one's changes (persona-wua-manager, round 4). An account that accepted none sees them all.
 export const TERMS_CHANGES: readonly TermsChange<Msg>[] = [
+	// The assistant's model moves from Amazon Bedrock to the Anthropic API (issue #965, Privacy §5–§7): a new sub-processor and its transfer.
+	{
+		version: '2026-12-01',
+		items: [
+			msg('The assistant’s AI model is now run by Anthropic, in the United States, instead of Amazon Web Services. What you send it goes to Anthropic, which deletes it within 30 days unless its safety checks flag it, and may not use it to train models.')
+		]
+	},
 	// The assistant (issue #610, Privacy §3–§7): what is sent to its model and where it runs, and the counts we keep.
 	{
 		version: '2026-10-27',
