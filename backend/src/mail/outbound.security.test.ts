@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as alertTemplates from './alerts.js';
 import * as templates from './templates.js';
+import { REACHES, type Reach } from '../errata/reach.js';
 import type { AlertFacts } from './alerts.js';
 import type { Mail, MailKind } from './transport.js';
 
@@ -115,9 +116,15 @@ const builders: Record<string, () => Mail[]> = {
 	erratumNoticeMail: () =>
 		(['run', 'fit'] as const).flatMap((keyedOn) =>
 			['1.2.0', null].flatMap((fixedIn) => {
-				const e = (id: string) => ({ erratum: { id, keyedOn, firstAffected: '1.0.0', fixedIn, severity: 'High', appliesWhen: EVIL, summary: EVIL }, runCount: 2 });
+				// Every reach (issue #974), with issued work, so each sentence carries the hostile name.
+				const e = (id: string, reach: Reach = 'run') => ({
+					erratum: { id, keyedOn, firstAffected: '1.0.0', fixedIn, severity: 'High', appliesWhen: EVIL, summary: EVIL },
+					reach: { reach, count: 2, also: 1, engineRuns: 2, issuedPacks: 1, submittedApplications: 1, publishedOutlooks: 1 }
+				});
 				// One erratum, and several in one email (411).
-				return [[e('ER-1')], [e('ER-1'), e('ER-2')]].map((errata) => templates.erratumNoticeMail(TO, { projectId: 'p1', projectName: EVIL, errata }));
+				return [[e('ER-1')], [e('ER-1'), e('ER-2')], REACHES.map((r, i) => e(`ER-${i + 1}`, r))].map((errata) =>
+					templates.erratumNoticeMail(TO, { projectId: 'p1', projectName: EVIL, errata })
+				);
 			})
 		),
 	// Recovering a lost second factor (205_mfa_recovery, auth/mfaReset.ts): the links carry the hostile text (the
