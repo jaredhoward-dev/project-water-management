@@ -5394,9 +5394,11 @@ sends project data to a model. What goes, and what keeps it bounded:
   request with zod (bounded sizes, at most its own
   `ASSISTANT_MAX_OUTPUT_TOKENS`) and refuses anything else, runs no tools,
   and streams the provider's events back as NDJSON; an upstream failure
-  comes back as its HTTP status and error class only. Only the assistant's
-  role may invoke it: the function's permission and the endpoint's policy
-  both name that role and that one function. The key, the prompt and the
+  comes back as its HTTP status and error class only. The assistant's role
+  is the only one granted `lambda:InvokeFunction` on it, and the Lambda
+  endpoint's policy admits only that role and that one function (the
+  function has no resource policy, so an account administrator could still
+  invoke it from outside the VPC). The key, the prompt and the
   answer are never logged or put in an error. A stolen assistant role can
   therefore spend the workspace's budget through the proxy, never read the
   key; the workspace's monthly spend limit at Anthropic bounds even that.

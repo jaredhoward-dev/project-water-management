@@ -192,4 +192,17 @@ describe('LineSplitter', () => {
 		expect(s.push(enc('c\n'))).toEqual(['bc']);
 		expect(s.end()).toEqual([]);
 	});
+
+	it('refuses an over-long line that arrives whole in one chunk, beside a short one', () => {
+		const s = new LineSplitter();
+		expect(() => s.push(enc(`{}\n${'x'.repeat(MAX_EVENT_LINE_BYTES + 1)}\n`))).toThrow(RangeError);
+	});
+
+	it('measures the cap in UTF-8 bytes, not characters', () => {
+		const s = new LineSplitter();
+		// Each "é" is 2 bytes: just over the cap in bytes while under it in characters.
+		const line = 'é'.repeat(Math.floor(MAX_EVENT_LINE_BYTES / 2) + 1);
+		expect(line.length).toBeLessThan(MAX_EVENT_LINE_BYTES);
+		expect(() => s.push(enc(`${line}\n`))).toThrow(RangeError);
+	});
 });

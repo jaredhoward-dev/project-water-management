@@ -466,7 +466,7 @@ resource "aws_cloudwatch_metric_alarm" "assistant_model_throttles" {
 # failure the turn survives is a warn or error line with safeError's name and
 # code only:
 #   {"event":"assistant_charge_failed","error":"error","code":"42501"}
-#   {"event":"assistant_provider_failed","provider":"anthropic","error":"rate_limit_error"}
+#   {"event":"assistant_provider_failed","provider":"anthropic","error":"RateLimitError","status":429}
 # Lambda's JSON log format nests each under message (logging/logEvent.ts).
 # All essential: a failed charge leaves the turn's whole reservation to be
 # charged when it expires (264_assistant_reservation), so every failing turn

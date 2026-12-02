@@ -30,7 +30,7 @@ assertLambdaEnv('model');
 
 if (typeof awslambda === 'undefined') throw new Error('lambda-model: no awslambda global (response streaming runs only in the Lambda Node.js runtime)');
 const cfg = assistantConfig();
-const deps = { provider: anthropicDirectProvider({ model: cfg.model }), maxOutputTokens: cfg.maxOutputTokens };
+const deps = { provider: anthropicDirectProvider({ model: cfg.model }, { maxRetries: 0 }), maxOutputTokens: cfg.maxOutputTokens };
 
 // A direct invoke's event is its JSON payload, not a Function URL event: no prelude, the body is the stream.
 export const handler = awslambda.streamifyResponse(async (event, responseStream) => serveModelRequest(event, responseStream, deps));

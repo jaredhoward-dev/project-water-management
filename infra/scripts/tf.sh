@@ -60,7 +60,7 @@ keys=(auth_jwt_secret db_app_password alerts_token_secret cloudfront_private_key
 # pair, stripe_secret_key and billing_webhook_secret (issue #641; variables.tf
 # refuses billing_provider = "stripe" without them), and anthropic_api_key,
 # the assistant's model proxy's key (issue #965; variables.tf refuses
-# assistant_enabled without it, and it while the assistant is off).
+# assistant_enabled without it; stored while the assistant is off, it is unused).
 optional_keys=(feed_credential_private_key stripe_secret_key billing_webhook_secret anthropic_api_key)
 
 die() {

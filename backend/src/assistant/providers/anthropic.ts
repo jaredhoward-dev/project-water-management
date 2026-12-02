@@ -118,6 +118,8 @@ export interface AnthropicOptions {
 	baseURL?: string;
 	apiKey?: string;
 	timeoutMs?: number;
+	/** The SDK's retries on a 408/409/429/5xx or a dropped connection (default 1). The model proxy passes 0, so one call fits its Lambda timeout. */
+	maxRetries?: number;
 }
 
 /**
@@ -138,7 +140,7 @@ export function anthropicDirectProvider(cfg?: Partial<Pick<AssistantConfig, 'mod
 			const apiKey = opts.apiKey ?? process.env.ANTHROPIC_API_KEY;
 			if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set.');
 			const sdk = await import('@anthropic-ai/sdk');
-			const client = new sdk.default({ apiKey, baseURL: opts.baseURL, maxRetries: 1, timeout: opts.timeoutMs ?? ANTHROPIC_TIMEOUT_MS });
+			const client = new sdk.default({ apiKey, baseURL: opts.baseURL, maxRetries: opts.maxRetries ?? 1, timeout: opts.timeoutMs ?? ANTHROPIC_TIMEOUT_MS });
 
 			let pending: { id: string; name: string; json: string }[] = [];
 			const open = new Map<number, { id: string; name: string; json: string }>();

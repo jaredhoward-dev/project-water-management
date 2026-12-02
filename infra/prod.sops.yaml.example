@@ -77,8 +77,9 @@ app_encryption_key: "REPLACE_ME"
 # § The assistant): the Anthropic API key of this project's own workspace in
 # the owner's Anthropic organization (the workspace carries the monthly spend
 # limit). The assistant's model proxy only, in its runtime secret. sk-ant-…,
-# no whitespace. tf.sh passes it when present; the plan refuses it while the
-# assistant is off, so add it in the same edit that turns the assistant on.
+# no whitespace. tf.sh passes it when present. It may be stored before the
+# turn-on (unused while the assistant is off); the plan refuses only
+# assistant_enabled = true without it.
 # Rotating: create a new key in the workspace, put it here, apply through
 # tf.sh (the proxy cold-starts onto it), then revoke the old one.
 # anthropic_api_key: "REPLACE_ME"

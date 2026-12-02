@@ -81,7 +81,8 @@ export class LineSplitter {
 		this.buf += this.decoder.decode(chunk, { stream: true });
 		const parts = this.buf.split('\n');
 		this.buf = parts.pop()!;
-		if (this.buf.length > MAX_EVENT_LINE_BYTES) throw new RangeError('A model proxy line is too long.');
+		// Every line, whole or still open, in UTF-8 bytes: one chunk may carry a whole over-long line.
+		for (const l of [...parts, this.buf]) if (Buffer.byteLength(l, 'utf8') > MAX_EVENT_LINE_BYTES) throw new RangeError('A model proxy line is too long.');
 		return parts.filter((l) => l.trim() !== '');
 	}
 

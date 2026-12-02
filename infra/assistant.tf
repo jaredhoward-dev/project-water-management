@@ -72,8 +72,10 @@ locals {
   # invoke grant and the endpoint policy must not wait on the function.
   assistant_model_function_name = "${local.project}-assistant-model"
   assistant_model_function_arn  = "${local.lambda_arn_prefix}${local.assistant_model_function_name}"
-  # The SDK's own timeout on the upstream call (ANTHROPIC_TIMEOUT_MS, 120 s)
-  # plus 30 s to write the last event and the usage line.
+  # The SDK's own timeout on the upstream call (ANTHROPIC_TIMEOUT_MS, 120 s;
+  # the proxy makes no SDK retry, lambda-model.ts maxRetries: 0, so this is
+  # the worst case) plus 30 s to write the last event and the usage line. The
+  # assistant's turn deadline (105 s) normally aborts the call first.
   assistant_model_timeout_seconds = 150
 
   # Its own connection string, so pg_stat_activity tells its connections from

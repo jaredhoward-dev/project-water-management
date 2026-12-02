@@ -153,6 +153,23 @@ describe('anthropic provider', () => {
 		expect(err.message).not.toContain('secret');
 	});
 
+	it('retries a 529 once by default, and not at all with maxRetries 0 (the model proxy, so one call fits its Lambda timeout)', async () => {
+		const overloaded = (res: ServerResponse) => {
+			res.writeHead(529, { 'content-type': 'application/json', 'retry-after-ms': '1' });
+			res.end(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }));
+		};
+		const seenDefault: Seen[] = [];
+		const url = await stub(overloaded, seenDefault);
+		await collect(anthropicProvider({ model: '' }, { baseURL: url, apiKey: KEY }).complete(req())).catch(() => undefined);
+		expect(seenDefault).toHaveLength(2);
+		server?.closeAllConnections();
+		await new Promise<void>((r) => server!.close(() => r()));
+		const seenProxy: Seen[] = [];
+		const url2 = await stub(overloaded, seenProxy);
+		await collect(anthropicProvider({ model: '' }, { baseURL: url2, apiKey: KEY, maxRetries: 0 }).complete(req())).catch(() => undefined);
+		expect(seenProxy).toHaveLength(1);
+	});
+
 	it('throws on an error event inside the stream', async () => {
 		const url = await stub(sse([start(), ...text(0, 'a'), { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded secret' } }]));
 		const err = (await collect(anthropicProvider({ model: '' }, { baseURL: url, apiKey: KEY }).complete(req())).catch((e: unknown) => e)) as Error;

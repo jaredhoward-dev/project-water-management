@@ -99,4 +99,25 @@ describe('lambda-model', () => {
 		}
 		expect(seen).toEqual([]);
 	});
+
+	it('makes no SDK retry, so one call fits its Lambda timeout, and reports the failure as status and class', async () => {
+		let calls = 0;
+		server = createServer((req, res) => {
+			req.resume();
+			req.on('end', () => {
+				calls++;
+				res.writeHead(529, { 'content-type': 'application/json', 'retry-after-ms': '1' });
+				res.end(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }));
+			});
+		});
+		await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+		vi.stubEnv('ANTHROPIC_BASE_URL', `http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
+		vi.stubEnv('ANTHROPIC_API_KEY', KEY);
+		vi.stubEnv('ASSISTANT_MODEL', 'claude-haiku-4-5');
+		vi.stubEnv('ASSISTANT_MAX_OUTPUT_TOKENS', '1024');
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const lines = await invoke(payload());
+		expect(calls).toBe(1);
+		expect(lines.at(-1)).toMatchObject({ type: 'error', status: 529 });
+	});
 });
