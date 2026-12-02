@@ -1319,9 +1319,9 @@ run "network" {
       # The assistant (assistant.tf), only with assistant_enabled; pinned on in assistant.tftest.hcl.
       "rds <- assistant_lambda tcp/5432-5432",
       "vpce <- assistant_lambda tcp/443-443",
-      "bedrock_vpce <- assistant_lambda tcp/443-443",
+      "lambda_vpce <- assistant_lambda tcp/443-443",
     ])
-    error_message = "Ingress rules must be exactly: Postgres from the API, migrate and worker Lambdas; Secrets Manager endpoint from migrate; SQS and SES endpoints from the API and worker; the S3 endpoint from the worker (pack PDF checks, packs.tf), the API and migrate (reference loads, map_data.tf); with assistant_enabled, Postgres, the Secrets Manager endpoint and the Bedrock endpoint from the assistant (assistant.tf). A new edge is a deliberate change to this list."
+    error_message = "Ingress rules must be exactly: Postgres from the API, migrate and worker Lambdas; Secrets Manager endpoint from migrate; SQS and SES endpoints from the API and worker; the S3 endpoint from the worker (pack PDF checks, packs.tf), the API and migrate (reference loads, map_data.tf); with assistant_enabled, Postgres, the Secrets Manager endpoint and the Lambda endpoint (its model proxy) from the assistant (assistant.tf). A new edge is a deliberate change to this list."
   }
   assert {
     condition = aws_vpc.main.cidr_block != "" && toset(flatten([
@@ -1351,7 +1351,7 @@ run "network" {
       "migrate_lambda -> vpce_s3 tcp/443-443",
       "assistant_lambda -> rds tcp/5432-5432",
       "assistant_lambda -> vpce tcp/443-443",
-      "assistant_lambda -> bedrock_vpce tcp/443-443",
+      "assistant_lambda -> lambda_vpce tcp/443-443",
     ])
     error_message = "Egress rules must be exactly the Lambdas' paths to Postgres and their endpoints; RDS and the endpoints have no egress."
   }
@@ -1381,6 +1381,27 @@ run "network" {
       length(aws_lambda_function.fetcher.vpc_config) == 0
     )
     error_message = "The API, migrate and worker Lambdas each run in their own security group; the fetcher stays outside the VPC (the renderer's no-VPC pin is in its own run)."
+  }
+
+  # The assistant's model proxy (assistant.tf, issue #965) exists only with
+  # assistant_enabled (its plan pins no vpc_config in assistant.tftest.hcl);
+  # its source carries no vpc_config block either, so no switch can put it in
+  # the private VPC beside the database.
+  assert {
+    condition = aws_vpc.main.cidr_block != "" && length([
+      for b in regexall("(?s)resource \"aws_lambda_function\" \"assistant_model\" \\{.*?\\n\\}\\n", file("assistant.tf")) : b
+      if !strcontains(b, "vpc_config {") && !strcontains(b, "\"vpc_config\"")
+    ]) == 1
+    error_message = "The model proxy (aws_lambda_function.assistant_model) has no vpc_config, static or dynamic: it calls api.anthropic.com from outside the VPC."
+  }
+
+  # Bedrock is gone (issue #965): no bedrock-runtime endpoint and no bedrock:*
+  # grant anywhere in this root.
+  assert {
+    condition = aws_vpc.main.cidr_block != "" && alltrue([
+      for f in fileset(".", "*.tf") : !strcontains(file(f), "\"bedrock:") && !strcontains(file(f), ".bedrock-runtime\"")
+    ])
+    error_message = "No .tf file may grant a bedrock:* action or create a bedrock-runtime endpoint: the assistant reaches its model through the model proxy alone."
   }
 
   # --- The Function URL ------------------------------------------------------
@@ -1425,7 +1446,7 @@ run "network" {
   assert {
     condition = aws_vpc.main.cidr_block != "" && alltrue([
       for f in fileset(".", "*.tf") :
-      length(regexall("resource \"aws_security_group\"", file(f))) == length(regexall("resource \"aws_security_group\" \"(api_lambda|migrate_lambda|worker_lambda|rds|vpce|vpce_sqs|vpce_ses|vpce_s3|assistant_lambda|bedrock_vpce)\"", file(f)))
+      length(regexall("resource \"aws_security_group\"", file(f))) == length(regexall("resource \"aws_security_group\" \"(api_lambda|migrate_lambda|worker_lambda|rds|vpce|vpce_sqs|vpce_ses|vpce_s3|assistant_lambda|lambda_vpce)\"", file(f)))
     ])
     error_message = "A new security group needs its description pinned in the assert above (the assistant's two, which exist only with assistant_enabled, in assistant.tftest.hcl)."
   }

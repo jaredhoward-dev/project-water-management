@@ -273,10 +273,10 @@ resource "aws_lambda_function" "backend" {
       # (GET /projects/:id/assistant: whether the chat is on, the tokens left
       # under the project's, the person's and the deployment's monthly caps)
       # and never calls a model, which only the assistant's own Lambda can
-      # (its role, the Bedrock endpoint). The same values as that Lambda's,
-      # so the status shows what it enforces. off while assistant_enabled is
-      # false: the page shows no chat.
-      ASSISTANT_PROVIDER               = local.assistant_enabled ? "bedrock" : "off"
+      # (through the model proxy, whose name it alone is given). The same
+      # values as that Lambda's, so the status shows what it enforces. off
+      # while assistant_enabled is false: the page shows no chat.
+      ASSISTANT_PROVIDER               = local.assistant_enabled ? "anthropic" : "off"
       ASSISTANT_MODEL                  = var.assistant_model_id
       ASSISTANT_TOKENS_PER_MONTH       = tostring(var.assistant_tokens_per_month)
       ASSISTANT_TOKENS_PER_USER_MONTH  = tostring(var.assistant_tokens_per_user_month)
