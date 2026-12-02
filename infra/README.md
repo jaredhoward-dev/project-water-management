@@ -356,7 +356,7 @@ browser ──HTTPS──► CloudFront + WAF (us-east-1 ACL)      icwbt.jaredho
 | `scripts/package-lambdas.sh` | Builds + zips the API, migrate, worker, fetcher, assistant and model proxy Lambdas and bundles the renderer's code for its image, all minified with names kept, source maps to `backend/dist/sourcemaps/` and not shipped (and, from esbuild's metafile, refuses a bundle that carries dotenv, an API/worker/fetcher bundle that carries playwright-core or imports it other than by a lazy `import()`, or a fetcher/renderer bundle that carries `pg`) (used by `deploy-backend.yml`; CI's `test` job runs it on every commit; [deployment.md § Lambda bundles](../docs/deployment.md#lambda-bundles)) |
 | `scripts/check-csp.mjs` | Refuses a frontend build whose inline scripts aren't all hashed in SvelteKit's meta CSP (used by `deploy-frontend.yml`) |
 | `scripts/restore-db.sh` | Point-in-time or snapshot restore into this stack's network and parameter group, identifier swap and Terraform state move; dry run by default ([deployment.md § Restoring the database](../docs/deployment.md#restoring-the-database)). Tested against a fake `aws` + `terraform` + `sops` (`restore-db.test.mjs`, `restore-db-stubs/`; `pnpm test:guards`) |
-| `scripts/preapply-check.sh` | Read-only checks before the first apply (Operator steps 7a): the Lambda concurrency quota covers every `*_reserved_concurrency` (defaults, overridden by `--var-file`), plus the assistant's model proxy's `assistant_reserved_concurrency` again, plus the fetcher's station trigger 2 when `station_api_feeds = true`, + 10, the state bucket and sops key are in us-east-1, the SES endpoint service and the RDS instance class for the pinned PostgreSQL major exist, and a logging CloudTrail trail (this account's or the Organization's) records KMS write management events in the region (the database key alarm's source). PASS/FAIL per check, exit 1 on any FAIL. Tested against a fake `aws` (`preapply-check.test.mjs`, `check-stubs/`; `pnpm test:guards`) |
+| `scripts/preapply-check.sh` | Read-only checks before the first apply (Operator steps 7a): the Lambda concurrency quota covers every `*_reserved_concurrency` (defaults, overridden by `--var-file`), plus the assistant's model proxy's `assistant_reserved_concurrency` again, plus the fetcher's station trigger 2 when `station_api_feeds = true`, + 10, the state bucket and sops key are in us-east-1, the SES endpoint service and the RDS instance class for the pinned PostgreSQL major exist, and a logging CloudTrail trail (this account's or the Organization's) records KMS write management events in the region (the database key alarm's source). PASS/FAIL per check, exit 1 on any FAIL. Tested against a fake `aws` (`preapply-check.test.mjs`, `check-stubs/`; `pnpm test:guards`). With `--plan <saved plan>` (every plan, Operator steps 8) it runs only `plan-env`, `scripts/plan-env-check.mjs`: each Lambda environment the plan changes against the live backend release's production check (issue #975; tested on synthetic plan JSON, `plan-env-check.test.mjs`) |
 | `scripts/postapply-check.sh` | Read-only checks after an apply (Operator steps 8, 10a, 10c): both alert topics' email subscriptions confirmed, the RDS event subscription active (`--rds-event-test`: its events reached the topic), SES production access (WARN), the ECR policy's single statement, the site's 404s and no bucket listing, the Function URL's 403 without the shared secret. Tested against a fake `aws` + `curl` (`postapply-check.test.mjs`, `check-stubs/`; `pnpm test:guards`) `--redirect-from <host>` (each former hostname in `redirect_domains`, issue #551) also checks that its pages 301 to the site and its `/api/health` still answers. With the assistant's Lambda present: it calls the model through the proxy (`ASSISTANT_PROVIDER=anthropic`, `ASSISTANT_MODEL_FUNCTION`), and the proxy exists outside any VPC with exactly its five environment names, the assistant's model and no key (names only, never values) |
 | `certs/rds-global-bundle.pem` | RDS CA bundle shipped in every zip |
 | `prod.sops.yaml.example` | The key list for the private secrets file |
@@ -922,7 +922,21 @@ Claude does not run any of these, and none of them print a secret. Replace
    `rds.force_ssl` diff #430 had removed).
    - `cd ~/github/project-water-management/infra && AWS_PROFILE=water-management terraform init -backend-config=backend.config`
    - `mkdir -p -m 700 ~/.cache/water-management && cd ~/github/project-water-management/infra && AWS_PROFILE=water-management ./scripts/tf.sh plan -var-file=../../infra-secrets/water-management/prod.tfvars.sops -out="$HOME/.cache/water-management/prod.tfplan"`
+   - `cd ~/github/project-water-management/infra && ./scripts/preapply-check.sh --profile water-management --plan "$HOME/.cache/water-management/prod.tfplan"`
    - `cd ~/github/project-water-management/infra && AWS_PROFILE=water-management ./scripts/tf.sh apply "$HOME/.cache/water-management/prod.tfplan" && rm -f "$HOME/.cache/water-management/prod.tfplan"`
+
+   The middle step, on **every** plan (issue #975): `preapply-check.sh
+   --plan` checks each Lambda environment the plan changes against the
+   production check (`backend/src/config/production.ts`) of the backend
+   release that is live, the newest published `backend@X.Y.Z` (`--release
+   backend@X.Y.Z` if production runs another). A FAIL names the role, the
+   variable and the check's reason, never a value, and means the live code
+   would refuse to start on that environment (2026-12-02: an apply set
+   `ASSISTANT_PROVIDER=anthropic` under backend@0.26.2, and the API was down
+   for two hours). Don't apply it: release and deploy the backend that
+   accepts the setting first, then plan again. Code that accepts new config
+   deploys before the config does. Values Terraform marks sensitive or knows
+   only after the apply, and the runtime secrets, aren't checked.
 
    `tf.sh` decrypts `prod.sops.yaml` in memory and passes the runtime secrets
    as ephemeral variables; the apply needs them again (a saved plan doesn't
