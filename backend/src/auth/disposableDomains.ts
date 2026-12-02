@@ -3,11 +3,11 @@
 //
 // Source:  https://github.com/disposable-email-domains/disposable-email-domains
 //          disposable_email_blocklist.conf at commit
-//          9cf2bee345b0276e1b65cee7484beb51e5c715b1 (2026-11-21)
+//          0659917089935b00a40c88a550add7609b1ae866 (2026-12-01)
 // Licence: CC0 1.0 Universal (public domain dedication), so no attribution is
 //          owed; we name the source anyway.
-// Fetched: 2026-11-24. 10455 domains, sha256 of the upstream file
-//          00c87dbccd3c77e54d37d6d8e133e97647d98e60f37038c70ad6f9673de3a575.
+// Fetched: 2026-12-02. 10520 domains, sha256 of the upstream file
+//          c153227829a341b89889434e44ef9a0e3e14bf068056606644db6efda245d94e.
 //
 // Never fetched at runtime (local-first). Generated: `pnpm
 // gen:disposable-domains` (scripts/guards/disposable_domains.mjs) rewrites
@@ -192,7 +192,6 @@ export const DISPOSABLE_DOMAINS_TEXT = `
 20mm.eu
 2120001.net
 216222.xyz
-21cn.com
 21mail.top
 2200freefonts.com
 22345377.xyz
@@ -391,7 +390,7 @@ export const DISPOSABLE_DOMAINS_TEXT = `
 971007.xyz
 981027.xyz
 98104.cn
-99.com
+9911000.xyz
 992551.xyz
 99cows.com
 99experts.com
@@ -703,6 +702,7 @@ aisubstore.click
 aisupply.click
 aiuu.tech
 aiworldx.com
+aixel.site
 aixnv.com
 aizhongzhuan.cc
 ajaxapp.net
@@ -866,6 +866,7 @@ amplewe.us
 amplifiedwe.us
 amplifywe.us
 ampsylike.com
+anajak.app
 anajak.sbs
 anajakstore.site
 analogwe.us
@@ -1331,6 +1332,7 @@ bdo.io.vn
 bdq8.pw
 bdshar.com
 beaconmessenger.com
+beadtumblerowskip.lol
 bearsarefuzzy.com
 beastmail.space
 beatbok.online
@@ -1538,6 +1540,7 @@ boxlet.store
 boxmach.com
 boxmail.lol
 boxmail1.com
+boxmail1.name
 boxomail.live
 boxtemp.com.br
 boyaga.com
@@ -1547,6 +1550,9 @@ bradingtowntrust.co.uk
 brand-app.biz
 brandallday.net
 brashbeat.online
+brassblink.lol
+brassdovetail.lol
+brassrill.lol
 brasx.org
 brazbuzii.online
 breaite.com
@@ -1574,6 +1580,7 @@ brivian.link
 broadbandninja.com
 brodipek.xyz
 brokenion.com
+bronzeskimstrike.lol
 brothershaircut.com
 brownjasen.ccwu.cc
 browzensew.ca
@@ -1813,6 +1820,7 @@ cg0gcab.mywire.org
 cggup.com
 ch.ma
 chacuo.net
+chaffjinkjunctionhens.lol
 chahcyrans.com
 chaichuang.com
 chaineor.com
@@ -1994,6 +2002,7 @@ cloverradiance.beauty
 clowmail.com
 clrmail.com
 club106.org.uk
+clubwarp.top
 clx0vq5.kozow.com
 clyvantis.cfd
 cmail.blog
@@ -2277,6 +2286,7 @@ dataarca.com
 datadudi.com
 datapinacle.com
 datarca.com
+datatransfer.site
 datazo.ca
 datchuban.top
 datdonshopee.site
@@ -2306,6 +2316,7 @@ dboxmail.com
 dbunker.com
 dcctb.com
 dcemail.com
+dcodesign.com
 dcpa.net
 dcyo.skin
 dd2car.com
@@ -2464,6 +2475,7 @@ discard.tk
 discardmail.com
 discardmail.de
 discos4.com
+disha-cre.shop
 dishcatfish.com
 disign-concept.eu
 disign-revelation.com
@@ -2582,8 +2594,10 @@ doublemail.de
 douchelounge.com
 doudizhu.top
 doulas.org
+dowelquiverpaydown.lol
 downloadigpost.com
 downloadvideoig.app
+downminglecablecupboard.lol
 dozvon-spb.ru
 dp76.com
 dpfrufiwo.top
@@ -2792,6 +2806,7 @@ eatmea2z.club
 eay.jp
 ebar.site
 ebbob.com
+ebbpistonmossrows.xyz
 ebeschlussbuch.de
 eby9h2m.giize.com
 ecallheandi.com
@@ -3036,6 +3051,7 @@ eoslux.com
 eoutrbl.com
 ep77.com
 epaco9t.loseyourip.com
+epaiy.com
 epb.ro
 epbox.ru
 epbox.store
@@ -3749,6 +3765,7 @@ gehensiemirnichtaufdensack.de
 geldwaschmaschine.de
 gelitik.in
 gemapan.com
+geminicode.shop
 gemipro1.store
 gemmarosefoundation.co.uk
 gemniultra.me
@@ -3862,6 +3879,7 @@ gixenmixen.com
 gkd2323c.in
 gkyd3vu.loseyourip.com
 gladogmi.fr.nf
+glassbrink.lol
 glasswhitehub.com
 glastonventures.net
 glaventra.cfd
@@ -3970,6 +3988,7 @@ gotmail.com
 gotmail.net
 gotmail.org
 gotrak.org
+gotypes.com
 gowcp.com
 gowikibooks.com
 gowikicampus.com
@@ -4224,6 +4243,7 @@ hanghai232.shop
 hangxomcuatoilatotoro.ml
 hanha.kozow.com
 hanoinet.io.vn
+haotunel.com
 happiseektest.com
 happy-new-year.top
 happy2023year.com
@@ -4241,6 +4261,7 @@ haribu.com
 harpix.org.uk
 hartbot.de
 harthwaite.net
+hasan-ytwg.shop
 hasanmail.ml
 hasold.store
 hastana.com
@@ -4362,7 +4383,6 @@ hochsitze.com
 hohohim.com
 hoichvu.ddnsfree.com
 hokyflix.site
-hola.org
 holio.day
 holl.ga
 holmes.de5.net
@@ -4435,6 +4455,7 @@ hotsmial.click
 hotsoup.be
 hottchurch.org.uk
 hottmat.com
+hottmat.info
 housat.com
 houseaircon.xyz
 houseclimate.xyz
@@ -4468,6 +4489,7 @@ hudisk.com
 hudska.dpdns.org
 hudzer.com
 huggsfeld.store
+huixue8.vip
 huizk.com
 hukkmu.tk
 hulapla.de
@@ -4589,6 +4611,7 @@ ichigo.me
 icidroit.info
 ickletonrelief.co.uk
 ickletonrelief.shop
+iclo1d.kr
 icloudmail.kr
 icloulb.com
 icmans.com
@@ -4877,6 +4900,7 @@ izymybes.lt
 j-p.us
 j3r8qd.space
 j5bie4.tech
+jaber-yytwuq.shop
 jabmag.com
 jackierobinsonparkoffame.org
 jadenursery.top
@@ -4989,6 +5013,7 @@ jnxjn.com
 jobbikszimpatizans.hu
 jobbrett.com
 jobdatei.de
+jobkeeping.com
 jobposts.net
 jobs-to-be-done.net
 jobscai.com
@@ -5009,6 +5034,7 @@ joseihorumon.info
 josse.ltd
 journeybearing.lol
 jourrapide.com
+jovirahabit.lol
 joymail.cyou
 joywavepoint.com
 jp-ml.com
@@ -5137,6 +5163,7 @@ kekita.com
 kelenson.com
 kelimo.sbs
 kellychibale-researchgroup-uct.com
+kelomo.site
 kemail.uk
 kempstoncharities.band
 kempstoncharities.co.uk
@@ -5179,6 +5206,7 @@ kimagure1.cc.cd
 kimbu.net
 kimdyn.com
 kimgmail.com
+kimgmail.online
 kimora.space
 kimsdisk.com
 kimzavin.shop
@@ -5279,6 +5307,7 @@ krouter.net
 krsw.tk
 kruay.com
 kryptech.xyz
+kryptixbrowser.com
 krypton.tk
 krysentra.cfd
 kskblzdjdwkzkbl.top
@@ -5311,6 +5340,7 @@ kwilco.net
 kwtest.io
 kxbj.beer
 kyal.pl
+kylixmere.lol
 kynninc.com
 kyntaris.cfd
 kyois.com
@@ -5376,6 +5406,7 @@ laxex.store
 laxiw.org
 layanmaintenance.com
 laymro.com
+lazago.com
 lazerbade.com
 lazerbade.fr
 lazerbade.org
@@ -5472,6 +5503,7 @@ linshiyouxiang.net
 linux-do.me
 linuxgo.us.ci
 linuxmail.so
+linuzer.com
 linxi.online
 linyu.qzz.io
 linzefor.asia
@@ -5608,6 +5640,7 @@ lympstonevillagehall.co.uk
 lynex.sbs
 lyngo.tech
 lynwise.shop
+lyreglide.lol
 lyricspad.net
 lyxhzz.com.cn
 lzoaq.com
@@ -5878,6 +5911,7 @@ mailtemple.xyz
 mailtemporaire.com
 mailtemporaire.fr
 mailtest.ccwu.cc
+mailtmp.me
 mailto.plus
 mailtome.de
 mailtothis.com
@@ -5962,6 +5996,8 @@ mastercareae.xyz
 mastercareexpress.xyz
 masterhandyman.xyz
 masteryforn.shop
+mastmember.com.tr
+mastmember.site
 maswae.world
 matamuasu.ga
 matchpol.net
@@ -6104,6 +6140,7 @@ migumail.com
 mihep.com
 miistermail.fr
 mijnhva.nl
+mikelsonmail.site
 mikerossy.com
 mikesomelike.shop
 mikethe.guru
@@ -6627,6 +6664,7 @@ nevermail.de
 neverover.life
 new-api.cc.cd
 newaddr.com
+newagent.us
 newairconpro.xyz
 newbpotato.tk
 newbreedapps.com
@@ -6825,6 +6863,7 @@ nu9233b.theworkpc.com
 nubbinferry.lol
 nubescontrol.com
 nucleant.org
+nudinar.net
 nuknjkv.ooguy.com
 nulla.de5.net
 nullbox.asia
@@ -6872,6 +6911,7 @@ obxpestcontrol.com
 ocbxpz3.camdvr.org
 oceva.site
 ochrecoursecapstone.lol
+ochrepair.lol
 octovie.com
 oczt15m.kozow.com
 odaymail.com
@@ -6972,6 +7012,7 @@ online.ms
 onlinecmail.com
 onlineidea.info
 onlyapp.net
+onlyu.link
 onmailflare.com
 onqin.com
 ontasa.com
@@ -7001,6 +7042,7 @@ openedclaw.top
 openmail.pro
 openstudy.edu.pl
 opentrash.com
+openwaveo.online
 openwrt.qzz.io
 opihhushdjn.cyou
 opmmedia.ga
@@ -7181,6 +7223,7 @@ pebblepouch.shop
 pecinan.com
 pecinan.net
 pecinan.org
+pectindippinkfoothills.lol
 pegoranest.lol
 pelviro.sbs
 pembrookgroup.net
@@ -7210,6 +7253,7 @@ pgxh.skin
 phamay.com
 phanmembanhang24h.com
 phctool.com
+pheonixshop.store
 philipdowney.com
 phimib.com
 phimteen.net
@@ -7598,6 +7642,7 @@ quicksend.ch
 quietdetour.me
 quillet.eu
 quillnestreading.lol
+quillrelay.lol
 quinz.me
 quipas.com
 quixentra.cfd
@@ -7628,7 +7673,9 @@ racaho.com
 rackabzar.com
 racovor.com
 radioastronomynet.com
+rael.cc
 rael.us
+raelkorea.com
 raetp9.com
 rafiv2ray.xyz
 rainbib.co.uk
@@ -7750,6 +7797,7 @@ resgedvgfed.tk
 resmso.com
 restorationchurchtv.com
 resumeforest.cn
+reteme.online
 reusable.email
 reusecomputers.site
 reverendneedham.co.uk
@@ -7781,9 +7829,11 @@ riffproductions.co.uk
 rifkian.ga
 rifqysaputra.dev
 rikka0612.site
+riko.my
 rilzz.store
 rimshacooking.site
 rinseart.com
+ripelane.com
 riposh.shop
 rippb.com
 ripplebrief.buzz
@@ -8157,7 +8207,6 @@ sidramaintenance.com
 siempre.gratis
 sifan077.cc.cd
 siftportal.ru
-sify.com
 sig.de5.net
 signalxp.com
 signsoflife.org.uk
@@ -8309,6 +8358,7 @@ sociallymediocre.com
 socialpulse.casa
 socialtrash.online
 sociefan.com
+socketfeintbrassgallery.lol
 soco7.com
 socoori.com
 sofia.re
@@ -8550,6 +8600,7 @@ streamingku.live
 streamtv.biz.id
 streamwolf.store
 streetwisemail.com
+stripesway.lol
 stromox.com
 strongairconpro.xyz
 stronghvactech.xyz
@@ -8559,6 +8610,7 @@ stuckmail.com
 student.nyc.mn
 studio.jo3.org
 studio.publicvm.com
+studperchpocketfill.lol
 studyhub.edu.pl
 stuffmail.de
 stufmail.com
@@ -8700,6 +8752,7 @@ talkinator.com
 talkmatrix.study
 talkup.sbs
 talmetry.com
+talondartoutfitshelf.lol
 tamo.my.id
 tamthomca.click
 tamttts.com
@@ -8721,6 +8774,8 @@ tartinemoi.com
 tarzanmail.cf
 taseek.cc.cd
 taseek.top
+tasselnudge.xyz
+tasselsway.lol
 tastmemail.com
 tastrg.com
 tatadidi.com
@@ -8949,6 +9004,7 @@ thembones.com.au
 themccarneyfoundation.co.uk
 themegreview.com
 themostemail.com
+thenovagroup.site
 thereddoors.online
 theroyalweb.club
 thescrappermovie.com
@@ -9033,6 +9089,7 @@ timkassouf.com
 tinhoconline.com
 tinoza.org
 tinpho.com
+tinyr.click
 tinyroomlife.me
 tinyshortcuts.click
 tinytimer.org
@@ -9615,6 +9672,7 @@ vinhdo.shop
 vintomaper.com
 viole.cfd
 violet0923.online
+vipaccfb.cc
 vipepe.com
 vipmail.name
 vipmail.pw
@@ -9623,6 +9681,8 @@ vips.pics
 vipxm.net
 viralplays.com
 virelio.cfd
+virellonotes.lol
+vireonacreradiolog.xyz
 virgilian.com
 virginsrus.xyz
 virtual-hipster.com
@@ -9850,6 +9910,7 @@ weiruipingji.com
 weizixu.com
 wejedvv.giize.com
 wekawa.com
+welaclean.com
 welikecookies.com
 wellsfargocomcardholders.com
 wemel.top
@@ -10052,6 +10113,7 @@ xiaoche.ggff.net
 xiaoguaishou.icu
 xiaohuangyu.ccwu.cc
 xiaokong.site
+xiaolone.com
 xiaoting.cc
 xib.icu
 xidealx.com
@@ -10162,6 +10224,7 @@ yasuo.sbs
 yb9ye8c.kozow.com
 ybidbccmv.top
 yc08.cn
+ycalstore.com
 ycare.de
 ycglobalmovement.com
 ycn.ro
@@ -10316,6 +10379,7 @@ zarabotokdoma11.ru
 zarkbin.store
 zasod.com
 zauxpbp.cn
+zavmecor.site
 zaym-zaym.ru
 zcdpbx.top
 zcjzy.cc.cd
@@ -10421,6 +10485,7 @@ zrufe.com
 zsero.com
 zsmj.cc.cd
 zsts.top
+zubika.site
 zudpck.com
 zuldev.live
 zulmavix.store
