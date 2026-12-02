@@ -36,7 +36,7 @@ import { beginTurn, bindingBudget, chargeTurn, dayMeter, monthResetsAt, tokensUs
 /** Messages one request may carry; the character cap (maxInputChars) drops the oldest of them anyway. */
 export const MAX_MESSAGES = 200;
 
-/** The model a turn calls, for its price (pricing.ts): ASSISTANT_MODEL, else the anthropic provider's default (Bedrock requires one). */
+/** The model a turn calls, for its price (pricing.ts): ASSISTANT_MODEL, else the anthropic provider's default. */
 export const turnModel = (cfg: Pick<AssistantConfig, 'provider' | 'model'>): string => cfg.model || (cfg.provider === 'anthropic' ? ANTHROPIC_DEFAULT_MODEL : '');
 /** One message's characters as the body schema takes it; the turn's own cap is cfg.maxInputChars. */
 export const MAX_MESSAGE_CHARS = 100_000;

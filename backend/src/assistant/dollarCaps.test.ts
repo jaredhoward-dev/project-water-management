@@ -77,15 +77,15 @@ describe('the paced Free pool', () => {
 describe('the dearest price of a weighted token', () => {
 	it('is the greatest of input, cache write and output ÷ 5', () => {
 		// Sonnet 5.5: input 2, cache write 2.5, output 10 ÷ 5 = 2 → 2.5 micro-USD a weighted token.
-		expect(usdMicrosPerWeightedToken('bedrock', 'global.anthropic.claude-sonnet-5-5-v1:0')).toBe(2.5);
+		expect(usdMicrosPerWeightedToken('anthropic', 'claude-sonnet-5-5')).toBe(2.5);
 		// Haiku 4.5: 1, 1.25, 1 → 1.25.
-		expect(usdMicrosPerWeightedToken('bedrock', 'anthropic.claude-haiku-4-5-20251001-v1:0')).toBe(1.25);
+		expect(usdMicrosPerWeightedToken('anthropic', 'claude-haiku-4-5')).toBe(1.25);
 	});
 
 	it('bounds any turn of that many weighted tokens', async () => {
 		const { costUsdMicros, MODEL_PRICES } = await import('./pricing.js');
 		for (const [model, price] of Object.entries(MODEL_PRICES)) {
-			const per = usdMicrosPerWeightedToken('bedrock', model)!;
+			const per = usdMicrosPerWeightedToken('anthropic', model)!;
 			// All input written to the cache, or all output: the dearest mixes.
 			expect(costUsdMicros(price, { inputTokens: 10_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 10_000 })).toBeLessThanOrEqual(Math.ceil(10_000 * per));
 			expect(costUsdMicros(price, { inputTokens: 0, outputTokens: 2_000, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBeLessThanOrEqual(Math.ceil(10_000 * per));
@@ -95,7 +95,7 @@ describe('the dearest price of a weighted token', () => {
 	it('is 0 for a local model and null for one with no price', () => {
 		expect(usdMicrosPerWeightedToken('mock', '')).toBe(0);
 		expect(usdMicrosPerWeightedToken('ollama', 'llama')).toBe(0);
-		expect(usdMicrosPerWeightedToken('bedrock', 'arn:aws:bedrock:af-south-1:1:application-inference-profile/x')).toBeNull();
+		expect(usdMicrosPerWeightedToken('anthropic', 'claude-unpriced-9')).toBeNull();
 	});
 });
 

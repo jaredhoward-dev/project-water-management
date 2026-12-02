@@ -4,12 +4,12 @@
 // key. config/production.ts classifies each and refuses `mock` in production.
 import type { AssistantProviderName } from './types.js';
 
-const PROVIDERS: readonly AssistantProviderName[] = ['off', 'mock', 'ollama', 'anthropic', 'bedrock'];
+const PROVIDERS: readonly AssistantProviderName[] = ['off', 'mock', 'ollama', 'anthropic'];
 
 /**
  * An output token counts as this many tokens against every cap (the month's
  * per project, per person and in all, and a turn's): Claude's output costs
- * five times its input on Bedrock, so a cap in weighted tokens is a cap in
+ * five times its input on the Anthropic API, so a cap in weighted tokens is a cap in
  * money at the input price (262_assistant_usage.sql weighs the same).
  */
 export const OUTPUT_TOKEN_WEIGHT = 5;
@@ -42,8 +42,12 @@ export interface AssistantConfig {
 	model: string;
 	/** Ollama's base URL (its OpenAI-compatible API is under /v1). */
 	ollamaUrl: string;
-	/** The region Bedrock is called in (its VPC endpoint's region in production). */
-	bedrockRegion: string;
+	/**
+	 * The model proxy Lambda the anthropic provider invokes instead of calling the API itself
+	 * (lambda-model.ts; production, whose assistant has no route to the internet). Empty, the
+	 * default, calls the API directly with ANTHROPIC_API_KEY (local dev).
+	 */
+	modelFunction: string;
 	/** Weighted tokens (weightedTokens) one project may use in a calendar month (UTC). */
 	tokensPerMonth: number;
 	/** Weighted tokens one person may use in a calendar month (UTC), across projects. */
@@ -107,7 +111,7 @@ export function assistantConfig(env: Record<string, string | undefined> = proces
 		provider: assistantProvider(env),
 		model: (env.ASSISTANT_MODEL ?? '').trim(),
 		ollamaUrl: (env.OLLAMA_URL ?? '').trim() || 'http://localhost:11434',
-		bedrockRegion: (env.ASSISTANT_BEDROCK_REGION ?? '').trim() || (env.AWS_REGION ?? '').trim() || 'af-south-1',
+		modelFunction: (env.ASSISTANT_MODEL_FUNCTION ?? '').trim(),
 		tokensPerMonth: int(env.ASSISTANT_TOKENS_PER_MONTH, 2_000_000),
 		tokensPerUserMonth: int(env.ASSISTANT_TOKENS_PER_USER_MONTH, 1_000_000),
 		tokensTotalPerMonth: int(env.ASSISTANT_TOKENS_PER_MONTH_TOTAL, 20_000_000),

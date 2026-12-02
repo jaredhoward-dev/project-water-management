@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProviderEvent, ProviderRequest } from '../types.js';
 import { anthropicProvider, anthropicRequest, toAnthropicMessages } from './anthropic.js';
+import { AnthropicUpstreamError } from './anthropicError.js';
 
 const KEY = 'sk-ant-test-not-a-real-key-0000';
 let server: Server | null = null;
@@ -143,6 +144,11 @@ describe('anthropic provider', () => {
 		});
 		const err = (await collect(anthropicProvider({ model: '' }, { baseURL: url, apiKey: KEY }).complete(req())).catch((e: unknown) => e)) as Error;
 		expect(err.message).toBe('The Anthropic API refused the key (check ANTHROPIC_API_KEY).');
+		// The status and the SDK error's class, which the log (safeError) and the model proxy's error line carry.
+		expect(err).toBeInstanceOf(AnthropicUpstreamError);
+		expect(err.name).toBe('AuthenticationError');
+		expect((err as AnthropicUpstreamError).status).toBe(401);
+		expect((err as AnthropicUpstreamError).$metadata).toEqual({ httpStatusCode: 401 });
 		expect(JSON.stringify({ m: err.message, s: err.stack, c: String(err.cause ?? '') })).not.toContain(KEY);
 		expect(err.message).not.toContain('secret');
 	});

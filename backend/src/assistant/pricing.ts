@@ -3,28 +3,23 @@
 // no cap reads it yet). The caps still count weighted tokens (config.ts).
 //
 // Each model's price per million tokens, in USD: input, output, cache reads
-// and cache writes, each priced apart. The prices are Amazon Bedrock's for
-// the global cross-region inference profile called from af-south-1, which is
-// how production reaches Claude (docs/deployment.md § The assistant):
-//   - input, output and cache reads: AWS Price List API,
-//     AmazonBedrockFoundationModels, af-south-1, global usage types,
-//     publication 2026-10-12 (issue #641's model price table;
-//     infra/variables.tf assistant_input_usd_per_million for Sonnet 5.5);
-//   - cache writes: Sonnet 5.5's $2.50 is recorded with the same read
-//     (infra/variables.tf); the others are 1.25 × input, the price of a
-//     5-minute cache write (the only kind the providers ask for: a Bedrock
-//     `cachePoint` and the Anthropic API's `ephemeral`), Anthropic's
-//     prompt-caching rule, which Sonnet 5.5's recorded price follows.
+// and cache writes, each priced apart. The prices are the Anthropic API's
+// list prices, which is how production reaches Claude (the anthropic provider
+// through the model proxy Lambda, lambda-model.ts; docs/deployment.md § The
+// assistant): https://platform.claude.com/docs/en/about-claude/pricing,
+// read 2026-12-01 (§ Model pricing: base input, 5-minute cache writes, cache
+// hits, output). A cache write is the 5-minute kind, the only one the provider
+// asks for (`ephemeral`, no `ttl`). Global routing, the API's default
+// `inference_geo`, is the standard price; US-only inference would be 1.1 ×
+// every price, and the provider never asks for it.
 // A model not in the table has no price: its turns are recorded as unpriced
 // (counted, not guessed). Add a model here, from a dated price read, before
 // assistant_model_id names it. The local providers (mock, ollama) cost
-// nothing. The anthropic provider (dev only, its own key) is priced from the
-// same table, so its figures are Bedrock's, not the Anthropic API's bill,
-// and a server-side fallback's attempts are priced as the model asked for.
-// Every price is the flat one: the Anthropic API's long-prompt rate for
-// Haiku 5.5 (past 100K input tokens a call) has no Bedrock row in the read
-// above; a call passes 100K only near ASSISTANT_MAX_TURN_TOKENS (150K
-// weighted, the whole turn). Re-read the tiers before Haiku 5.5 runs here.
+// nothing, and a server-side fallback's attempts are priced as the model asked
+// for. Every price is the flat one: Haiku 5.5's long-prompt rate (past 100K
+// input tokens a call, 5 × each price on the page above) is not modelled; a
+// call passes 100K only near ASSISTANT_MAX_TURN_TOKENS (150K weighted, the
+// whole turn). Model the tier before Haiku 5.5 runs here.
 import type { AssistantProviderName } from './types.js';
 
 /** USD per million tokens of each kind. */
@@ -35,7 +30,7 @@ export interface ModelPrice {
 	cacheWrite: number;
 }
 
-/** By model id with no Bedrock prefix or version suffix (pricedModelId). */
+/** By the Anthropic API's model id, as ASSISTANT_MODEL names it (bare, no date). */
 export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
 	'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	'claude-sonnet-4-6': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
@@ -43,24 +38,9 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
 	'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }
 };
 
-/**
- * The table's key for a model id as ASSISTANT_MODEL names it: a Bedrock id
- * (`anthropic.claude-…`), a system inference profile (`global.anthropic.…`,
- * `eu.anthropic.…`), with or without a date and a `-v1:0` version, or the
- * Anthropic API's own id. An application inference profile's ARN doesn't
- * name its model, so it is returned as is (and has no price).
- */
-export function pricedModelId(model: string): string {
-	return model
-		.trim()
-		.replace(/^([a-z]+\.)?anthropic\./, '')
-		.replace(/-v\d+(:\d+)?$/, '')
-		.replace(/-\d{8}$/, '');
-}
-
 /** The model's price, or null when the table has none. */
 export function modelPrice(model: string): ModelPrice | null {
-	return MODEL_PRICES[pricedModelId(model)] ?? null;
+	return Object.hasOwn(MODEL_PRICES, model) ? MODEL_PRICES[model]! : null;
 }
 
 /** A turn's tokens as the orchestrator counts them: inputTokens includes the cache reads and writes. */
