@@ -19,7 +19,7 @@ import { asOwner, signUp } from '../__tests__/helpers.js';
 import { withApiKey, withoutUser, withUser } from '../db/tx.js';
 import { runTick } from '../jobs/runner.js';
 import { outbox } from '../mail/transport.js';
-import { purgeErratumNotices, sendErratumNotices, sweepErrata } from './notices.js';
+import { purgeErratumNotices, REACHES_NOTHING, sendErratumNotices, sweepErrata } from './notices.js';
 
 type User = Awaited<ReturnType<typeof signUp>>;
 
@@ -220,7 +220,8 @@ describe('sending', () => {
 			expect(toOwner.map((m) => m.subject)).toEqual(['2 known engine bugs may affect Erratum <i>catchment</i> — IC-WBT']);
 			const m = toOwner[0]!;
 			expect(m.text).toContain('ER-9001 and ER-9003');
-			expect(m.text).toContain('2 runs in Erratum <i>catchment</i> were made by engine 90.1.0 or later');
+			// Counted at send, as the owner sees the project (issue #974), not the sweep's count: the open range takes 90.3.0 in too.
+			expect(m.text).toContain('3 runs in Erratum <i>catchment</i> were made by engine 90.1.0 or later.');
 			expect(m.text).toContain('1 run in Erratum <i>catchment</i> was made by engine 90.3.0 or later');
 			expect(m.text).toContain('It changes results only when: A dam <b>spills</b> on a dry day.');
 			expect(m.text).toContain(`/projects/${affected}?tab=runs`);
@@ -450,6 +451,83 @@ describe('one email per owner and catchment (411: a release that adds several er
 		expect(await sendErratumNotices({ errata: [...ENGINE_ERRATA, ...extra] })).toEqual({ sent: 2, skipped: 0, failed: 0 });
 		expect(mails().map((m) => m.subject)).toEqual(['2 known engine bugs may affect Second catchment — IC-WBT']);
 		expect((await rows()).map((r) => r.status)).toEqual(['sent', 'sent']);
+	});
+});
+
+describe('what each erratum reaches (issue #974)', () => {
+	// Three invented errata on one range: one any run reaches, one only scenarios, one only outlooks.
+	const range = { firstAffected: '90.5.0', fixedIn: '90.6.0' };
+	const anyRun = erratum('ER-9301', { ...range, summary: 'Bug ER-9301' });
+	const scenarioOnly = erratum('ER-9302', { ...range, summary: 'Bug ER-9302' });
+	const outlookOnly = erratum('ER-9303', { ...range, summary: 'Bug ER-9303' });
+	const list = [anyRun, scenarioOnly, outlookOnly];
+	const reaches = { 'ER-9302': 'scenario', 'ER-9303': 'outlook' } as const;
+	let reachOwner: User;
+	let mixed: string;
+	let plainOnly: string;
+	const mails = () => outbox.filter((m) => m.kind === 'erratum_notice' && m.to === reachOwner.email);
+	const notice = async (e: string, p: string) =>
+		(await asOwner('SELECT status, reason FROM erratum_notice WHERE erratum_id = $1 AND project_id = $2 AND user_id = $3', [e, p, reachOwner.id]))[0];
+
+	beforeAll(async () => {
+		await asOwner(`UPDATE erratum_notice SET status = 'skipped', settled_at = now(), locked_until = NULL WHERE status IN ('pending', 'sending')`);
+		reachOwner = await signUp('ErReachOwner');
+		mixed = (await reachOwner.call('POST', '/projects', { name: 'Reach catchment' })).body.project.id as string;
+		plainOnly = (await reachOwner.call('POST', '/projects', { name: 'Plain catchment' })).body.project.id as string;
+		await arrange(async (q) => {
+			const run = (p: string, inputs: unknown) =>
+				q(`INSERT INTO model_run (project_id, created_by, engine_version, start_date, end_date, inputs) VALUES ($1, $2, '90.5.0', '2020-01-01', '2020-01-02', $3)`, [
+					p,
+					reachOwner.id,
+					JSON.stringify(inputs)
+				]);
+			// Two plain runs and a scenario run in range in one; a plain run alone in the other.
+			await run(mixed, {});
+			await run(mixed, {});
+			await run(mixed, { scenario: { ops: [], ownedNodeIds: [] } });
+			await run(plainOnly, {});
+		});
+	});
+
+	afterAll(async () => {
+		await asOwner(`DELETE FROM erratum_notice WHERE erratum_id LIKE 'ER-93%'`);
+		await asOwner(`DELETE FROM erratum_sweep WHERE erratum_id LIKE 'ER-93%'`);
+		await asOwner('DELETE FROM project WHERE id IN ($1, $2)', [mixed, plainOnly]);
+	});
+
+	it('the sweep still queues by range; the email counts only what each erratum reaches, as the owner sees it, and leaves out what reaches nothing', async () => {
+		expect(await sweepErrata(list)).toBeGreaterThan(0);
+		// Queued by range: every run on the engine, as the app flags them.
+		expect(await notice('ER-9303', mixed)).toMatchObject({ status: 'pending' });
+		outbox.length = 0;
+		const r = await sendErratumNotices({ errata: [...ENGINE_ERRATA, ...list], reaches, limit: 500 });
+		expect(r.failed).toBe(0);
+		const m = mails().find((x) => x.subject.includes('Reach catchment'));
+		expect(mails()).toHaveLength(2);
+		// The mixed catchment: two errata listed (the outlook one reaches nothing there), led by the summary.
+		expect(m!.subject).toBe('2 known engine bugs may affect Reach catchment — IC-WBT');
+		expect(m!.text).toContain('We confirmed 2 bugs in the model engine that may affect results in Reach catchment: ER-9301 and ER-9302.');
+		expect(m!.text).toContain('1 of them can change a plain run or its uncertainty band (ER-9301); the other 1 reach only scenarios.');
+		expect(m!.text).toContain('3 runs in Reach catchment were made by engine 90.5.0 up to (not including) 90.6.0.');
+		expect(m!.text).toContain('1 scenario run in Reach catchment was made on engine 90.5.0 up to (not including) 90.6.0. A plain run is unaffected.');
+		expect(m!.text).not.toContain('ER-9303');
+		expect(await notice('ER-9301', mixed)).toMatchObject({ status: 'sent' });
+		expect(await notice('ER-9302', mixed)).toMatchObject({ status: 'sent' });
+		expect(await notice('ER-9303', mixed)).toEqual({ status: 'skipped', reason: REACHES_NOTHING });
+		// The plain catchment: only the any-run erratum, so a one-erratum email (positive control that it is sent);
+		// the scenario and outlook errata reach nothing there.
+		expect(mails().find((x) => x.subject.includes('Plain catchment'))!.subject).toBe('Known engine bug ER-9301 may affect Plain catchment — IC-WBT');
+		expect(await notice('ER-9301', plainOnly)).toMatchObject({ status: 'sent' });
+		for (const e of ['ER-9302', 'ER-9303']) expect(await notice(e, plainOnly)).toEqual({ status: 'skipped', reason: REACHES_NOTHING });
+	});
+
+	it('an email left with no erratum that reaches anything isn’t sent', async () => {
+		const lone = erratum('ER-9304', { ...range, summary: 'Bug ER-9304' });
+		expect(await sweepErrata([lone])).toBeGreaterThan(0);
+		outbox.length = 0;
+		await sendErratumNotices({ errata: [...ENGINE_ERRATA, lone], reaches: { 'ER-9304': 'cumulative' }, limit: 500 });
+		expect(mails()).toEqual([]);
+		for (const p of [mixed, plainOnly]) expect(await notice('ER-9304', p)).toEqual({ status: 'skipped', reason: REACHES_NOTHING });
 	});
 });
 
