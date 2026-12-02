@@ -31,12 +31,21 @@
 # a digest left on the old version fails `pnpm check:renderer-image`
 # (infra/scripts/smoke-renderer-image.sh) whenever the new version brings a
 # new Chromium build, which the image then lacks. CI runs both on every PR.
-# renderer-deps/package.json's `overrides` lift glob to 14.0.3 and minimatch
-# to 11.0.3 (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249): aws-lambda-ric's
-# node-gyp → make-fetch-happen → cacache asks for glob ^10, and even the
-# newest cacache asks only for ^13, both affected. cacache calls just
-# `glob()`, which glob 14 keeps. Drop the overrides once cacache's own range
-# reaches a fixed glob; on a move of aws-lambda-ric, check they still apply.
+# renderer-deps/package.json's `overrides` lift glob to 14.0.6 and minimatch
+# to 11.0.8, past their advisories (glob GHSA-3g3m-2fjr-6pw4,
+# GHSA-qxr8-q827-836c; minimatch GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4,
+# GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75; read 2026-12-01): aws-lambda-ric's
+# node-gyp → make-fetch-happen → cacache asks for glob ^10, both affected.
+# cacache calls just `glob()`, which glob 14 keeps. Drop the overrides once
+# cacache's own range reaches a fixed glob; on a move of aws-lambda-ric, check
+# they still apply.
+# tar stays on 7.x (node-gyp asks for ^7): every 7.x is affected by advisories
+# fixed only in tar 8 (GHSA-25mm-r35j-6hgm, …), and tar 8's extract refuses
+# node-gyp 11's call ("extract needs input or file", 2026-12-01). It runs only
+# here, in the build stage, unpacking nodejs.org's headers over HTTPS, and the
+# final stage below copies only the packages the renderer runs, so neither tar
+# nor node-gyp, cacache, glob or minimatch ships in the image
+# (osv-scanner.toml records it; re-check when node-gyp takes tar 8).
 
 FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 AS deps
 # aws-lambda-ric compiles a native addon at install (its preinstall and
@@ -106,7 +115,12 @@ RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
 WORKDIR /var/task
-COPY --from=deps /deps/node_modules ./node_modules
+# Only what runs: the runtime client (its index.mjs and the addon it built),
+# its one runtime dependency, and Playwright. node-gyp and its tree (tar,
+# cacache, glob, minimatch) only built the addon and stay in the deps stage.
+COPY --from=deps /deps/node_modules/aws-lambda-ric ./node_modules/aws-lambda-ric
+COPY --from=deps /deps/node_modules/@aws/lambda-invoke-store ./node_modules/@aws/lambda-invoke-store
+COPY --from=deps /deps/node_modules/playwright-core ./node_modules/playwright-core
 COPY dist/renderer/lambda-renderer.mjs ./lambda-renderer.mjs
 # Lambda's filesystem is read-only except /tmp; Chromium writes its profile under HOME.
 # aws-lambda-ric 4 loads the handler from LAMBDA_TASK_ROOT and refuses to start

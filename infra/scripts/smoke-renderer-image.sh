@@ -68,7 +68,7 @@ if [ ! -x "$RIE_BIN" ] || [ "$(sha256_of "$RIE_BIN")" != "$RIE_SHA256" ]; then
 fi
 
 # --- 1. Chromium prints inside the image ---------------------------------------------------
-echo "1/3 Chromium prints a PDF in the image"
+echo "1/4 Chromium prints a PDF in the image"
 docker run --rm "${AS_LAMBDA[@]}" --entrypoint node -w /var/task "$IMAGE" --input-type=module -e "
 import { chromium } from 'playwright-core';
 const browser = await chromium.launch({ args: ${LAMBDA_ARGS} });
@@ -108,7 +108,7 @@ invoke() {
 EVENT='{"Records":[{"messageId":"smoke-1","body":"not a render request"}]}'
 
 # --- 2. The handler answers ----------------------------------------------------------------
-echo "2/3 The handler answers under the Lambda runtime emulator"
+echo "2/4 The handler answers under the Lambda runtime emulator"
 rie=$(start_rie -e REPORTS_BUCKET=renderer-smoke -e PACKS_BUCKET=renderer-smoke-packs)
 answer=$(invoke "$rie" "$EVENT")
 logs=$(docker logs "$rie" 2>&1)
@@ -123,7 +123,7 @@ grep -q '"event":"render_request_ignored","messageId":"smoke-1"' <<< "$logs" || 
 echo "   $answer"
 
 # --- 3. The init check refuses a local default ---------------------------------------------
-echo "3/3 The renderer refuses to start without REPORTS_BUCKET"
+echo "3/4 The renderer refuses to start without REPORTS_BUCKET"
 rie=$(start_rie)
 answer=$(invoke "$rie" "$EVENT" || true)
 logs=$(docker logs "$rie" 2>&1)
@@ -133,5 +133,12 @@ grep -q 'refusing to start the renderer Lambda: REPORTS_BUCKET is not set' <<< "
 	fail "the renderer started without REPORTS_BUCKET (step 3)"
 }
 echo "   refused"
+
+echo "4/4 Only the runtime packages ship (no node-gyp, tar, cacache, glob or minimatch)"
+# backend/renderer.Dockerfile's final stage copies three packages; the build
+# tree's advisories (osv-scanner.toml, tar 7) rest on its staying behind.
+shipped=$(docker run --rm --entrypoint sh "$IMAGE" -c 'cd /var/task/node_modules && for d in *; do case "$d" in @*) for s in "$d"/*; do echo "$s"; done ;; *) echo "$d" ;; esac; done | tr "\n" " "')
+[ "$shipped" = "@aws/lambda-invoke-store aws-lambda-ric playwright-core " ] || fail "the image ships other packages than the runtime three: $shipped (step 4)"
+echo "   $shipped"
 
 echo "renderer image smoke: passed"
