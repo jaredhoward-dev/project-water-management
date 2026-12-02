@@ -40,7 +40,11 @@
 # even before renderer_image_tag creates the function: the quota must cover
 # the second apply too. With station_api_feeds = true in the var file, the
 # fetcher reserves local.station_fetch_concurrency more (feeds.tf, issue #784),
-# read from feeds.tf and added as station-fetch=<n>. --reserved <n> skips the
+# read from feeds.tf and added as station-fetch=<n>. The assistant's model
+# proxy (assistant.tf, issue #965) reserves the assistant's own
+# assistant_reserved_concurrency again, added as assistant-model=<n> (it
+# counts even while assistant_enabled is false, as the assistant's does).
+# --reserved <n> skips the
 # parsing and uses n as the
 # sum. The region and DB instance class come from --region / --var-file the
 # same way (defaults: variables.tf). Tested against a fake `aws`
@@ -170,6 +174,19 @@ if [ -z "$reserved" ]; then
 		reserved=$((reserved + v))
 		breakdown="$breakdown ${n%_reserved_concurrency}=$v"
 	done
+	# The assistant's model proxy reserves what the assistant does
+	# (assistant.tf aws_lambda_function.assistant_model), from the same
+	# variable, so that one counts twice.
+	if [ -n "$reserved" ]; then
+		v="$(var_value assistant_reserved_concurrency)"
+		if [[ "$v" =~ ^[0-9]+$ ]]; then
+			reserved=$((reserved + v))
+			breakdown="$breakdown assistant-model=$v"
+		else
+			fail lambda-quota "can't read assistant_reserved_concurrency as a number ('$v') for the model proxy; pass --reserved <sum>"
+			reserved=""
+		fi
+	fi
 	# Station API feeds raise the fetcher's reservation by their trigger's
 	# ceiling (feeds.tf local.fetcher_reserved_concurrency), which no
 	# *_reserved_concurrency variable carries.

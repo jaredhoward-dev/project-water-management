@@ -1,10 +1,17 @@
 // The Anthropic provider (issue #610): the Claude Messages API through the
 // official SDK (@anthropic-ai/sdk), streamed, with the assistant's tools.
+// Two transports, one event stream:
+//   - direct (local dev, and the model proxy itself): this process calls the
+//     API with ANTHROPIC_API_KEY (production's proxy loads it as a runtime
+//     secret, config/runtimeSecrets.ts);
+//   - lambda (production's assistant, which has no route to the internet):
+//     ASSISTANT_MODEL_FUNCTION names the model proxy Lambda (lambda-model.ts,
+//     outside the VPC), which runs the direct transport and streams its
+//     events back (anthropicLambda.ts).
 // The SDK is imported when a call is made, never at load, so a process with
-// another provider doesn't load it. The key comes from ANTHROPIC_API_KEY
-// (production loads it as a runtime secret, config/runtimeSecrets.ts) and is
-// never logged or put in an error: an upstream error is reported by its
-// HTTP status alone.
+// another provider doesn't load it. The key is never logged or put in an
+// error: an upstream error is reported by its HTTP status and the SDK error's
+// class alone (AnthropicUpstreamError).
 //
 // The raw event stream is read rather than the SDK's MessageStream helper,
 // because the tools stream their input eagerly (eager_input_streaming) and
@@ -13,6 +20,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AssistantConfig } from '../config.js';
 import type { AssistantProvider, ProviderEvent, ProviderRequest, ToolCall, TurnMessage } from '../types.js';
+import { AnthropicUpstreamError, UPSTREAM_NAME } from './anthropicError.js';
+import { anthropicLambdaProvider } from './anthropicLambda.js';
 import { parseArguments } from './ollama.js';
 
 /** Claude Sonnet 5.5: the current Sonnet, for chat with tool use over a project's data. */
@@ -98,31 +107,32 @@ const counted = (u: Usage, output = u.output_tokens ?? 0): Counted => ({
 	cacheWrite: u.cache_creation_input_tokens ?? 0
 });
 
-/** What a status means to the person reading the chat; never the upstream's own text. */
-function statusError(status: number | undefined): Error {
-	switch (status) {
-		case 401:
-		case 403:
-			return new Error('The Anthropic API refused the key (check ANTHROPIC_API_KEY).');
-		case 404:
-			return new Error('The Anthropic API has no such model (check ASSISTANT_MODEL).');
-		case 429:
-			return new Error('The Anthropic API is rate limiting this account; try again shortly.');
-		case 529:
-			return new Error('The Anthropic API is overloaded; try again shortly.');
-		default:
-			return new Error(status ? `The Anthropic API answered ${status}.` : 'The Anthropic API could not be reached.');
-	}
-}
+/** The SDK error's class name (esbuild keeps names, --keep-names). */
+const className = (err: object): string => {
+	const n = (err as { constructor?: { name?: unknown } }).constructor?.name;
+	return typeof n === 'string' && UPSTREAM_NAME.test(n) ? n : 'APIError';
+};
 
 export interface AnthropicOptions {
 	/** The API's base URL (tests point it at a local stub); the SDK's own default otherwise. */
 	baseURL?: string;
 	apiKey?: string;
 	timeoutMs?: number;
+	/** The SDK's retries on a 408/409/429/5xx or a dropped connection (default 1). The model proxy passes 0, so one call fits its Lambda timeout. */
+	maxRetries?: number;
 }
 
-export function anthropicProvider(cfg?: Pick<AssistantConfig, 'model'>, opts: AnthropicOptions = {}): AssistantProvider {
+/**
+ * The provider ASSISTANT_PROVIDER=anthropic picks: through the model proxy Lambda when
+ * ASSISTANT_MODEL_FUNCTION names one, else the API directly.
+ */
+export function anthropicProvider(cfg?: Partial<Pick<AssistantConfig, 'model' | 'modelFunction'>>, opts: AnthropicOptions = {}): AssistantProvider {
+	if (cfg?.modelFunction) return anthropicLambdaProvider(cfg.modelFunction);
+	return anthropicDirectProvider(cfg, opts);
+}
+
+/** The direct transport: this process calls the Messages API with ANTHROPIC_API_KEY. */
+export function anthropicDirectProvider(cfg?: Partial<Pick<AssistantConfig, 'model'>>, opts: AnthropicOptions = {}): AssistantProvider {
 	const model = cfg?.model || ANTHROPIC_DEFAULT_MODEL;
 	return {
 		name: 'anthropic',
@@ -130,7 +140,7 @@ export function anthropicProvider(cfg?: Pick<AssistantConfig, 'model'>, opts: An
 			const apiKey = opts.apiKey ?? process.env.ANTHROPIC_API_KEY;
 			if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set.');
 			const sdk = await import('@anthropic-ai/sdk');
-			const client = new sdk.default({ apiKey, baseURL: opts.baseURL, maxRetries: 1, timeout: opts.timeoutMs ?? ANTHROPIC_TIMEOUT_MS });
+			const client = new sdk.default({ apiKey, baseURL: opts.baseURL, maxRetries: opts.maxRetries ?? 1, timeout: opts.timeoutMs ?? ANTHROPIC_TIMEOUT_MS });
 
 			let pending: { id: string; name: string; json: string }[] = [];
 			const open = new Map<number, { id: string; name: string; json: string }>();
@@ -194,9 +204,8 @@ export function anthropicProvider(cfg?: Pick<AssistantConfig, 'model'>, opts: An
 			} catch (err) {
 				if (req.signal?.aborted) throw req.signal.reason;
 				if (err instanceof sdk.APIUserAbortError) throw err;
-				if (err instanceof sdk.APIConnectionTimeoutError) throw new Error('The Anthropic API took too long to answer.');
-				if (err instanceof sdk.APIError) throw statusError(err.status);
-				throw new Error('The Anthropic API stream failed.');
+				if (err instanceof sdk.APIError) throw new AnthropicUpstreamError(typeof err.status === 'number' ? err.status : null, className(err));
+				throw new AnthropicUpstreamError(null, 'StreamError');
 			}
 
 			if (stopReason === 'refusal') {

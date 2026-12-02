@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProviderEvent, ProviderRequest } from '../types.js';
 import { anthropicProvider, anthropicRequest, toAnthropicMessages } from './anthropic.js';
+import { AnthropicUpstreamError } from './anthropicError.js';
 
 const KEY = 'sk-ant-test-not-a-real-key-0000';
 let server: Server | null = null;
@@ -143,8 +144,30 @@ describe('anthropic provider', () => {
 		});
 		const err = (await collect(anthropicProvider({ model: '' }, { baseURL: url, apiKey: KEY }).complete(req())).catch((e: unknown) => e)) as Error;
 		expect(err.message).toBe('The Anthropic API refused the key (check ANTHROPIC_API_KEY).');
+		// The status and the SDK error's class, which the log (safeError) and the model proxy's error line carry.
+		expect(err).toBeInstanceOf(AnthropicUpstreamError);
+		expect(err.name).toBe('AuthenticationError');
+		expect((err as AnthropicUpstreamError).status).toBe(401);
+		expect((err as AnthropicUpstreamError).$metadata).toEqual({ httpStatusCode: 401 });
 		expect(JSON.stringify({ m: err.message, s: err.stack, c: String(err.cause ?? '') })).not.toContain(KEY);
 		expect(err.message).not.toContain('secret');
+	});
+
+	it('retries a 529 once by default, and not at all with maxRetries 0 (the model proxy, so one call fits its Lambda timeout)', async () => {
+		const overloaded = (res: ServerResponse) => {
+			res.writeHead(529, { 'content-type': 'application/json', 'retry-after-ms': '1' });
+			res.end(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }));
+		};
+		const seenDefault: Seen[] = [];
+		const url = await stub(overloaded, seenDefault);
+		await collect(anthropicProvider({ model: '' }, { baseURL: url, apiKey: KEY }).complete(req())).catch(() => undefined);
+		expect(seenDefault).toHaveLength(2);
+		server?.closeAllConnections();
+		await new Promise<void>((r) => server!.close(() => r()));
+		const seenProxy: Seen[] = [];
+		const url2 = await stub(overloaded, seenProxy);
+		await collect(anthropicProvider({ model: '' }, { baseURL: url2, apiKey: KEY, maxRetries: 0 }).complete(req())).catch(() => undefined);
+		expect(seenProxy).toHaveLength(1);
 	});
 
 	it('throws on an error event inside the stream', async () => {

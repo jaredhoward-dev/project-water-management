@@ -43,6 +43,9 @@ locals {
   # which the variables' validations enforce.
   stripe_secret_key      = var.stripe_secret_key
   billing_webhook_secret = var.billing_webhook_secret
+  # The model proxy's Anthropic key (issue #965): only while the assistant is
+  # on, which the variable's validations enforce.
+  anthropic_api_key = var.anthropic_api_key
 
   # Keys left out of a runtime secret while their switch is off. The backend
   # refuses a key it doesn't expect as firmly as a missing one
@@ -94,7 +97,9 @@ locals {
 # Encrypted with the AWS-managed aws/secretsmanager key, like the RDS
 # master secret, so a role needs only secretsmanager:GetSecretValue on its ARN.
 # The API and worker reach Secrets Manager through the VPC endpoint in
-# network.tf, like migrate. The renderer holds no secret. The fetcher holds
+# network.tf, like migrate. The renderer holds no secret. The assistant's
+# model proxy holds the Anthropic key, read over the public Secrets Manager
+# endpoint (it is outside the private VPC). The fetcher holds
 # one only while station_api_feeds is on: the X25519 key that opens station
 # API feeds' credentials (issue #784, docs/security.md § Station API feeds),
 # read over the public Secrets Manager endpoint (it is outside the private
@@ -132,9 +137,9 @@ locals {
       WATER_APP_PASSWORD = local.db_app_password
     }
     # The assistant (assistant.tf): it checks each message's session and the
-    # CloudFront header, and connects as water_app. No model key: Bedrock is
-    # an IAM permission. Written only while the assistant exists (the secret
-    # follows runtime_secret_roles below).
+    # CloudFront header, and connects as water_app. No model key: it reaches
+    # the model only through the model proxy. Written only while the
+    # assistant exists (the secret follows runtime_secret_roles below).
     assistant = {
       AUTH_JWT_SECRET          = local.auth_jwt_secret
       DATABASE_URL             = local.assistant_database_url
@@ -147,6 +152,13 @@ locals {
     fetcher = {
       FEED_CREDENTIAL_PRIVATE_KEY = local.feed_credential_private_key
     }
+    # The assistant's model proxy (assistant.tf, issue #965): the project's
+    # Anthropic key, from sops, and nothing else. Outside the VPC, it reads
+    # this over the public Secrets Manager endpoint, as the fetcher does.
+    # Written only while the assistant exists.
+    model = {
+      ANTHROPIC_API_KEY = local.anthropic_api_key
+    }
   }
 
   # What each secret holds: its keys less those whose switch is off
@@ -157,13 +169,14 @@ locals {
     }
   }
 
-  # The role that may read each secret. The assistant's only while it exists,
-  # the fetcher's only while station API feeds are on.
+  # The role that may read each secret. The assistant's and its model
+  # proxy's only while they exist, the fetcher's only while station API feeds
+  # are on.
   runtime_secret_roles = merge({
     api     = aws_iam_role.lambda
     worker  = aws_iam_role.worker_lambda
     migrate = aws_iam_role.migrate_lambda
-    }, local.assistant_enabled ? { assistant = aws_iam_role.assistant_lambda[0] } : {},
+    }, local.assistant_enabled ? { assistant = aws_iam_role.assistant_lambda[0], model = aws_iam_role.assistant_model[0] } : {},
   var.station_api_feeds ? { fetcher = aws_iam_role.fetcher_lambda } : {})
 }
 

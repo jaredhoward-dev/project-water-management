@@ -87,11 +87,12 @@ test('every check passes against a ready account, with read-only calls only', ()
 		assert.match(r.line(name), /^PASS/, `${name}:\n${r.stdout}`);
 	}
 	// The defaults in variables.tf: API 25 + migrate 1 + worker 8 + fetcher 2
-	// + renderer 2 + mirror ingest 2 + assistant 2 = 42, + 10 unreserved = 52
-	// (infra/README.md step 3 says 52). The assistant's counts even while
-	// assistant_enabled is false, as the renderer's does before its image.
-	assert.match(r.line('lambda-quota'), /quota 1000 >= 52 \(reservations 42 \+ 10 unreserved\)/);
-	assert.match(r.line('lambda-quota'), /lambda=25 migrate=1 worker=8 fetcher=2 renderer=2 ingest=2 assistant=2/);
+	// + renderer 2 + mirror ingest 2 + assistant 2 + its model proxy 2 = 44,
+	// + 10 unreserved = 54 (infra/README.md step 3 says 54). The assistant's
+	// and its proxy's count even while assistant_enabled is false, as the
+	// renderer's does before its image.
+	assert.match(r.line('lambda-quota'), /quota 1000 >= 54 \(reservations 44 \+ 10 unreserved\)/);
+	assert.match(r.line('lambda-quota'), /lambda=25 migrate=1 worker=8 fetcher=2 renderer=2 ingest=2 assistant=2 assistant-model=2/);
 	assert.match(r.line('rds-orderable'), /db\.t4g\.micro offers PostgreSQL 17 in af-south-1 \(17\.5 17\.6\)/);
 	assert.match(r.stdout, /All pre-apply checks passed/);
 
@@ -115,13 +116,13 @@ test('every check passes against a ready account, with read-only calls only', ()
 });
 
 test('a quota below the reservations + 10 fails; exactly enough passes', () => {
-	const low = run({ state: { 'service-quotas get-service-quota': { Quota: { Value: 51.0 } } } });
+	const low = run({ state: { 'service-quotas get-service-quota': { Quota: { Value: 53.0 } } } });
 	assert.equal(low.status, 1);
-	assert.match(low.line('lambda-quota'), /^FAIL .*quota 51 < 52/);
+	assert.match(low.line('lambda-quota'), /^FAIL .*quota 53 < 54/);
 	assert.match(low.stdout, /1 check\(s\) FAILED/);
 	// A new account's quota of 10.
 	assert.equal(run({ state: { 'service-quotas get-service-quota': { Quota: { Value: 10.0 } } } }).status, 1);
-	const exact = run({ state: { 'service-quotas get-service-quota': { Quota: { Value: 52.0 } } } });
+	const exact = run({ state: { 'service-quotas get-service-quota': { Quota: { Value: 54.0 } } } });
 	assert.equal(exact.status, 0, exact.stdout);
 });
 
@@ -138,24 +139,24 @@ test('the var file overrides the reservations, the region and the DB class', () 
 		state: { 'service-quotas get-service-quota': { Quota: { Value: 40.0 } } },
 	});
 	assert.equal(r.status, 1);
-	assert.match(r.line('lambda-quota'), /^FAIL .*quota 40 < 47 \(reservations 37/, 'lambda 20, a commented-out line ignored');
+	assert.match(r.line('lambda-quota'), /^FAIL .*quota 40 < 49 \(reservations 39/, 'lambda 20, a commented-out line ignored');
 	assert.ok(r.calls.every((c) => c.op === 'get-bucket-location' || c.op === 'describe-key' || c.global['--region'] === 'af-south-1'));
 	assert.equal(r.calls.find((c) => c.op === 'describe-orderable-db-instance-options').args['--db-instance-class'], 'db.t4g.small');
 });
 
 test('station_api_feeds on adds the station trigger\'s 2 to the fetcher\'s reservation; off adds nothing', () => {
 	const quota = (Value) => ({ 'service-quotas get-service-quota': { Quota: { Value } } });
-	// 42 + station-fetch 2 = 44, + 10 unreserved = 54 (feeds.tf local.fetcher_reserved_concurrency).
-	const low = run({ varFile: 'station_api_feeds = true\n', state: quota(53.0) });
+	// 44 + station-fetch 2 = 46, + 10 unreserved = 56 (feeds.tf local.fetcher_reserved_concurrency).
+	const low = run({ varFile: 'station_api_feeds = true\n', state: quota(55.0) });
 	assert.equal(low.status, 1);
-	assert.match(low.line('lambda-quota'), /^FAIL .*quota 53 < 54 \(reservations 44 \+ 10 unreserved\)/);
+	assert.match(low.line('lambda-quota'), /^FAIL .*quota 55 < 56 \(reservations 46 \+ 10 unreserved\)/);
 	assert.match(low.line('lambda-quota'), / fetcher=2 .* station-fetch=2/);
-	const exact = run({ varFile: 'station_api_feeds = true\n', state: quota(54.0) });
+	const exact = run({ varFile: 'station_api_feeds = true\n', state: quota(56.0) });
 	assert.equal(exact.status, 0, exact.stdout);
-	const off = run({ varFile: 'station_api_feeds = false\n', state: quota(52.0) });
+	const off = run({ varFile: 'station_api_feeds = false\n', state: quota(54.0) });
 	assert.equal(off.status, 0, off.stdout);
 	assert.doesNotMatch(off.line('lambda-quota'), /station-fetch/);
-	const commented = run({ varFile: '# station_api_feeds = true\n', state: quota(52.0) });
+	const commented = run({ varFile: '# station_api_feeds = true\n', state: quota(54.0) });
 	assert.equal(commented.status, 0, commented.stdout);
 });
 

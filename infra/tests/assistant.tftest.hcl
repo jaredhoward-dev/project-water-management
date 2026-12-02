@@ -1,11 +1,15 @@
-# Plan-only tests for the AI assistant in production (assistant.tf, issue
-# #610): off by default (nothing created, the API's status says off); on, its
-# Lambda (timeout, reserved concurrency, VPC, pool of 1, its settings and no
-# secret in its environment), the streaming Function URL, the CloudFront
-# behaviour ahead of /api/* with the shared-secret header, the one-model IAM
-# policy for each kind of model id, the bedrock-runtime endpoint and its
-# policy, the security groups, the runtime secret, the alarms and the
-# assistant's budget, the deploy role, and the database-connection sum.
+# Plan-only tests for the AI assistant in production (assistant.tf, issues
+# #610 and #965): off by default (nothing created, the API's status says
+# off); on, its Lambda (timeout, reserved concurrency, VPC, pool of 1, its
+# settings and no secret in its environment), the streaming Function URL,
+# the CloudFront behaviour ahead of /api/* with the shared-secret header, the
+# model proxy outside the VPC (its own role, runtime secret with the
+# Anthropic key, reserved concurrency, timeout and settings), the
+# assistant's invoke grant on the proxy alone and no Bedrock permission
+# anywhere, the Lambda endpoint and its policy, the security groups, the
+# runtime secrets, the alarms (no AWS budget: Anthropic bills the model),
+# the deploy role, anthropic_api_key's checks, and the database-connection
+# sum.
 #
 # The mocks, overrides and variables below are copied from
 # guardrails_*.tftest.hcl (a test file can't share them); keep them in step.
@@ -688,10 +692,44 @@ override_resource {
 }
 
 override_resource {
-  target          = aws_security_group.bedrock_vpce[0]
+  target          = aws_security_group.lambda_vpce[0]
   override_during = plan
   values = {
-    id = "sg-0000000vpcebedr"
+    id = "sg-00000vpcelambda"
+  }
+}
+
+override_resource {
+  target          = aws_iam_role.assistant_model[0]
+  override_during = plan
+  values = {
+    id  = "water-management-assistant-model-lambda"
+    arn = "arn:aws:iam::000000000000:role/water-management-assistant-model-lambda"
+  }
+}
+
+override_resource {
+  target          = aws_secretsmanager_secret.runtime["model"]
+  override_during = plan
+  values = {
+    id  = "arn:aws:secretsmanager:af-south-1:000000000000:secret:water-management/runtime/model-KkKkKk"
+    arn = "arn:aws:secretsmanager:af-south-1:000000000000:secret:water-management/runtime/model-KkKkKk"
+  }
+}
+
+override_resource {
+  target          = aws_secretsmanager_secret_version.runtime["model"]
+  override_during = plan
+  values = {
+    version_id = "eeeeeeee-0000-0000-0000-000000000005"
+  }
+}
+
+override_resource {
+  target          = aws_lambda_function.assistant_model[0]
+  override_during = plan
+  values = {
+    arn = "arn:aws:lambda:af-south-1:000000000000:function:water-management-assistant-model"
   }
 }
 
@@ -737,17 +775,22 @@ run "off_by_default" {
     condition = (
       length(aws_lambda_function.assistant) == 0 &&
       length(aws_lambda_function_url.assistant) == 0 &&
-      length(aws_vpc_endpoint.bedrock_runtime) == 0 &&
+      length(aws_lambda_function.assistant_model) == 0 &&
+      length(aws_vpc_endpoint.lambda) == 0 &&
       length(aws_iam_role.assistant_lambda) == 0 &&
-      length(aws_budgets_budget.assistant) == 0 &&
-      length(aws_cloudwatch_metric_alarm.assistant_errors) == 0
+      length(aws_iam_role.assistant_model) == 0 &&
+      length(aws_cloudwatch_metric_alarm.assistant_errors) == 0 &&
+      length(aws_cloudwatch_metric_alarm.assistant_model_errors) == 0
     )
-    error_message = "With assistant_enabled false (the default) no assistant resource exists: no Lambda, URL, endpoint, role, budget or alarm."
+    error_message = "With assistant_enabled false (the default) no assistant resource exists: no Lambda, model proxy, URL, endpoint, role or alarm."
   }
 
   assert {
-    condition     = !contains(keys(aws_secretsmanager_secret.runtime), "assistant") && !contains(keys(aws_iam_role_policy.lambda_logs), "assistant")
-    error_message = "Off, no assistant runtime secret or log grant is created."
+    condition = (
+      !contains(keys(aws_secretsmanager_secret.runtime), "assistant") && !contains(keys(aws_iam_role_policy.lambda_logs), "assistant") &&
+      !contains(keys(aws_secretsmanager_secret.runtime), "model") && !contains(keys(aws_iam_role_policy.lambda_logs), "model")
+    )
+    error_message = "Off, no assistant or model proxy runtime secret or log grant is created."
   }
 
   assert {
@@ -768,6 +811,7 @@ run "on" {
 
   variables {
     assistant_enabled = true
+    anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
   }
 
   assert {
@@ -788,11 +832,72 @@ run "on" {
     error_message = "The assistant runs in the VPC, in its own security group."
   }
 
+  # The model proxy: outside the VPC, the assistant's cap and runtime.
   assert {
     condition = (
-      aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_PROVIDER == "bedrock" &&
-      aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MODEL == "global.anthropic.claude-sonnet-5-5" &&
-      aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_BEDROCK_REGION == "af-south-1" &&
+      aws_lambda_function.assistant_model[0].function_name == "water-management-assistant-model" &&
+      aws_lambda_function.assistant_model[0].handler == "lambda-model.handler" &&
+      aws_lambda_function.assistant_model[0].runtime == aws_lambda_function.assistant[0].runtime &&
+      aws_lambda_function.assistant_model[0].architectures == aws_lambda_function.assistant[0].architectures &&
+      aws_lambda_function.assistant_model[0].timeout == 150 &&
+      aws_lambda_function.assistant_model[0].reserved_concurrent_executions == aws_lambda_function.assistant[0].reserved_concurrent_executions &&
+      aws_lambda_function.assistant_model[0].role == "arn:aws:iam::000000000000:role/water-management-assistant-model-lambda" &&
+      aws_lambda_function.assistant_model[0].logging_config[0].log_group == "/aws/lambda/water-management-assistant-model"
+    )
+    error_message = "The model proxy: lambda-model.handler on the assistant's runtime and architecture, its reserved concurrency, a 150 s timeout (the SDK's 120 s plus margin), its own role and log group."
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.assistant_model[0].vpc_config) == 0
+    error_message = "The model proxy has no vpc_config: it reaches api.anthropic.com outside the VPC and has no path to the database."
+  }
+
+  assert {
+    condition = (
+      toset(keys(aws_lambda_function.assistant_model[0].environment[0].variables)) == toset(["RUNTIME_SECRET_ARN", "RUNTIME_SECRET_VERSION", "ASSISTANT_PROVIDER", "ASSISTANT_MODEL", "ASSISTANT_MAX_OUTPUT_TOKENS"]) &&
+      aws_lambda_function.assistant_model[0].environment[0].variables.RUNTIME_SECRET_ARN == aws_secretsmanager_secret.runtime["model"].arn &&
+      aws_lambda_function.assistant_model[0].environment[0].variables.RUNTIME_SECRET_VERSION == "eeeeeeee-0000-0000-0000-000000000005" &&
+      aws_lambda_function.assistant_model[0].environment[0].variables.ASSISTANT_PROVIDER == "anthropic" &&
+      aws_lambda_function.assistant_model[0].environment[0].variables.ASSISTANT_MODEL == "claude-sonnet-5-5" &&
+      aws_lambda_function.assistant_model[0].environment[0].variables.ASSISTANT_MAX_OUTPUT_TOKENS == aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MAX_OUTPUT_TOKENS
+    )
+    error_message = "The model proxy's environment is exactly its runtime secret's name and version, the provider, the one model and the assistant's output cap: no key."
+  }
+
+  assert {
+    condition = (
+      toset(keys(local.runtime_secrets.model)) == toset(["ANTHROPIC_API_KEY"]) &&
+      local.runtime_secrets.model.ANTHROPIC_API_KEY == var.anthropic_api_key &&
+      contains(keys(aws_iam_role_policy.runtime_secret), "model") &&
+      aws_iam_role_policy.runtime_secret["model"].role == "water-management-assistant-model-lambda" &&
+      contains(keys(aws_iam_role_policy.lambda_logs), "model") &&
+      aws_iam_role_policy.lambda_logs["model"].role == "water-management-assistant-model-lambda" &&
+      !contains(keys(aws_iam_role_policy.lambda_vpc_eni), "model")
+    )
+    error_message = "The model proxy's runtime secret holds the Anthropic key alone; its role gets that secret and its own log group, and no VPC actions."
+  }
+
+  assert {
+    condition = length([
+      for s in data.aws_iam_policy_document.runtime_secret["model"].statement : s
+      if toset(s.actions) == toset(["secretsmanager:GetSecretValue"]) && toset(s.resources) == toset([aws_secretsmanager_secret.runtime["model"].arn])
+    ]) == 1 && length(data.aws_iam_policy_document.runtime_secret["model"].statement) == 1
+    error_message = "The model proxy's role reads its own runtime secret and no other."
+  }
+
+  # Its secret is read over the public endpoint, as the fetcher's: the VPC's
+  # Secrets Manager endpoint doesn't admit its role.
+  assert {
+    condition     = length([for s in data.aws_iam_policy_document.secretsmanager_endpoint.statement : s if s.sid == "ReadRuntimeSecretModel"]) == 0
+    error_message = "The Secrets Manager endpoint has no statement for the model proxy, which is outside the VPC."
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_PROVIDER == "anthropic" &&
+      aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MODEL == "claude-sonnet-5-5" &&
+      aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MODEL_FUNCTION == "water-management-assistant-model" &&
+      !contains(keys(aws_lambda_function.assistant[0].environment[0].variables), "ASSISTANT_BEDROCK_REGION") &&
       aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_TOKENS_PER_MONTH == "2000000" &&
       aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MESSAGES_PER_HOUR == "30" &&
       aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MAX_HOPS == "6" &&
@@ -807,7 +912,7 @@ run "on" {
       aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MAX_INPUT_CHARS == "40000" &&
       aws_lambda_function.assistant[0].environment[0].variables.FEED_SOURCE == "live"
     )
-    error_message = "The assistant calls Bedrock in its own region with the issue's limits (2 M weighted tokens a project a month, 1 M a person, 30 messages a user an hour, 6 hops, 150 K tokens and 4 tool calls a hop per turn, and the per-call caps pinned), a keepalive under the origin's read timeout, a turn 15 s inside the timeout and a pool of 1."
+    error_message = "The assistant calls the Anthropic model through its proxy, by name, with the issue's limits (2 M weighted tokens a project a month, 1 M a person, 30 messages a user an hour, 6 hops, 150 K tokens and 4 tool calls a hop per turn, and the per-call caps pinned), a keepalive under the origin's read timeout, a turn 15 s inside the timeout and a pool of 1."
   }
 
   # The deployment-wide cap: the assistant's $100 budget at $2 per million
@@ -849,14 +954,15 @@ run "on" {
 
   assert {
     condition = (
-      aws_lambda_function.backend.environment[0].variables.ASSISTANT_PROVIDER == "bedrock" &&
+      aws_lambda_function.backend.environment[0].variables.ASSISTANT_PROVIDER == "anthropic" &&
+      !contains(keys(aws_lambda_function.backend.environment[0].variables), "ASSISTANT_MODEL_FUNCTION") &&
       aws_lambda_function.backend.environment[0].variables.ASSISTANT_MODEL == aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MODEL &&
       aws_lambda_function.backend.environment[0].variables.ASSISTANT_TOKENS_PER_MONTH == aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_TOKENS_PER_MONTH &&
       aws_lambda_function.backend.environment[0].variables.ASSISTANT_TOKENS_PER_USER_MONTH == aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_TOKENS_PER_USER_MONTH &&
       aws_lambda_function.backend.environment[0].variables.ASSISTANT_TOKENS_PER_MONTH_TOTAL == aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_TOKENS_PER_MONTH_TOTAL &&
       aws_lambda_function.backend.environment[0].variables.ASSISTANT_MESSAGES_PER_HOUR == aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MESSAGES_PER_HOUR
     )
-    error_message = "The API, which answers the status, has the assistant's provider, model and limits, so the page shows what the assistant enforces."
+    error_message = "The API, which answers the status, has the assistant's provider, model and limits, so the page shows what the assistant enforces, and not the proxy's name: it never calls a model."
   }
 
   assert {
@@ -892,103 +998,79 @@ run "on" {
     error_message = "The assistant's origin is its Function URL over https, stamped with the same shared secret as the API's, with a 60 s read timeout (keepalives every 15 s)."
   }
 
-  # IAM: the one model, through the global profile (AWS's documented shape).
+  # IAM: the one way to the model is invoking the proxy (InvokeWithResponseStream
+  # is authorized as lambda:InvokeFunction), by its unqualified ARN.
   assert {
     condition = (
-      length(data.aws_iam_policy_document.assistant_bedrock[0].statement) == 3 &&
-      alltrue([for s in data.aws_iam_policy_document.assistant_bedrock[0].statement : toset(s.actions) == toset(["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]) && !contains(s.resources, "*")])
+      length(data.aws_iam_policy_document.assistant_invoke_model[0].statement) == 1 &&
+      toset(data.aws_iam_policy_document.assistant_invoke_model[0].statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
+      toset(data.aws_iam_policy_document.assistant_invoke_model[0].statement[0].resources) == toset(["arn:aws:lambda:af-south-1:000000000000:function:water-management-assistant-model"]) &&
+      aws_iam_role_policy.assistant_invoke_model[0].role == "water-management-assistant-lambda"
     )
-    error_message = "The assistant may invoke (and stream) one model and nothing else: no wildcard resource."
+    error_message = "The assistant's role may invoke the model proxy, by its unqualified ARN, and no other function."
   }
 
+  # No Bedrock anywhere: not the assistant's grants, not the endpoint's.
   assert {
-    condition = length([
-      for s in data.aws_iam_policy_document.assistant_bedrock[0].statement : s
-      if s.sid == "InvokeTheInferenceProfile" &&
-      toset(s.resources) == toset(["arn:aws:bedrock:af-south-1:000000000000:inference-profile/global.anthropic.claude-sonnet-5-5"]) &&
-      length([for c in s.condition : c if c.variable == "aws:RequestedRegion" && toset(c.values) == toset(["af-south-1"])]) == 1
-    ]) == 1
-    error_message = "The global inference profile, in this region only."
-  }
-
-  # AWS's three-part global example: the model here with aws:RequestedRegion
-  # = this region, the region-less model with "unspecified", each only
-  # through the profile.
-  assert {
-    condition = length([
-      for s in data.aws_iam_policy_document.assistant_bedrock[0].statement : s
-      if s.sid == "InvokeTheModelInRegionThroughTheProfile" &&
-      toset(s.resources) == toset(["arn:aws:bedrock:af-south-1::foundation-model/anthropic.claude-sonnet-5-5"]) &&
-      length(s.condition) == 2 &&
-      length([for c in s.condition : c if c.test == "StringEquals" && c.variable == "aws:RequestedRegion" && toset(c.values) == toset(["af-south-1"])]) == 1 &&
-      length([for c in s.condition : c if c.test == "StringEquals" && c.variable == "bedrock:InferenceProfileArn" && toset(c.values) == toset(["arn:aws:bedrock:af-south-1:000000000000:inference-profile/global.anthropic.claude-sonnet-5-5"])]) == 1
-    ]) == 1
-    error_message = "The model in this region, requested in this region, only through that profile."
-  }
-
-  assert {
-    condition = length([
-      for s in data.aws_iam_policy_document.assistant_bedrock[0].statement : s
-      if s.sid == "InvokeTheGlobalModelThroughTheProfile" &&
-      toset(s.resources) == toset(["arn:aws:bedrock:::foundation-model/anthropic.claude-sonnet-5-5"]) &&
-      length(s.condition) == 2 &&
-      length([for c in s.condition : c if c.test == "StringEquals" && c.variable == "aws:RequestedRegion" && toset(c.values) == toset(["unspecified"])]) == 1 &&
-      length([for c in s.condition : c if c.test == "StringEquals" && c.variable == "bedrock:InferenceProfileArn" && toset(c.values) == toset(["arn:aws:bedrock:af-south-1:000000000000:inference-profile/global.anthropic.claude-sonnet-5-5"])]) == 1
-    ]) == 1
-    error_message = "The region-less model (global routing), with aws:RequestedRegion unspecified as Bedrock evaluates it, only through that profile."
+    condition = (
+      alltrue([for s in data.aws_iam_policy_document.assistant_invoke_model[0].statement : alltrue([for a in s.actions : !startswith(a, "bedrock:")])]) &&
+      alltrue([for s in data.aws_iam_policy_document.lambda_endpoint[0].statement : alltrue([for a in s.actions : !startswith(a, "bedrock:")])]) &&
+      alltrue([for s in data.aws_iam_policy_document.lambda_logs["assistant"].statement : alltrue([for a in s.actions : !startswith(a, "bedrock:")])]) &&
+      alltrue([for s in data.aws_iam_policy_document.runtime_secret["assistant"].statement : alltrue([for a in s.actions : !startswith(a, "bedrock:")])])
+    )
+    error_message = "The assistant's role and the Lambda endpoint grant no bedrock:* action (guardrails_network.tftest.hcl also refuses one in any .tf file)."
   }
 
   assert {
     condition = (
-      aws_iam_role_policy.assistant_bedrock[0].role == "water-management-assistant-lambda" &&
       contains(keys(aws_iam_role_policy.lambda_logs), "assistant") &&
       contains(keys(aws_iam_role_policy.lambda_vpc_eni), "assistant") &&
       contains(keys(aws_iam_role_policy.runtime_secret), "assistant")
     )
-    error_message = "The assistant's role gets the model, its own log group, the VPC ENI actions and its own runtime secret."
+    error_message = "The assistant's role gets the proxy, its own log group, the VPC ENI actions and its own runtime secret."
   }
 
   # The endpoint and its policy.
   assert {
     condition = (
-      aws_vpc_endpoint.bedrock_runtime[0].service_name == "com.amazonaws.af-south-1.bedrock-runtime" &&
-      aws_vpc_endpoint.bedrock_runtime[0].vpc_endpoint_type == "Interface" &&
-      aws_vpc_endpoint.bedrock_runtime[0].private_dns_enabled == true &&
-      toset(aws_vpc_endpoint.bedrock_runtime[0].security_group_ids) == toset(["sg-0000000vpcebedr"]) &&
-      length(aws_vpc_endpoint.bedrock_runtime[0].subnet_ids) == 1
+      aws_vpc_endpoint.lambda[0].service_name == "com.amazonaws.af-south-1.lambda" &&
+      aws_vpc_endpoint.lambda[0].vpc_endpoint_type == "Interface" &&
+      aws_vpc_endpoint.lambda[0].private_dns_enabled == true &&
+      toset(aws_vpc_endpoint.lambda[0].security_group_ids) == toset(["sg-00000vpcelambda"]) &&
+      length(aws_vpc_endpoint.lambda[0].subnet_ids) == 1
     )
-    error_message = "A bedrock-runtime interface endpoint with private DNS (no NAT, no internet), in one AZ by default, in its own security group."
+    error_message = "A Lambda interface endpoint with private DNS (no NAT, no internet), in one AZ by default, in its own security group."
   }
 
   assert {
     condition = (
-      length(data.aws_iam_policy_document.bedrock_endpoint[0].statement) == 1 &&
-      [for p in data.aws_iam_policy_document.bedrock_endpoint[0].statement[0].principals : toset(p.identifiers)] == [toset(["arn:aws:iam::000000000000:role/water-management-assistant-lambda"])] &&
-      !contains(data.aws_iam_policy_document.bedrock_endpoint[0].statement[0].resources, "*") &&
-      contains(data.aws_iam_policy_document.bedrock_endpoint[0].statement[0].resources, "arn:aws:bedrock:af-south-1:000000000000:inference-profile/global.anthropic.claude-sonnet-5-5")
+      length(data.aws_iam_policy_document.lambda_endpoint[0].statement) == 1 &&
+      [for p in data.aws_iam_policy_document.lambda_endpoint[0].statement[0].principals : toset(p.identifiers)] == [toset(["arn:aws:iam::000000000000:role/water-management-assistant-lambda"])] &&
+      toset(data.aws_iam_policy_document.lambda_endpoint[0].statement[0].actions) == toset(["lambda:InvokeFunction"]) &&
+      toset(data.aws_iam_policy_document.lambda_endpoint[0].statement[0].resources) == toset(["arn:aws:lambda:af-south-1:000000000000:function:water-management-assistant-model"])
     )
-    error_message = "Through the endpoint, only the assistant's role, only the one model."
+    error_message = "Through the endpoint: only the assistant's role, only InvokeFunction, only the model proxy (no wildcard, no other function)."
   }
 
   # Network: the endpoint admits the assistant only; the assistant reaches Postgres and the two endpoints only.
   assert {
     condition = (
-      aws_vpc_security_group_ingress_rule.bedrock_vpce_from_assistant[0].security_group_id == "sg-0000000vpcebedr" &&
-      aws_vpc_security_group_ingress_rule.bedrock_vpce_from_assistant[0].referenced_security_group_id == "sg-000000assistant" &&
-      aws_vpc_security_group_ingress_rule.bedrock_vpce_from_assistant[0].from_port == 443 &&
+      aws_vpc_security_group_ingress_rule.lambda_vpce_from_assistant[0].security_group_id == "sg-00000vpcelambda" &&
+      aws_vpc_security_group_ingress_rule.lambda_vpce_from_assistant[0].referenced_security_group_id == "sg-000000assistant" &&
+      aws_vpc_security_group_ingress_rule.lambda_vpce_from_assistant[0].from_port == 443 &&
       aws_vpc_security_group_ingress_rule.rds_from_assistant[0].security_group_id == "sg-000000000000rds" &&
       aws_vpc_security_group_ingress_rule.rds_from_assistant[0].from_port == 5432 &&
       aws_vpc_security_group_ingress_rule.vpce_from_assistant[0].security_group_id == "sg-00000000000vpce"
     )
-    error_message = "The Bedrock endpoint, RDS and the Secrets Manager endpoint each admit the assistant's group on their one port."
+    error_message = "The Lambda endpoint, RDS and the Secrets Manager endpoint each admit the assistant's group on their one port."
   }
 
   # Verbatim, as guardrails_network.tftest.hcl pins the others: a description can't
   # change in place (the group is replaced under live ENIs).
   assert {
     condition = (
-      aws_security_group.assistant_lambda[0].description == "Assistant Lambda ENIs: egress to Postgres and the Secrets Manager and Bedrock runtime endpoints only." &&
-      aws_security_group.bedrock_vpce[0].description == "Bedrock runtime interface endpoint: 443 from the assistant Lambda only."
+      aws_security_group.assistant_lambda[0].description == "Assistant Lambda ENIs: egress to Postgres and the Secrets Manager and Lambda endpoints only." &&
+      aws_security_group.lambda_vpce[0].description == "Lambda interface endpoint: 443 from the assistant Lambda only."
     )
     error_message = "An assistant security-group description changed. That replaces the group on the next apply; update this pin only if you mean it."
   }
@@ -997,9 +1079,9 @@ run "on" {
     condition = (
       aws_vpc_security_group_egress_rule.assistant_to_rds[0].referenced_security_group_id == "sg-000000000000rds" &&
       aws_vpc_security_group_egress_rule.assistant_to_vpce[0].referenced_security_group_id == "sg-00000000000vpce" &&
-      aws_vpc_security_group_egress_rule.assistant_to_bedrock[0].referenced_security_group_id == "sg-0000000vpcebedr"
+      aws_vpc_security_group_egress_rule.assistant_to_lambda_vpce[0].referenced_security_group_id == "sg-00000vpcelambda"
     )
-    error_message = "The assistant's group may reach Postgres, the Secrets Manager endpoint and the Bedrock endpoint, and nothing else."
+    error_message = "The assistant's group may reach Postgres, the Secrets Manager endpoint and the Lambda endpoint, and nothing else."
   }
 
   assert {
@@ -1021,6 +1103,31 @@ run "on" {
       aws_cloudwatch_log_metric_filter.origin_secret_rejected_assistant[0].metric_transformation[0].name == aws_cloudwatch_log_metric_filter.origin_secret_rejected[0].metric_transformation[0].name
     )
     error_message = "The assistant has its errors (any one), throttles and p95 duration alarms, and its direct-traffic refusals count toward the origin-secret alarm."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.assistant_model_errors[0].dimensions.FunctionName == "water-management-assistant-model" &&
+      aws_cloudwatch_metric_alarm.assistant_model_errors[0].metric_name == "Errors" &&
+      aws_cloudwatch_metric_alarm.assistant_model_errors[0].threshold == 0 &&
+      aws_cloudwatch_metric_alarm.assistant_model_throttles[0].dimensions.FunctionName == "water-management-assistant-model" &&
+      aws_cloudwatch_metric_alarm.assistant_model_throttles[0].metric_name == "Throttles" &&
+      aws_cloudwatch_metric_alarm.assistant_model_throttles[0].threshold == 0
+    )
+    error_message = "The model proxy has its own errors and throttles alarms (any one each)."
+  }
+
+  # The provider-failed alarm names Anthropic's errors, not Bedrock's.
+  assert {
+    condition = (
+      strcontains(aws_cloudwatch_metric_alarm.assistant_provider_failed[0].alarm_description, "authentication_error") &&
+      strcontains(aws_cloudwatch_metric_alarm.assistant_provider_failed[0].alarm_description, "rate_limit_error") &&
+      strcontains(aws_cloudwatch_metric_alarm.assistant_provider_failed[0].alarm_description, "spend limit") &&
+      !strcontains(lower(aws_cloudwatch_metric_alarm.assistant_provider_failed[0].alarm_description), "bedrock") &&
+      !strcontains(lower(aws_cloudwatch_metric_alarm.assistant_throttles[0].alarm_description), "bedrock") &&
+      !strcontains(lower(aws_cloudwatch_metric_alarm.assistant_duration[0].alarm_description), "bedrock")
+    )
+    error_message = "The assistant's alarm descriptions name Anthropic's error types (the key, the rate limits, the spend limit), and Bedrock nowhere."
   }
 
   # Its unhandled 500s feed the API's metric, so the one alarm sees both.
@@ -1076,27 +1183,26 @@ run "on" {
 
   assert {
     condition = (
-      aws_budgets_budget.assistant[0].limit_amount == "100" &&
-      aws_budgets_budget.assistant[0].time_unit == "MONTHLY" &&
-      length([for f in aws_budgets_budget.assistant[0].cost_filter : f if f.name == "BillingEntity" && toset(f.values) == toset(["AWS Marketplace"])]) == 1 &&
-      length(aws_budgets_budget.assistant[0].notification) == 2
+      contains(flatten([for s in data.aws_iam_policy_document.github_deploy.statement : s.resources if s.sid == "LambdaUpdate"]), "arn:aws:lambda:af-south-1:000000000000:function:water-management-assistant") &&
+      contains(flatten([for s in data.aws_iam_policy_document.github_deploy.statement : s.resources if s.sid == "LambdaUpdate"]), "arn:aws:lambda:af-south-1:000000000000:function:water-management-assistant-model")
     )
-    error_message = "The assistant's budget: USD 100 a month (issue #641: the $30 Free pool + $15 a paid seat + a margin) on the account's AWS Marketplace charges (Anthropic's models on Bedrock), ACTUAL 80% and 100%."
+    error_message = "The deploy role may update the assistant's and the model proxy's code, by name."
   }
 
   assert {
-    condition     = contains(flatten([for s in data.aws_iam_policy_document.github_deploy.statement : s.resources if s.sid == "LambdaUpdate"]), "arn:aws:lambda:af-south-1:000000000000:function:water-management-assistant")
-    error_message = "The deploy role may update the assistant's code."
+    condition     = output.assistant_model_function_name == "water-management-assistant-model" && output.assistant_function_name == "water-management-assistant"
+    error_message = "The outputs export-tf-vars.sh pushes as ASSISTANT_FUNCTION_NAME and ASSISTANT_MODEL_FUNCTION_NAME name the two functions."
   }
 }
 
-# The essential tier keeps every assistant alarm but duration's: 5 on top of
-# the 13 (alarms.tf's tier comment counts them).
+# The essential tier keeps every assistant alarm but duration's (alarms.tf's
+# tier comment counts them), the model proxy's two included.
 run "essential_tier_keeps_the_assistant_alarms" {
   command = plan
 
   variables {
     assistant_enabled = true
+    anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
     alarm_tier        = "essential"
   }
 
@@ -1108,9 +1214,11 @@ run "essential_tier_keeps_the_assistant_alarms" {
       length(aws_cloudwatch_metric_alarm.assistant_provider_failed) == 1 &&
       length(aws_cloudwatch_metric_alarm.assistant_tokens_hourly) == 1 &&
       length(aws_cloudwatch_log_metric_filter.unhandled_error_assistant) == 1 &&
+      length(aws_cloudwatch_metric_alarm.assistant_model_errors) == 1 &&
+      length(aws_cloudwatch_metric_alarm.assistant_model_throttles) == 1 &&
       length(aws_cloudwatch_metric_alarm.assistant_duration) == 0
     )
-    error_message = "Essential keeps the assistant's errors, throttles, failed-charge, failed-model-call and hourly-token alarms and its unhandled-500 filter."
+    error_message = "Essential keeps the assistant's errors, throttles, failed-charge, failed-model-call and hourly-token alarms, its unhandled-500 filter, and the model proxy's errors and throttles."
   }
 }
 
@@ -1119,6 +1227,7 @@ run "the_deployment_wide_cap_can_be_set_or_follows_the_budget" {
 
   variables {
     assistant_enabled               = true
+    anthropic_api_key               = "sk-ant-synthetic-test-only-not-a-key"
     assistant_budget_monthly_usd    = 30
     assistant_input_usd_per_million = 3
     assistant_tokens_per_user_month = 500000
@@ -1141,6 +1250,7 @@ run "an_explicit_deployment_wide_cap_needs_no_budget" {
 
   variables {
     assistant_enabled                = true
+    anthropic_api_key                = "sk-ant-synthetic-test-only-not-a-key"
     assistant_budget_monthly_usd     = 0
     assistant_tokens_per_month_total = 5000000
     # $10 at $2/M: the Free pool must fit under it (the default $30 doesn't).
@@ -1148,8 +1258,8 @@ run "an_explicit_deployment_wide_cap_needs_no_budget" {
   }
 
   assert {
-    condition     = aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_TOKENS_PER_MONTH_TOTAL == "5000000" && length(aws_budgets_budget.assistant) == 0
-    error_message = "Set, the deployment-wide cap is that value, with or without an assistant budget."
+    condition     = aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_TOKENS_PER_MONTH_TOTAL == "5000000"
+    error_message = "Set, the deployment-wide cap is that value, with or without a planned monthly spend."
   }
 }
 
@@ -1158,6 +1268,7 @@ run "refuses_no_budget_and_no_deployment_wide_cap" {
 
   variables {
     assistant_enabled            = true
+    anthropic_api_key            = "sk-ant-synthetic-test-only-not-a-key"
     assistant_budget_monthly_usd = 0
   }
 
@@ -1180,6 +1291,7 @@ run "the_free_dollar_caps_can_be_set" {
 
   variables {
     assistant_enabled                 = true
+    anthropic_api_key                 = "sk-ant-synthetic-test-only-not-a-key"
     assistant_free_usd_per_day        = 0.5
     assistant_free_messages_per_day   = 40
     assistant_free_pool_usd_per_month = 45.5
@@ -1200,6 +1312,7 @@ run "accepts_the_free_dollar_caps_at_their_bounds" {
 
   variables {
     assistant_enabled                 = true
+    anthropic_api_key                 = "sk-ant-synthetic-test-only-not-a-key"
     assistant_free_usd_per_day        = 15
     assistant_free_messages_per_day   = 500
     assistant_free_pool_usd_per_month = 100
@@ -1220,6 +1333,7 @@ run "accepts_a_zero_free_allowance" {
 
   variables {
     assistant_enabled                 = true
+    anthropic_api_key                 = "sk-ant-synthetic-test-only-not-a-key"
     assistant_free_usd_per_day        = 0
     assistant_free_pool_usd_per_month = 0
   }
@@ -1288,6 +1402,7 @@ run "a_free_pool_within_an_explicit_cap_and_no_budget_is_accepted" {
 
   variables {
     assistant_enabled                 = true
+    anthropic_api_key                 = "sk-ant-synthetic-test-only-not-a-key"
     assistant_budget_monthly_usd      = 0
     assistant_tokens_per_month_total  = 15000000
     assistant_free_pool_usd_per_month = 30
@@ -1335,6 +1450,7 @@ run "accepts_caps_at_their_bounds" {
 
   variables {
     assistant_enabled                = true
+    anthropic_api_key                = "sk-ant-synthetic-test-only-not-a-key"
     assistant_tokens_per_month       = 20000000
     assistant_tokens_per_user_month  = 1
     assistant_tokens_per_month_total = 200000000
@@ -1352,50 +1468,95 @@ run "accepts_caps_at_their_bounds" {
   }
 }
 
-run "geo_profile_routes_within_its_geography" {
+# Bare Anthropic API ids only: a Bedrock id or profile, or anything else, is refused.
+run "refuses_a_bedrock_model_id" {
   command = plan
 
   variables {
     assistant_enabled  = true
-    assistant_model_id = "eu.anthropic.claude-sonnet-5-5"
+    anthropic_api_key  = "sk-ant-synthetic-test-only-not-a-key"
+    assistant_model_id = "global.anthropic.claude-sonnet-5-5"
   }
 
-  assert {
-    condition = length([
-      for s in data.aws_iam_policy_document.assistant_bedrock[0].statement : s
-      if s.sid == "InvokeTheModelThroughTheProfile" && toset(s.resources) == toset(["arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5"])
-    ]) == 1 && length(data.aws_iam_policy_document.assistant_bedrock[0].statement) == 2
-    error_message = "A geographic profile may route to its geography's regions, so the model in any region, still only through that profile."
-  }
+  expect_failures = [var.assistant_model_id]
 }
 
-run "in_region_model_needs_no_profile" {
+run "refuses_a_model_id_that_is_not_claude" {
+  command = plan
+
+  variables {
+    assistant_model_id = "Claude Sonnet 5.5"
+  }
+
+  expect_failures = [var.assistant_model_id]
+}
+
+run "another_claude_model_reaches_the_proxy_and_the_status" {
   command = plan
 
   variables {
     assistant_enabled  = true
-    assistant_model_id = "anthropic.claude-haiku-5-5"
+    anthropic_api_key  = "sk-ant-synthetic-test-only-not-a-key"
+    assistant_model_id = "claude-haiku-5-5"
   }
 
   assert {
     condition = (
-      length(data.aws_iam_policy_document.assistant_bedrock[0].statement) == 1 &&
-      data.aws_iam_policy_document.assistant_bedrock[0].statement[0].sid == "InvokeTheModelInRegion" &&
-      toset(data.aws_iam_policy_document.assistant_bedrock[0].statement[0].resources) == toset(["arn:aws:bedrock:af-south-1::foundation-model/anthropic.claude-haiku-5-5"])
+      aws_lambda_function.assistant_model[0].environment[0].variables.ASSISTANT_MODEL == "claude-haiku-5-5" &&
+      aws_lambda_function.assistant[0].environment[0].variables.ASSISTANT_MODEL == "claude-haiku-5-5" &&
+      aws_lambda_function.backend.environment[0].variables.ASSISTANT_MODEL == "claude-haiku-5-5"
     )
-    error_message = "A model served in this region: that model here, and no profile."
+    error_message = "assistant_model_id is the proxy's one model, and the assistant's and the API's (the status)."
   }
 }
 
-run "refuses_a_model_that_is_not_anthropic_on_bedrock" {
+# --- anthropic_api_key (variables.tf) ----------------------------------------
+
+run "on_needs_the_anthropic_key" {
   command = plan
 
   variables {
-    assistant_enabled  = true
-    assistant_model_id = "claude-sonnet-5-5"
+    assistant_enabled = true
   }
 
-  expect_failures = [var.assistant_model_id]
+  expect_failures = [var.anthropic_api_key]
+}
+
+run "refuses_a_key_of_the_wrong_shape" {
+  command = plan
+
+  variables {
+    assistant_enabled = true
+    anthropic_api_key = "sk-proj-synthetic-test-only"
+  }
+
+  expect_failures = [var.anthropic_api_key]
+}
+
+run "refuses_a_key_with_whitespace" {
+  command = plan
+
+  variables {
+    assistant_enabled = true
+    anthropic_api_key = "sk-ant-synthetic test-only"
+  }
+
+  expect_failures = [var.anthropic_api_key]
+}
+
+# The key may be stored before the turn-on apply: while the assistant is off it
+# is accepted and unused, since no runtime secret, proxy or role exists.
+run "off_accepts_a_stored_key_unused" {
+  command = plan
+
+  variables {
+    anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
+  }
+
+  assert {
+    condition     = !contains(keys(aws_secretsmanager_secret.runtime), "model") && length(aws_lambda_function.assistant_model) == 0
+    error_message = "Off, a stored key creates nothing: no model runtime secret and no proxy."
+  }
 }
 
 run "refuses_unreserved_assistant_concurrency" {
@@ -1403,6 +1564,7 @@ run "refuses_unreserved_assistant_concurrency" {
 
   variables {
     assistant_enabled              = true
+    anthropic_api_key              = "sk-ant-synthetic-test-only-not-a-key"
     assistant_reserved_concurrency = -1
   }
 
@@ -1416,6 +1578,7 @@ run "assistant_connections_count_toward_the_database_sum" {
 
   variables {
     assistant_enabled              = true
+    anthropic_api_key              = "sk-ant-synthetic-test-only-not-a-key"
     assistant_reserved_concurrency = 3
   }
 
@@ -1429,6 +1592,7 @@ run "future_yield_follows_the_api" {
 
   variables {
     assistant_enabled = true
+    anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
   }
 
   assert {
@@ -1442,6 +1606,7 @@ run "future_yield_on_follows_the_api" {
 
   variables {
     assistant_enabled    = true
+    anthropic_api_key    = "sk-ant-synthetic-test-only-not-a-key"
     future_yield_enabled = true
   }
 

@@ -4443,25 +4443,45 @@ built in. None rests on consent.
   [§ Two-step sign-in](#two-step-sign-in)), all strictly necessary. No
   analytics, no third-party scripts or fonts (the CSP allows none), so no
   cookie banner.
-- Sub-processors: AWS only (hosting, RDS, S3, SES mail, CloudWatch logs,
-  and, for the assistant, Amazon Bedrock running Anthropic's Claude), in
+- Sub-processors: AWS (hosting, RDS, S3, SES mail, CloudWatch logs), in
   the region chosen at deploy (`af-south-1` recommended; any other region
-  is a cross-border transfer under s72 *(confirm)*). Anthropic is not a
-  sub-processor: Bedrock runs the model in AWS's own accounts, and the model
-  provider has no access to prompts, completions or Bedrock's logs (AWS,
-  [Bedrock data protection](https://docs.aws.amazon.com/bedrock/latest/userguide/data-protection.html)).
+  is a cross-border transfer under s72 *(confirm)*), and, for the assistant
+  only, **Anthropic, PBC** (United States), whose API runs the model
+  (Claude) that answers it, under Anthropic's
+  [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) and
+  the [Data Processing Addendum](https://www.anthropic.com/legal/data-processing-addendum)
+  they incorporate (read 2026-12-01; issue #965). Anthropic receives only
+  what a turn sends to the model (below); it never reaches the database,
+  the files or the mail. Its own sub-processors are listed at
+  [anthropic.com/subprocessors](https://www.anthropic.com/subprocessors);
+  the DPA gives notice of a new one and 15 days to object (§ C.3).
   The data-feed hosts (CHIRPS, DWS) receive no personal data
   ([§ Input handling](#input-handling)).
-- **The assistant's transfer (s72), recorded 2026-10-27** (issue #610;
-  [deployment.md § The assistant](./deployment.md#the-assistant)). From
-  `af-south-1`, Anthropic's models on Bedrock are reachable only through a
-  *global* cross-Region inference profile (`global.anthropic.…`): the call
-  enters Bedrock in `af-south-1` through the VPC endpoint, and Bedrock runs
-  it in any supported commercial AWS region worldwide, over AWS's network,
-  encrypted in transit; CloudTrail records each call in `af-south-1` with
-  the region that ran it (`additionalEventData.inferenceRegion`). AWS also
-  says prompts and outputs "may be stored in the opt-in Regions for abuse
-  detection purposes". So a turn is a transfer outside South Africa.
+- **The assistant's transfer (s72), recorded 2026-10-27 for Bedrock,
+  rewritten 2026-12-01 for the Anthropic API** (issues #610, #965;
+  [deployment.md § The assistant](./deployment.md#the-assistant)). Each
+  model call leaves the model proxy Lambda
+  (`water-management-assistant-model`, `af-south-1`, outside the VPC) for
+  `api.anthropic.com` over TLS. *Where it goes:* Anthropic, in the United
+  States. Under the API's default `inference_geo`, `global`, inference
+  "may run in any available geography"; a workspace can be held to `us`
+  ("US-based infrastructure" only, at 1.1 × the price), and the data a
+  workspace stores at rest is in the US, the only workspace geo offered
+  (Anthropic, [Data residency](https://platform.claude.com/docs/en/manage-claude/data-residency),
+  read 2026-12-01). The deployment sends no `inference_geo`, so the
+  workspace's default decides (legal-status.md: whether to set it to
+  `us`). So a turn is a transfer outside South Africa, to the US and, on
+  `global`, to a geography not named in advance. *How long Anthropic keeps
+  it:* the API's inputs and outputs are deleted "within 30 days of receipt
+  or generation", unless agreed otherwise, required by law, or flagged by
+  Anthropic's automated trust and safety systems for its Usage Policy
+  (then up to 2 years) (Anthropic Privacy Center,
+  [How long do you store my organization's data?](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data);
+  [API and data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention),
+  both read 2026-12-01). Claude Sonnet 5.5 is not one of the "Covered
+  Models" that require 30-day retention. *Training:* "Anthropic may not
+  train models on Customer Content from Services" (Commercial Terms § B,
+  effective 17 June 2025).
   *What crosses:* the person's message, the conversation the page sends
   back, and the tools' results (the project's settings, network, run
   summaries and series, gauge fits, help text), after the routes' own
@@ -4473,13 +4493,22 @@ built in. None rests on consent.
   RDS in `af-south-1`); no transcript is kept anywhere. *Basis (provisional,
   pre-counsel, as the operator's own access from the United States):*
   s72(1)(c)/(d), the transfer is needed to perform the agreement the person
-  asked for when they choose to use the assistant, and s72(1)(a), AWS's
-  binding data processing addendum (the AWS DPA, which covers Bedrock).
-  Disclosed in Privacy §5–§6 (`LEGAL_VERSION` 2026-10-27). *Avoiding it:*
-  only a model Bedrock serves in-region in `af-south-1`, none of
-  Anthropic's today; a geographic profile (`eu.`, `us.`) would bound the
-  regions but none is offered from `af-south-1` either. The operator
-  agreement's § 11 and clause 6.1 name it for each client
+  asked for when they choose to use the assistant, and s72(1)(a),
+  Anthropic's DPA (effective 24 February 2025): it processes the data only
+  to provide the service on the customer's instructions (§ B), binds its
+  own sub-processors to terms "substantially as protective" (§ C.2),
+  notifies a security breach "within 48 hours" (§ G.1) and deletes the
+  data at the end (§ H). Its transfer clauses are the EU Standard
+  Contractual Clauses with UK and Swiss addenda; it names no POPIA
+  mechanism, so whether it is a binding agreement giving "an adequate level
+  of protection" under s72(1)(a) is for counsel *(confirm)*. Disclosed in
+  Privacy §5–§6 (`LEGAL_VERSION` 2026-12-01). *Avoiding it:* the API offers
+  no African inference geo; the narrowest is the workspace's `us`, which
+  names the destination. Until 2026-12-01 the model was reached through
+  Amazon Bedrock, which kept AWS the only processor but from `af-south-1`
+  only through its global cross-Region routing; the move is recorded in
+  [plan.md](./plan.md) (decisions). The operator agreement's § 11 and
+  clause 6.1 name it for each client
   ([legal/operator-agreement.md](./legal/operator-agreement.md)).
 
 **What is kept, and what deletion does.** Every foreign key to `app_user` is
@@ -4877,6 +4906,7 @@ key there would let any read-only principal forge any user's session.
   | worker | `AUTH_JWT_SECRET` (run stamps), `DATABASE_URL`, `ALERTS_TOKEN_SECRET` |
   | migrate | `WATER_APP_PASSWORD` |
   | fetcher | `FEED_CREDENTIAL_PRIVATE_KEY` (opens station API feeds' keys, § Station API feeds), and only while `station_api_feeds` is on; otherwise no secret. Never a database or a session |
+  | model (the assistant's model proxy, only while `assistant_enabled`) | `ANTHROPIC_API_KEY` (sops `anthropic_api_key`, § Assistant). Never a database or a session |
   | renderer | none: no database, no session |
 
   One secret per Lambda rather than one shared, so each role reads only what
@@ -4887,13 +4917,13 @@ key there would let any read-only principal forge any user's session.
   on its own secret's ARN and nothing else. The VPC Lambdas reach Secrets
   Manager through its interface endpoint, whose policy names each secret with
   its one role, and whose security group admits only the API, worker and
-  migrate Lambdas. The fetcher, outside the VPC, reads its secret over the
-  public endpoint (through the NAT with `fixed_egress_enabled`), and the
-  private endpoint's policy doesn't name it. The deploy role has no Secrets Manager permission.
+  migrate Lambdas. The fetcher and the model proxy, outside the VPC, read
+  their secrets over the public endpoint (the fetcher through the NAT with
+  `fixed_egress_enabled`), and the private endpoint's policy names neither. The deploy role has no Secrets Manager permission.
   Encryption is the AWS-managed `aws/secretsmanager` key.
 - **How they are loaded.** `backend/src/config/runtimeSecrets.ts`, called
   first by `lambda.ts`, `lambda-worker.ts`, `lambda-migrate.ts`,
-  `lambda-assistant.ts` and `lambda-fetcher.ts` (the fetcher reads its
+  `lambda-assistant.ts`, `lambda-model.ts` and `lambda-fetcher.ts` (the fetcher reads its
   secret only with `STATION_API_FEEDS=on`, `runtimeSecretKeys`; a
   top-level `await`, before the production config check): one
   `GetSecretValue` per cold start, never per request, pinned to
@@ -5350,23 +5380,44 @@ sends project data to a model. What goes, and what keeps it bounded:
   `javascript:` URL in an answer show as written (`answerText.test.ts`,
   `AssistantPanel.test.ts`). The parser matches each mark with one forward
   search, so a long or hostile answer can't make it backtrack.
+- **The model proxy** (`backend/src/lambda-model.ts`,
+  `water-management-assistant-model`; issue #965). The assistant Lambda
+  stays in the private subnets, which have no route to the internet, and
+  hands each model call to this Lambda through a Lambda interface VPC
+  endpoint (`InvokeWithResponseStream`). The proxy is the only thing that
+  holds the Anthropic key, in its own runtime secret (`model`,
+  `ANTHROPIC_API_KEY`, never its environment; § Runtime secrets). It sits
+  outside the VPC, so it reaches no database and no other secret: its role
+  has its logs and `secretsmanager:GetSecretValue` on its own secret, and
+  nothing else. It calls one model, its own `ASSISTANT_MODEL`: the request
+  carries no model field, so a caller can't pick another. It checks the
+  request with zod (bounded sizes, at most its own
+  `ASSISTANT_MAX_OUTPUT_TOKENS`) and refuses anything else, runs no tools,
+  and streams the provider's events back as NDJSON; an upstream failure
+  comes back as its HTTP status and error class only. The assistant's role
+  is the only one granted `lambda:InvokeFunction` on it, and the Lambda
+  endpoint's policy admits only that role and that one function (the
+  function has no resource policy, so an account administrator could still
+  invoke it from outside the VPC). The key, the prompt and the
+  answer are never logged or put in an error. A stolen assistant role can
+  therefore spend the workspace's budget through the proxy, never read the
+  key; the workspace's monthly spend limit at Anthropic bounds even that.
 - **Nothing kept.** No transcript, prompt or answer is stored or logged; the
   server keeps only token and message counts (`assistant_usage`,
   `assistant_rate`, 262), and a running turn's reservation
   (`assistant_reservation`, 264, minutes). The usage rows are in "Download my data"
   (`assistantUsage`) and kept 13 months; an account deletion clears their
-  name. The rate rows go once their hour is over. Bedrock's model invocation
-  logging (an account setting Terraform can't pin off) would write every
-  prompt and answer to CloudWatch or S3; the post-apply check fails if it is
-  on (`infra/scripts/postapply-check.sh`, docs/deployment.md § The
-  assistant). Past chats stay in the person's browser only, cleared on
+  name. The rate rows go once their hour is over. Anthropic keeps a call's
+  input and output as [§ Personal information](#personal-information-popia)
+  records (deleted within 30 days unless flagged), not as a transcript
+  anyone here can read back. Past chats stay in the person's browser only, cleared on
   sign-out ([§ Personal information](#personal-information-popia), "Kept
   only in the browser"); a reopened chat's recommended change is kept
   without its apply payload and shown read-only, so a patch or scenario
   built against an older project can never be applied, and anything sent
   again goes through the same caps and checks as a new turn.
 - **Cost.** Tokens count weighted, input + 5 × output (output costs five
-  times input on Bedrock, so each cap is money at the input price). Three
+  times input on the Anthropic API, so each cap is money at the input price). Three
   token budgets per UTC month: the project's (`ASSISTANT_TOKENS_PER_MONTH`,
   2 M), the person's across projects (`ASSISTANT_TOKENS_PER_USER_MONTH`,
   1 M) and the deployment's in all (`ASSISTANT_TOKENS_PER_MONTH_TOTAL`,

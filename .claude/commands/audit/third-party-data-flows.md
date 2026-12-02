@@ -2,8 +2,9 @@
 description: Map every outbound call that carries personal information into a sub-processor list and check it against the privacy notice — via compliance-auditor
 ---
 
-The recorded position is AWS only (hosting, RDS, S3, SES, CloudWatch), with
-the data-feed hosts (CHIRPS, DWS) receiving no personal data
+The recorded position is AWS (hosting, RDS, S3, SES, CloudWatch) and, for
+the AI assistant's model call only, Anthropic (through the model proxy
+Lambda), with the data-feed hosts (CHIRPS, DWS) receiving no personal data
 (`docs/security.md` § Personal information). Check the code still agrees.
 
 ## Procedure

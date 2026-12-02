@@ -4664,7 +4664,7 @@ export interface UnitRainApplyResult {
 // Mirrors backend/src/assistant/types.ts's wire format (no codegen: change both).
 
 /** Which model the assistant talks to (the server's ASSISTANT_PROVIDER). */
-export type AssistantProviderName = 'mock' | 'ollama' | 'anthropic' | 'bedrock';
+export type AssistantProviderName = 'mock' | 'ollama' | 'anthropic';
 
 /** One turn of the conversation the page keeps and sends back each time (no transcript is stored). */
 export interface ChatMessage {

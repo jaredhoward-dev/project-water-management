@@ -205,9 +205,9 @@
 		</li>
 		<li>
 			<strong>Our service providers</strong>, who process information only on our instructions: Amazon Web Services (hosting, the
-			database, file storage, sending email, and logs) and, for the assistant, its Amazon Bedrock service, which runs the AI model
-			(Anthropic’s Claude). Bedrock runs the model itself: Anthropic, the model’s maker, doesn’t receive what is sent to it, and it
-			isn’t used to train models.
+			database, file storage, sending email, and logs) and, for the assistant only, Anthropic, PBC, which runs its AI model (Claude).
+			Anthropic receives what is sent to the model (section 4, The assistant) and nothing else, processes it only to answer, under a
+			data processing agreement with us, and may not use it to train models.
 		</li>
 		<li><strong>Authorities,</strong> if the law requires it. We will tell you unless the law forbids it.</li>
 	</ul>
@@ -223,11 +223,13 @@
 		requests through; they don’t store your information.
 	</p>
 	<p>
-		The assistant is the exception. Its AI model is reached through Amazon Bedrock in the same Cape Town region, but from there
-		Bedrock offers this model only by running each request in one of its regions anywhere in the world, which AWS chooses. So
-		what is sent to the model (section 4, The assistant) leaves South Africa while it is answered. It travels only on AWS’s own
-		network, encrypted; we keep no copy there, and AWS may keep it only to detect abuse of its service. The same POPIA grounds
-		as in the next paragraph apply.
+		The assistant is the exception. What is sent to its AI model (section 4, The assistant) goes, encrypted, to Anthropic in the
+		United States, and Anthropic may run the model that answers it in any of the countries where it runs its models. So it leaves
+		South Africa while it is answered. Anthropic deletes it within 30 days, unless its automatic safety checks flag it as breaking
+		Anthropic’s usage policy (then it may keep it up to 2 years) or the law requires it to keep it longer. We keep no copy of the
+		conversation. POPIA allows this (s72): it is needed to answer the question you chose to ask (s72(1)(c) and (d)), and
+		Anthropic is bound by a written data processing agreement with us to protect it (s72(1)(a)). If you would rather it didn’t
+		leave South Africa, don’t use the assistant: the rest of the service never sends it there.
 	</p>
 	<p>
 		We run the service from the United States, so when we operate or support it, information may be accessed from there. POPIA
@@ -245,7 +247,8 @@
 		<li>
 			<strong>The assistant’s counts:</strong> the messages in the last hour, until the hour is over; the tokens each month,
 			for that month and the 12 after it, as the record of what the assistant cost, then deleted (if your account is deleted
-			sooner, they stay without your name until then). The conversation itself is never kept.
+			sooner, they stay without your name until then). We never keep the conversation itself; what Anthropic keeps, and for how
+			long, is in section 6.
 		</li>
 		<li><strong>Alert emails sent:</strong> 180 days. <strong>Report files:</strong> 7 days. <strong>Server logs:</strong> 30 days.</li>
 		<li>

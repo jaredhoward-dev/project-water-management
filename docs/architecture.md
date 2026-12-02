@@ -3428,18 +3428,32 @@ the normal Save, or a management change (an outcome goal, issue #640) an
 editor makes a scenario on the run, to run and compare (§ Assistant tools
 below).
 
+In production the model call itself is made by the **model proxy**
+(`lambda-model.ts`, `water-management-assistant-model`, issue #965): the
+assistant Lambda reads project data under RLS from the private subnets,
+which have no route to the internet, so it hands each call (one hop) to the
+proxy through a Lambda interface endpoint and reads the provider's events
+back as NDJSON. The proxy holds the Anthropic key, calls only its own
+model, and has no database (deployment.md § The assistant, security.md §
+Assistant). Locally the `anthropic` provider calls the API directly with
+the developer's own key; without `ASSISTANT_MODEL_FUNCTION` there is no
+proxy in the path.
+
 ```mermaid
 sequenceDiagram
   participant B as Browser (panel)
   participant A as API (assistant routes)
   participant P as Postgres (RLS)
-  participant M as Model (provider)
+  participant X as Model proxy (Lambda, outside the VPC)
+  participant M as api.anthropic.com
   B->>A: POST /projects/:id/assistant/messages {messages, runId?}
   A->>P: withUser: requireRole viewer, app_assistant_begin (rate, caps, count, reserve the turn's budget)
   A-->>B: 200 text/event-stream (or a JSON 4xx before any byte)
   loop each hop, at most ASSISTANT_MAX_HOPS
-    A->>M: system prompt + conversation + tool specs
-    M-->>A: text deltas, tool calls, usage
+    A->>X: InvokeWithResponseStream via the Lambda VPC endpoint: system prompt + conversation + tool specs (no model)
+    X->>M: Messages API, its own model and key
+    M-->>X: stream events
+    X-->>A: NDJSON: text deltas, tool calls, usage (or one error line)
     A-->>B: text / tool events (": keepalive" every 15 s)
     A->>P: each tool call: withUser(…, readOnly), RLS + the routes' withholding
   end
@@ -3474,7 +3488,7 @@ sequenceDiagram
   turn, whatever the outcome, its tokens are charged and the reservation
   settled in one transaction. A reservation never settled (its Lambda was
   killed) expires `ASSISTANT_TURN_SECONDS` + 120 s after it began, past the
-  Lambda's timeout, and is then charged in full (Bedrock may have billed all
+  Lambda's timeout, and is then charged in full (Anthropic may have billed all
   of it), at the next begin or the job tick. A charge that arrives after its
   reservation was charged that way finds no reservation for its id and
   charges its tokens again (counted twice, never too little, by design);
@@ -3491,15 +3505,16 @@ sequenceDiagram
   first left.
 - **Each turn's cost, recorded** (`pricing.ts`, 324_assistant_turn_cost;
   issue #641 Phase 1, shadow mode): the providers report the cache reads and
-  writes inside each call's input (Bedrock's `cacheReadInputTokens` and
-  `cacheWriteInputTokens`, the Anthropic API's `cache_read_input_tokens` and
-  `cache_creation_input_tokens`, every fallback attempt summed), and the
+  writes inside each call's input (the Anthropic API's `cache_read_input_tokens`
+  and `cache_creation_input_tokens`, every fallback attempt summed), and the
   charge records the turn's cost in micro-USD from a per-model price table:
   uncached input, output, cache reads and cache writes each at their own
   rate per million tokens, summed exactly and rounded up once a turn. The
-  prices are Bedrock's for the global profile from af-south-1 (AWS Price
-  List, 2026-10-12): Sonnet 5.5, Sonnet 4.6, Haiku 4.5 and Haiku 5.5, a
-  cache write at 1.25 × input (a 5-minute write, the only kind asked for).
+  prices are the Anthropic API's list prices at its default global routing
+  ([Pricing](https://platform.claude.com/docs/en/about-claude/pricing), read
+  2026-12-01; Sonnet 5.5: $2 input, $10 output, $0.10 a cache read, $2.50 a
+  5-minute cache write, per million tokens), a cache write at 1.25 × input
+  (a 5-minute write, the only kind asked for).
   A model not in the table is recorded as an unpriced turn, never guessed;
   add its price before `assistant_model_id` names it (a unit test fails if
   Terraform's default has none). The `assistant_turn` log line carries the
@@ -3530,10 +3545,10 @@ sequenceDiagram
   statement at 10 s (`SET LOCAL statement_timeout`), under the 15 s between
   the turn's deadline and the Lambda's timeout, since the Lambda's one pooled
   connection must be free for the charge.
-- **Prompt caching** on Bedrock (`providers/bedrock.ts`): a `cachePoint`
-  after the system prompt (covering the tools, which Bedrock caches first)
-  and after the newest message, so each hop re-reads the turn so far at the
-  cache-read rate. Cache reads and writes are still counted as input tokens,
+- **Prompt caching** on the Anthropic API (`providers/anthropic.ts`): an
+  `ephemeral` `cache_control` on the request, which caches up to the last
+  cacheable block (the system prompt and the tools, then the turn so far),
+  so each hop re-reads the turn so far at the cache-read rate. Cache reads and writes are still counted as input tokens,
   so the caps are stricter than the bill.
 - **The caps** (`usage.ts`, 262, 264): weighted tokens (input + 5 × output) per
   project, per person across projects and for the whole deployment, each
@@ -3546,8 +3561,9 @@ sequenceDiagram
 - **Providers** (`providers/`, one interface in `types.ts`): `off` (the
   default: no panel, no calls), `mock` (scripted answers and tool calls, for
   the tests and e2e; production refuses it), `ollama` (a local model), and
-  `anthropic` or `bedrock` for production. ASSISTANT_PROVIDER picks one
-  (`config.ts`).
+  `anthropic`, production's (through the model proxy there, directly with
+  a developer's own key locally). ASSISTANT_PROVIDER picks one
+  (`config.ts`). The Bedrock provider was removed with issue #965.
 - **The stream** (`sse.ts`) is a plain `ReadableStream` body, so it takes the
   same path as the CSV downloads: the Node server pipes it locally, and in
   Lambda `http/lambdaStream.ts` pipes it in `RESPONSE_STREAM` mode

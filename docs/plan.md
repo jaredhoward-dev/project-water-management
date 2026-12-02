@@ -58,6 +58,24 @@ and [data-model.md](./data-model.md)):
   `water-management`, and both URLs are delegated child zones of
   `jaredhoward.com` ([Phase 6](#phase-6-deploy-to-aws),
   [deployment.md § Moving the site to a new domain](./deployment.md#moving-the-site-to-a-new-domain)).
+- **The assistant calls the Anthropic API, not Amazon Bedrock (2026-12-01,
+  issue #965).** The estate standard for calling Claude (the templates
+  repo's `base`, `docs/practices/backend.md` § Calling Claude): the
+  Anthropic API with the official SDK, this project's own workspace
+  (`icwbt`) in the owner's Anthropic organization, its own key loaded from
+  the secret store at run time, bare model ids. It supersedes the Bedrock
+  exception recorded in #963. *Why:* one standard per shared concern across
+  the estate; a monthly spend limit per workspace, a hard stop outside the
+  app's own caps; and model parity: the models and API features
+  Anthropic's own API offers, not a cloud partner's subset. *What it costs:* a new sub-processor
+  (Anthropic, PBC) and a transfer to the United States, possibly further
+  on the API's default global routing (security.md § Personal information
+  (POPIA), Privacy §5–§6, `LEGAL_VERSION` 2026-12-01); and a model proxy
+  Lambda outside the VPC with a Lambda interface endpoint (~$9.56 a month
+  an AZ), since the assistant's private subnets have no route to the
+  internet and a NAT gateway is ruled out ([deployment.md § The
+  assistant](./deployment.md#the-assistant)). The assistant was still off
+  in production, so no one had used it under the Bedrock wording.
 
 Status key: ✅ done · 🚧 in progress · ⬜ not started.
 

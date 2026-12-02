@@ -24,12 +24,14 @@
 
 // `assistant` is the AI assistant's own Lambda (lambda-assistant.ts, issue
 // #610): the API's bundle and app, serving only the assistant's routes, with a
-// longer timeout and the one role that may call the model (infra/assistant.tf).
+// longer timeout and the one role that may invoke the model proxy
+// (infra/assistant.tf). `model` is that proxy (lambda-model.ts, issue #965):
+// outside the VPC, it holds the Anthropic API key and makes the model call.
 /** billing/provider/environment.ts's BILLING_ENVIRONMENT_SHAPE and local default, repeated since this module imports nothing (environment.test.ts keeps them equal). */
 export const BILLING_ENVIRONMENT_TAG = /^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/;
 export const BILLING_ENVIRONMENT_LOCAL = 'local';
 
-export const ROLES = ['api', 'worker', 'fetcher', 'renderer', 'migrate', 'assistant'] as const;
+export const ROLES = ['api', 'worker', 'fetcher', 'renderer', 'migrate', 'assistant', 'model'] as const;
 export type Role = (typeof ROLES)[number];
 
 type Env = Record<string, string | undefined>;
@@ -309,28 +311,39 @@ const usdIn =
 	};
 
 /**
- * A Bedrock model id the assistant may name: Anthropic's, in-region
- * (anthropic.…) or through a system inference profile (global., us., eu., …),
- * or an inference profile's ARN. Never an Ollama tag or an Anthropic API id
- * (claude-…), which would only fail at the first message.
+ * An Anthropic API model id, bare (claude-sonnet-5-5), as infra/variables.tf
+ * assistant_model_id validates it. Never an Ollama tag, a Bedrock id or
+ * profile (anthropic.…, global.anthropic.…), which would only fail at the
+ * first message.
  */
-const bedrockModelId: Check = (v) => {
+const anthropicModelId: Check = (v) => {
 	if (!set(v)) return 'is not set';
-	const t = v.trim();
-	if (/^((global|us|eu|apac|au|jp|ca)\.)?anthropic\.[A-Za-z0-9.:_-]+$/.test(t)) return null;
-	if (/^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:\d{12}:(application-)?inference-profile\/[A-Za-z0-9.:_-]+$/.test(t)) return null;
-	return 'is not an Anthropic model id on Bedrock (anthropic.…, global.anthropic.…) or an inference profile ARN';
+	return /^claude-[a-z0-9-]+$/.test(v.trim()) ? null : 'is not a bare Anthropic API model id (claude-…)';
 };
 
 /**
- * The region the assistant calls Bedrock in: the Lambda's own (AWS_REGION, set
- * by the runtime), whose bedrock-runtime VPC endpoint it reaches. The VPC has
- * no route anywhere else, so another region would fail every message.
+ * The API's ASSISTANT_MODEL: a bare id, or the Bedrock id (anthropic.…, global.anthropic.…) the Terraform before
+ * issue #965 wrote. A backend release goes out before the apply that moves the assistant to the Anthropic API
+ * (docs/deployment.md § Releasing), and the API never calls a model, so refusing the old id would only stop the
+ * whole API starting on the last apply's env. Drop the Bedrock form once that apply has shipped.
  */
-const bedrockRegion: Check = (v, env) => {
+const apiModelId: Check = (v) => (!set(v) || /^((global|us|eu|apac|au|jp|ca)\.)?anthropic\.[A-Za-z0-9.:_-]+$/.test(v.trim()) ? null : anthropicModelId(v));
+
+/** The model proxy Lambda's name (or its ARN), which the assistant invokes. */
+const lambdaFunctionName: Check = (v) => {
 	if (!set(v)) return 'is not set';
-	const own = env?.AWS_REGION?.trim();
-	return own && v.trim() !== own ? 'must be the Lambda’s own region (AWS_REGION): its bedrock-runtime VPC endpoint is there, and the VPC has no route to another' : null;
+	const t = v.trim();
+	if (/^[A-Za-z0-9_-]{1,64}$/.test(t)) return null;
+	if (/^arn:aws[a-z-]*:lambda:[a-z0-9-]+:\d{12}:function:[A-Za-z0-9_-]{1,64}$/.test(t)) return null;
+	return 'is not a Lambda function name or ARN';
+};
+
+/** An Anthropic API key's shape: its sk-ant- prefix, no whitespace, never a committed placeholder. A problem names the shape, never the value. */
+const anthropicApiKey: Check = (v) => {
+	if (!set(v)) return 'is not set';
+	if (PLACEHOLDER.test(v)) return 'is a committed dev/test placeholder';
+	if (/\s/.test(v)) return 'has whitespace in it';
+	return /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(v) ? null : 'is not an Anthropic API key (sk-ant-…)';
 };
 
 const ALL = (check: Check): Partial<Record<Role, Check>> => Object.fromEntries(ROLES.map((r) => [r, check]));
@@ -370,9 +383,6 @@ export const SETTINGS: Record<string, Setting> = {
 	},
 	VITEST: { why: 'Set by the test runner; new password hashes use the smallest Argon2id parameters.', checks: ALL(unset) },
 	AWS_LAMBDA_FUNCTION_NAME: { why: 'Set by the Lambda runtime (reserved, Terraform cannot override it): the signal that this is production.' },
-	AWS_REGION: {
-		why: 'Set by the Lambda runtime (reserved): the function’s region. The assistant’s Bedrock region defaults to it (assistant/config.ts), and ASSISTANT_BEDROCK_REGION must equal it in production (its VPC endpoint is in that region).'
-	},
 	AWS_LAMBDA_LOG_FORMAT: {
 		why: 'Set by the Lambda runtime from the function\'s logging_config (reserved; infra/lambda.tf local.lambda_logging): JSON makes logging/logEvent.ts log an object, so every alarm\'s filter ($.message.event) matches. Pinned to JSON on every Lambda by infra/tests/logging.tftest.hcl, not here: Terraform sets it through logging_config, not an environment block.'
 	},
@@ -380,11 +390,18 @@ export const SETTINGS: Record<string, Setting> = {
 	// --- Runtime secrets (config/runtimeSecrets.ts) --------------------------------------
 	RUNTIME_SECRET_ARN: {
 		why: 'The Secrets Manager secret holding this Lambda’s secrets (RUNTIME_SECRETS), read at cold start; the secrets themselves never sit in the environment. The fetcher has one only while station API feeds are on (STATION_API_FEEDS=on, infra/secrets.tf).',
-		checks: { api: secretsManagerArn, worker: secretsManagerArn, migrate: secretsManagerArn, assistant: secretsManagerArn, fetcher: whenStationApiFeeds(secretsManagerArn) }
+		checks: {
+			api: secretsManagerArn,
+			worker: secretsManagerArn,
+			migrate: secretsManagerArn,
+			assistant: secretsManagerArn,
+			model: secretsManagerArn,
+			fetcher: whenStationApiFeeds(secretsManagerArn)
+		}
 	},
 	RUNTIME_SECRET_VERSION: {
 		why: 'The secret version Terraform last wrote: pins what a cold start reads, and changing it cold-starts every instance onto a rotation.',
-		checks: { api: required, worker: required, migrate: required, assistant: required, fetcher: whenStationApiFeeds(required) }
+		checks: { api: required, worker: required, migrate: required, assistant: required, model: required, fetcher: whenStationApiFeeds(required) }
 	},
 
 	// --- The database ---------------------------------------------------------------------
@@ -584,37 +601,38 @@ export const SETTINGS: Record<string, Setting> = {
 		why: 'Fixtures only (FEED_SOURCE=fixtures): 1 serves some synthetic CHIRPS finals rewritten in place, to watch the re-check locally. The live client never reads it, and the fetcher refuses the fixtures in production.'
 	},
 
-	// --- The assistant (issue #610) ----------------------------------------------------------
-	// Two Lambdas reach assistant/config.ts: the assistant's own, which runs the
-	// chat, and the API, which answers GET /projects/:id/assistant (whether the
-	// chat is on, and the project's tokens left this month) and never calls a
-	// model. Terraform gives both the same values (infra/assistant.tf), so the
-	// status the page shows is what the assistant enforces. Unset on the API is
-	// off (the chat hidden), today's behaviour, so an API release can go out
-	// before the apply that sets them; a value set is checked.
+	// --- The assistant (issue #610) and its model proxy (issue #965) -----------------------------
+	// Three Lambdas reach assistant/config.ts: the assistant's own, which runs the
+	// chat; the model proxy (lambda-model.ts), which makes each model call for it
+	// from outside the VPC; and the API, which answers GET /projects/:id/assistant
+	// (whether the chat is on, and the project's tokens left this month) and never
+	// calls a model. Terraform gives the API and the assistant the same values
+	// (infra/assistant.tf), so the status the page shows is what the assistant
+	// enforces. Unset on the API is off (the chat hidden), so an API release can go
+	// out before the apply that sets them; a value set is checked.
 	ASSISTANT_PROVIDER: {
-		why: 'Which model the assistant talks to (assistant/config.ts). off (the default) hides the chat; mock (scripted answers, tests and e2e) and ollama (a local model) are dev only, and anthropic needs the internet, which no VPC Lambda has (the out-of-VPC proxy it would need is not built: docs/followups.md). Production runs bedrock, through the VPC endpoint with an IAM permission and no key (infra/assistant.tf).',
-		checks: { api: optional(oneOf('off', 'bedrock')), assistant: oneOf('bedrock') }
+		why: 'Which model the assistant talks to (assistant/config.ts). off (the default) hides the chat; mock (scripted answers, tests and e2e) and ollama (a local model) are dev only. Production runs anthropic: the assistant through the model proxy (ASSISTANT_MODEL_FUNCTION, since its subnets have no route to the internet), the proxy calling the Anthropic API itself with its key. The API may say off or anthropic for the status it shows, or bedrock, what the Terraform before issue #965 wrote: the code no longer has that provider and reads it as off (the chat hidden), so a release that goes out before the apply still starts the API (apiModelId has the same reason).',
+		checks: { api: optional(oneOf('off', 'anthropic', 'bedrock')), assistant: oneOf('anthropic'), model: oneOf('anthropic') }
 	},
 	ASSISTANT_MODEL: {
-		why: 'The model id the provider asks for; empty takes the provider’s default. On Bedrock it is the one model or inference profile the assistant’s IAM policy and its endpoint policy allow (var.assistant_model_id), so the assistant must name it. The API never calls a model.',
-		checks: { api: optional(bedrockModelId), assistant: bedrockModelId }
+		why: 'The model id the provider asks for, bare (var.assistant_model_id); empty takes the provider’s default. The proxy calls its own and the request carries none, so a caller can never pick another; the assistant names the same one, which its turns are priced at (assistant/pricing.ts), so both must name it. The API never calls a model.',
+		checks: { api: apiModelId, assistant: anthropicModelId, model: anthropicModelId }
 	},
-	ASSISTANT_BEDROCK_REGION: {
-		why: 'The region the Bedrock client calls; unset is AWS_REGION. Terraform sets the Lambda’s own, where its bedrock-runtime endpoint is (a global inference profile still routes the request on from there: docs/deployment.md § The assistant).',
-		checks: { assistant: bedrockRegion }
+	ASSISTANT_MODEL_FUNCTION: {
+		why: 'The model proxy Lambda the assistant invokes (InvokeWithResponseStream through the VPC’s Lambda endpoint, providers/anthropicLambda.ts); unset, the anthropic provider calls the API directly (local dev). Required on the assistant, whose subnets have no route to the internet. Refused on the API, which never calls a model, and on the proxy, which must call the API itself rather than invoke anything.',
+		checks: { api: unset, assistant: lambdaFunctionName, model: unset }
 	},
 	OLLAMA_URL: {
 		why: 'The ollama provider’s base URL (a local model), which production refuses (ASSISTANT_PROVIDER). Refused when set too, so a Lambda can never be pointed at another host’s model by an environment change alone.',
-		checks: { api: unset, assistant: unset }
+		checks: { api: unset, assistant: unset, model: unset }
 	},
 	ANTHROPIC_BASE_URL: {
-		why: 'Read by the Anthropic SDK itself (providers/anthropic.ts), so it would send a dev provider’s requests to another host. Production refuses the anthropic provider, and this with it: no Lambda may hold it.',
-		checks: { api: unset, assistant: unset }
+		why: 'Read by the Anthropic SDK itself (providers/anthropic.ts), so it would send the proxy’s requests, key included, to another host. No Lambda may hold it.',
+		checks: { api: unset, assistant: unset, model: unset }
 	},
 	ANTHROPIC_API_KEY: {
-		why: 'The anthropic provider’s key (providers/anthropic.ts). Production runs Bedrock (IAM, no key) and refuses the anthropic provider, so no Lambda may hold one: in the environment it is readable by any GetFunctionConfiguration caller, and a key belongs in a runtime secret if that route is ever built (docs/followups.md).',
-		checks: { api: unset, assistant: unset }
+		why: 'The anthropic provider’s key (providers/anthropic.ts): the model proxy’s runtime secret alone (infra/secrets.tf), never an environment variable, which any GetFunctionConfiguration caller can read. The assistant invokes the proxy with its role’s IAM permission and holds no key; the API calls no model.',
+		checks: { api: unset, assistant: unset, model: anthropicApiKey }
 	},
 	// The caps, in weighted tokens (input + 5 × output, assistant/config.ts weightedTokens). Terraform sets every one
 	// (infra/assistant.tf), validated to the same bounds (infra/variables.tf), so production refuses a value outside them.
@@ -646,7 +664,10 @@ export const SETTINGS: Record<string, Setting> = {
 		why: 'Tool calls run from one model call; the rest get an error result. Terraform var.assistant_max_tool_calls_per_hop.',
 		checks: { api: optional(wholeNumberIn(1, 10)), assistant: wholeNumberIn(1, 10) }
 	},
-	ASSISTANT_MAX_OUTPUT_TOKENS: { why: 'Output tokens per model call. Terraform sets it.', checks: { api: optional(wholeNumberIn(256, 8192)), assistant: wholeNumberIn(256, 8192) } },
+	ASSISTANT_MAX_OUTPUT_TOKENS: {
+		why: 'Output tokens per model call. Terraform sets it on the assistant and the same value on the proxy, which refuses a request for more (assistant/modelProxy.ts).',
+		checks: { api: optional(wholeNumberIn(256, 8192)), assistant: wholeNumberIn(256, 8192), model: wholeNumberIn(256, 8192) }
+	},
 	ASSISTANT_MAX_TOOL_RESULT_CHARS: {
 		why: 'The cap on one tool result the model sees. Terraform sets it.',
 		checks: { api: optional(wholeNumberIn(1000, 50_000)), assistant: wholeNumberIn(1000, 50_000) }

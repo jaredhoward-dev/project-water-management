@@ -929,6 +929,32 @@ run "redirect_domains_need_hostnames_and_zone_ids" {
 # environment, which any GetFunctionConfiguration caller can read.
 # ---------------------------------------------------------------------------
 
+# With the assistant on, its two Lambdas keep the same rule, the model
+# proxy's Anthropic key included (assistant.tf, issue #965).
+run "runtime_secrets_with_the_assistant" {
+  command = plan
+
+  variables {
+    assistant_enabled = true
+    anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for f in [aws_lambda_function.assistant[0], aws_lambda_function.assistant_model[0]] : [
+        for k in keys(f.environment[0].variables) : !contains(["AUTH_JWT_SECRET", "DATABASE_URL", "CLOUDFRONT_SHARED_SECRET", "ANTHROPIC_API_KEY"], k) && !can(regex("PASSWORD|PRIVATE_KEY|TOKEN$|SECRET$|API_KEY$", k))
+      ]
+    ]))
+    error_message = "Neither the assistant's nor the model proxy's environment may hold a secret (the Anthropic key included): they belong in their runtime secrets (secrets.tf)."
+  }
+
+  # Positive control: the key is in the proxy's runtime secret, as written.
+  assert {
+    condition     = local.runtime_secrets_written.model.ANTHROPIC_API_KEY == var.anthropic_api_key && contains(keys(aws_secretsmanager_secret_version.runtime), "model")
+    error_message = "The model proxy's runtime secret is written with the Anthropic key from its sops-fed variable."
+  }
+}
+
 run "runtime_secrets" {
   command = plan
 
@@ -952,14 +978,15 @@ run "runtime_secrets" {
   # Exactly the keys each role uses (RUNTIME_SECRETS in backend/src/config/runtimeSecrets.ts).
   assert {
     condition = (
-      toset(keys(local.runtime_secrets)) == toset(["api", "migrate", "worker", "assistant", "fetcher"]) &&
+      toset(keys(local.runtime_secrets)) == toset(["api", "migrate", "worker", "assistant", "fetcher", "model"]) &&
       toset(keys(local.runtime_secrets.api)) == toset(["AUTH_JWT_SECRET", "DATABASE_URL", "CLOUDFRONT_SHARED_SECRET", "CLOUDFRONT_PRIVATE_KEY", "APP_ENCRYPTION_KEY", "STRIPE_SECRET_KEY", "BILLING_WEBHOOK_SECRET"]) &&
       toset(keys(local.runtime_secrets.worker)) == toset(["AUTH_JWT_SECRET", "DATABASE_URL", "ALERTS_TOKEN_SECRET"]) &&
       toset(keys(local.runtime_secrets.migrate)) == toset(["WATER_APP_PASSWORD"]) &&
       toset(keys(local.runtime_secrets.assistant)) == toset(["AUTH_JWT_SECRET", "DATABASE_URL", "CLOUDFRONT_SHARED_SECRET"]) &&
-      toset(keys(local.runtime_secrets.fetcher)) == toset(["FEED_CREDENTIAL_PRIVATE_KEY"])
+      toset(keys(local.runtime_secrets.fetcher)) == toset(["FEED_CREDENTIAL_PRIVATE_KEY"]) &&
+      toset(keys(local.runtime_secrets.model)) == toset(["ANTHROPIC_API_KEY"])
     )
-    error_message = "Each runtime secret holds exactly its Lambda's keys: the download signing key and the TOTP sealing key for the API only (the edge secret for the API and the assistant), the unsubscribe key for the worker only, the water_app password for migrate only."
+    error_message = "Each runtime secret holds exactly its Lambda's keys: the download signing key and the TOTP sealing key for the API only (the edge secret for the API and the assistant), the unsubscribe key for the worker only, the water_app password for migrate only, the Anthropic key for the model proxy only."
   }
   # Billing is manual by default (issue #641): the API's secret as written
   # holds no Stripe key, not even an empty one (the backend refuses a key it
@@ -969,7 +996,7 @@ run "runtime_secrets" {
     condition = (
       var.billing_provider == "manual" && var.stripe_secret_key == "" && var.billing_webhook_secret == "" &&
       toset(keys(local.runtime_secrets_written.api)) == toset(["AUTH_JWT_SECRET", "DATABASE_URL", "CLOUDFRONT_SHARED_SECRET", "CLOUDFRONT_PRIVATE_KEY", "APP_ENCRYPTION_KEY"]) &&
-      alltrue([for role in ["worker", "migrate", "assistant", "fetcher"] : toset(keys(local.runtime_secrets_written[role])) == toset(keys(local.runtime_secrets[role]))])
+      alltrue([for role in ["worker", "migrate", "assistant", "fetcher", "model"] : toset(keys(local.runtime_secrets_written[role])) == toset(keys(local.runtime_secrets[role]))])
     )
     error_message = "With billing_provider = manual (the default) the API's runtime secret holds no Stripe key, and every other secret holds all its keys."
   }
@@ -1205,6 +1232,7 @@ run "billing_enforcement_off_by_default" {
 
   variables {
     assistant_enabled = true
+    anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
   }
 
   assert {
@@ -1224,11 +1252,11 @@ run "billing_enforcement_off_by_default" {
       !contains(keys(aws_lambda_function.worker.environment[0].variables), "REVERSE_TRIAL") &&
       !contains(keys(aws_lambda_function.assistant[0].environment[0].variables), "REVERSE_TRIAL") &&
       !contains(keys(aws_lambda_function.migrate.environment[0].variables), "REVERSE_TRIAL") &&
-      alltrue([for vars in concat([aws_lambda_function.fetcher.environment[0].variables], [for r in aws_lambda_function.renderer : r.environment[0].variables]) :
+      alltrue([for vars in concat([aws_lambda_function.fetcher.environment[0].variables], [for r in aws_lambda_function.renderer : r.environment[0].variables], [for m in aws_lambda_function.assistant_model : m.environment[0].variables]) :
         !contains(keys(vars), "BILLING_ENFORCED") && !contains(keys(vars), "REVERSE_TRIAL")
       ])
     )
-    error_message = "REVERSE_TRIAL is on the API alone, and neither setting is on the fetcher or renderer Lambda."
+    error_message = "REVERSE_TRIAL is on the API alone, and neither setting is on the fetcher, renderer or model proxy Lambda."
   }
 }
 
@@ -1237,6 +1265,7 @@ run "billing_enforcement_on_with_the_reverse_trial" {
 
   variables {
     assistant_enabled = true
+    anthropic_api_key = "sk-ant-synthetic-test-only-not-a-key"
     billing_enforced  = true
     reverse_trial     = true
   }
@@ -1308,7 +1337,7 @@ run "stripe_secrets_reach_the_runtime_secret_only" {
     error_message = "With stripe, the API's runtime secret carries both Stripe values from their sops-fed variables, beside its other keys."
   }
   assert {
-    condition = alltrue([for role in ["worker", "migrate", "assistant", "fetcher"] :
+    condition = alltrue([for role in ["worker", "migrate", "assistant", "fetcher", "model"] :
       !contains(keys(local.runtime_secrets_written[role]), "STRIPE_SECRET_KEY") && !contains(keys(local.runtime_secrets_written[role]), "BILLING_WEBHOOK_SECRET")
     ])
     error_message = "Only the API holds the Stripe pair."
