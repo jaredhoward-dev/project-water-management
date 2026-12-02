@@ -109,7 +109,21 @@
 			<strong>The assistant, if you use it:</strong> how many messages you sent it in the last hour, and how many tokens (the
 			pieces of text the AI model reads and writes) your messages used in each project each month. Not what you or the assistant
 			wrote: the conversation stays in your browser, is sent with each new message, and is never kept or logged on our servers.
-			Your browser keeps your past chats on your device (section 8) until you delete them or sign out.
+			Your browser keeps your past chats on your device (section 8) until you delete them or sign out. For each day you use it, we
+			also keep how many messages you sent and what they cost us, for each billing account they were counted against (below).
+		</li>
+		<li>
+			<strong>Plan records:</strong> each person who creates a project, and each team, has a billing account, which the
+			project’s use is counted against. We keep whose it is (a person’s or a team’s), when it was made, and how many projects it
+			has created; for each month, how many server PDF reports it asked for and how many evidence packs it issued (counts only);
+			and when you first saved a model run you asked for yourself (not one the service ran automatically).
+		</li>
+		<li>
+			<strong>The free trial of a paid plan, if you start one:</strong> that your email address has had it, and when. We keep
+			only a one-way fingerprint of the address (a SHA-256 hash of it, written in a standard form: lower-case, without a
+			“+tag” and, for Gmail, without dots), never the address itself, and it is not linked to your account. It is
+			pseudonymous, not anonymous: someone who already knows an address can work out its fingerprint and check whether that
+			address has had a trial.
 		</li>
 		<li><strong>Server logs:</strong> requests and errors, kept briefly to run and fix the service.</li>
 	</ul>
@@ -151,6 +165,18 @@
 						keeping its cost and use within bounds (s11(1)(f))
 					</td>
 				</tr>
+				<tr>
+					<td>Plan records: counting each account’s projects, reports, evidence packs and the assistant’s daily cost against its plan’s limits</td>
+					<td>Our legitimate interest in offering plans with fair limits and keeping the service’s costs within bounds (s11(1)(f))</td>
+				</tr>
+				<tr>
+					<td>Our billing figures (below): setting plans and prices, and spotting misuse of the free plan</td>
+					<td>Our legitimate interest in pricing the service and preventing its abuse (s11(1)(f))</td>
+				</tr>
+				<tr>
+					<td>The trial fingerprint: one free trial per email address</td>
+					<td>Our legitimate interest in preventing abuse of the free trial (s11(1)(f))</td>
+				</tr>
 				<tr><td>Stopping password guessing, spam and abuse; keeping the service running</td><td>Our legitimate interest in a secure service</td></tr>
 			</tbody>
 		</table>
@@ -165,6 +191,16 @@
 		registered water users. The names the project gives its farms, dams, gauges and crops are sent as written, since they are
 		part of the model: if one is a person’s name, it goes too. Please don’t type personal information into it. Its answers are advice to check, not results of the model: it never changes a project
 		itself, and a setting it suggests changes nothing until someone with edit rights reviews and saves it.
+	</p>
+	<h3>Our billing figures</h3>
+	<p>
+		From the plan records and the assistant’s counts (section 3) we work out figures about how the plans are used, to set their
+		prices and limits and to spot misuse of the free plan. Most are totals, but some are about one account: whether a new
+		account saved a model run of its own within 7 days of signing up, how close an account is to its plan’s limits, which free
+		accounts used the assistant most, and which accounts share an email address once its dots and “+tag” are ignored, or how
+		many sign-ups came from one email domain in a week. The figures show an account only by its internal number, never by name or
+		email address (a cluster of sign-ups shows only its email domain); we look at the addresses of accounts that seem to share
+		one only to look into suspected misuse. The figures decide nothing about you on their own.
 	</p>
 	<h3>Do you have to give it?</h3>
 	<p>
@@ -245,10 +281,26 @@
 		<li><strong>Sign-in attempts and wrong two-step sign-in codes:</strong> forgotten after a day without attempts. <strong>Account-email counts:</strong> 24 hours. <strong>Sign-in codes we emailed:</strong> until used or 10 minutes old; when we sent them, a day.</li>
 		<li><strong>Two-step sign-in:</strong> the app’s key, whether codes by email are on, and the recovery codes until you turn it off (a used recovery code is deleted at once); the record of when you turned it on or off until the account is deleted. A request to remove it when you can’t get a code: 90 days after it ended (the record that it happened stays with the account); its links until it ends; the count of requests 24 hours.</li>
 		<li>
-			<strong>The assistant’s counts:</strong> the messages in the last hour, until the hour is over; the tokens each month,
-			for that month and the 12 after it, as the record of what the assistant cost, then deleted (if your account is deleted
-			sooner, they stay without your name until then). We never keep the conversation itself; what Anthropic keeps, and for how
-			long, is in section 6.
+			<strong>The assistant’s counts:</strong> the messages in the last hour, until the hour is over; the tokens each month and
+			the messages and cost each day, for that month and the 12 after it, as the record of what the assistant cost, then deleted
+			(if your account is deleted sooner, the daily counts are deleted with it, and the monthly ones stay without your name until
+			then). We never keep the conversation itself; what Anthropic keeps, and for how long, is in section 6.
+		</li>
+		<li>
+			<strong>Plan records</strong> (the billing account, its monthly report and evidence pack counts, and when you first saved a
+			run of your own): until your account is deleted, and deleted with it; a team’s billing account and its counts, until the
+			team is deleted. The plans’ limits need them for as long as the account exists, so they have no shorter period yet; we will
+			review that before the limits take effect. A project counted against a deleted billing account carries on without it.
+		</li>
+		<li>
+			<strong>Our billing figures:</strong> worked out from the records above each time we look at them, so they last no longer
+			than those records. A copy of each report we run, showing accounts by internal number only, stays in our deployment
+			system’s log for 90 days.
+		</li>
+		<li>
+			<strong>The trial fingerprint:</strong> kept for good, also after your account is deleted. The rule is one trial per
+			address, ever: if the fingerprint were deleted with the account, anyone could get a second trial by deleting their account
+			and signing up again. It holds no address and is not linked to any account.
 		</li>
 		<li><strong>Alert emails sent:</strong> 180 days. <strong>Report files:</strong> 7 days. <strong>Server logs:</strong> 30 days.</li>
 		<li>

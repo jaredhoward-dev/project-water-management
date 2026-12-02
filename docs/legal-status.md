@@ -251,10 +251,11 @@ A and C remain owed and should be done as soon as possible; setting
      clause (optional, answers are advice and not model results, no
      reliance for licensing decisions) in the same `LEGAL_VERSION`, or rest
      it on consent.
-  4. *`LEGAL_VERSION`'s date* is 2026-12-01 (the Anthropic text), still
-     before the assistant ships: if the release that turns it on is later,
-     move it (and the change-log entry) to that release, so accounts
-     re-accept a notice for a feature that is live.
+  4. *`LEGAL_VERSION`'s date* was 2026-12-01 (the Anthropic text), still
+     before the assistant ships, and is 2026-12-02 since the billing
+     records' notice (change log): if the release that turns the
+     assistant on is later, move it (and the change-log entry) to that
+     release, so accounts re-accept a notice for a feature that is live.
   5. *Where Anthropic runs it* (operator, issue #965). The API's default
      `inference_geo` is `global` ("any available geography"); the
      workspace's Data residency settings can allow and default to `us`
@@ -529,6 +530,30 @@ cl. 3). The licensing ones are rows in
 
 ## Change log
 
+- 2026-12-02: the billing records the next release starts keeping (the
+  operator's decisions on issue #944, recorded on #953). Privacy §3 lists
+  the plan records (a billing account for each person who creates a
+  project and each team, with its kind, when it was made and its lifetime
+  count of projects; its monthly server-report and evidence-pack counts;
+  when the person first saved a manual run), the assistant's messages and
+  cost per day, and the trial fingerprint (a SHA-256 of the canonical
+  address, pseudonymous, not anonymous); §4 adds their uses, each on our
+  legitimate interest (s11(1)(f)), and a paragraph on the billing figures,
+  the operator's report that looks at single accounts (activation, nearness
+  to limits, the heaviest assistant users, canonical and domain clusters)
+  by internal number only; §7 their retention (plan records until the
+  account or team is deleted, to be reviewed before the limits are
+  enforced; the daily counts as the monthly ones; the report's copy in the
+  deployment log 90 days; the fingerprint kept for good, with why). A
+  factual record of data kept, written from security.md § Personal
+  information; none of the billing draft's Terms §8, Stripe or checkout
+  text, which still waits for counsel (legal/billing-terms-draft.md). New
+  kinds of record kept per person and a new use that looks at single
+  accounts, so a **material change**: `LEGAL_VERSION` 2026-12-02, with two
+  entries on the re-acceptance step. *For counsel:* the lawful basis for
+  the plan records (legitimate interest here, where the billing draft's
+  §4 puts a paid plan on the agreement), and "kept for good" for the
+  fingerprint against s14 (billing-terms-draft.md § 3).
 - 2026-12-01: the assistant's model moves from Amazon Bedrock to the
   Anthropic API (issue #965; the estate standard for calling Claude,
   superseding the Bedrock exception of #963). Privacy §5 names Anthropic,

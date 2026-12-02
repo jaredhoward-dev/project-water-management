@@ -23,6 +23,15 @@ export function changesSince<T>(changes: readonly TermsChange<T>[], accepted: st
 // (session.user.termsVersion) is shown every change since, so two versions landing between deploys never
 // hide the first one's changes (persona-wua-manager, round 4). An account that accepted none sees them all.
 export const TERMS_CHANGES: readonly TermsChange<Msg>[] = [
+	// The plan records the billing release keeps (issue #953's #944 decisions, Privacy §3, §4 and §7): billing accounts, monthly
+	// counts, the first run of one's own, the assistant's daily cost, the billing figures, and the trial fingerprint kept for good.
+	{
+		version: '2026-12-02',
+		items: [
+			msg('We now keep plan records: a billing account for each person who creates a project and for each team, its monthly counts of reports and evidence packs, when you first saved a model run of your own, and what the assistant cost each day. We use them for the plans’ limits and for our billing figures, which show accounts by number, not by name. They are deleted with your account.'),
+			msg('If you start a free trial of a paid plan, we keep a one-way fingerprint of your email address, not the address, so the same address gets one trial only. It is kept after your account is deleted.')
+		]
+	},
 	// The assistant's model moves from Amazon Bedrock to the Anthropic API (issue #965, Privacy §5–§7): a new sub-processor and its transfer.
 	{
 		version: '2026-12-01',
