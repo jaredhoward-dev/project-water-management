@@ -18,14 +18,4 @@ How to write the Afrikaans:
 - The farm pages use plain words, not a modeller’s; `docs/design/farmer-view.md` §5.1 lists the words to use and the ones to avoid.
 - Numbers, dates and units are formatted by the app; don’t translate them.
 
-1 strings: 1 on the site, 0 in emails, 0 in the glossary.
-
-## The site (farm pages, sign-in pages, account)
-
-### terms-update
-
-The page a signed-in person sees after the Terms of use or Privacy notice changed, before anything else: what changed, and a button to accept the new terms (or sign out).
-
-| Id | English | Context | Afrikaans |
-| --- | --- | --- | --- |
-| `cfcab8d8` | The assistant’s AI model is now run by Anthropic, a US company, instead of Amazon Web Services, and a question may be answered in any country where Anthropic runs its models. Anthropic deletes what you send it within 30 days unless its safety checks flag it, and may not use it to train models. |  |  |
+0 strings: 0 on the site, 0 in emails, 0 in the glossary.
