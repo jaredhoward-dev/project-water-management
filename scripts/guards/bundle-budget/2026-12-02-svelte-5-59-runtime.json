@@ -1,0 +1,4 @@
+{
+	"addKb": 2,
+	"why": "Svelte 5.58.0 to 5.59.1 (Dependabot #971): the client runtime grew with 5.58.1's batch rework (sveltejs/svelte#19030) and 5.59.0's custom renderer API (#18042). Measured locally: main @ fa049464d 2595 KB, this branch 2597 KB; the growth is the runtime chunk (+4.3 KB gzipped), no app import changed. Headroom ~0 KB."
+}
