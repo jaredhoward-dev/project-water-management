@@ -1427,7 +1427,12 @@ Interaction details that bit:
   in 4 of 6 runs.
 - **A sticky element inside a scroll container covers controls** as they
   scroll, and axe fails the covered ones (target size). Put a picker in the
-  Dialog `subhead` instead.
+  Dialog `subhead` instead. A table's sticky header keeps its own controls
+  (ⓘ buttons, a unit picker) 12 px above its bottom edge: a row scrolled
+  part-way under it leaves its inputs a slice, and since axe-core 4.14.1
+  places sticky and absolute elements correctly, a slice whose 24 px circle
+  reaches a header control fails target size (the node table, PR #971;
+  `scenarios-page.spec.ts` checks the gap).
 - **A box that scrolls must fit above a bar pinned at the window's foot.**
   Scenario override mode's sticky "Edits to record" (up to 50vh) sat over the
   node table's 70vh `.table-wrap`, so no scroll position showed the box's foot,
