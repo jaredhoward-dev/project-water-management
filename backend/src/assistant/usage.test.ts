@@ -19,7 +19,7 @@ describe('bindingBudget', () => {
 });
 
 describe('weighted tokens', () => {
-	it('counts an output token as five input tokens, as Bedrock prices them', () => {
+	it('counts an output token as five input tokens, as the Anthropic API prices them', () => {
 		expect(OUTPUT_TOKEN_WEIGHT).toBe(5);
 		expect(weightedTokens(1_000, 100)).toBe(1_500);
 	});

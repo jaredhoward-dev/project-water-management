@@ -3872,7 +3872,7 @@ page holds the conversation and sends it with each turn.
 
 - Every cap counts weighted tokens, `input + 5 × output`
   (`assistant_weighted`; assistant/config.ts `OUTPUT_TOKEN_WEIGHT`: output
-  costs five times input on Bedrock). Three monthly caps read the month's
+  costs five times input on the Anthropic API). Three monthly caps read the month's
   rows: the project's (`ASSISTANT_TOKENS_PER_MONTH`, 2 M by default), the
   person's across projects (`ASSISTANT_TOKENS_PER_USER_MONTH`, 1 M) and the
   deployment's (`ASSISTANT_TOKENS_PER_MONTH_TOTAL`, 20 M locally; Terraform
@@ -3918,8 +3918,8 @@ page holds the conversation and sends it with each turn.
   caps](./billing.md#assistant-dollar-caps)).
 - Each turn's cost (324, issue #641 Phase 1, shadow mode: recorded, no cap
   reads it). The backend prices the turn (`assistant/pricing.ts`: a
-  per-model table of USD per million tokens, Bedrock's global-profile prices
-  from af-south-1, with input, output, cache reads and cache writes each at
+  per-model table of USD per million tokens, the Anthropic API's list
+  prices (global routing, read 2026-12-01), with input, output, cache reads and cache writes each at
   their own rate; summed exactly and rounded up once to a whole micro-USD)
   and charges it with `app_assistant_charge(project, reservation, input,
   output, cache_read, cache_write, cost_usd_micros)`, which adds all of them

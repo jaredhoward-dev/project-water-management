@@ -215,6 +215,23 @@ variable "billing_webhook_secret" {
   }
 }
 
+variable "anthropic_api_key" {
+  description = "The project's Anthropic API key (ANTHROPIC_API_KEY; issue #965): the assistant's model proxy only, in its runtime secret (secrets.tf), never an environment. sops key anthropic_api_key: a key of this project's own workspace (icwbt) in the owner's Anthropic organization, which carries the monthly spend limit. Required while assistant_enabled; while it is off it may be set (unused: no runtime secret holds it), so the key can be stored before the turn-on apply."
+  type        = string
+  default     = ""
+  sensitive   = true
+  ephemeral   = true
+  validation {
+    # Ephemeral values may appear in a validation; these ask only about its shape.
+    condition     = var.anthropic_api_key == "" || can(regex("^sk-ant-\\S+$", var.anthropic_api_key))
+    error_message = "anthropic_api_key in prod.sops.yaml must be empty or an Anthropic API key (sk-ant-…, no whitespace)."
+  }
+  validation {
+    condition     = !var.assistant_enabled || can(regex("^sk-ant-\\S+$", var.anthropic_api_key))
+    error_message = "assistant_enabled = true needs anthropic_api_key (sk-ant-…) in prod.sops.yaml (docs/deployment.md § The assistant)."
+  }
+}
+
 variable "runtime_secret_version" {
   description = "Version of the runtime secrets' write-only values (secrets.tf). Terraform never reads a write-only value back, so it cannot see that a sops value changed; any change to this number writes every runtime secret again and cold-starts the API, worker and migrate Lambdas. Don't set it in a tfvars file: scripts/tf.sh derives it from prod.sops.yaml's sops.lastmodified (YYYYMMDDhhmmss), so every sops edit rotates, and refuses a var file that pins it. Pass -var runtime_secret_version=… only to force a rewrite of unchanged values (docs/deployment.md § Rotating a secret)."
   type        = number
@@ -422,7 +439,7 @@ variable "login_failed_alarm_per_15min" {
 }
 
 variable "budget_monthly_usd" {
-  description = "Monthly AWS spend ceiling in USD. Notifications (to the us-east-1 alerts topic): ACTUAL 80%, ACTUAL 100% and FORECASTED 100%. The default 110 sits above af-south-1's ~$77 idle (infra/README.md § Cost), so ACTUAL 80% ($88) doesn't fire at idle; ~85 fits us-east-1 (~$63 idle), ~220 the full tier in af-south-1 and ~180 in us-east-1 (docs/deployment-tiers.md). With assistant_enabled, add assistant_budget_monthly_usd to it (~$210 on the defaults): the account total includes the model spend and the assistant's ~$11 of fixed cost, which would otherwise put af-south-1's idle (~$88) on the ACTUAL 80% line every month. Set to 0 to skip both budgets until billing access is enabled (NOT for prod)."
+  description = "Monthly AWS spend ceiling in USD. Notifications (to the us-east-1 alerts topic): ACTUAL 80%, ACTUAL 100% and FORECASTED 100%. The default 110 sits above af-south-1's ~$77 idle (infra/README.md § Cost), so ACTUAL 80% ($88) doesn't fire at idle; ~85 fits us-east-1 (~$63 idle), ~220 the full tier in af-south-1 and ~180 in us-east-1 (docs/deployment-tiers.md). With assistant_enabled, raise it by ~$10 for the assistant's fixed cost (the Lambda interface endpoint and two runtime secrets; the model spend itself is billed by Anthropic, not AWS, and capped by the workspace's spend limit, assistant_budget_monthly_usd): ~120, which keeps af-south-1's idle (~$87) off the ACTUAL 80% line. Set to 0 to skip the account budgets until billing access is enabled (NOT for prod)."
   type        = number
   default     = 110
 
@@ -573,7 +590,7 @@ variable "lambda_reserved_concurrency" {
     about 10 panels at once, so the old cap of 10 throttled a single cold
     load (issue #541). AWS keeps >= 10 executions unreserved, so the
     account's Lambda concurrent-executions quota must cover the sum of every
-    reservation + 10 (52 at the defaults, the assistant's 2 included) before the apply: infra/README.md
+    reservation + 10 (54 at the defaults, the assistant's 2 and its model proxy's 2 included) before the apply: infra/README.md
     § Operator steps. Never -1 (unreserved): that removes the cap on spend
     and on DB connections.
   EOT
@@ -1017,7 +1034,7 @@ variable "cloudfront_price_class" {
 # --- The assistant (assistant.tf, issue #610) --------------------------------
 
 variable "assistant_enabled" {
-  description = "The AI assistant in production (assistant.tf, docs/deployment.md § The assistant): true creates its Lambda, Function URL, CloudFront behaviour, the bedrock-runtime VPC endpoint, its alarms and its budget, and sets ASSISTANT_PROVIDER=bedrock on it and on the API (whose status turns the chat on). false (the default): none of it exists and the API answers { available: false }. Turn it on only once the privacy notice names the model provider (LEGAL_VERSION) and the operator has enabled the model in the Bedrock console and run its first invocation (docs/followups.md § Blocking releases)."
+  description = "The AI assistant in production (assistant.tf, docs/deployment.md § The assistant): true creates its Lambda, Function URL, CloudFront behaviour, its model proxy Lambda outside the VPC (which holds anthropic_api_key and calls the Anthropic API), the Lambda VPC endpoint the assistant reaches it through, and their alarms, and sets ASSISTANT_PROVIDER=anthropic on the assistant, the proxy and the API (whose status turns the chat on). It then needs anthropic_api_key in prod.sops.yaml (validated there). false (the default): none of it exists and the API answers { available: false }. Turn it on only once the privacy notice names Anthropic as the model provider (LEGAL_VERSION) and the operator has set the Anthropic workspace's monthly spend limit (docs/followups.md § Blocking releases)."
   type        = bool
   default     = false
 }
@@ -1074,12 +1091,12 @@ variable "c3s_lag_alarm_days" {
 }
 
 variable "assistant_model_id" {
-  description = "The one Bedrock model the assistant may call: a model id (anthropic.…, in-region) or a system inference profile id (global.anthropic.…, eu.anthropic.…). Its IAM policy and the endpoint policy allow this model alone. From af-south-1, Anthropic's models are reachable only through the global profile, which may run the request in any commercial AWS region (docs/deployment.md § The assistant)."
+  description = "The one model the assistant may call: a bare Anthropic API model id (claude-…), set as ASSISTANT_MODEL on the model proxy (the only model it calls; a request carries none), the assistant and the API (its status). Re-check assistant_input_usd_per_million when it changes."
   type        = string
-  default     = "global.anthropic.claude-sonnet-5-5"
+  default     = "claude-sonnet-5-5"
   validation {
-    condition     = can(regex("^((global|us|eu|apac|au|jp|ca)\\.)?anthropic\\.[A-Za-z0-9.:_-]+$", var.assistant_model_id))
-    error_message = "assistant_model_id must be an Anthropic model on Bedrock: anthropic.<model> or <profile>.anthropic.<model> (global, us, eu, apac, au, jp, ca), as backend/src/config/production.ts accepts."
+    condition     = can(regex("^claude-[a-z0-9-]+$", var.assistant_model_id))
+    error_message = "assistant_model_id must be a bare Anthropic model id (claude-sonnet-5-5): no Bedrock prefix (global.anthropic.…), as backend/src/config/production.ts accepts."
   }
 }
 
@@ -1110,7 +1127,7 @@ variable "assistant_reserved_concurrency" {
 }
 
 # The caps below count weighted tokens: input + 5 x output, because Claude's
-# output costs five times its input on Bedrock (OUTPUT_TOKEN_WEIGHT in
+# output costs five times its input (OUTPUT_TOKEN_WEIGHT in
 # backend/src/assistant/config.ts, and 262_assistant_usage.sql weighs the
 # same), so a cap in weighted tokens is a cap in dollars at the input price.
 # The bounds are the ones backend/src/config/production.ts checks: change
@@ -1137,7 +1154,7 @@ variable "assistant_tokens_per_user_month" {
 }
 
 variable "assistant_input_usd_per_million" {
-  description = "The model's price in USD per million input tokens, from which the deployment-wide cap is derived (assistant_tokens_per_month_total). Output is 5x input, which the weighted count already carries, so weighted tokens x this price is dollars. Claude Sonnet 5.5 through the global profile from af-south-1: $2.00 input, $10.00 output per million (AWS Price List API, AmazonBedrockFoundationModels af-south-1, usage types AFS1-MP:AFS1_input_tokens_global_standard and _output_tokens_global_standard, publication 2026-10-12, read 2026-10-27; billed as AWS Marketplace software usage). The app counts cache reads ($0.10/M) and writes ($2.50/M, 1.25x) as input tokens (providers/bedrock.ts), so the cap overstates cached reads and understates writes by a quarter. Re-check it when assistant_model_id changes."
+  description = "The model's price in USD per million input tokens, from which the deployment-wide cap is derived (assistant_tokens_per_month_total). Output is 5x input, which the weighted count already carries, so weighted tokens x this price is dollars. Claude Sonnet 5.5 on the Anthropic API under the default global inference_geo: $2 input, $10 output per million (Anthropic's pricing page, platform.claude.com/docs/en/about-claude/pricing, read 2026-12-01; inference_geo us would be 1.1x). The app counts cache reads ($0.10/M) and 5-minute cache writes ($2.50/M, 1.25x) as input tokens, so the cap overstates cached reads and understates writes by a quarter. Re-check it when assistant_model_id changes."
   type        = number
   default     = 2
   validation {
@@ -1201,7 +1218,7 @@ variable "assistant_max_tool_calls_per_hop" {
 }
 
 variable "assistant_max_output_tokens" {
-  description = "Output tokens one model call may use (ASSISTANT_MAX_OUTPUT_TOKENS; Bedrock's maxTokens). Each counts 5x against the weighted caps."
+  description = "Output tokens one model call may use (ASSISTANT_MAX_OUTPUT_TOKENS; the API's max_tokens, and the most the model proxy accepts in a request). Each counts 5x against the weighted caps."
   type        = number
   default     = 1024
   validation {
@@ -1241,14 +1258,14 @@ variable "assistant_tokens_alarm_per_hour" {
 }
 
 variable "assistant_budget_monthly_usd" {
-  description = "The assistant's own AWS budget in USD a month (alarms.tf aws_budgets_budget.assistant), on the account's AWS Marketplace charges: Anthropic's models on Bedrock are billed through AWS Marketplace, and nothing else in this account is. 0 skips it; with budget_monthly_usd = 0 there are no budgets at all. It is a third budget, so it costs about $0.62 a month (AWS gives two free). It also sets the deployment-wide token cap unless assistant_tokens_per_month_total does (budget / assistant_input_usd_per_million: 50 M weighted tokens at $100 and $2/M). Issue #641 (accepted 2026-10-29) sizes it as the Free pool (assistant_free_pool_usd_per_month, $30) + $15 for each paid seat + a margin, about $100 at launch: raise it by $15 a paid seat as subscriptions grow, and it must stay at least the Free pool (assistant_free_pool_usd_per_month's validation). With the assistant on, raise budget_monthly_usd by this amount (the account total includes the model spend): ~$210 on the defaults."
+  description = "The monthly model spend the deployment plans for, in USD. Set the Anthropic workspace's spend limit (workspace icwbt, platform.claude.com) to this value: Anthropic bills the model, not AWS, so that limit is the bill's backstop. Derives the deployment-wide token cap unless assistant_tokens_per_month_total is set (this / assistant_input_usd_per_million: 50 M weighted tokens at $100 and $2/M). 0 means no planned figure, and then assistant_tokens_per_month_total must be set. Issue #641 (accepted 2026-10-29) sizes it as the Free pool (assistant_free_pool_usd_per_month, $30) + $15 for each paid seat + a margin, about $100 at launch: raise it (and the workspace limit) by $15 a paid seat as subscriptions grow, and it must stay at least the Free pool (assistant_free_pool_usd_per_month's validation)."
   type        = number
   # Issue #641: $30 Free pool + $15 x paid seats + a margin, about $100 at
   # launch (was issue #610's $50, before plans had an AI allowance).
   default = 100
   validation {
     condition     = var.assistant_budget_monthly_usd >= 0
-    error_message = "assistant_budget_monthly_usd must be 0 (no assistant budget) or a positive USD amount."
+    error_message = "assistant_budget_monthly_usd must be 0 (no planned figure: then set assistant_tokens_per_month_total) or a positive USD amount."
   }
 }
 
@@ -1294,12 +1311,12 @@ variable "assistant_free_pool_usd_per_month" {
   }
 }
 
-variable "bedrock_endpoint_az_count" {
-  description = "How many AZs get an ENI for the bedrock-runtime interface endpoint (assistant.tf). 1 halves the cost (~$9.56 a month per AZ in af-south-1, ~$7.30 in us-east-1); if its AZ is down the assistant answers with an error and the rest of the app carries on."
+variable "lambda_endpoint_az_count" {
+  description = "How many AZs get an ENI for the Lambda interface endpoint the assistant reaches its model proxy through (assistant.tf). 1 halves the cost ($0.01309 an hour, ~$9.56 a month, per AZ in af-south-1); if its AZ is down the assistant answers with an error and the rest of the app carries on."
   type        = number
   default     = 1
   validation {
-    condition     = var.bedrock_endpoint_az_count >= 1 && var.bedrock_endpoint_az_count <= 2
+    condition     = var.lambda_endpoint_az_count >= 1 && var.lambda_endpoint_az_count <= 2
     error_message = "Must be 1 or 2."
   }
 }

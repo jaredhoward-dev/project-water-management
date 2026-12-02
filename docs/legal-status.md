@@ -30,13 +30,17 @@ client goes live. Not customer-facing.
   disclosed under POPIA s72, naming the gateways relied on: s72(1)(c)/(d)
   (needed to provide the service) and s72(1)(a) (AWS's binding agreement).
   Counsel to confirm which gateway fits an operator that is itself offshore.
-  The AI assistant (issue #610), once turned on, is a second transfer: from
-  `af-south-1` Bedrock reaches Anthropic's models only by global
-  cross-Region inference, which may answer in any commercial AWS region.
-  Privacy §6 discloses it on the same gateways; security.md § Personal
-  information (POPIA) holds the record. Counsel to confirm the gateways
-  carry a destination not named in advance, or whether to ask consent
-  (s72(1)(b)) on first use.
+  The AI assistant (issue #610), once turned on, is a second transfer: to
+  Anthropic, PBC in the United States through the Anthropic API (issue
+  #965, 2026-12-01; it was Amazon Bedrock's global routing before), which
+  under the API's default global routing may run the model in any
+  geography it serves from. Privacy §5–§6 disclose it on the same gateways,
+  s72(1)(c)/(d) and s72(1)(a) through Anthropic's DPA; security.md §
+  Personal information (POPIA) holds the record. Counsel to confirm the
+  gateways carry a destination not named in advance, that a DPA built on
+  the EU clauses counts under s72(1)(a), or whether to ask consent
+  (s72(1)(b)) on first use. *Operator's provisional posture, pre-counsel:*
+  the agreement plus Anthropic's DPA, as for AWS.
 - **Deletion:** on a request by email or any other expedient way (POPIA
   s24, Regulation 3 as amended: Form 2 in any expedient manner, free), acted
   on as soon as reasonably practicable and answered with what was done
@@ -221,15 +225,19 @@ A and C remain owed and should be done as soon as possible; setting
   [legal/incident-procedure.md](./legal/incident-procedure.md) (who decides,
   timelines, the Regulator's eServices report, notices to data subjects).
   Before the first signature, confirm the mailbox provider listed as a
-  sub-processor (clause 6.1). Clause 6.1 also lists Amazon Bedrock (the
-  assistant's model, AWS, no new sub-processor) and clause 11.4 its
-  transfer (2026-10-27, issue #610); confirm with each client before the
-  assistant is turned on for it (followups.md § Blocking releases).
+  sub-processor (clause 6.1). Clause 6.1 also lists Anthropic (the
+  assistant's model, a sub-processor since 2026-12-01, issue #965; Amazon
+  Bedrock before) and clause 11.4 its transfer; confirm with each client
+  before the assistant is turned on for it (followups.md § Blocking
+  releases). A client that signs before the switch gets the 30 days'
+  notice of clause 6.4 for Anthropic.
 - [ ] **The assistant: four decisions for counsel and the operator before
   it is turned on** (issue #610, the POPIA review of 2026-10-27; each is a
   release blocker in followups.md § Blocking releases):
-  1. *The transfer's basis.* s72(1)(a) through AWS's DPA plus s72(1)(c)–(d)
-     for a region not named in advance, or the data subject's consent
+  1. *The transfer's basis* (now to Anthropic in the US, issue #965).
+     s72(1)(a) through Anthropic's DPA (effective 24 February 2025; its
+     transfer clauses are the EU SCCs, no POPIA mechanism named) plus
+     s72(1)(c)–(d) for a geography not named in advance, or the data subject's consent
      (s72(1)(b)) at first use, which fits an optional feature better
      (s72(1)(c)–(d) need the transfer to be necessary for a contract with
      them). Consent would need a first-use step in the panel, recorded with
@@ -243,9 +251,18 @@ A and C remain owed and should be done as soon as possible; setting
      clause (optional, answers are advice and not model results, no
      reliance for licensing decisions) in the same `LEGAL_VERSION`, or rest
      it on consent.
-  4. *`LEGAL_VERSION`'s date* is 2026-10-27, before the assistant ships:
-     move it (and the change-log entry) to the release that turns it on, so
-     accounts re-accept a notice for a feature that is live.
+  4. *`LEGAL_VERSION`'s date* is 2026-12-01 (the Anthropic text), still
+     before the assistant ships: if the release that turns it on is later,
+     move it (and the change-log entry) to that release, so accounts
+     re-accept a notice for a feature that is live.
+  5. *Where Anthropic runs it* (operator, issue #965). The API's default
+     `inference_geo` is `global` ("any available geography"); the
+     workspace's Data residency settings can allow and default to `us`
+     only, at 1.1 × the price on every token kind (Anthropic, Data
+     residency, read 2026-12-01). `us` names the destination for s72 and
+     the notice could say "the United States" alone; the cost is 10% more
+     model spend, which `assistant/pricing.ts` would have to price. Until
+     decided, the notice and the record say global.
   The notice and clause 6.1 were corrected on 2026-10-27: they no longer say
   the model "never" sees names, since the names a project gives its farms,
   dams and gauges go as written (a unit can be named after its owner);
@@ -512,6 +529,25 @@ cl. 3). The licensing ones are rows in
 
 ## Change log
 
+- 2026-12-01: the assistant's model moves from Amazon Bedrock to the
+  Anthropic API (issue #965; the estate standard for calling Claude,
+  superseding the Bedrock exception of #963). Privacy §5 names Anthropic,
+  PBC as a service provider for the assistant only (what it receives, only
+  to answer, under a data processing agreement, no training), §6 rewrites
+  the transfer (to Anthropic in the United States, the model possibly run
+  in any of its geographies, deleted within 30 days unless flagged by its
+  safety checks, then up to 2 years; the same s72 gateways, s72(1)(a) now
+  through Anthropic's DPA), and §7 points the conversation's retention at
+  §6. A new sub-processor and a changed transfer, so a **material change**:
+  `LEGAL_VERSION` 2026-12-01, with one entry on the re-acceptance step. The
+  operator agreement's clause 6.1 row, 6.3 and 11.4 name Anthropic; the
+  incident procedure and the billing draft follow. Facts read 2026-12-01
+  from Anthropic's Commercial Terms (effective 17 June 2025), Data
+  Processing Addendum (effective 24 February 2025), the Privacy Center's
+  commercial retention article and the API's data retention and data
+  residency pages (security.md § Personal information (POPIA) cites
+  each). The assistant is still off (`assistant_enabled = false`), so no
+  person has used it under either wording.
 - 2026-10-28: the assistant's past chats (issue #610). Privacy §3 no longer
   says the conversation "is gone when you close the tab": the browser now
   keeps a person's past chats on their device (the newest 20 a project),

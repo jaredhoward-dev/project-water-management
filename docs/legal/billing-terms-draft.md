@@ -357,8 +357,8 @@ And under "Information collected as you use the service":
 
 > *Current:* "**Our service providers**, who process information only on our
 > instructions: Amazon Web Services (hosting, the database, file storage,
-> sending email, and logs) and, for the assistant, its Amazon Bedrock service
-> …"
+> sending email, and logs) and, for the assistant only, Anthropic, PBC, which
+> runs its AI model (Claude) …"
 >
 > *Add:* "and, if you buy a plan, Stripe, Inc. (payments, subscriptions and
 > invoices). Stripe also uses some of that information for its own purposes,

@@ -25,11 +25,34 @@ const confirmed = (region) => subs(region, `arn:aws:sns:${region}:${ACCOUNT}:wat
 const policy = (statements) => ({ repositoryName: 'water-management-renderer', policyText: JSON.stringify({ Version: '2012-10-17', Statement: statements }) });
 const LAMBDA_STATEMENT = { Sid: 'LambdaECRImageRetrievalPolicy', Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer'] };
 
-const MODEL = 'global.anthropic.claude-sonnet-5-5';
-const QUOTA = 'Global cross-Region model inference tokens per minute for Anthropic Claude Sonnet 5.5';
-const assistantFn = (model = MODEL) => ({ FunctionName: 'water-management-assistant', Environment: { Variables: { ASSISTANT_PROVIDER: 'bedrock', ASSISTANT_MODEL: model } } });
-const budget = (amount) => ({ Budget: { BudgetName: 'water-management-assistant', CalculatedSpend: { ActualSpend: { Amount: amount, Unit: 'USD' } } } });
-const quotas = (names) => ({ Quotas: names.map(([QuotaName, Value]) => ({ ServiceCode: 'bedrock', QuotaName, Value })) });
+const MODEL = 'claude-sonnet-5-5';
+const SECRET_ARN = `arn:aws:secretsmanager:af-south-1:${ACCOUNT}:secret:water-management/runtime/model-AbCdEf`;
+const assistantFn = (vars = {}) => ({
+	FunctionName: 'water-management-assistant',
+	VpcConfig: { VpcId: 'vpc-0000000000private', SubnetIds: ['subnet-a'] },
+	Environment: { Variables: { ASSISTANT_PROVIDER: 'anthropic', ASSISTANT_MODEL: MODEL, ASSISTANT_MODEL_FUNCTION: 'water-management-assistant-model', ...vars } },
+});
+// The proxy as Lambda returns it: outside any VPC (an empty VpcConfig), its
+// settings by name. Synthetic values; none of them is printed but the model.
+const modelFn = (vars = {}, extra = {}) => ({
+	FunctionName: 'water-management-assistant-model',
+	VpcConfig: { SubnetIds: [], SecurityGroupIds: [], VpcId: '' },
+	Environment: {
+		Variables: {
+			RUNTIME_SECRET_ARN: SECRET_ARN,
+			RUNTIME_SECRET_VERSION: 'dddddddd-0000-0000-0000-000000000004',
+			ASSISTANT_PROVIDER: 'anthropic',
+			ASSISTANT_MODEL: MODEL,
+			ASSISTANT_MAX_OUTPUT_TOKENS: '1024',
+			...vars,
+		},
+	},
+	...extra,
+});
+const functions = (assistant = assistantFn(), model = modelFn()) => ({
+	byArg: '--function-name',
+	values: { 'water-management-assistant': assistant, 'water-management-assistant-model': model },
+});
 
 function healthyAws() {
 	return {
@@ -41,14 +64,7 @@ function healthyAws() {
 		'sesv2 get-account': { ProductionAccessEnabled: true, SendingEnabled: true },
 		'ecr get-repository-policy': policy([LAMBDA_STATEMENT]),
 		'lambda get-function-url-config': { FunctionUrl: FN_URL, AuthType: 'NONE' },
-		'lambda get-function-configuration': assistantFn(),
-		'bedrock get-model-invocation-logging-configuration': {},
-		'budgets describe-budget': budget('3.21'),
-		'service-quotas list-service-quotas': quotas([
-			['Cross-region model inference tokens per minute for Anthropic Claude Sonnet 5.5', 2000000],
-			[QUOTA, 4000000.0],
-			['Global cross-Region model inference requests per minute for Anthropic Claude Sonnet 5.5', 200],
-		]),
+		'lambda get-function-configuration': functions(),
 		'rds describe-events': { Events: [{ SourceIdentifier: 'water-management', EventCategories: ['availability'], Message: 'DB instance restarted' }] },
 		'cloudwatch get-metric-statistics': {
 			byArg: '--metric-name',
@@ -105,10 +121,10 @@ function run({ aws = {}, curl = {}, args = ['--profile', 'water-management', '--
 test('every check passes against a healthy stack, read-only, without leaking', () => {
 	const r = run();
 	assert.equal(r.status, 0, r.stdout + r.stderr);
-	for (const name of ['sns-af-south-1', 'sns-us-east-1', 'rds-events', 'ses-production', 'ecr-policy', 'function-url', 'assistant-logging', 'assistant-budget', 'assistant-quota']) {
+	for (const name of ['sns-af-south-1', 'sns-us-east-1', 'rds-events', 'ses-production', 'ecr-policy', 'function-url', 'assistant-config', 'assistant-model']) {
 		assert.match(r.line(name), /^PASS/, `${name}:\n${r.stdout}`);
 	}
-	assert.equal(r.count('PASS'), 15, r.stdout);
+	assert.equal(r.count('PASS'), 14, r.stdout);
 	assert.equal(r.count('FAIL') + r.count('WARN'), 0);
 	assert.ok(!r.stdout.includes('rds-delivery'), 'the delivery test is opt-in');
 	assert.match(r.stdout, /All post-apply checks passed/);
@@ -123,14 +139,17 @@ test('every check passes against a healthy stack, read-only, without leaking', (
 	assert.equal(r.aws.find((c) => c.op === 'get-repository-policy').args['--repository-name'], 'water-management-renderer');
 	assert.equal(r.aws.find((c) => c.op === 'get-function-url-config').args['--function-name'], 'water-management-backend');
 	assert.equal(r.aws.find((c) => c.op === 'describe-event-subscriptions').args['--subscription-name'], 'water-management-db-events');
-	assert.equal(r.aws.find((c) => c.op === 'get-function-configuration').args['--function-name'], 'water-management-assistant');
-	assert.equal(r.aws.find((c) => c.op === 'get-model-invocation-logging-configuration').global['--region'], 'af-south-1');
-	const b = r.aws.find((c) => c.op === 'describe-budget');
-	assert.deepEqual([b.global['--region'], b.args['--budget-name']], ['us-east-1', 'water-management-assistant']);
-	assert.equal(r.aws.find((c) => c.op === 'list-service-quotas').args['--service-code'], 'bedrock');
-	assert.match(r.line('assistant-quota'), new RegExp(`^PASS .*${QUOTA} = 4000000 `));
-	assert.ok(!r.line('assistant-quota').includes('requests per minute') && !r.line('assistant-quota').startsWith('PASS  assistant-quota    Cross'), 'only the global profile\'s tokens-per-minute quota');
-	assert.match(r.line('assistant-budget'), /^PASS .*\$3\.21 of AWS Marketplace charges/);
+	assert.deepEqual(
+		r.aws.filter((c) => c.op === 'get-function-configuration').map((c) => [c.global['--region'], c.args['--function-name']]),
+		[
+			['af-south-1', 'water-management-assistant'],
+			['af-south-1', 'water-management-assistant-model'],
+		],
+	);
+	assert.match(r.line('assistant-config'), /^PASS .*claude-sonnet-5-5 through water-management-assistant-model/);
+	assert.match(r.line('assistant-model'), /^PASS .*outside the VPC, calls claude-sonnet-5-5, and holds no key/);
+	assert.ok(r.aws.every((c) => !['bedrock', 'budgets', 'service-quotas'].includes(c.service)), 'no Bedrock, budget or quota call');
+	assert.ok(!r.stdout.includes(SECRET_ARN) && !r.stdout.includes('dddddddd-'), 'no environment value but the provider, model and proxy name');
 
 	const urls = r.curl.map((a) => a.at(-1));
 	assert.deepEqual(urls, [
@@ -299,45 +318,39 @@ test('assistant: off (no function) skips its checks; any other error reading it 
 	assert.equal(off.status, 0, off.stdout);
 	assert.equal(off.line('assistant'), '');
 	assert.ok(!/assistant-/.test(off.stdout), off.stdout);
-	assert.ok(off.aws.every((c) => !['bedrock', 'budgets', 'service-quotas'].includes(c.service)), 'no assistant call while it is off');
+	assert.equal(off.aws.filter((c) => c.op === 'get-function-configuration').length, 1, 'the proxy is not read while the assistant is off');
 
 	const denied = run({ aws: { 'lambda get-function-configuration': { error: '(AccessDeniedException) not authorized' } } });
 	assert.equal(denied.status, 1);
 	assert.match(denied.line('assistant'), /^FAIL .*AccessDeniedException/);
 });
 
-test('assistant: Bedrock model invocation logging on fails, naming where it goes', () => {
-	const on = run({
-		aws: { 'bedrock get-model-invocation-logging-configuration': { loggingConfig: { cloudWatchConfig: { logGroupName: 'bedrock', roleArn: `arn:aws:iam::${ACCOUNT}:role/x` }, textDataDeliveryEnabled: true } } },
-	});
-	assert.equal(on.status, 1);
-	assert.match(on.line('assistant-logging'), /^FAIL .*ON in af-south-1 \(to CloudWatch Logs\).*delete-model-invocation-logging-configuration/);
-	assert.ok(!on.stdout.includes(ACCOUNT), 'the role ARN is not printed');
-	const s3 = run({ aws: { 'bedrock get-model-invocation-logging-configuration': { loggingConfig: { s3Config: { bucketName: 'b' } } } } });
-	assert.match(s3.line('assistant-logging'), /^FAIL .*to S3/);
-	const err = run({ aws: { 'bedrock get-model-invocation-logging-configuration': { error: '(AccessDeniedException) no' } } });
-	assert.match(err.line('assistant-logging'), /^FAIL .*AccessDeniedException/);
+test('assistant-config: a stale Bedrock configuration or a missing proxy name fails', () => {
+	const bedrock = run({ aws: { 'lambda get-function-configuration': functions(assistantFn({ ASSISTANT_PROVIDER: 'bedrock', ASSISTANT_MODEL_FUNCTION: undefined })) } });
+	assert.equal(bedrock.status, 1);
+	assert.match(bedrock.line('assistant-config'), /^FAIL .*ASSISTANT_PROVIDER 'bedrock' and ASSISTANT_MODEL_FUNCTION 'unset', expected anthropic and water-management-assistant-model/);
+	const other = run({ aws: { 'lambda get-function-configuration': functions(assistantFn({ ASSISTANT_MODEL_FUNCTION: 'something-else' })) } });
+	assert.match(other.line('assistant-config'), /^FAIL .*'something-else'/);
 });
 
-test('assistant: a budget with no charge yet, or no budget, warns; a failure to read it fails', () => {
-	const zero = run({ aws: { 'budgets describe-budget': budget('0.0') } });
-	assert.equal(zero.status, 0, zero.stdout);
-	assert.match(zero.line('assistant-budget'), /^WARN .*\$0 this month.*re-run/);
-	const none = run({ aws: { 'budgets describe-budget': { error: '(NotFoundException) Unable to get budget' } } });
-	assert.match(none.line('assistant-budget'), /^WARN .*no water-management-assistant budget/);
-	const denied = run({ aws: { 'budgets describe-budget': { error: '(AccessDeniedException) no' } } });
-	assert.equal(denied.status, 1);
-	assert.match(denied.line('assistant-budget'), /^FAIL .*AccessDeniedException/);
-});
+test('assistant-model: a proxy in a VPC, with a key or a missing name in its environment, or another model, fails by name only', () => {
+	const inVpc = run({ aws: { 'lambda get-function-configuration': functions(assistantFn(), modelFn({}, { VpcConfig: { VpcId: 'vpc-0000000000private', SubnetIds: ['subnet-a'] } })) } });
+	assert.equal(inVpc.status, 1);
+	assert.match(inVpc.line('assistant-model'), /^FAIL .*it is in a VPC/);
 
-test('assistant: the quota follows the model route, and a missing one warns', () => {
-	const geo = run({
-		aws: {
-			'lambda get-function-configuration': assistantFn('eu.anthropic.claude-sonnet-5-5'),
-		},
-	});
-	assert.match(geo.line('assistant-quota'), /^PASS  assistant-quota    Cross-region model inference tokens per minute for Anthropic Claude Sonnet 5\.5 = 2000000 /);
-	const missing = run({ aws: { 'service-quotas list-service-quotas': quotas([['Global cross-Region model inference tokens per minute for Anthropic Claude Opus 5', 1]]) } });
-	assert.equal(missing.status, 0, missing.stdout);
-	assert.match(missing.line('assistant-quota'), /^WARN .*claude sonnet 5\.5/);
+	const KEY = 'synthetic-not-a-key-0000000000';
+	const withKey = run({ aws: { 'lambda get-function-configuration': functions(assistantFn(), modelFn({ ANTHROPIC_API_KEY: KEY })) } });
+	assert.equal(withKey.status, 1);
+	assert.match(withKey.line('assistant-model'), /^FAIL .*environment names are \[ANTHROPIC_API_KEY,ASSISTANT_MAX_OUTPUT_TOKENS,/);
+	assert.ok(!withKey.stdout.includes(KEY), 'the value is never printed');
+
+	const missing = run({ aws: { 'lambda get-function-configuration': functions(assistantFn(), modelFn({ RUNTIME_SECRET_VERSION: undefined })) } });
+	assert.match(missing.line('assistant-model'), /^FAIL .*expected \[ASSISTANT_MAX_OUTPUT_TOKENS,ASSISTANT_MODEL,ASSISTANT_PROVIDER,RUNTIME_SECRET_ARN,RUNTIME_SECRET_VERSION\]/);
+
+	const other = run({ aws: { 'lambda get-function-configuration': functions(assistantFn(), modelFn({ ASSISTANT_MODEL: 'claude-haiku-5-5' })) } });
+	assert.match(other.line('assistant-model'), /^FAIL .*ASSISTANT_MODEL is 'claude-haiku-5-5', the assistant's is 'claude-sonnet-5-5'/);
+
+	const gone = run({ aws: { 'lambda get-function-configuration': functions(assistantFn(), { error: '(ResourceNotFoundException) Function not found' }) } });
+	assert.equal(gone.status, 1);
+	assert.match(gone.line('assistant-model'), /^FAIL .*ResourceNotFoundException/);
 });

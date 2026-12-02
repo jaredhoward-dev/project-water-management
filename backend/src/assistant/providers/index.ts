@@ -5,7 +5,6 @@ import type { AssistantProvider } from '../types.js';
 import { mockProvider } from './mock.js';
 import { ollamaProvider } from './ollama.js';
 import { anthropicProvider } from './anthropic.js';
-import { bedrockProvider } from './bedrock.js';
 
 export function createProvider(cfg: AssistantConfig): AssistantProvider | null {
 	switch (cfg.provider) {
@@ -17,7 +16,5 @@ export function createProvider(cfg: AssistantConfig): AssistantProvider | null {
 			return ollamaProvider(cfg);
 		case 'anthropic':
 			return anthropicProvider(cfg);
-		case 'bedrock':
-			return bedrockProvider(cfg);
 	}
 }

@@ -211,38 +211,93 @@ browser ──HTTPS──► CloudFront + WAF (us-east-1 ACL)      icwbt.jaredho
   t4g.nano with an Elastic IP (~$7–10/month, but a public subnet, an
   internet gateway and an instance to patch, which the VPC deliberately
   has none of).
-- **The AI assistant** (`assistant.tf`, issue #610; [docs/deployment.md §
+- **The AI assistant** (`assistant.tf`, issues #610 and #965; [docs/deployment.md §
   The assistant](../docs/deployment.md#the-assistant)), off by default
   (`assistant_enabled`). On: `water-management-assistant`
   (`backend/src/lambda-assistant.ts`), the API's app serving only the
   assistant's paths (every other one a 404), in the private subnets with its
-  own security group (Postgres, the Secrets Manager and Bedrock endpoints
+  own security group (Postgres, the Secrets Manager and Lambda endpoints
   only), 1024 MB, `assistant_timeout_seconds` (120 s), reserved concurrency
   `assistant_reserved_concurrency` (2) × a pool of 1 connection (§
   Connections), its own runtime secret (the session key, its connection,
   the CloudFront header), a Function URL in `RESPONSE_STREAM` mode behind
   CloudFront's `/api/projects/*/assistant/*` behaviour (before `/api/*`,
   the same shared-secret header, a 60 s origin read timeout against a 15 s
-  keepalive), and the account's only model permission: `InvokeModel` and
-  `InvokeModelWithResponseStream` on the one model `assistant_model_id`
-  names, through its inference profile when it has one, reached through a
-  `bedrock-runtime` interface endpoint (private DNS,
-  `bedrock_endpoint_az_count`) whose policy admits only that role and that
-  model. No NAT, no API key. From af-south-1 Anthropic's models are offered
-  only through the global inference profile, which may answer in any
-  commercial region: a POPIA s72 transfer (docs/security.md § Personal
-  information (POPIA)). The API carries the same `ASSISTANT_*` values
-  (`off` while disabled) for the status it answers. Alarms: errors and
-  throttles (essential), p95 duration (full), and the origin-secret filter
-  on its log group; a third budget, `assistant_budget_monthly_usd` (USD 100:
-  issue #641's $30 Free pool + $15 a paid seat + a margin) on the account's
-  AWS Marketplace charges (the model's billing entity). The Free dollar caps
+  keepalive). The model is the Anthropic API, called by **the model proxy**
+  `water-management-assistant-model` (`backend/src/lambda-model.ts`,
+  `model.zip`), a Lambda **outside the VPC** (no `vpc_config`, like the
+  fetcher) because the private subnets have no route to the internet and a
+  NAT is ruled out. The proxy has no database and its own role: its log
+  group and its own runtime secret (`water-management/runtime/model`,
+  holding only `ANTHROPIC_API_KEY` from sops `anthropic_api_key`), nothing
+  else; 256 MB, a 150 s timeout (the SDK's 120 s plus margin), and the
+  assistant's reserved concurrency. Its environment is
+  `ASSISTANT_PROVIDER=anthropic`, `ASSISTANT_MODEL` (`assistant_model_id`,
+  a bare id, default `claude-sonnet-5-5`: a request carries no model, so the
+  proxy's is the only one called), `ASSISTANT_MAX_OUTPUT_TOKENS` and its
+  secret's ARN and version; never the key. The assistant (with
+  `ASSISTANT_PROVIDER=anthropic` and `ASSISTANT_MODEL_FUNCTION` = the proxy's
+  name) holds the account's only path to the model: `lambda:InvokeFunction`
+  on the proxy's unqualified ARN (InvokeWithResponseStream is authorized as
+  that action: the Lambda API reference and the Service Authorization
+  Reference say so, and there is no separate action), reached through a
+  `lambda` interface endpoint (private DNS, `lambda_endpoint_az_count`) whose
+  security group admits only the assistant's and whose policy admits only
+  the assistant's role, InvokeFunction, on the proxy alone. No Bedrock
+  permission or endpoint is left anywhere (`tests/guardrails_network`
+  refuses one). The API carries `ASSISTANT_PROVIDER` (`off` while disabled)
+  and the same `ASSISTANT_*` limits for the status it answers, but not the
+  proxy's name. Alarms: the assistant's errors and throttles and the
+  proxy's errors and throttles (essential), p95 duration (full), failed
+  charges, failed model calls (named by Anthropic's error types) and the
+  hourly token sum, and the origin-secret filter on its log group. **No AWS
+  budget watches the model spend**: Anthropic bills it, not AWS. Its
+  backstop is the Anthropic workspace's monthly spend limit, which the
+  operator sets to `assistant_budget_monthly_usd` (USD 100: issue #641's $30
+  Free pool + $15 a paid seat + a margin), which also derives the
+  deployment-wide token cap. The Free dollar caps
   (`assistant_free_usd_per_day` $0.30, `assistant_free_messages_per_day` 20,
   `assistant_free_pool_usd_per_month` $30, the code's defaults) are set on
   the assistant only, which begins every turn; the plan refuses a pool
-  larger than the assistant budget or than the deployment-wide token cap is
-  worth at the input price, and the assistant's production check requires
-  all three (`backend/src/config/production.ts`).
+  larger than `assistant_budget_monthly_usd` or than the deployment-wide
+  token cap is worth at the input price, and the assistant's production
+  check requires all three (`backend/src/config/production.ts`).
+  **Turning it on** (operator, in order; [docs/deployment.md § The
+  assistant](../docs/deployment.md#the-assistant) has the rest):
+  1. In the Anthropic Console (platform.claude.com), in the owner's
+     organization, open the project's own workspace (`icwbt`), set its
+     monthly spend limit to `assistant_budget_monthly_usd` (USD 100 on the
+     defaults; the organization's own limit caps it too), and create an API
+     key in that workspace, on a service account, not a person. The key is shown
+     once: put it straight into the sops file, never a terminal or a note.
+  2. Add `anthropic_api_key` to `prod.sops.yaml` (`prod.sops.yaml.example`
+     shows the line). It may sit there while the assistant is off (unused;
+     the plan refuses only the switch without the key). The sops edit
+     rewrites the runtime secrets (`tf.sh` takes `runtime_secret_version`
+     from the file's `sops.lastmodified`); nothing to bump by hand.
+     **Release `backend@…` with this code before the apply:** the API it
+     replaces refuses `ASSISTANT_PROVIDER=anthropic` at start.
+     Then set `assistant_enabled = true` and `assistant_budget_monthly_usd`
+     to the workspace's spend limit in `prod.tfvars.sops`, and raise
+     `budget_monthly_usd` by ~$10 for the assistant's fixed AWS cost
+     (§ Cost).
+  3. Check the Lambda quota covers the assistant's 2 and the proxy's 2
+     (step 3; `scripts/preapply-check.sh` counts both), then plan and apply
+     through `scripts/tf.sh`.
+  4. Re-run the templates repo's `export-tf-vars.sh infra/` so the
+     repository variables `ASSISTANT_FUNCTION_NAME` and
+     `ASSISTANT_MODEL_FUNCTION_NAME` exist (from the outputs of the same
+     names), then deploy `backend@…` again: the deploy updates the proxy, then
+     the assistant (each step tries its conventional name when its variable
+     is unset, and skips with a notice while the function doesn't exist).
+  5. Run `scripts/postapply-check.sh`: `assistant-config` (the assistant
+     calls the model through the proxy) and `assistant-model` (the proxy is
+     outside the VPC, with exactly its five environment names and no key)
+     must pass. The workspace's spend limit is not an AWS setting, so no
+     script can check it: confirm it in the Console.
+  Rotating the key: create a new one in the workspace, replace
+  `anthropic_api_key` in sops, apply through `tf.sh` (the proxy cold-starts
+  onto it), then revoke the old key in the Console.
 - **TLS to RDS** is `sslmode=verify-full` (chain + hostname). Both zips carry
   `infra/certs/rds-global-bundle.pem` (the public AWS RDS CA bundle from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`), and
@@ -269,8 +324,8 @@ browser ──HTTPS──► CloudFront + WAF (us-east-1 ACL)      icwbt.jaredho
 | --- | --- |
 | `main.tf` | Versions, S3 backend (partial), providers (`aws`, `aws.us_east_1`), tags |
 | `variables.tf` | Inputs. Required in the tfvars: `aws_region`, `route53_zone_id`, `redirect_domains` (former hostnames → their zones, `{}` for none), `github_repo`, `budget_alert_email`, `feeds_contact`, `report_download_public_keys` and `report_download_signing_key`; the five sops secrets (`auth_jwt_secret`, `db_app_password`, `alerts_token_secret`, `cloudfront_private_key`, `app_encryption_key`) are required too, but come from `tf.sh` as ephemeral variables, never a tfvars file |
-| `assistant.tf` | The AI assistant (issue #610), all behind `assistant_enabled`: its Lambda, role, log group, security group, Function URL (`RESPONSE_STREAM`), the one-model Bedrock policy (by model id: in-region, a geographic profile or the global profile), the `bedrock-runtime` interface endpoint, its security group and endpoint policy, and the rules to Postgres and the Secrets Manager endpoint; its CloudFront origin and behaviour are in `s3_cloudfront.tf`, its alarms and budget in `alarms.tf` |
-| `secrets.tf` | The API, worker, migrate (and, when enabled, assistant) Lambdas' runtime secrets in Secrets Manager, written write-only from the sops-fed ephemeral variables (`variables.tf`), each role's read of its own |
+| `assistant.tf` | The AI assistant (issues #610, #965), all behind `assistant_enabled`: its Lambda, role, log group, security group, Function URL (`RESPONSE_STREAM`), its invoke grant on the model proxy, the model proxy Lambda outside the VPC with its own role and log group, the `lambda` interface endpoint, its security group and endpoint policy, and the rules to Postgres and the Secrets Manager endpoint; its CloudFront origin and behaviour are in `s3_cloudfront.tf`, its alarms in `alarms.tf`, both runtime secrets in `secrets.tf` |
+| `secrets.tf` | The API, worker, migrate (and, when enabled, the assistant's and its model proxy's, and the fetcher's with station API feeds) Lambdas' runtime secrets in Secrets Manager, written write-only from the sops-fed ephemeral variables (`variables.tf`), each role's read of its own |
 | `scripts/tf.sh` | Runs Terraform under `sops exec-env` with `../../infra-secrets/water-management/prod.sops.yaml` (override with `WM_SECRETS_FILE`), each key as `TF_VAR_<key>`; every plan, apply and import goes through it. A `-var-file` ending in `.sops` (`prod.tfvars.sops`) is decrypted to a private temporary copy for the run (`sops-var-file.sh`, shared with the check scripts). Tested against a fake `sops` + `terraform` (`tf.test.mjs`, `tf-stubs/`; `pnpm test:guards`) |
 | `network.tf` | VPC, 2 private subnets, the API, migrate and RDS security groups, the Secrets Manager endpoint (`secretsmanager_endpoint_az_count`) and its security group (migrate's RDS master secret, and each Lambda's runtime secret) |
 | `kms.tf` | The database's customer-managed KMS key (`rds_customer_managed_key`, on by default): yearly rotation, 30-day deletion window, `prevent_destroy`, an RDS-only key policy, `alias/water-management-rds`, and its alarm: an EventBridge rule on CloudTrail's `DisableKey` / `ScheduleKeyDeletion` / `PutKeyPolicy` / `RevokeGrant` for the key (by key ID or ARN) to the regional alerts topic (free; needs a CloudTrail trail, step 7a) |
@@ -298,20 +353,20 @@ browser ──HTTPS──► CloudFront + WAF (us-east-1 ACL)      icwbt.jaredho
 | `iam.tf` | Every Lambda role's logs policy (create streams and put events in its own log group only; no `logs:CreateLogGroup`, no AWS-managed policy) and the API, worker and migrate roles' VPC ENI policy (AWS's six EC2 actions, denied to the function's own code), plus the fetcher's and mirror-ingest's with `fixed_egress_enabled` |
 | `oidc.tf` | Looks up the bootstrap deploy role (and fails the plan if its trust policy isn't pinned to `environment:production`), attaches the per-resource deploy policy |
 | `outputs.tf` | Values pushed to GitHub by `export-tf-vars.sh`, and the `db_*` names `restore-db.sh` reads |
-| `scripts/package-lambdas.sh` | Builds + zips the API, migrate, worker, fetcher and assistant Lambdas and bundles the renderer's code for its image, all minified with names kept, source maps to `backend/dist/sourcemaps/` and not shipped (and, from esbuild's metafile, refuses a bundle that carries dotenv, an API/worker/fetcher bundle that carries playwright-core or imports it other than by a lazy `import()`, or a fetcher/renderer bundle that carries `pg`) (used by `deploy-backend.yml`; CI's `test` job runs it on every commit; [deployment.md § Lambda bundles](../docs/deployment.md#lambda-bundles)) |
+| `scripts/package-lambdas.sh` | Builds + zips the API, migrate, worker, fetcher, assistant and model proxy Lambdas and bundles the renderer's code for its image, all minified with names kept, source maps to `backend/dist/sourcemaps/` and not shipped (and, from esbuild's metafile, refuses a bundle that carries dotenv, an API/worker/fetcher bundle that carries playwright-core or imports it other than by a lazy `import()`, or a fetcher/renderer bundle that carries `pg`) (used by `deploy-backend.yml`; CI's `test` job runs it on every commit; [deployment.md § Lambda bundles](../docs/deployment.md#lambda-bundles)) |
 | `scripts/check-csp.mjs` | Refuses a frontend build whose inline scripts aren't all hashed in SvelteKit's meta CSP (used by `deploy-frontend.yml`) |
 | `scripts/restore-db.sh` | Point-in-time or snapshot restore into this stack's network and parameter group, identifier swap and Terraform state move; dry run by default ([deployment.md § Restoring the database](../docs/deployment.md#restoring-the-database)). Tested against a fake `aws` + `terraform` + `sops` (`restore-db.test.mjs`, `restore-db-stubs/`; `pnpm test:guards`) |
-| `scripts/preapply-check.sh` | Read-only checks before the first apply (Operator steps 7a): the Lambda concurrency quota covers every `*_reserved_concurrency` (defaults, overridden by `--var-file`), plus the fetcher's station trigger 2 when `station_api_feeds = true`, + 10, the state bucket and sops key are in us-east-1, the SES endpoint service and the RDS instance class for the pinned PostgreSQL major exist, and a logging CloudTrail trail (this account's or the Organization's) records KMS write management events in the region (the database key alarm's source). PASS/FAIL per check, exit 1 on any FAIL. Tested against a fake `aws` (`preapply-check.test.mjs`, `check-stubs/`; `pnpm test:guards`) |
-| `scripts/postapply-check.sh` | Read-only checks after an apply (Operator steps 8, 10a, 10c): both alert topics' email subscriptions confirmed, the RDS event subscription active (`--rds-event-test`: its events reached the topic), SES production access (WARN), the ECR policy's single statement, the site's 404s and no bucket listing, the Function URL's 403 without the shared secret. Tested against a fake `aws` + `curl` (`postapply-check.test.mjs`, `check-stubs/`; `pnpm test:guards`) `--redirect-from <host>` (each former hostname in `redirect_domains`, issue #551) also checks that its pages 301 to the site and its `/api/health` still answers. With the assistant's Lambda present: Bedrock model invocation logging off (FAIL otherwise), the assistant budget's Marketplace filter has seen a charge (WARN until billing catches up), and the account's tokens-per-minute quota for the model, recorded |
+| `scripts/preapply-check.sh` | Read-only checks before the first apply (Operator steps 7a): the Lambda concurrency quota covers every `*_reserved_concurrency` (defaults, overridden by `--var-file`), plus the assistant's model proxy's `assistant_reserved_concurrency` again, plus the fetcher's station trigger 2 when `station_api_feeds = true`, + 10, the state bucket and sops key are in us-east-1, the SES endpoint service and the RDS instance class for the pinned PostgreSQL major exist, and a logging CloudTrail trail (this account's or the Organization's) records KMS write management events in the region (the database key alarm's source). PASS/FAIL per check, exit 1 on any FAIL. Tested against a fake `aws` (`preapply-check.test.mjs`, `check-stubs/`; `pnpm test:guards`) |
+| `scripts/postapply-check.sh` | Read-only checks after an apply (Operator steps 8, 10a, 10c): both alert topics' email subscriptions confirmed, the RDS event subscription active (`--rds-event-test`: its events reached the topic), SES production access (WARN), the ECR policy's single statement, the site's 404s and no bucket listing, the Function URL's 403 without the shared secret. Tested against a fake `aws` + `curl` (`postapply-check.test.mjs`, `check-stubs/`; `pnpm test:guards`) `--redirect-from <host>` (each former hostname in `redirect_domains`, issue #551) also checks that its pages 301 to the site and its `/api/health` still answers. With the assistant's Lambda present: it calls the model through the proxy (`ASSISTANT_PROVIDER=anthropic`, `ASSISTANT_MODEL_FUNCTION`), and the proxy exists outside any VPC with exactly its five environment names, the assistant's model and no key (names only, never values) |
 | `certs/rds-global-bundle.pem` | RDS CA bundle shipped in every zip |
 | `prod.sops.yaml.example` | The key list for the private secrets file |
 | `tests/iam.tftest.hcl` | Plan-only IAM tests (issue #126): each role's own log group, the ENI policy, the SQS endpoint's send-only policy, the ECR repository policy and the renderer's pull grant, the deploy policy's reads, the migrate role, the Secrets Manager endpoint and the alert topics' policies |
-| `tests/guardrails_*.tftest.hcl` | Plan-only `terraform test` against mocked providers (115 runs in six files, split so they run in parallel, each with the same copied mocks, overrides and variables, which `scripts/guardrails-preamble.test.mjs` keeps identical; see [Validating locally](#validating-locally)): `guardrails_baseline` (the production baseline, redirect domains, runtime secrets, billing switches; 26 runs), `guardrails_edge` (WAF, S3, TLS, headers + CSP, SES, alarms and budgets, among them `full_tier`, the full tier's tfvars; 25), `guardrails_jobs` (background jobs, SES bounces, data feeds, the deploy role's trust pin; 13), `guardrails_reports` (reports, report downloads, evidence packs; 4), `guardrails_map` (the map's data, the download key rotation, the renderer image, mail failures and log privacy; 16), `guardrails_network` (Lambda concurrency caps, WAF rate rules, the sign-in CAPTCHA, the private-only network; 31) |
+| `tests/guardrails_*.tftest.hcl` | Plan-only `terraform test` against mocked providers (116 runs in six files, split so they run in parallel, each with the same copied mocks, overrides and variables, which `scripts/guardrails-preamble.test.mjs` keeps identical; see [Validating locally](#validating-locally)): `guardrails_baseline` (the production baseline, redirect domains, runtime secrets, billing switches; 27 runs), `guardrails_edge` (WAF, S3, TLS, headers + CSP, SES, alarms and budgets, among them `full_tier`, the full tier's tfvars; 25), `guardrails_jobs` (background jobs, SES bounces, data feeds, the deploy role's trust pin; 13), `guardrails_reports` (reports, report downloads, evidence packs; 4), `guardrails_map` (the map's data, the download key rotation, the renderer image, mail failures and log privacy; 16), `guardrails_network` (Lambda concurrency caps, WAF rate rules, the sign-in CAPTCHA, the private-only network; 31) |
 | `tests/shard-weights.json`, `scripts/terraform-shards.mjs` | Each test file's measured CPU seconds, and the packer that splits the files across CI's Terraform shards from them (`CHECK_INFRA_SHARD=k/n`; tested in `terraform-shards.test.mjs`, `pnpm test:guards`; see [Validating locally](#validating-locally)) |
 | `tests/data.tftest.hcl` | The database's and frontend bucket's data-protection controls (5 runs; [Validating locally](#validating-locally)) |
 | `tests/ingest.tftest.hcl` | Plan-only: the mirror bucket is private, versioned and TLS only; the ingest Lambda, its schedule targets and freshness alarms exist only with `ingest_image_tag`; its role is scoped to the mirror; the worker and the S3 endpoint policy name the mirror; the freshness alarms breach on missing data |
 | `tests/logging.tftest.hcl` | Plan-only: every Lambda's JSON log format and levels, and every log metric filter matching `$.message.event` (see [Logs](#logs)) |
-| `tests/assistant.tftest.hcl` | Plan-only: the assistant off by default (nothing created, the API's provider `off`); on, its Lambda, settings and secret-free environment, its runtime secret, the streaming URL, the CloudFront behaviour before `/api/*` with the shared secret, the one-model IAM policy (global, geographic and in-region ids), the endpoint and its policy, the security groups and their descriptions, the alarms and budget, the deploy role; refusals of a non-Anthropic model id, unreserved concurrency and a cap that passes the database-connection sum |
+| `tests/assistant.tftest.hcl` | Plan-only: the assistant off by default (nothing created, the API's provider `off`); on, its Lambda, settings and secret-free environment, its runtime secret, the streaming URL, the CloudFront behaviour before `/api/*` with the shared secret, the model proxy (no `vpc_config`, its role's two grants only, its runtime secret holding the key alone, its exact environment), the assistant's invoke grant on the proxy alone and no `bedrock:*` action, the Lambda endpoint and a policy naming only the assistant's role and the proxy, the security groups and their descriptions, the alarms (Anthropic's error names), the deploy role and outputs; refusals of a Bedrock or non-Claude model id, a missing, malformed or unwanted `anthropic_api_key`, unreserved concurrency and a cap that passes the database-connection sum |
 
 ## Decisions
 
@@ -609,7 +664,7 @@ Idle to light use, on-demand, us-east-1:
 | Route 53 child zone (bootstrap-owned, billed here) | 0.50 |
 | KMS `alias/water-management-sops` (bootstrap-owned) | 1.00 |
 | KMS `alias/water-management-rds` (`rds_customer_managed_key`, default on; +$1 at each of the first two yearly rotations; requests within the free tier) | 1.00 |
-| CloudWatch: 46 alarms, 43 until the renderer is on, +6 with the assistant (costed in its own table below), and 4 more with `dam_observations_enabled` (`dam-pass-waterbodies`, `dam-pass-wofs`, `dam-recency-wofs`, `dam-recency-waterbodies`, ≈ $0.40; `dam_observations.tf`), and 1 more with `climate_indices_enabled` (`mirror-lag-indices`, ≈ $0.10; `climate_indices.tf`), and 1 more with `c3s_enabled` (`mirror-lag-c3s`, ≈ $0.10; `c3s.tf`), and 1 more with `billing_provider = "stripe"` (`billing-orphan-failed`, its log metric filter on the API's log group, ≈ $0.10; docs/deployment.md § Billing alarms) (incl. the CloudFront request-flood, egress (bytes) and WAF blocked-requests alarms in us-east-1, the self-check-failed, mail-send-failed, run-stamp-drift, unhandled-error, client-error, login-failed, job-dead, feed-fetch-failed and report-render-failed log metric filters, the jobs backlog, alert-storm and alert-mail-failure embedded metrics, worker throttles, the worker heartbeat and tick-delivery failures, the six DLQ new-arrival alarms (jobs, the two feed and two render DLQs, mail-events; one metric each, metric math is free), fetcher errors and throttles, the fetch-requests and render-requests message age, renderer errors, throttles and duration, RDS CPU surplus credits charged), logs, RDS log export | ~4.30 |
+| CloudWatch: 46 alarms, 43 until the renderer is on, +10 with the assistant and its model proxy (costed in its own table below), and 4 more with `dam_observations_enabled` (`dam-pass-waterbodies`, `dam-pass-wofs`, `dam-recency-wofs`, `dam-recency-waterbodies`, ≈ $0.40; `dam_observations.tf`), and 1 more with `climate_indices_enabled` (`mirror-lag-indices`, ≈ $0.10; `climate_indices.tf`), and 1 more with `c3s_enabled` (`mirror-lag-c3s`, ≈ $0.10; `c3s.tf`), and 1 more with `billing_provider = "stripe"` (`billing-orphan-failed`, its log metric filter on the API's log group, ≈ $0.10; docs/deployment.md § Billing alarms) (incl. the CloudFront request-flood, egress (bytes) and WAF blocked-requests alarms in us-east-1, the self-check-failed, mail-send-failed, run-stamp-drift, unhandled-error, client-error, login-failed, job-dead, feed-fetch-failed and report-render-failed log metric filters, the jobs backlog, alert-storm and alert-mail-failure embedded metrics, worker throttles, the worker heartbeat and tick-delivery failures, the six DLQ new-arrival alarms (jobs, the two feed and two render DLQs, mail-events; one metric each, metric math is free), fetcher errors and throttles, the fetch-requests and render-requests message age, renderer errors, throttles and duration, RDS CPU surplus credits charged), logs, RDS log export | ~4.30 |
 | Budgets (monthly + daily: an account's first two are free) and Cost Anomaly Detection (free) | 0 |
 | CloudFront (PriceClass_All), CF Functions, S3, Lambda (incl. the fetcher: a daily CHIRPS feed is ~5 s at 512 MB; the renderer: ~5 s at 2 GB ≈ $0.0002 a PDF) | ~0 (free tiers; Lambda at 1 GB × 10k s ≈ $0.13) |
 | **Total** | **≈ $64** (list prices checked 2026-10-04; the database's KMS key added $1.00, the data feeds added ≈ $1.00, server-side reports ≈ $1.30–1.50, the runtime secrets $1.20, the site-wide backstop, sign-in CAPTCHA, tiles and elevation-model rules $1.00 each, the S3 endpoint $7.30) |
@@ -681,34 +736,35 @@ instead of the endpoints would cost more (~$33 + data), and the fetcher
 Lambda outside the VPC (WP-2.10) is what keeps step 2's internet fetches from
 needing one.
 
-**The assistant (`assistant_enabled`, off by default) adds ≈ $10.90 a month
+**The assistant (`assistant_enabled`, off by default) adds ≈ $10.80 a month
 fixed**, before any model spend, in af-south-1:
 
 | Item | $/month |
 | --- | --- |
-| bedrock-runtime interface endpoint, 1 AZ (`bedrock_endpoint_az_count`; $0.01309/h, ~$7.30 in us-east-1) | 9.56 |
-| Its runtime secret (`secrets.tf`) | 0.40 |
-| Its budget (`water-management-assistant`, a third budget: $0.02/day past the free two) | 0.62 |
-| CloudWatch: 7 essential alarms (errors, throttles, charge-failed, provider-failed, tokens-hourly, free-pool 50% and 80%) and 5 log metrics, 1 more alarm on the full tier (duration p95) | ~0.30–0.40 |
-| Lambda (`water-management-assistant`, 1 GB arm64: a turn of ~15 s ≈ $0.0003) | ~0 |
-| **Assistant fixed** | **≈ $10.90** |
+| `lambda` interface endpoint, 1 AZ (`lambda_endpoint_az_count`; $0.01309/h per AZ, AWS Price List API, AmazonVPC af-south-1, `AFS1-VpcEndpoint-Hours`, publication 2026-11-30; plus $0.01/GB processed). It replaced the bedrock-runtime endpoint one for one, at the same hourly price | 9.56 |
+| Its two runtime secrets (the assistant's and the model proxy's, `secrets.tf`) | 0.80 |
+| CloudWatch: 9 essential alarms (errors, throttles, charge-failed, provider-failed, tokens-hourly, free-pool 50% and 80%, the proxy's errors and throttles) and 5 log metrics, 1 more alarm on the full tier (duration p95) | ~0.40–0.50 |
+| Lambda (`water-management-assistant`, 1 GB arm64: a turn of ~15 s ≈ $0.0003; the proxy, 256 MB, waiting on the model for most of it) | ~0 |
+| **Assistant fixed** | **≈ $10.80** |
 
-Model spend comes on top, billed through AWS Marketplace: Claude Sonnet 5.5
-through the global profile is $2.00 per million input and $10.00 per million
-output tokens from af-south-1 (AWS Price List API, read 2026-10-27), about
+Model spend comes on top, **billed by Anthropic, not AWS**: Claude Sonnet
+5.5 on the Anthropic API is $2 per million input and $10 per million
+output tokens under the default global inference routing (Anthropic's
+pricing page, read 2026-12-01; US-only `inference_geo` would be 1.1×), about
 $0.10 for a typical turn and capped per project, per person and
 deployment-wide in weighted tokens (input + 5 × output, so dollars at the
 input price; [docs/deployment.md § The
 assistant](../docs/deployment.md#the-assistant)). The deployment-wide cap
 defaults to `assistant_budget_monthly_usd` ($100, 50 M weighted tokens) at
-that price, and the assistant's budget alerts on it. **With the assistant on,
-raise `budget_monthly_usd` to $110 + `assistant_budget_monthly_usd` (≈ $210
-on the defaults)**: the idle becomes ≈ $88, exactly the $110 budget's ACTUAL 80%
-line, and the model spend counts toward the account total too, so the
-default would alert every month. The worst case AWS bounds is the
-assistant's own Lambda at its reserved concurrency (2 × 1 GB all month,
-≈ $106 with requests); the model spend is bounded by the app's caps, and
-`assistant-tokens-hourly` reports it within the hour.
+that price, and the Anthropic workspace's monthly spend limit, set to the
+same figure, is the bill's backstop. **With the assistant on, raise
+`budget_monthly_usd` by ~$10 (≈ $120 on the defaults)** for the fixed cost
+above: the idle becomes ≈ $87, a dollar under the $110 budget's ACTUAL 80%
+line. The worst case AWS bounds is the assistant's own Lambda at its
+reserved concurrency (2 × 1 GB all month, ≈ $106 with requests) plus the
+proxy's (2 × 256 MB, ≈ $27); the model spend is bounded by the app's caps
+and the workspace limit, and `assistant-tokens-hourly` reports it within
+the hour.
 
 These are the minimal (default) figures. The full, highly available
 configuration (Multi-AZ `db.t4g.small`, endpoints in 2 AZs, ≈ $166 in
@@ -729,7 +785,7 @@ alarms are what bound and report a runaway while it happens.
 | Monthly, ACTUAL 80% | the month's spend passes $88 (on the default $110) | Early warning, set above the idle so it doesn't fire every month. |
 | Monthly, ACTUAL 100% | the month's spend passes the budget | |
 | Monthly, FORECASTED 100% | AWS forecasts the month past the budget | Needs ~5 weeks of cost history, so it is silent through the first month. |
-| Assistant, ACTUAL 80% and 100% | the month's AWS Marketplace charges (the model's spend) pass `assistant_budget_monthly_usd` ($100) | Only with `assistant_enabled`. A third budget, ~$0.62 a month. Marketplace charges lag a further 12–24 h; `assistant-tokens-hourly` is the real-time signal. `postapply-check.sh`'s `assistant-budget` confirms the filter catches the charge. |
+| The assistant's model spend | not an AWS budget | Anthropic bills the model, so no AWS budget sees it: the Anthropic workspace's monthly spend limit (set to `assistant_budget_monthly_usd`) is the backstop, the app's caps and `assistant-tokens-hourly` the real-time signal. |
 | Cost Anomaly Detection | one service's spend jumps, total impact ≥ `cost_anomaly_threshold_usd` (off by default; set $10 after the first apply, [§ Operator steps](#operator-steps) step 11) | AWS-services monitor, free, needs ~10 days of history. Off for the first apply because an account holds one services monitor and AWS may have made it already. |
 
 Each topic's policy admits only this account (`aws:SourceAccount`, plus
@@ -778,9 +834,10 @@ Claude does not run any of these, and none of them print a secret. Replace
    concurrent-executions quota is 10 and AWS keeps 10 unreserved, so any
    reservation fails until it is raised. The quota must cover the sum of the
    reservations plus 10: at the defaults 25 (API) + 1 (migrate) + 8 (worker)
-   + 2 (fetcher) + 2 (renderer) + 2 (mirror ingest) + 2 (assistant, counted
-   by the pre-apply check even while `assistant_enabled` is false) + 10 =
-   **52**. Ask for 1000 (the usual
+   + 2 (fetcher) + 2 (renderer) + 2 (mirror ingest) + 2 (assistant) + 2 (its
+   model proxy, the same `assistant_reserved_concurrency`; both counted by
+   the pre-apply check even while `assistant_enabled` is false) + 10 =
+   **54**. Ask for 1000 (the usual
    default) and wait for it to be granted before planning the first apply.
    **Raising a reservation on a live account** (issue #541 took the API
    from 10 to 25, so 33 → 48) needs the same check first: an apply asking

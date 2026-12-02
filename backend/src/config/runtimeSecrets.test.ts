@@ -66,6 +66,26 @@ describe('loadRuntimeSecrets', () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
+	it('the model proxy reads only the Anthropic key, and the assistant no model key at all', async () => {
+		expect(RUNTIME_SECRETS.model).toEqual(['ANTHROPIC_API_KEY']);
+		expect(RUNTIME_SECRETS.assistant).not.toContain('ANTHROPIC_API_KEY');
+		const key = { ANTHROPIC_API_KEY: 'sk-ant-key-that-must-never-be-printed-0000' };
+		const env: Record<string, string | undefined> = lambdaEnv();
+		await loadRuntimeSecrets('model', env, serve(key));
+		expect(env.ANTHROPIC_API_KEY).toBe(key.ANTHROPIC_API_KEY);
+		// A secret that carries another role's keys is refused, naming the keys only.
+		const err = await loadRuntimeSecrets('model', lambdaEnv(), serve({ ...key, DATABASE_URL: 'postgresql://must-never-be-printed' })).then(
+			() => null,
+			(e: unknown) => e as Error
+		);
+		expect(err?.message).toMatch(/refusing to start the model Lambda: its runtime secret holds keys this Lambda must not have: DATABASE_URL/);
+		expect(err?.message).not.toContain('must-never-be-printed');
+		// The key in the environment, where GetFunctionConfiguration reads it, is refused before the secret is read.
+		const fetch = serve(key);
+		await expect(loadRuntimeSecrets('model', lambdaEnv({ ANTHROPIC_API_KEY: key.ANTHROPIC_API_KEY }), fetch)).rejects.toThrow(/in the function's environment.*ANTHROPIC_API_KEY/);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it('the fetcher reads its private key only with STATION_API_FEEDS=on, and then fails closed like any role', async () => {
 		const key = { FEED_CREDENTIAL_PRIVATE_KEY: 'feed-key-that-must-never-be-printed-000000' };
 		const env: Record<string, string | undefined> = lambdaEnv({ STATION_API_FEEDS: 'on' });

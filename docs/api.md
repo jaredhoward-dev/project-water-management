@@ -4469,8 +4469,9 @@ window is refused there, the quick plan standing.
 A chat about one project's model and results, answered by a model from the
 project's own data (issue #610, `backend/src/assistant/`,
 [architecture.md § Assistant](./architecture.md#assistant)). Off unless the
-server's `ASSISTANT_PROVIDER` names one (`mock`, `ollama`, `anthropic`,
-`bedrock`; `off` is the default). Viewers and above chat; farmers and
+server's `ASSISTANT_PROVIDER` names one (`mock`, `ollama`, `anthropic`;
+`off` is the default; production uses `anthropic` through the model proxy,
+[deployment.md § The assistant](./deployment.md#the-assistant)). Viewers and above chat; farmers and
 contributors get `403`, a stranger `404`. The assistant only reads: a
 recommendation comes back as a `proposal` event, which the Settings page
 loads into its draft and an editor saves with the normal `PATCH

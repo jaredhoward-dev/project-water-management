@@ -45,24 +45,26 @@
 #                    one-click unsubscribes and logger pushes).
 #   assistant-*      Only while the assistant's Lambda exists (assistant_enabled;
 #                    lambda get-function-configuration, ResourceNotFound means
-#                    off and skips them):
-#     assistant-logging  Bedrock model invocation logging is off in <region>:
-#                    get-model-invocation-logging-configuration returns no
-#                    loggingConfig. It is an account-level setting Terraform
-#                    doesn't manage (its resource can only turn logging on),
-#                    and turned on it would keep every prompt, tool result
-#                    and answer, which the privacy notice says nothing does
-#                    (docs/security.md § Assistant). FAILS if any is set.
-#     assistant-budget   The assistant's budget (alarms.tf, BillingEntity =
-#                    AWS Marketplace) has seen a charge this month. WARN until
-#                    it has: billing lags a day or two after the first model
-#                    call, so re-run then; still $0 days after real use means
-#                    the filter doesn't catch the model's charge (Cost
-#                    Explorer, group by Billing entity, says where it went).
-#     assistant-quota    Records the account's Bedrock tokens-per-minute quota
-#                    for the model's cross-Region profile (Service Quotas),
-#                    the ceiling on what the assistant can spend a minute.
-#                    WARN if no such quota is listed.
+#                    off and skips them). Names and settings only: no
+#                    environment value but the provider, the model and the
+#                    proxy's name is printed.
+#     assistant-config   The assistant calls the model through its proxy:
+#                    ASSISTANT_PROVIDER=anthropic and ASSISTANT_MODEL_FUNCTION
+#                    = <project>-assistant-model (assistant.tf). FAILS
+#                    otherwise (a stale Bedrock configuration, or the
+#                    proxy's name missing).
+#     assistant-model    The model proxy (<project>-assistant-model) exists,
+#                    outside any VPC (no VpcConfig.VpcId), with
+#                    ASSISTANT_PROVIDER=anthropic, the assistant's
+#                    ASSISTANT_MODEL, and exactly the environment names
+#                    Terraform sets (RUNTIME_SECRET_ARN, RUNTIME_SECRET_VERSION,
+#                    ASSISTANT_PROVIDER, ASSISTANT_MODEL,
+#                    ASSISTANT_MAX_OUTPUT_TOKENS): in particular no
+#                    ANTHROPIC_API_KEY, which lives in its runtime secret.
+#                    FAILS otherwise, naming the names (never the values).
+#                    The Anthropic workspace's spend limit is not an AWS
+#                    setting and can't be checked here (infra/README.md §
+#                    The assistant).
 #
 # --rds-event-test (opt-in; it changes nothing either): the topic policy lets
 # events.rds.amazonaws.com publish only with aws:SourceAccount = this account
@@ -96,7 +98,7 @@ topic="$project-prod-alerts"
 repo="$project-renderer"
 api_function="$project-backend"
 assistant_function="$project-assistant"
-assistant_budget="$project-assistant"
+model_function="$project-assistant-model"
 
 usage() {
 	sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' >&2
@@ -353,54 +355,34 @@ elif ! grep -q 'ResourceNotFoundException' "$errfile"; then
 fi
 
 if [ "$assistant" = 1 ]; then
-	if out="$(aws_in "$region" bedrock get-model-invocation-logging-configuration)"; then
-		if jq -e '.loggingConfig // empty | length > 0' <<<"$out" >/dev/null; then
-			dests="$(jq -r '.loggingConfig | [(if .cloudWatchConfig then "CloudWatch Logs" else empty end), (if .s3Config then "S3" else empty end)] | join(" and ") | if . == "" then "a destination" else . end' <<<"$out")"
-			fail assistant-logging "Bedrock model invocation logging is ON in $region (to $dests): every prompt and answer is kept, against the privacy notice. Turn it off: aws bedrock delete-model-invocation-logging-configuration --region $region (docs/deployment.md § The assistant)"
-		else
-			pass assistant-logging "Bedrock model invocation logging is off in $region"
-		fi
+	provider="$(jq -r '.Environment.Variables.ASSISTANT_PROVIDER // empty' <<<"$out")"
+	via="$(jq -r '.Environment.Variables.ASSISTANT_MODEL_FUNCTION // empty' <<<"$out")"
+	if [ "$provider" = "anthropic" ] && [ "$via" = "$model_function" ]; then
+		pass assistant-config "$assistant_function calls ${model:-its model} through $model_function"
 	else
-		fail assistant-logging "get-model-invocation-logging-configuration failed: $(last_error)"
+		fail assistant-config "$assistant_function has ASSISTANT_PROVIDER '${provider:-unset}' and ASSISTANT_MODEL_FUNCTION '${via:-unset}', expected anthropic and $model_function (assistant.tf; apply again)"
 	fi
 
-	if [ -z "$account" ]; then
-		fail assistant-budget "can't read the account ID (sts get-caller-identity)"
-	elif out="$(aws_in us-east-1 budgets describe-budget --account-id "$account" --budget-name "$assistant_budget")"; then
-		spent="$(jq -r '.Budget.CalculatedSpend.ActualSpend.Amount // "0"' <<<"$out")"
-		if jq -e --arg s "$spent" -n '($s | tonumber) > 0' >/dev/null 2>&1; then
-			pass assistant-budget "$assistant_budget has seen \$$spent of AWS Marketplace charges this month: its filter catches the model's charge"
+	# The proxy's settings: their names, and only the non-secret values.
+	want="ASSISTANT_MAX_OUTPUT_TOKENS,ASSISTANT_MODEL,ASSISTANT_PROVIDER,RUNTIME_SECRET_ARN,RUNTIME_SECRET_VERSION"
+	if mout="$(aws_in "$region" lambda get-function-configuration --function-name "$model_function")"; then
+		names="$(jq -r '.Environment.Variables // {} | keys | join(",")' <<<"$mout")"
+		vpc="$(jq -r '.VpcConfig.VpcId // empty' <<<"$mout")"
+		mprovider="$(jq -r '.Environment.Variables.ASSISTANT_PROVIDER // empty' <<<"$mout")"
+		mmodel="$(jq -r '.Environment.Variables.ASSISTANT_MODEL // empty' <<<"$mout")"
+		problems=()
+		[ -z "$vpc" ] || problems+=("it is in a VPC (it must reach api.anthropic.com outside one)")
+		[ "$names" = "$want" ] || problems+=("its environment names are [$names], expected [$want]")
+		[ "$mprovider" = "anthropic" ] || problems+=("ASSISTANT_PROVIDER is '${mprovider:-unset}', expected anthropic")
+		[ "$mmodel" = "$model" ] || problems+=("ASSISTANT_MODEL is '${mmodel:-unset}', the assistant's is '${model:-unset}'")
+		if [ "${#problems[@]}" -eq 0 ]; then
+			pass assistant-model "$model_function is outside the VPC, calls $mmodel, and holds no key in its environment"
 		else
-			warn assistant-budget "$assistant_budget has seen \$0 this month. Billing lags a day or two after the first model call: re-run then. Still \$0 days after real use means its BillingEntity = AWS Marketplace filter misses the charge (Cost Explorer, group by Billing entity; alarms.tf aws_budgets_budget.assistant)"
-		fi
-	elif grep -q 'NotFoundException' "$errfile"; then
-		warn assistant-budget "no $assistant_budget budget (assistant_budget_monthly_usd or budget_monthly_usd is 0): nothing reports the model's spend in dollars"
-	else
-		fail assistant-budget "$assistant_budget: $(last_error)"
-	fi
-
-	# The model's words as Service Quotas names them: claude-sonnet-5-5 -> "claude sonnet 5.5".
-	base="${model#*anthropic.}"
-	words="$(sed -E 's/-([0-9]+)-([0-9]+)$/ \1.\2/; s/-/ /g' <<<"$base")"
-	case "${model%%.*}" in
-	global) scope="Global cross-region" ;;
-	anthropic) scope="On-demand" ;;
-	*) scope="Cross-region" ;;
-	esac
-	if [ -z "$model" ]; then
-		warn assistant-quota "$assistant_function has no ASSISTANT_MODEL: can't tell which quota applies"
-	elif out="$(aws_in "$region" service-quotas list-service-quotas --service-code bedrock)"; then
-		found="$(jq -r --arg w "$words" --arg scope "$scope" '
-			[.Quotas[]? | select((.QuotaName | ascii_downcase) as $n
-				| ($n | startswith($scope | ascii_downcase)) and ($n | contains("tokens per minute")) and ($n | contains($w | ascii_downcase)))
-			| "\(.QuotaName) = \(.Value | floor)"] | join("; ")' <<<"$out")"
-		if [ -n "$found" ]; then
-			pass assistant-quota "$found (record it: the most the assistant can spend a minute, output tokens counting 5x)"
-		else
-			warn assistant-quota "no \"$scope ... tokens per minute\" quota for $words in $region's Service Quotas: look it up in the console and record it (docs/deployment.md § The assistant)"
+			msg="$(printf '%s; ' "${problems[@]}")"
+			fail assistant-model "$model_function: ${msg%; } (assistant.tf)"
 		fi
 	else
-		fail assistant-quota "list-service-quotas failed: $(last_error)"
+		fail assistant-model "$model_function: $(last_error)"
 	fi
 fi
 

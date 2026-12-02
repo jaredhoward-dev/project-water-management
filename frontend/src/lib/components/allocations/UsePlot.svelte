@@ -90,7 +90,8 @@
 	});
 </script>
 
-<figure class="uplot" class:fit bind:clientWidth={boxW} data-testid="use-plot" data-width={fit ? W : undefined}>
+<!-- Not "uplot": uPlot's global stylesheet (loaded with any line chart) sets .uplot { width: min-content }. -->
+<figure class="use-plot" class:fit bind:clientWidth={boxW} data-testid="use-plot" data-width={fit ? W : undefined}>
 	<!-- A scroll box a keyboard can scroll (axe scrollable-region-focusable), as the preview tables. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="scroll" class:fixed={!fit} tabindex={fit ? undefined : 0} role={fit ? undefined : 'region'} aria-label={fit ? undefined : title}>
@@ -127,7 +128,7 @@
 </figure>
 
 <style>
-	.uplot {
+	.use-plot {
 		margin: 0.5rem 0;
 		min-width: 0;
 	}

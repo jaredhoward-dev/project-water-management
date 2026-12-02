@@ -226,9 +226,13 @@ test('the one-node sheet is wide enough for three fields a row, each section in 
 	const sheet = await openNodeForm(page, 'Upper farm');
 	expect((await sheet.boundingBox())!.width).toBeGreaterThan(900);
 
-	// Three dam fields share a row.
-	const ys = await Promise.all(['Capacity (m³)', 'Initial (%)', 'Minimum level (%)'].map(async (l) => (await sheet.getByLabel(l).boundingBox())!.y));
-	expect(new Set(ys.map(Math.round)).size).toBe(1);
+	// Three dam fields share a row. Their tops are read in one frame: read one by one, a section still
+	// opening above them moves the row between reads (CI, 2026-12-02: two rows reported, one on screen).
+	const fields = ['Capacity (m³)', 'Initial (%)', 'Minimum level (%)'].map((l) => sheet.getByLabel(l));
+	for (const f of fields) await expect(f).toBeVisible();
+	const handles = await Promise.all(fields.map((f) => f.elementHandle()));
+	const ys = await page.evaluate((els) => els.map((el) => Math.round(el!.getBoundingClientRect().top)), handles);
+	expect(new Set(ys).size).toBe(1);
 
 	// Sections are boxed apart: Dam's card ends before Routing's starts, with a gap between.
 	const cardOf = (title: string) => sheet.locator('details.sec').filter({ has: page.locator('summary > .sec-title', { hasText: new RegExp(`^${title}$`) }) });

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build and zip the five backend Lambdas, and bundle the sixth (the report
+# Build and zip the six backend Lambdas, and bundle the seventh (the report
 # renderer, a container image). Used by .github/workflows/deploy-backend.yml;
 # runnable locally from anywhere in the repo (needs `pnpm install` first).
 #
-#   infra/scripts/package-lambdas.sh            # → backend/dist/{lambda,migrate,worker,fetcher,assistant}.zip
+#   infra/scripts/package-lambdas.sh            # → backend/dist/{lambda,migrate,worker,fetcher,assistant,model}.zip
 #                                               #   + backend/dist/renderer/lambda-renderer.mjs
 #
 # Package layouts (they must match the handlers in infra/lambda.tf):
@@ -34,7 +34,12 @@
 #                                     (the API's app, the assistant's routes only)
 #     rds-global-bundle.pem
 #
-# playwright-core stays OUT of the API, worker, fetcher and assistant bundles (--external): only the
+#   model.zip                         handler lambda-model.handler (infra/assistant.tf)
+#     lambda-model.mjs                esbuild bundle of backend/src/lambda-model.ts, the
+#                                     assistant's model proxy outside the VPC
+#                                     (no database, so no CA bundle)
+#
+# playwright-core stays OUT of the API, worker, fetcher, assistant and model bundles (--external): only the
 # report renderer drives Chromium, and it ships as a container image with
 # playwright-core installed beside its bundle (backend/renderer.Dockerfile,
 # built by deploy-backend.yml). The API reaches the render code only through
@@ -42,6 +47,9 @@
 # to that Lambda (REPORT_RENDERER=sqs); the check at the end refuses a bundle
 # that pulled it in anyway.
 #
+# The assistant bundle includes @aws-sdk/client-lambda (it invokes the model
+# proxy), and the model bundle @anthropic-ai/sdk (the proxy calls the
+# Anthropic API), each from the lockfile like every other SDK here.
 # The API, worker and fetcher bundles include @aws-sdk/client-sqs (job wake-ups, feed queues) the
 # same way; the API and worker also @aws-sdk/client-s3 + the presigner (report
 # download links). The API bundle includes @aws-sdk/client-sesv2 (email), so production sends mail
@@ -100,8 +108,8 @@ esbuild() {
   mv "$outfile.map" "$maps/"
 }
 
-rm -rf "$out/lambda.zip" "$out/migrate.zip" "$out/worker.zip" "$out/fetcher.zip" "$out/assistant.zip" "$out/renderer" "$maps"
-mkdir -p "$out" "$maps" "$meta" "$stage/api" "$stage/migrate/dist" "$stage/migrate/migrations" "$stage/worker" "$stage/fetcher" "$stage/assistant"
+rm -rf "$out/lambda.zip" "$out/migrate.zip" "$out/worker.zip" "$out/fetcher.zip" "$out/assistant.zip" "$out/model.zip" "$out/renderer" "$maps"
+mkdir -p "$out" "$maps" "$meta" "$stage/api" "$stage/migrate/dist" "$stage/migrate/migrations" "$stage/worker" "$stage/fetcher" "$stage/assistant" "$stage/model"
 
 # --- API ---------------------------------------------------------------------
 esbuild api "$backend/src/lambda.ts" "$stage/api/lambda.mjs" --external:playwright-core
@@ -130,11 +138,18 @@ esbuild fetcher "$backend/src/lambda-fetcher.ts" "$stage/fetcher/lambda-fetcher.
 (cd "$stage/fetcher" && zip -q -9 -X -r "$out/fetcher.zip" .)
 
 # --- Assistant -------------------------------------------------------------------
-# The API's app behind its own Function URL (infra/assistant.tf). It calls
-# Bedrock through the SDK bundled here, like the API's SES and SQS clients.
+# The API's app behind its own Function URL (infra/assistant.tf). It invokes
+# the model proxy through the Lambda SDK bundled here, like the API's SES and
+# SQS clients.
 esbuild assistant "$backend/src/lambda-assistant.ts" "$stage/assistant/lambda-assistant.mjs" --external:playwright-core
 cp "$ca" "$stage/assistant/rds-global-bundle.pem"
 (cd "$stage/assistant" && zip -q -9 -X -r "$out/assistant.zip" .)
+
+# --- Model proxy -------------------------------------------------------------------
+# Outside the VPC, it holds the Anthropic key and calls the API for the
+# assistant (backend/src/lambda-model.ts). No database, so no CA bundle.
+esbuild model "$backend/src/lambda-model.ts" "$stage/model/lambda-model.mjs" --external:playwright-core
+(cd "$stage/model" && zip -q -9 -X -r "$out/model.zip" .)
 
 # guard <bundle> [--forbid|--forbid-static <package> <why>]…: refuse a bundle
 # whose metafile shows the package, either bundled (its files are inputs) or
@@ -154,13 +169,13 @@ guard() {
 # scripts/migrate-cli.ts, with the dev env loader), so nothing it bundles
 # imports dotenv.
 dotenv=(--forbid dotenv 'docs/STACK.md § Two backend entry points')
-# Nor may the API, worker, fetcher and assistant carry Chromium's driver (see above).
+# Nor may the API, worker, fetcher, assistant and model carry Chromium's driver (see above).
 # playwright-core is --external in all of them, so it is never an input: the
 # guard reads the output's imports, and refuses any but the lazy
 # `await import('playwright-core')` in src/reports/render.ts, which the API and
 # worker reach and which only runs where the package is installed.
 chromium=(--forbid-static playwright-core 'only the renderer image ships it' --forbid chromium-bidi 'only the renderer image ships it')
-# The fetcher and renderer have no database, so no pg (issue #34; lambda-fetcher.test.ts checks the import graph).
+# The fetcher, renderer and model proxy have no database, so no pg (issue #34; lambda-fetcher.test.ts checks the import graph).
 pg=(--forbid pg 'no database')
 
 guard api "${dotenv[@]}" "${chromium[@]}"
@@ -169,8 +184,9 @@ guard worker "${dotenv[@]}" "${chromium[@]}"
 guard fetcher "${dotenv[@]}" "${chromium[@]}" "${pg[@]}"
 guard renderer "${dotenv[@]}" "${pg[@]}"
 guard assistant "${dotenv[@]}" "${chromium[@]}"
+guard model "${dotenv[@]}" "${chromium[@]}" "${pg[@]}"
 
-for z in lambda migrate worker fetcher assistant; do
+for z in lambda migrate worker fetcher assistant model; do
   echo "== $z.zip ($(du -h "$out/$z.zip" | cut -f1))"
   unzip -Z1 "$out/$z.zip" | sed 's/^/   /'
 done
