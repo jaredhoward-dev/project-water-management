@@ -1177,10 +1177,14 @@
 	}
 	/* Field headers: every one bottom-aligned and right-aligned over its numbers,
 	   the label wrapping with its ⓘ kept at the end of the last line, and the
-	   unit on its own line below, so the header row reads as one even band. */
+	   unit on its own line below, so the header row reads as one even band.
+	   Its controls (each ⓘ, River to dam's unit) sit 12 px above the rows: the header is sticky, and a row
+	   scrolled part-way under it leaves its inputs a slice whose 24 px target circle must clear them (WCAG 2.5.8,
+	   axe's target-size from axe-core 4.14.1, PR #971; scenarios-page.spec.ts checks the gap). */
 	.net thead tr:last-child th,
 	.net thead th[rowspan] {
 		vertical-align: bottom;
+		padding-bottom: 12px;
 	}
 	.net th.fh {
 		text-align: right;
