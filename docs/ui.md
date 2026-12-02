@@ -1134,7 +1134,7 @@ which setup-checklist steps are links:
 | Role | Tabs shown |
 | --- | --- |
 | owner, editor | every tab |
-| viewer | Summary, EWR, Outputs, Hydrological units, Runs & results, Dams, Compare runs, Scenarios, Allocations, Data, Calibration, Project; Network, Crops, Transfers, Model settings and History behind a **Show model inputs** checkbox at the end of the sections list. Never Applications |
+| viewer, analyst | Summary, EWR, Outputs, Hydrological units, Runs & results, Dams, Compare runs, Scenarios, Allocations, Data, Calibration, Project; Network, Crops, Transfers, Model settings and History behind a **Show model inputs** checkbox at the end of the sections list. Never Applications |
 | contributor, farmer, none | Summary only (a farmer is redirected to `/farm/:id`, an applicant gets the Applicant view, [§ Applications](#applications-wp-33)) |
 
 Each tab is one entry in `TAB_GROUP` (`core`: everyone; `inputs`: the model
@@ -3188,7 +3188,8 @@ preview says so under its Name field and holds Import back. What is sent is
 the name as stored, whitespace runs one space and bidi controls dropped.
 
 **Role names** (issue #162): the UI uses one set of names for team and
-project roles, **Viewer / Editor / Owner**. A team role is shown by the
+project roles, **Viewer / Analyst / Editor / Owner** (Analyst: issue #960,
+`analyst` in both sets). A team role is shown by the
 project role it gives on every team project, so the API's team `member`
 reads "editor" and its `admin` "owner" (a project `contributor` reads
 "applicant"). Only the words differ; the API and database keep their values.
@@ -3212,7 +3213,7 @@ request per team after the list loads; no new endpoint), so a card shows
 its project and member counts at once and fills in the rest; if a
 portfolio fails the card says so and keeps its counts. The card grid
 auto-fills; a single team gets the full width with its projects beside the
-numbers. A **How teams work** panel beside the cards explains the three
+numbers. A **How teams work** panel beside the cards explains the four
 roles. *New team* stays in the header, and the empty state explains teams.
 
 **`/teams/:id`** leads with outcomes. The header has the team's name and
@@ -3243,13 +3244,15 @@ its `@` first, then only after a `.` (`EmailText` with `breakAfter="."`,
 "demo@example." / "com", and never after a hyphen in the name unless one part
 is wider than the line. Then the add-by-email form, pending invites and the
 roles list. Admins pick each member's role from
-**viewer / editor / owner** (the API's `viewer` / `member` / `admin`; the
-sole admin's viewer and editor options are disabled), and the page explains
-each role in a short list under the table: viewers read every team project,
-editors edit them, owners own them and manage the team. A team viewer doesn't get "New project"; the
+**viewer / analyst / editor / owner** (the API's `viewer` / `analyst` /
+`member` / `admin`; the sole admin's lower options are disabled), and the
+page explains each role in a short list under the table: viewers read every
+team project, analysts also make and run scenarios on them (never changing
+the model, its data or its base runs), editors edit them, owners own them
+and manage the team. A team viewer or analyst doesn't get "New project"; the
 New project dialog and the Summary's *Move to* list offer only teams where
-you're a member or admin, and copying a team project you only view makes a
-personal copy (the Copy dialog says so). On a team project, the *Move to*
+you're a member or admin, and copying a team project you only view (or
+analyse) makes a personal copy (the Copy dialog says so). On a team project, the *Move to*
 list shows only to an admin of its team; any other owner sees "Only an admin
 of <team> can move it out of the team" in its place (issue #900). A team
 admin who owns it only through the team may choose Personal: the move keeps
@@ -13179,7 +13182,13 @@ Issue #18 stage D, WP-3.2 ([scenarios.md](./scenarios.md)):
 named list of changes (ops) on a base run, run and compared without copying
 the project. Viewers read every scenario and its comparison; farmers never
 see the tab (the workspace sends them to the farm page, and the API refuses
-them scenarios).
+them scenarios). An **analyst** (issue #960) gets **+ New scenario** and
+**Start a scenario** as an editor does and **Run scenario** on every team
+scenario; on the ones they made, Rename, the changes, the proposer's units,
+the WULA reference, the statement, **Rebase…** and **Delete scenario**
+while it is a draft; never the status moves (Submit, Withdraw, Back to
+draft), the mitigation alternatives or the yield (`ScenarioEditor`'s
+`canChange`, `canMove`, `canRun`).
 
 - **Layout** (issue #17, option A; the Dams and Hydrological units pattern of a
   list beside the picked item): the section header's context line counts
@@ -16855,7 +16864,10 @@ signed in or out, for someone outside the project, on a phone first.
 ## Viewers
 
 Viewers see a "View only" note in the section header's notice line, on every
-section, and their role badge in the sidebar. Inputs render as plain values
+section, and their role badge in the sidebar. An analyst (issue #960) gets
+the viewer's workspace with an "Analyst." note in its place ("You can
+explore every input and result, and make and run scenarios"), plus the
+Scenarios tab's actions below. Inputs render as plain values
 instead of greyed-out fields, except checkboxes and radios, which keep their
 mark so a viewer can see which option is chosen (the rule once matched radios
 too, which are always `:read-only`, and drew no circle; issue #586). There are no move handles, drag targets, Add

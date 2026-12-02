@@ -37,6 +37,7 @@
 		projectId,
 		runs,
 		canEdit,
+		analyst = false,
 		actsForAuthority = false,
 		applicant = false,
 		publishedRunId = null,
@@ -46,6 +47,8 @@
 		projectId: string;
 		runs: RunMeta[] | null;
 		canEdit: boolean;
+		/** The caller is an analyst (issue #960): they make and run team scenarios, and change only the ones they made. */
+		analyst?: boolean;
 		/** The caller acts for the responsible authority (163): they record its decision on an application. */
 		actsForAuthority?: boolean;
 		/** The caller is an applicant: applications only, on the published run. */
@@ -224,11 +227,13 @@
 	}
 	// --- the create dialog, open while the URL says `new` (Back closes it) ---
 	const newParam = $derived(page.url.searchParams.has('new'));
-	/** Who may start one here: an editor with a run to start from, or an applicant once a baseline is published. */
-	const canCreate = $derived(applicant ? !!publishedRunId : canEdit && bases.length > 0);
+	/** Who makes team scenarios: an editor or an analyst. */
+	const makesScenarios = $derived(canEdit || analyst);
+	/** Who may start one here: an editor or analyst with a run to start from, or an applicant once a baseline is published. */
+	const canCreate = $derived(applicant ? !!publishedRunId : makesScenarios && bases.length > 0);
 	let createOpen = $state(false);
 	$effect(() => {
-		createOpen = newParam && (applicant || canEdit);
+		createOpen = newParam && (applicant || makesScenarios);
 	});
 	$effect(() => {
 		// Closed (Cancel, Esc, the ✕): drop `new` in place.
@@ -276,7 +281,7 @@
 </script>
 
 {#snippet headerContext()}<span data-testid="scenarios-summary">{summary}</span>{/snippet}
-{#snippet headerActions()}{#if canEdit && bases.length}<a class="btn" href={newHref}>+ New scenario</a>{/if}{/snippet}
+{#snippet headerActions()}{#if makesScenarios && bases.length}<a class="btn" href={newHref}>+ New scenario</a>{/if}{/snippet}
 
 <div class="scenarios-page" data-testid="scenarios-page">
 <div class="layout" bind:this={layoutEl}>
@@ -309,7 +314,7 @@
 							? 'No applications yet. An application is a set of changes to the published baseline (a bigger dam, a new crop) that you run and then submit to the assessors.'
 							: 'No scenarios yet. A scenario changes the published baseline without copying it.'}
 					</p>
-					{#if !applicant && canEdit}
+					{#if !applicant && makesScenarios}
 						{#if bases.length}
 							<a class="btn btn-primary" href={newHref}>Start a scenario</a>
 						{:else}
@@ -332,7 +337,7 @@
 			{:else}
 			<LoadState loading={detailLoading && !detail} error={detailError} retry={() => selectedId && loadDetail(selectedId)}>
 				{#if detail}
-					<ScenarioEditor {projectId} data={detail} runs={runs ?? []} {canEdit} {actsForAuthority} {applicant} onchange={changed} ondeleted={deleted} onran={ran} />
+					<ScenarioEditor {projectId} data={detail} runs={runs ?? []} {canEdit} {analyst} {actsForAuthority} {applicant} onchange={changed} ondeleted={deleted} onran={ran} />
 				{/if}
 			</LoadState>
 			{/if}

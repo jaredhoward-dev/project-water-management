@@ -96,6 +96,8 @@ describe('email templates', () => {
 		expect(t('member')).toContain('as an editor.');
 		expect(t('admin')).toContain('as an owner.');
 		expect(roleName('member')).toBe('editor');
+		// An analyst (issue #960), project or team, reads as the UI's label.
+		expect(roleName('analyst')).toBe('analyst');
 	});
 
 	it('escapeHtml covers the five HTML metacharacters', () => {

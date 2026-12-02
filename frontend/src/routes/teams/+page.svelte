@@ -163,6 +163,7 @@
 				<p class="small">A team owns catchments together: everyone in it gets the team's projects, as the role they hold.</p>
 				<dl class="roles">
 					<div><dt>{roleTitle('viewer')}</dt><dd>Reads every team project and its runs, but can't change or run anything.</dd></div>
+					<div><dt>{roleTitle('analyst')}</dt><dd>Reads every team project and makes and runs scenarios on it, but can't change the model, its data or its base runs.</dd></div>
 					<div><dt>{roleTitle('member')}</dt><dd>Edits every team project: model, data and runs.</dd></div>
 					<div><dt>{roleTitle('admin')}</dt><dd>Owns every team project (delete, share, move) and manages the team.</dd></div>
 				</dl>

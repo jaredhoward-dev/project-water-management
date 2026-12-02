@@ -9,7 +9,10 @@
 // back. What each may change is listed by table (an owner-side WHERE, as
 // scenarios/applicant.security.db.test.ts does for an applicant): their own
 // notes, their own alert preferences, and leaving the project. Anything else
-// they reach fails the sweep. The removed viewer must also read nothing.
+// they reach fails the sweep. The removed viewer must also read nothing. An
+// analyst (434/435, issue #960) may also change and delete the team
+// scenarios they made (ANALYST_CHANGE), never anyone else's, nor any row of
+// the model, its data or its runs, theirs included.
 //
 // The UPDATE sets a column the app role may update (__tests__/rlsProbe.ts),
 // so it reaches the policy on the tables whose grants leave out project_id
@@ -38,9 +41,16 @@ const BELOW_EDITOR_CHANGE: Record<string, { update?: string; delete?: string }> 
 	project_member: { delete: `user_id = $2` }
 };
 
+/** An analyst: what a viewer may, plus their own team scenarios (435's scenario_update_analyst, a draft; scenario_delete_analyst). */
+const ANALYST_CHANGE: Record<string, { update?: string; delete?: string }> = {
+	...BELOW_EDITOR_CHANGE,
+	scenario: { update: `owner_user_id = $2 AND origin = 'team' AND status = 'draft'`, delete: `owner_user_id = $2 AND origin = 'team' AND status = 'draft'` }
+};
+
 type Row = { k: string };
 let c: LadderCtx;
 let leaver: User;
+let analyst: User;
 let tables: { t: string; key: string }[] = [];
 let columns: Map<string, string[]>;
 
@@ -91,13 +101,13 @@ async function sweep(userId: string): Promise<Map<string, string[]>> {
 	return reached;
 }
 
-/** The rows `userId` reached that BELOW_EDITOR_CHANGE doesn't give them. */
-async function beyondTheirOwn(userId: string, reached: Map<string, string[]>) {
+/** The rows `userId` reached that `may` (BELOW_EDITOR_CHANGE by default) doesn't give them. */
+async function beyondTheirOwn(userId: string, reached: Map<string, string[]>, may = BELOW_EDITOR_CHANGE) {
 	const wrong: string[] = [];
 	for (const [what, keys] of reached) {
 		const [verb, t] = what.split(' ') as ['update' | 'delete', string];
 		const key = tables.find((x) => x.t === t)!.key;
-		const allowed = await ownerKeys(t, key, BELOW_EDITOR_CHANGE[t]?.[verb] ?? 'false', userId);
+		const allowed = await ownerKeys(t, key, may[t]?.[verb] ?? 'false', userId);
 		const extra = keys.filter((k) => !allowed.has(k));
 		if (extra.length) wrong.push(`${what}: ${extra.length} row(s) not theirs, e.g. ${extra[0]}`);
 	}
@@ -139,6 +149,12 @@ beforeAll(async () => {
 	await ok(c.editor, 'POST', '/notes', { body: 'Editor note' });
 	await ok(c.editor, 'POST', '/scenarios', { name: 'Editor scenario', baseRunId: c.runId, ops: [] });
 	expect((await c.viewer.call('PUT', `/me/alerts/${c.projectId}`, { items: [{ kind: 'all', mode: 'immediate' }] })).status).toBe(200);
+	// An analyst with a team scenario of their own, run (its run and series are theirs), and a note.
+	analyst = await signUp('Banalyst');
+	await ok(c.owner, 'POST', '/members', { email: analyst.email, role: 'analyst' });
+	const own = (await ok(analyst, 'POST', '/scenarios', { name: 'Analyst scenario', baseRunId: c.runId, ops: [] })).scenario.id as string;
+	await ok(analyst, 'POST', `/scenarios/${own}/runs`, {});
+	await ok(analyst, 'POST', '/notes', { body: 'Analyst note' });
 	// A viewer who writes a note and alert preferences, and is removed later.
 	leaver = await signUp('Bleaver');
 	await ok(c.owner, 'POST', '/members', { email: leaver.email, role: 'viewer' });
@@ -213,6 +229,17 @@ describe('below editor, RLS lets each change only their own rows', () => {
 		const reached = await sweep(c.viewer.id);
 		expect(await beyondTheirOwn(c.viewer.id, reached)).toEqual([]);
 		expect([...reached.keys()]).toEqual(expect.arrayContaining(['update note', 'update alert_subscription', 'delete alert_subscription', 'delete project_member']));
+	});
+
+	it('an analyst: a viewer’s own rows and their own team scenario, never the owner’s scenario, a run or a series (positive control: they reach theirs)', async () => {
+		const reached = await sweep(analyst.id);
+		expect(await beyondTheirOwn(analyst.id, reached, ANALYST_CHANGE)).toEqual([]);
+		expect([...reached.keys()]).toEqual(expect.arrayContaining(['update note', 'update scenario', 'delete scenario', 'delete project_member']));
+		// Their scenario run's rows are written once, never changed or deleted by them through RLS.
+		for (const t of ['model_run', 'run_series', 'run_input_series']) {
+			expect(reached.has(`update ${t}`), t).toBe(false);
+			expect(reached.has(`delete ${t}`), t).toBe(false);
+		}
 	});
 
 	it('a farmer: their own note, and leaving (positive control: they reach those)', async () => {

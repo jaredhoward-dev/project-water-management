@@ -397,3 +397,20 @@ export async function trimApplicationRuns(db: Db, projectId: string, scenarioId:
 	const { rows } = await db.query<{ id: string }>('SELECT t AS id FROM app_trim_application_runs($1, $2, $3) AS t', [projectId, scenarioId, keep]);
 	return rows.map((r) => r.id);
 }
+
+/** Most scenario runs an analyst keeps in a project (the newest; kept runs aside): they can't trim the project's runs. */
+export const ANALYST_RUNS_KEPT = 10;
+
+/**
+ * Keep an analyst's newest ANALYST_RUNS_KEPT scenario runs in the project, as
+ * that analyst (app_trim_analyst_runs, 435: SECURITY DEFINER, since
+ * model_run_delete needs an editor; it deletes only the caller's own scenario
+ * runs, and nothing for anyone but an analyst). trimRuns would delete the
+ * project's oldest runs, an editor's base runs among them, which an analyst
+ * never changes. Returns the ids removed.
+ */
+export async function trimAnalystRuns(db: Db, projectId: string, keep = ANALYST_RUNS_KEPT): Promise<string[]> {
+	await lockProjectRuns(db, projectId);
+	const { rows } = await db.query<{ id: string }>('SELECT t AS id FROM app_trim_analyst_runs($1, $2) AS t', [projectId, keep]);
+	return rows.map((r) => r.id);
+}

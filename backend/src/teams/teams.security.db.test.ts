@@ -23,7 +23,7 @@ const MARKER = `team-sec-${crypto.randomUUID()}`;
  * below until it is given a row here, so a new role can't silently grant
  * anything (docs/security.md: "an unrecognised team role grants nothing").
  */
-const TEAM_TO_PROJECT: Record<string, string> = { viewer: 'viewer', member: 'editor', admin: 'owner' };
+const TEAM_TO_PROJECT: Record<string, string> = { viewer: 'viewer', analyst: 'analyst', member: 'editor', admin: 'owner' };
 
 const enumValues = async (type: string) =>
 	((await asOwner(`SELECT unnest(enum_range(NULL::${type}))::text AS v`)) as { v: string }[]).map((r) => r.v);
@@ -203,13 +203,15 @@ describe('team role → project role mapping', () => {
 });
 
 describe('team membership rows: no one raises their own access', () => {
-	it('a member or viewer cannot promote themselves, add anyone, or remove another member, even through RLS; an admin can', async () => {
+	it('a member, analyst or viewer cannot promote themselves, add anyone, or remove another member, even through RLS; an admin can', async () => {
 		const admin = await signUp('RowAdmin');
 		const teamId = (await admin.call('POST', '/teams', { name: 'Rows' })).body.team.id as string;
 		const member = await signUp('RowMember');
+		const analyst = await signUp('RowAnalyst');
 		const viewer = await signUp('RowViewer');
 		const stranger = await signUp('RowStranger');
 		await addToTeam(admin, teamId, member, 'member');
+		await addToTeam(admin, teamId, analyst, 'analyst');
 		await addToTeam(admin, teamId, viewer, 'viewer');
 
 		const attempt = async (userId: string, sql: string, params: unknown[]) =>
@@ -228,7 +230,7 @@ describe('team membership rows: no one raises their own access', () => {
 		const add = `INSERT INTO team_member (team_id, user_id, role) VALUES ($1, $2, 'admin')`;
 		const remove = `DELETE FROM team_member WHERE team_id = $1 AND user_id = $2`;
 
-		for (const u of [member, viewer]) {
+		for (const u of [member, analyst, viewer]) {
 			expect(await attempt(u.id, promote, [teamId, u.id])).toBe(0);
 			expect(await attempt(u.id, add, [teamId, stranger.id])).toBe('refused');
 			expect(await attempt(u.id, remove, [teamId, admin.id])).toBe(0);
@@ -237,7 +239,8 @@ describe('team membership rows: no one raises their own access', () => {
 		expect(await attempt(stranger.id, add, [teamId, stranger.id])).toBe('refused');
 		// The API agrees for the promotion (the rest is in teams.db.test.ts).
 		expect((await member.call('PATCH', `/teams/${teamId}/members/${member.id}`, { role: 'admin' })).status).toBe(403);
-		expect((await admin.call('GET', `/teams/${teamId}`)).body.members.map((m: { role: string }) => m.role)).toEqual(['admin', 'member', 'viewer']);
+		expect((await analyst.call('PATCH', `/teams/${teamId}/members/${analyst.id}`, { role: 'member' })).status).toBe(403);
+		expect((await admin.call('GET', `/teams/${teamId}`)).body.members.map((m: { role: string }) => m.role)).toEqual(['admin', 'member', 'analyst', 'viewer']);
 
 		// Positive control: the admin does each of them.
 		expect(await attempt(admin.id, promote, [teamId, member.id])).toBe(1);

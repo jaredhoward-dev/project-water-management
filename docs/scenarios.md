@@ -996,6 +996,40 @@ moving a node or inserting one mid-river, `crop.set` and removing a crop,
   (engine 1.107.0, § climate.delta); quantile delta mapping (daily) is a
   follow-up (engine-audit.md C1).
 
+## Who may do what
+
+| | Read | Make | Run | Edit, rebase, delete | Status moves |
+| --- | --- | --- | --- | --- | --- |
+| viewer | every team scenario | – | – | – | – |
+| analyst | every team scenario | team scenarios | any team scenario | only the ones they made, while a draft | – |
+| editor, owner | every team scenario | team scenarios | any | any team scenario | submit, withdraw, reopen, decide (team) |
+| contributor | their applications | applications | their applications | their applications | their applications' (§ Applications) |
+
+The **analyst** (issue #960, migrations 434/435) sits between viewer and
+editor: everything a viewer reads, plus the team scenarios above, and
+nothing of the baseline (model, series, settings, base runs), publications,
+packs, sign-offs, sweeps, mitigation alternatives or applications. The API
+checks it in `routes.ts` (`assertCanEdit` for edit, rebase and delete;
+`assertCanChange`, editors only on a team scenario, for status moves and
+alternatives; the runs route's `authorize`), and RLS holds the same
+underneath (`scenario_insert_analyst`, `scenario_update_analyst` on their own
+team draft, before and after, `scenario_delete_analyst`, and
+`model_run_insert_analyst` plus the series policies for their own scenario
+run; [data-model.md § Analysts](./data-model.md#analysts-434_analyst_rolesql-435_analyst_scopesql)).
+An analyst's scenario run is theirs (`created_by`) and is trimmed by their own
+cap, `ANALYST_RUNS_KEPT` (10) per project (`trimAnalystRuns`,
+`app_trim_analyst_runs`), never by `trimRuns`, which would delete an editor's
+base runs; an editor's later run still trims every run, theirs included.
+The cap is per analyst, so the project's stored runs can grow by up to 10
+for each analyst beyond its own 20 until an editor's run trims them. An
+analyst deletes only their own draft, and only while it holds nobody else's
+note, yield, alternative or decision event (a delete cascades to them past
+RLS; `409`). Kept from each farm's registered volume (#523 G1), an analyst writes no op
+that sets one (`403`) and doesn't replace the ops of a scenario that holds
+one (`409`); the runs and rebase answers drop those ops as GET does.
+Tests: `analyst.security.db.test.ts`, and the analyst's sweep in
+`projects/role-ladder.db.test.ts` and `projects/below-editor.security.db.test.ts`.
+
 ## Backend
 
 `backend/src/scenarios/`: `routes.ts` (the API below), `schema.ts` (request
@@ -1051,7 +1085,7 @@ bodies), `execute.ts` (`executeScenarioRun`).
   to its base is submitted, by `…/submit` or a team editor's `PATCH {
   status: 'submitted' }` alike (`422` with the problems), so nothing frozen
   is a scenario that can't run (§ 4 of the evidence report counts a
-  submitted one). On a team scenario any editor moves it;
+  submitted one). On a team scenario any editor moves it (never an analyst);
   on an application only its owner, and only an assessor decides it
   ([§ Applications](#applications-wp-33)).
 - **The base is cited** (`model_run_cited`), so it can't be deleted,
@@ -1085,7 +1119,8 @@ Migration `024_scenarios.sql`
 - Triggers: the base is a run of the same project and not a scenario run (live or orphaned); a
   run's scenario is its own project's; the owner is stamped from the session;
   a non-draft is frozen; status moves as above.
-- RLS: viewer read, editor write; **farmers read nothing** (a scenario's ops
+- RLS: viewer read, editor write (and an analyst their own team drafts,
+  435, § Who may do what); **farmers read nothing** (a scenario's ops
   and base name every farm; the catchment report makes the same call).
   `045_contributor_scope.sql` rewrote them for applications
   ([§ Applications](#applications-wp-33)): a team scenario keeps exactly these.

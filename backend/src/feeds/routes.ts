@@ -12,7 +12,7 @@ import { feedFetchDedupeKey } from '../jobs/handlers/feed-fetch.js';
 import { enqueueJob } from '../jobs/queue.js';
 import { wakeWorker } from '../jobs/wake.js';
 import { recordAudit } from '../history/record.js';
-import { requireRole, UUID } from '../projects/access.js';
+import { rank, requireRole, UUID } from '../projects/access.js';
 import { compareSeriesNames, dayText, provenanceKey, provenanceLabel, sameProvenance } from '@water-management/engine';
 import type { Db } from '../db/tx.js';
 import {
@@ -373,7 +373,7 @@ export const feedRoutes = new Hono<AuthEnv>()
 				stationApiFeeds: stationApiFeedsOn(),
 				rainCopy: copy,
 				canEdit: role === 'owner',
-				canRun: role !== 'viewer'
+				canRun: rank[role] >= rank.editor
 			});
 		});
 	})

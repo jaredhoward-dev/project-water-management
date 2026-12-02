@@ -41,7 +41,7 @@ export interface PortfolioProject {
 	id: string;
 	name: string;
 	/** The user's role on the project (never farmer: a farmer's projects are left out). */
-	role: 'viewer' | 'editor' | 'owner';
+	role: 'viewer' | 'analyst' | 'editor' | 'owner';
 	/** The project's time zone (058) and the calendar day there now: the day figuresAgeDays, stale and the feeds count to. */
 	timeZone: string;
 	today: string;

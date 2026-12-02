@@ -23,7 +23,7 @@
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { guardedGoto } from '#lib/nav/leaveGuard.js';
 	import { resolve } from '$app/paths';
-	import { api, ApiError, type ProjectSummary, type RunCompareResponse, type RunMeta } from '#lib/api/index.js';
+	import { api, ApiError, hasRole, type ProjectSummary, type RunCompareResponse, type RunMeta } from '#lib/api/index.js';
 	import { projectsLoader } from '#lib/components/projects/listLoad.js';
 	import LoadState from '#lib/components/common/LoadState.svelte';
 	import Lazy from '#lib/components/common/Lazy.svelte';
@@ -804,7 +804,7 @@
 						runB={data.b.run.id}
 						modelA={runoffModelOf(data.a)}
 						modelB={runoffModelOf(data.b)}
-						canEdit={(projects.find((p) => p.id === data!.b.project.id)?.role ?? 'viewer') !== 'viewer'}
+						canEdit={hasRole(projects.find((p) => p.id === data!.b.project.id)?.role, 'editor')}
 					/>
 				</div>
 

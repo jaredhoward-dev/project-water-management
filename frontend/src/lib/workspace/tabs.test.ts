@@ -24,7 +24,7 @@ import {
 	type TabId
 } from './tabs';
 
-const EVERY_ROLE: (Role | null | undefined)[] = ['owner', 'editor', 'viewer', 'contributor', 'farmer', null, undefined];
+const EVERY_ROLE: (Role | null | undefined)[] = ['owner', 'editor', 'analyst', 'viewer', 'contributor', 'farmer', null, undefined];
 // What the page renders (Applications is added where it's tested).
 const PAGE: TabId[] = ['overview', 'network', 'crops', 'transfers', 'series', 'settings', 'runs', 'scenarios', 'allocations', 'history'];
 
@@ -44,6 +44,11 @@ describe('visibleTabs', () => {
 		expect(visibleTabs('viewer')).toEqual(['overview', 'map', 'series', 'warnings', 'calibration', 'runs', 'river', 'outputs', 'supply', 'dams', 'scenarios', 'allocations', 'project']);
 		expect(visibleTabs('viewer', {}, PAGE)).toEqual(core);
 		expect(visibleTabs('viewer', { showModelInputs: false }, PAGE)).toEqual(core);
+	});
+
+	it('shows an analyst (issue #960) exactly what it shows a viewer, toggle on or off', () => {
+		for (const prefs of [{}, { showModelInputs: false }, { showModelInputs: true }])
+			expect(visibleTabs('analyst', prefs, [...PAGE, 'applications'])).toEqual(visibleTabs('viewer', prefs, [...PAGE, 'applications']));
 	});
 
 	it('gives a viewer every tab once "Show model inputs" is on', () => {
@@ -181,8 +186,8 @@ describe('withTabHidden', () => {
 });
 
 describe('hasModelInputsToggle', () => {
-	it('is offered to viewers only', () => {
-		expect(EVERY_ROLE.filter(hasModelInputsToggle)).toEqual(['viewer']);
+	it('is offered to viewers and analysts only', () => {
+		expect(EVERY_ROLE.filter(hasModelInputsToggle)).toEqual(['analyst', 'viewer']);
 	});
 });
 

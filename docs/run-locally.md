@@ -140,7 +140,8 @@ owner, WP-2.3; Sandspruit's with an advisory notice in English and
 Afrikaans), for two local demo
 users: `demo@example.com` and `analyst@example.com`, password `demo-password`
 (they exist only in your docker Postgres). The team "Demo Catchment
-Consultants" (demo is admin, analyst a member) owns Kleinberg and Droëvlei;
+Consultants" (demo is admin, analyst a member: the demo user's name, not the
+`analyst` role of issue #960, which no seed user holds) owns Kleinberg and Droëvlei;
 analyst owns Sandspruit and shares it with demo as a viewer; demo owns
 Oranje, seeded after the other three, so a database seeded before it gains it
 on the next `pnpm seed:examples`. Two demo

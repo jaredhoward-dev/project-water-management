@@ -137,11 +137,12 @@ test('a team viewer reads the team’s catchments but can’t add to the team', 
 	expect(await acceptInvites(reviewer.user.email, team.id)).toBe(1);
 	await page.reload();
 	await expect(page.getByLabel('Team role for Team reviewer')).toHaveValue('viewer');
-	// One set of role names across teams and projects (#162): the picker and the key say Viewer / Editor / Owner.
-	await expect(page.getByLabel('Role', { exact: true }).locator('option')).toHaveText(['viewer', 'editor', 'owner']);
-	await expect(page.getByRole('region', { name: 'Members' }).getByRole('term')).toHaveText(['Viewer', 'Editor', 'Owner']);
+	// One set of role names across teams and projects (#162): the picker and the key say Viewer / Analyst / Editor / Owner (#960).
+	await expect(page.getByLabel('Role', { exact: true }).locator('option')).toHaveText(['viewer', 'analyst', 'editor', 'owner']);
+	await expect(page.getByRole('region', { name: 'Members' }).getByRole('term')).toHaveText(['Viewer', 'Analyst', 'Editor', 'Owner']);
 	await expect(page.getByRole('region', { name: 'Members' }).getByRole('definition')).toHaveText([
 		"Reads every team project and its runs, but can't change or run anything.",
+		"Reads every team project and makes and runs scenarios on it, but can't change the model, its data or its base runs.",
 		'Edits every team project: model, data and runs.',
 		'Owns every team project (delete, share, move) and manages this team.'
 	]);
