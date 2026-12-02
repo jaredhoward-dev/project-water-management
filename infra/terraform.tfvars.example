@@ -197,26 +197,27 @@ report_download_signing_key = "2026-09"
 # waf_captcha_integration_url = "https://<id>.edge.captcha-sdk.awswaf.com/<id>/"
 
 # The AI assistant (assistant.tf, docs/deployment.md § The assistant). Off by
-# default. Before turning it on: the privacy notice names the model's
-# provider and region (it does from LEGAL_VERSION 2026-10-27), and the model
-# is enabled in the Bedrock console with one invocation from it
-# (docs/followups.md § Blocking releases). From af-south-1 Anthropic's models
-# are reachable only through the global inference profile, which may run a
-# request in any commercial AWS region (a POPIA s72 transfer, recorded in
-# docs/security.md). With it on, raise budget_monthly_usd by
-# assistant_budget_monthly_usd (210 on the defaults): the account budget
-# counts the model spend, and the assistant's ~$11 a month of fixed cost
-# would otherwise put the idle on its ACTUAL 80% line (infra/README.md § Cost).
+# default. Before turning it on: the privacy notice names Anthropic as the
+# model provider (docs/followups.md § Blocking releases), anthropic_api_key
+# is in prod.sops.yaml (the plan refuses the switch without it), and the
+# Anthropic workspace's monthly spend limit is set to
+# assistant_budget_monthly_usd. The model call goes from a proxy Lambda
+# outside the VPC to the Anthropic API (global inference routing by default;
+# docs/security.md records the transfer). The model spend is billed by
+# Anthropic, not AWS: with it on, raise budget_monthly_usd by ~$10 for the
+# assistant's fixed AWS cost (the Lambda endpoint and two runtime secrets),
+# so the idle stays off its ACTUAL 80% line (infra/README.md § Cost).
 # Token caps are weighted (input + 5 x output: dollars at the input price);
 # the deployment-wide one, left unset, is assistant_budget_monthly_usd /
-# assistant_input_usd_per_million (50 M at $100 and $2/M). The assistant
-# budget is issue #641's $30 Free pool + $15 a paid seat + a margin; raise
-# it by $15 a paid seat as subscriptions grow. The Free dollar caps refuse
-# only while BILLING_ENFORCED is on; the pool must fit inside the assistant
-# budget and the deployment-wide cap (the plan refuses it otherwise).
+# assistant_input_usd_per_million (50 M at $100 and $2/M). The planned spend
+# is issue #641's $30 Free pool + $15 a paid seat + a margin; raise it (and
+# the workspace limit) by $15 a paid seat as subscriptions grow. The Free
+# dollar caps refuse only while BILLING_ENFORCED is on; the pool must fit
+# inside assistant_budget_monthly_usd and the deployment-wide cap (the plan
+# refuses it otherwise).
 # assistant_enabled                = false
-# budget_monthly_usd               = 210
-# assistant_model_id               = "global.anthropic.claude-sonnet-5-5"
+# budget_monthly_usd               = 120
+# assistant_model_id               = "claude-sonnet-5-5"
 # assistant_reserved_concurrency   = 2
 # assistant_timeout_seconds        = 120
 # assistant_tokens_per_month       = 2000000
@@ -232,4 +233,4 @@ report_download_signing_key = "2026-09"
 # assistant_free_usd_per_day        = 0.3
 # assistant_free_messages_per_day   = 20
 # assistant_free_pool_usd_per_month = 30
-# bedrock_endpoint_az_count        = 1
+# lambda_endpoint_az_count         = 1

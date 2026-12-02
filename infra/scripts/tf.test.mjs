@@ -19,8 +19,8 @@ const script = join(here, 'tf.sh');
 const which = (tool) => spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
 const BASH = which('bash');
 const KEYS = ['auth_jwt_secret', 'db_app_password', 'alerts_token_secret', 'cloudfront_private_key', 'app_encryption_key'];
-/** Keys passed only when present (a feature's, off until the operator adds it: station API feeds, issue #784; Stripe billing, #641). */
-const OPTIONAL_KEYS = ['feed_credential_private_key', 'stripe_secret_key', 'billing_webhook_secret'];
+/** Keys passed only when present (a feature's, off until the operator adds it: station API feeds, issue #784; Stripe billing, #641; the assistant's model proxy, #965). */
+const OPTIONAL_KEYS = ['feed_credential_private_key', 'stripe_secret_key', 'billing_webhook_secret', 'anthropic_api_key'];
 const VALUES = {
 	auth_jwt_secret: 'synthetic-jwt-0123456789abcdef0123456789abcdef',
 	db_app_password: 'synthetic0db0password0123456789',
@@ -132,7 +132,13 @@ test('an optional key reaches Terraform when the sops file has it, and its absen
 	assert.equal(withStripe.status, 0, withStripe.stderr);
 	assert.deepEqual(withStripe.tf[0].tfvars, { ...VALUES, ...stripe });
 	assert.deepEqual(withStripe.tf[0].bare, []);
-	for (const extra of [{}, { feed_credential_private_key: '' }, { stripe_secret_key: '', billing_webhook_secret: '' }]) {
+	// The model proxy's Anthropic key (issue #965) the same way.
+	const anthropic = { anthropic_api_key: 'synthetic-anthropic-key-000000000000' };
+	const withAnthropic = run(setup(), ['plan'], { FAKE_SOPS_ENV: JSON.stringify({ ...VALUES, ...anthropic }) });
+	assert.equal(withAnthropic.status, 0, withAnthropic.stderr);
+	assert.deepEqual(withAnthropic.tf[0].tfvars, { ...VALUES, ...anthropic });
+	assert.deepEqual(withAnthropic.tf[0].bare, []);
+	for (const extra of [{}, { feed_credential_private_key: '' }, { stripe_secret_key: '', billing_webhook_secret: '' }, { anthropic_api_key: '' }]) {
 		const ctx2 = setup();
 		const r = run(ctx2, ['plan'], { FAKE_SOPS_ENV: JSON.stringify({ ...VALUES, ...extra }) });
 		assert.equal(r.status, 0, r.stderr);

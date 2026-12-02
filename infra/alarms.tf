@@ -141,8 +141,9 @@ resource "aws_sns_topic_policy" "alerts" {
 # ses.tf) is created per var.alarm_tier. The CloudWatch free tier is 10 alarm
 # metrics shared across the whole AWS Organization, and "full" is ~50 here.
 # "essential" keeps the 18 that catch a client-visible outage or a risk to the
-# account (21 with the assistant on: its errors, throttles, failed charges,
-# failed model calls and hourly token spend): SES reputation (AWS pauses sending past its bounce/complaint
+# account (9 more with the assistant on: its errors, throttles, failed
+# charges, failed model calls, hourly token spend and Free pool at 50% and
+# 80%, and its model proxy's errors and throttles): SES reputation (AWS pauses sending past its bounce/complaint
 # limits), dead-lettered work on the jobs, mail-events and feed queues, the
 # worker going quiet, RDS running out of disk, the site 5xxing, API errors,
 # the API at its reserved concurrency (throttles: saturation, and spend at
@@ -217,52 +218,6 @@ resource "aws_budgets_budget" "daily" {
   time_unit    = "DAILY"
 
   # ACTUAL alerts go out once per budget period: at most one mail a day.
-  notification {
-    comparison_operator       = "GREATER_THAN"
-    threshold                 = 100
-    threshold_type            = "PERCENTAGE"
-    notification_type         = "ACTUAL"
-    subscriber_sns_topic_arns = [aws_sns_topic.alerts_us_east_1.arn]
-  }
-
-  depends_on = [aws_sns_topic_policy.alerts_us_east_1]
-}
-
-# The assistant's own budget (assistant.tf, issue #610): Anthropic's models
-# on Bedrock are billed through AWS Marketplace, and nothing else in this
-# account is (the model card: "charges appear … under the model provider (not
-# under Amazon Bedrock)"), so the account's AWS Marketplace charges are the
-# assistant's model spend. ACTUAL 80% and 100% of
-# var.assistant_budget_monthly_usd (USD 100: issue #641's $30 Free pool + $15
-# a paid seat + a margin; it was issue #610's 50); no forecast,
-# which a usage-driven line with a short history only makes noisy. Billing
-# data lags a day, and Marketplace charges up to a day more: the app's own
-# monthly caps in weighted tokens (input + 5 x output; per project, per
-# person and deployment-wide, the last derived from this budget, all checked
-# before each turn) and the Lambda's reserved concurrency are what bound the
-# spend as it happens, and the hourly token alarm below is what reports it;
-# this says what it cost. A third budget, so about $0.62 a month.
-resource "aws_budgets_budget" "assistant" {
-  count        = local.assistant_enabled && var.budget_monthly_usd > 0 && var.assistant_budget_monthly_usd > 0 ? 1 : 0
-  name         = "${local.project}-assistant"
-  budget_type  = "COST"
-  limit_amount = tostring(var.assistant_budget_monthly_usd)
-  limit_unit   = "USD"
-  time_unit    = "MONTHLY"
-
-  cost_filter {
-    name   = "BillingEntity"
-    values = ["AWS Marketplace"]
-  }
-
-  notification {
-    comparison_operator       = "GREATER_THAN"
-    threshold                 = 80
-    threshold_type            = "PERCENTAGE"
-    notification_type         = "ACTUAL"
-    subscriber_sns_topic_arns = [aws_sns_topic.alerts_us_east_1.arn]
-  }
-
   notification {
     comparison_operator       = "GREATER_THAN"
     threshold                 = 100
@@ -429,7 +384,7 @@ resource "aws_cloudwatch_metric_alarm" "assistant_throttles" {
   period              = 300
   statistic           = "Sum"
   threshold           = 0
-  alarm_description   = "Assistant Lambda hit its reserved concurrency (assistant_reserved_concurrency, ${var.assistant_reserved_concurrency}): every turn slot was busy and a message got a 429. Sustained, it is also the model spend at its per-minute ceiling: check the assistant budget and Bedrock's token metrics before raising the cap (and redo infra/README.md § Connections if you do)."
+  alarm_description   = "Assistant Lambda hit its reserved concurrency (assistant_reserved_concurrency, ${var.assistant_reserved_concurrency}): every turn slot was busy and a message got a 429. Sustained, it is also the model spend at its per-minute ceiling: check the Anthropic workspace's usage and spend limit before raising the cap (and redo infra/README.md § Connections if you do)."
   alarm_actions       = [aws_sns_topic.alerts.arn]
   treat_missing_data  = "notBreaching"
 
@@ -448,12 +403,59 @@ resource "aws_cloudwatch_metric_alarm" "assistant_duration" {
   period              = 300
   extended_statistic  = "p95"
   threshold           = var.assistant_timeout_seconds * 1000 * 0.8
-  alarm_description   = "Assistant Lambda p95 duration above 80% of its timeout for 10 minutes: turns are running into ASSISTANT_TURN_SECONDS (slow model responses, or too many hops). Bedrock's InvocationLatency for the model says which."
+  alarm_description   = "Assistant Lambda p95 duration above 80% of its timeout for 10 minutes: turns are running into ASSISTANT_TURN_SECONDS (slow model responses, or too many hops). The model proxy's Duration says which."
   alarm_actions       = [aws_sns_topic.alerts.arn]
   treat_missing_data  = "notBreaching"
 
   dimensions = {
     FunctionName = aws_lambda_function.assistant[0].function_name
+  }
+}
+
+# --- The assistant's model proxy (assistant.tf, issue #965) ----------------
+# Errors and throttles, essential like the assistant's: an error is a call
+# that failed past the proxy's own error line (an init failure such as a
+# missing or malformed key in its runtime secret, a timeout, a crash), and a
+# throttle is every proxy slot busy, which with its cap equal to the
+# assistant's means something other than a turn is invoking it, or turns
+# are overlapping their calls. Either way the turn sees a failed model call
+# (assistant_provider_failed below counts those too).
+
+resource "aws_cloudwatch_metric_alarm" "assistant_model_errors" {
+  count               = local.assistant_enabled && local.alarms_essential ? 1 : 0
+  alarm_name          = "${local.project}-assistant-model-errors"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 0
+  alarm_description   = "The assistant's model proxy failed an invocation (an init failure such as a missing or malformed ANTHROPIC_API_KEY in its runtime secret or a production-check refusal, a timeout or a crash; an error answer from Anthropic is a streamed error line to the assistant, not this). Any one. Its log group has the status and error class only; the key, prompts and answers are never logged."
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = aws_lambda_function.assistant_model[0].function_name
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "assistant_model_throttles" {
+  count               = local.assistant_enabled && local.alarms_essential ? 1 : 0
+  alarm_name          = "${local.project}-assistant-model-throttles"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Throttles"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 0
+  alarm_description   = "The assistant's model proxy hit its reserved concurrency (assistant_reserved_concurrency, ${var.assistant_reserved_concurrency}, the assistant's own): a model call was refused. Each turn makes one call at a time, so this means calls that outlived their turn, or an invoker other than the assistant: check the proxy's Invocations against the assistant's, and the Lambda endpoint's policy."
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    FunctionName = aws_lambda_function.assistant_model[0].function_name
   }
 }
 
@@ -464,7 +466,7 @@ resource "aws_cloudwatch_metric_alarm" "assistant_duration" {
 # failure the turn survives is a warn or error line with safeError's name and
 # code only:
 #   {"event":"assistant_charge_failed","error":"error","code":"42501"}
-#   {"event":"assistant_provider_failed","provider":"bedrock","error":"AccessDeniedException"}
+#   {"event":"assistant_provider_failed","provider":"anthropic","error":"rate_limit_error"}
 # Lambda's JSON log format nests each under message (logging/logEvent.ts).
 # All essential: a failed charge leaves the turn's whole reservation to be
 # charged when it expires (264_assistant_reservation), so every failing turn
@@ -544,8 +546,9 @@ resource "aws_cloudwatch_metric_alarm" "assistant_free_pool" {
 
 # A model call failed (orchestrator.ts): the page gets an error event and
 # the invocation is still a 200. One upstream blip is normal; several in
-# 15 minutes is a broken route (a wrong assistant_model_id, model access not
-# enabled, a quota of 0 from this region, an IAM or endpoint-policy drift).
+# 15 minutes is a broken route (a wrong assistant_model_id, a revoked key, the
+# workspace's spend limit reached, the proxy's invoke grant or endpoint policy
+# drifted, or the proxy itself failing).
 resource "aws_cloudwatch_log_metric_filter" "assistant_provider_failed" {
   count          = local.assistant_enabled && local.alarms_essential ? 1 : 0
   name           = "${local.project}-assistant-provider-failed"
@@ -571,7 +574,7 @@ resource "aws_cloudwatch_metric_alarm" "assistant_provider_failed" {
   period              = 900
   statistic           = "Sum"
   threshold           = 3
-  alarm_description   = "More than 3 assistant model calls failed in 15 minutes: the chat answers every message with an error while its Lambda reports success. Search the assistant's log group for event = assistant_provider_failed; error is the upstream's exception name (AccessDeniedException: model access or IAM; ValidationException: the model id; ThrottlingException: Bedrock's tokens-per-minute quota). docs/deployment.md § The assistant."
+  alarm_description   = "More than 3 assistant model calls failed in 15 minutes: the chat answers every message with an error while its Lambda reports success. Search the assistant's log group for event = assistant_provider_failed; error names the failure, never its text. From Anthropic (the SDK's error class and HTTP status, the API's error type): authentication_error (401, AuthenticationError) is the key in anthropic_api_key, revoked or wrong; rate_limit_error (429, RateLimitError) is the workspace's rate limits; invalid_request_error (400, BadRequestError) is a bad request, or the workspace's monthly spend limit reached; not_found_error (404) the model id; overloaded_error (529) Anthropic's own load. From the invoke itself: AccessDeniedException is the assistant's invoke grant or the Lambda endpoint's policy, ResourceNotFoundException a proxy that isn't deployed, TooManyRequestsException the proxy's reserved concurrency. The proxy's own log group says more (status and class only). docs/deployment.md § The assistant."
   alarm_actions       = [aws_sns_topic.alerts.arn]
   treat_missing_data  = "notBreaching"
 }
