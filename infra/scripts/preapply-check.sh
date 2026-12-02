@@ -1,12 +1,36 @@
 #!/usr/bin/env bash
 # Read-only checks the operator runs before the first `terraform apply`
-# (infra/README.md § Operator steps; issue #126). Each check prints PASS or
+# (infra/README.md § Operator steps; issue #126), and, with --plan, on every
+# saved plan before it is applied (issue #975). Each check prints PASS or
 # FAIL with what it saw; the script exits 1 if any check failed, 2 on a usage
-# error. It makes only Get/Describe calls and never prints a secret.
+# error. It makes only Get/Describe calls (and, with --plan, `gh release
+# list` and a fetch of the release's tag) and never prints a secret.
 #
 #   infra/scripts/preapply-check.sh --profile water-management \
 #     [--region af-south-1] [--var-file ../../infra-secrets/water-management/prod.tfvars.sops] \
 #     [--backend-config infra/backend.config] [--reserved <n>]
+#
+#   infra/scripts/preapply-check.sh --profile water-management \
+#     --plan ~/.cache/water-management/prod.tfplan [--release backend@X.Y.Z]
+#
+# With --plan (a plan saved by `tf.sh plan -out=…`), or --plan-json (that
+# plan as `terraform show -json` wrote it), it runs check 7 alone, after the
+# plan and before the apply, on every plan (not only the first):
+#
+#   7. plan-env        Each Lambda environment the plan changes passes the
+#                      live backend release's production check for that
+#                      Lambda's role (plan-env-check.mjs; issue #975). The
+#                      release is --release, else the newest published
+#                      backend@X.Y.Z. A FAIL names the role, the variable and
+#                      the check's reason, never a value: release and deploy
+#                      the backend that accepts it, then plan again. Needs
+#                      node 24 and gh (or --release); --plan needs terraform
+#                      and an initialised infra/ (`terraform show` reads the
+#                      plan through it). The plan's JSON, which holds values
+#                      in the clear, goes from terraform to node through a
+#                      pipe, never a file.
+#
+# Without them it runs checks 1-6, before the first apply:
 #
 # A --var-file ending in .sops (prod.tfvars.sops) is decrypted with sops, as
 # --profile, to a private temporary copy that is removed on exit.
@@ -44,11 +68,10 @@
 # proxy (assistant.tf, issue #965) reserves the assistant's own
 # assistant_reserved_concurrency again, added as assistant-model=<n> (it
 # counts even while assistant_enabled is false, as the assistant's does).
-# --reserved <n> skips the
-# parsing and uses n as the
-# sum. The region and DB instance class come from --region / --var-file the
+# --reserved <n> skips the parsing and uses n as the sum. The region and DB instance class come from --region / --var-file the
 # same way (defaults: variables.tf). Tested against a fake `aws`
-# (preapply-check.test.mjs, check-stubs/; `pnpm test:guards`).
+# (preapply-check.test.mjs, check-stubs/; `pnpm test:guards`); check 7 on
+# synthetic plan JSON (plan-env-check.test.mjs).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -68,6 +91,9 @@ region=""
 var_file=""
 backend_config="$infra/backend.config"
 reserved=""
+plan=""
+plan_json=""
+release=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--profile) profile="${2:?--profile needs a value}"; shift 2 ;;
@@ -75,10 +101,42 @@ while [ $# -gt 0 ]; do
 	--var-file) var_file="${2:?--var-file needs a value}"; shift 2 ;;
 	--backend-config) backend_config="${2:?--backend-config needs a value}"; shift 2 ;;
 	--reserved) reserved="${2:?--reserved needs a value}"; shift 2 ;;
+	--plan) plan="${2:?--plan needs a value}"; shift 2 ;;
+	--plan-json) plan_json="${2:?--plan-json needs a value}"; shift 2 ;;
+	--release) release="${2:?--release needs a value}"; shift 2 ;;
 	-h | --help) usage ;;
 	*) echo "preapply-check: unknown argument: $1" >&2; usage ;;
 	esac
 done
+
+# --- 7. plan-env: the saved plan's Lambda environments (run alone) ------------
+
+if [ -n "$plan" ] || [ -n "$plan_json" ]; then
+	[ -z "$plan" ] || [ -z "$plan_json" ] || { echo "preapply-check: --plan and --plan-json are alternatives" >&2; exit 2; }
+	command -v node >/dev/null || { echo "preapply-check: node not found" >&2; exit 2; }
+	check=(node --no-warnings "$here/plan-env-check.mjs")
+	[ -z "$release" ] || check+=(--release "$release")
+	if [ -n "$plan_json" ]; then
+		[ -f "$plan_json" ] || { echo "preapply-check: no such plan JSON: $plan_json" >&2; exit 2; }
+		echo "Plan checks: $plan_json"
+		exec "${check[@]}" --plan-json "$plan_json"
+	fi
+	[ -f "$plan" ] || { echo "preapply-check: no such plan: $plan" >&2; exit 2; }
+	command -v terraform >/dev/null || { echo "preapply-check: terraform not found" >&2; exit 2; }
+	case "$plan" in /*) ;; *) plan="$PWD/$plan" ;; esac
+	echo "Plan checks: $plan${profile:+, profile $profile}"
+	set +e
+	( [ -z "$profile" ] || export AWS_PROFILE="$profile"; terraform -chdir="$infra" show -json "$plan" ) | "${check[@]}" --plan-json -
+	codes=("${PIPESTATUS[@]}")
+	set -e
+	if [ "${codes[0]}" -ne 0 ]; then
+		echo "preapply-check: terraform show -json failed (exit ${codes[0]}); is infra/ initialised (terraform init -backend-config=backend.config)?" >&2
+		exit 2
+	fi
+	exit "${codes[1]}"
+fi
+[ -z "$release" ] || { echo "preapply-check: --release goes with --plan or --plan-json" >&2; exit 2; }
+
 if [ -n "$var_file" ] && [ ! -f "$var_file" ]; then
 	echo "preapply-check: no such var file: $var_file" >&2
 	exit 2
