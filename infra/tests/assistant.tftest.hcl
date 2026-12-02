@@ -1069,7 +1069,7 @@ run "on" {
   # change in place (the group is replaced under live ENIs).
   assert {
     condition = (
-      aws_security_group.assistant_lambda[0].description == "Assistant Lambda ENIs: egress to Postgres and the Secrets Manager and Lambda endpoints only." &&
+      aws_security_group.assistant_lambda[0].description == "Assistant Lambda ENIs: egress to Postgres and the Secrets Manager and Bedrock runtime endpoints only." &&
       aws_security_group.lambda_vpce[0].description == "Lambda interface endpoint: 443 from the assistant Lambda only."
     )
     error_message = "An assistant security-group description changed. That replaces the group on the next apply; update this pin only if you mean it."

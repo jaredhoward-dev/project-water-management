@@ -148,9 +148,12 @@ resource "aws_cloudwatch_log_group" "assistant_model" {
 # ----------------------------------------------------------------------------
 
 resource "aws_security_group" "assistant_lambda" {
-  count       = local.assistant_count
-  name        = "${local.project}-assistant-lambda"
-  description = "Assistant Lambda ENIs: egress to Postgres and the Secrets Manager and Lambda endpoints only."
+  count = local.assistant_count
+  name  = "${local.project}-assistant-lambda"
+  # Production's text, verbatim: AWS can't change a group's description in place, so new text
+  # replaces the group, and the delete then waits on the assistant's live ENIs (issue #965).
+  # "Bedrock runtime" is stale: the endpoint is the Lambda one now (the model proxy).
+  description = "Assistant Lambda ENIs: egress to Postgres and the Secrets Manager and Bedrock runtime endpoints only."
   vpc_id      = aws_vpc.main.id
   tags        = { Name = "${local.project}-assistant-lambda" }
 }
