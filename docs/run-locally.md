@@ -678,7 +678,7 @@ hides the chat, and no dev server needs a key. Set it in
 | `off` (default) | nothing; the chat is hidden | nothing |
 | `mock` | scripted answers and tool calls (the tests and e2e use it) | nothing |
 | `ollama` | a local model through Ollama | Ollama, a tool-capable model with a raised context (below) |
-| `anthropic`, `bedrock` | a hosted Claude model (production's providers, [deployment.md](./deployment.md)) | `anthropic`: your own `ANTHROPIC_API_KEY` in `.env.development.local` (it is billed); `bedrock`: AWS credentials and `ASSISTANT_MODEL` set to a model or inference profile id |
+| `anthropic` | a hosted Claude model through the Anthropic API (production's provider, through the model proxy Lambda; [deployment.md](./deployment.md)) | your own `ANTHROPIC_API_KEY` in `.env.development.local` (it is billed); locally it calls the API directly, since `ASSISTANT_MODEL_FUNCTION` is unset |
 
 To run a local model:
 

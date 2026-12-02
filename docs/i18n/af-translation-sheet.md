@@ -28,4 +28,4 @@ The page a signed-in person sees after the Terms of use or Privacy notice change
 
 | Id | English | Context | Afrikaans |
 | --- | --- | --- | --- |
-| `c482c481` | The assistant’s AI model is now run by Anthropic, in the United States, instead of Amazon Web Services. What you send it goes to Anthropic, which deletes it within 30 days unless its safety checks flag it, and may not use it to train models. |  |  |
+| `cfcab8d8` | The assistant’s AI model is now run by Anthropic, a US company, instead of Amazon Web Services, and a question may be answered in any country where Anthropic runs its models. Anthropic deletes what you send it within 30 days unless its safety checks flag it, and may not use it to train models. |  |  |
