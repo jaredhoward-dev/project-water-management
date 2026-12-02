@@ -584,8 +584,22 @@ A cross-account backup copy isn't built. When it is, add a statement to
 plan and vault, and turn on cross-account backup in the Organization's
 management account.
 
-Only apply (`./scripts/tf.sh apply`) after the plan has been reviewed and the operator has
-said go. Then push the outputs to the repository's GitHub Actions variables
+Save the plan (`-out=`), and before applying it run the plan check (issue
+#975; infra/README.md § Operator steps, step 8):
+
+```bash
+cd infra && ./scripts/preapply-check.sh --profile water-management --plan ~/.cache/water-management/prod.tfplan
+```
+
+It checks every Lambda environment the plan changes against the production
+check (`backend/src/config/production.ts`) of the live backend release: the
+newest published `backend@X.Y.Z`, or `--release backend@X.Y.Z`. A FAIL names
+the role, the variable and the reason (never a value): the live code would
+refuse to start on it, so release and deploy the backend that accepts it
+first ([§ Releasing](#releasing)), then plan again.
+
+Only apply (`./scripts/tf.sh apply`) after the plan has been reviewed, the plan
+check has passed, and the operator has said go. Then push the outputs to the repository's GitHub Actions variables
 and secrets:
 
 ```bash
@@ -1135,7 +1149,11 @@ nothing. Step by step:
      environment the last apply wrote. To tell, diff infra against the last
      backend release: `git diff backend@<last> -- infra/` (empty: no apply
      needed). If it isn't empty, run the plan and apply from `main` ([§ 3.
-     Terraform](#3-terraform)) first, then tag. The config check
+     Terraform](#3-terraform)) first, then tag. The other way round, an
+     apply that sets a value only a newer backend accepts (a new provider, a
+     new model id), the code goes first: release and deploy the backend that
+     accepts it, then apply. `preapply-check.sh --plan` refuses such a plan
+     (§ 3. Terraform; issue #975). The config check
      (`config/production.ts`) is written so a release before the apply still
      starts (a setting the new code reads is checked only when set, with a
      code default equal to Terraform's; `production.security.test.ts` starts
@@ -5153,6 +5171,7 @@ IDs as you go (`Z…`, without the `/hostedzone/` prefix):
 9. In `infra-secrets/water-management/prod.tfvars.sops` (`AWS_PROFILE=water-management sops ~/github/infra-secrets/water-management/prod.tfvars.sops`) set `domain_name = "icwbt.jaredhoward.com"`, `route53_zone_id = "<NEW_ZONE_ID>"` and `redirect_domains = { "water-management.jaredhoward.com" = "<OLD_ZONE_ID>" }`, remove any `mail_from_display_name` line (the default is now `IC-WBT`), and commit it there.
 10. Plan: `mkdir -p -m 700 ~/.cache/water-management && cd ~/github/project-water-management/infra && AWS_PROFILE=water-management ./scripts/tf.sh plan -var-file=../../infra-secrets/water-management/prod.tfvars.sops -out="$HOME/.cache/water-management/prod.tfplan"`
     The plan should show: the certificate replaced (create before destroy) for `icwbt.jaredhoward.com` with the old name as a SAN, and a validation record for the new name; the distribution updated in place (aliases, certificate) and `spa_rewrite` updated; `aws_route53_record.site_a` and `site_aaaa` **moved** to `["water-management.jaredhoward.com"]` with no change, plus new `["icwbt.jaredhoward.com"]` records; the SES identity replaced, with its DKIM, MAIL FROM and DMARC records recreated in the new zone and deleted from the old; the WAF CAPTCHA API key replaced; the Lambdas' `MAIL_FROM`, `SITE_URL`, `ALLOWED_ORIGINS` and `RENDER_SITE_URL`, and the From pins in the IAM and SES endpoint policies, updated. No database, bucket, queue or secret change: stop and ask if there is one.
+    Then the plan check (every Lambda environment it changes against the live backend's production check; [§ 3. Terraform](#3-terraform)): `cd ~/github/project-water-management/infra && ./scripts/preapply-check.sh --profile water-management --plan "$HOME/.cache/water-management/prod.tfplan"`
 11. Apply, in a quiet hour: `cd ~/github/project-water-management/infra && AWS_PROFILE=water-management ./scripts/tf.sh apply "$HOME/.cache/water-management/prod.tfplan" && rm -f "$HOME/.cache/water-management/prod.tfplan"`
     Until SES has verified the new domain (minutes, up to an hour), sends fail: the request still answers, the failure is logged, and `mail-send-failed` may fire. SES production access belongs to the account, so it carries over. Go on to steps 12–15 straight away: until the web release (step 15) the old build's sign-in CAPTCHA key no longer exists.
 12. Check the new identity reads `SUCCESS`, `SUCCESS`, `true`: `aws sesv2 get-email-identity --email-identity icwbt.jaredhoward.com --region af-south-1 --profile water-management --query '{dkim:DkimAttributes.Status,mailFrom:MailFromAttributes.MailFromDomainStatus,verified:VerifiedForSendingStatus}'`
