@@ -53,6 +53,35 @@ const loadError = async (userId: string, runId: string) =>
 /** Normalise as JSON storage does (NaN → null, undefined dropped), then canonicalise. */
 const canon = (v: unknown) => canonicalJson(JSON.parse(JSON.stringify(v)));
 
+/**
+ * The first path at which two JSON values differ, with both values there, or
+ * null when they are the same. The summary is one long line once canonical, so
+ * a failed `toBe` on it shows only its first characters (issue #973): this
+ * names the field instead. Arrays by index, objects by sorted key, leaves by
+ * Object.is.
+ */
+function firstDifference(a: unknown, b: unknown, path = 'summary'): { path: string; expected: unknown; received: unknown } | null {
+	if (Object.is(a, b)) return null;
+	if (Array.isArray(a) && Array.isArray(b)) {
+		for (let i = 0; i < Math.max(a.length, b.length); i++) {
+			const d = firstDifference(a[i], b[i], `${path}[${i}]`);
+			if (d) return d;
+		}
+		return null;
+	}
+	if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+		const ka = a as Record<string, unknown>;
+		const kb = b as Record<string, unknown>;
+		for (const k of [...new Set([...Object.keys(ka), ...Object.keys(kb)])].sort()) {
+			if (!(k in ka) || !(k in kb)) return { path: `${path}.${k}`, expected: ka[k], received: kb[k] };
+			const d = firstDifference(ka[k], kb[k], `${path}.${k}`);
+			if (d) return d;
+		}
+		return null;
+	}
+	return { path, expected: a, received: b };
+}
+
 describe('runModel(loadRunInput(run)) reproduces the stored run', () => {
 	it.each(examples.map((ex, i) => [ex.name, i] as const))('byte-identical summary and daily outputs: %s', async (_name, i) => {
 		const ex = examples[i]!;
@@ -79,6 +108,20 @@ describe('runModel(loadRunInput(run)) reproduces the stored run', () => {
 		for (const [kind, s] of Object.entries(original.series)) expect(input.series[kind as SeriesKind]).toEqual({ ...s, provenance: null, origin: null, seriesId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
 
 		const again = runModelChecked(input);
+		// The first differing field and both values, so a failure says where (issue #973); then the whole, as strict as before.
+		const storedJson = JSON.parse(canon(stored));
+		const difference = firstDifference(storedJson, JSON.parse(canon(again.summary)));
+		if (difference) {
+			// Only on a failure: a third run of the same input says which side is the odd one out (the stored run, made
+			// cold inside the API, or this re-run), so the next failure tells a stored-path cause from an engine one.
+			const third = JSON.parse(canon(runModelChecked(input).summary));
+			const thirdVsStored = firstDifference(storedJson, third);
+			const thirdVsAgain = firstDifference(JSON.parse(canon(again.summary)), third);
+			expect(
+				{ ...difference, thirdRunMatchesStored: thirdVsStored === null, thirdRunMatchesRerun: thirdVsAgain === null },
+				'stored (expected) vs re-run (received)'
+			).toBeNull();
+		}
 		expect(canon(again.summary)).toBe(canon(stored));
 		// Every daily output too, as run_series stored it (non-finite → null).
 		expect(series.length).toBe(again.series.length);
