@@ -754,10 +754,12 @@ describe('a unit’s raw lines outside the run window (station 2009–2024, its 
 	const col = (line: string) => cols.find((c) => c.area?.line === line)!;
 	const cell = (line: string, date: string) => areaColumnCell(col(line), row(date), lines);
 
-	it('the run reads the unit from the station’s first day; the pairing is refused, so its gaps take the next fallback', () => {
+	it('the run reads the unit from the station’s first day; the pairing can’t be fitted, and its levelled CHIRPS ends before the run, so its gaps take the next fallback', () => {
 		expect(lines.startDate).toBe(ST);
-		expect(lines.refused).not.toBeNull();
-		expect(lines.chirpsCorrected).toBeNull();
+		// No year in common: levelled to the MAP instead (engine ≥ 1.124.0), but the CHIRPS stops in 1998, before the run window.
+		expect(lines.refused).toBeNull();
+		expect(lines.levelled!.why).toMatch(/so they don’t overlap$/);
+		expect(lines.chirpsCorrected!.every((v) => v === null)).toBe(true);
 		expect(lines.source.filter((s) => s === 'fallback').length).toBe(station.filter((v) => v === null).length);
 		// The table spans every stored series, from the CHIRPS' first day.
 		expect(rows[0]!.date).toBe(CH);

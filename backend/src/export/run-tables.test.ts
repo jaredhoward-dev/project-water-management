@@ -227,10 +227,25 @@ describe('summary sheet', () => {
 			'Lower unit,Short station,860,invented isohyet,745,station record,yes,5,4,yes,none (the next fallback),2000,0,80,0,0,0,,'
 		]);
 		expect(lines[at + 6]).toMatch(/^Station CHIRPS pairings/);
-		expect(lines[at + 7]).toBe('Station,CHIRPS at,Refused,Fit from,Fit to,Complete years (accumulations counted),Shared days,Pinned,Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec');
-		expect(lines[at + 8]).toBe("Hill station,the station's own CHIRPS cell,,1995-01-01,2020-12-31,26,9400,no,1,1.01,1.02,1.03,1.04,1.05,1.06,1.07,1.08,1.09,1.1,1.11");
-		expect(lines[at + 9]).toBe('Short station,the CHIRPS of Lower unit,only 3 complete years in common (5 needed),,,3,1000,no,,,,,,,,,,,,');
+		expect(lines[at + 7]).toBe(
+			'Station,CHIRPS at,Refused,Fit from,Fit to,Complete years (accumulations counted),Shared days,Pinned,Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec,Levelled to MAP instead (engine ≥ 1.124.0: too short to fit; one factor every month)'
+		);
+		expect(lines[at + 8]).toBe("Hill station,the station's own CHIRPS cell,,1995-01-01,2020-12-31,26,9400,no,1,1.01,1.02,1.03,1.04,1.05,1.06,1.07,1.08,1.09,1.1,1.11,");
+		expect(lines[at + 9]).toBe('Short station,the CHIRPS of Lower unit,only 3 complete years in common (5 needed),,,3,1000,no,,,,,,,,,,,,,');
 		expect(lines[at + 10]).toBe('');
+		// A pairing too short to fit, levelled to the MAP (engine ≥ 1.124.0): its one factor in every month, and why; one that can't be levelled says why not.
+		const lv = structuredClone(s);
+		lv.stations!.pairings[1] = {
+			...lv.stations!.pairings[1]!,
+			refused: null,
+			months: Array.from({ length: 12 }, (_, i) => ({ month: i + 1, sharedDays: 0, gaugeMm: 0, chirpsMm: 0, ownFactor: null, factor: 1.25, clamped: false, fitted: false, outsideBand: false })),
+			levelled: { why: 'only 3 complete years in common', levelMm: 800, chirpsMeanMm: 640, years: [1991, 1992], inPeriod: true, ownFactor: 1.25, factor: 1.25, clamped: false }
+		};
+		const lvLines = [...summaryCsvLines(meta, lv)];
+		expect(lvLines[at + 9]).toBe('Short station,the CHIRPS of Lower unit,,,,3,1000,no,1.25,1.25,1.25,1.25,1.25,1.25,1.25,1.25,1.25,1.25,1.25,1.25,yes: only 3 complete years in common; 800 ÷ 640 mm');
+		const nl = structuredClone(s);
+		nl.stations!.pairings[1] = { ...nl.stations!.pairings[1]!, notLevelled: 'the station has no MAP to level its CHIRPS to' };
+		expect([...summaryCsvLines(meta, nl)][at + 9]).toBe('Short station,the CHIRPS of Lower unit,only 3 complete years in common (5 needed),,,3,1000,no,,,,,,,,,,,,,no: the station has no MAP to level its CHIRPS to');
 		// A run with a patching priority (engine ≥ 1.105.0, issue #612): its patch days and its chain; a per-area pairing names its area's CHIRPS.
 		const p = structuredClone(s);
 		p.stations!.units[0] = {

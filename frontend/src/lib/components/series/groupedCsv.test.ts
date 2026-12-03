@@ -33,6 +33,8 @@ const lines = (startDate: string): AreaRainLines =>
 		chirpsCorrected: [0.8, 2, 0],
 		factors: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
 		refused: null,
+		notLevelled: null,
+		levelled: null,
 		correctAgainst: 'Bergwater',
 		forcing: {} as never,
 		warnings: []

@@ -4396,8 +4396,39 @@ export interface StationPairingFit {
 	chirpsFrom?: string | null;
 	chirpsTo?: string | null;
 	pinned: boolean;
-	/** Same shape as the reference gauge's months (§2.4h). Empty when refused. */
+	/**
+	 * Same shape as the reference gauge's months (§2.4h). Empty when refused.
+	 * Levelled (`levelled` set): 12 months of the one factor, none fitted.
+	 */
 	months: UnitRainReferenceMonth[];
+	/**
+	 * The pairing couldn't be fitted, so the area's CHIRPS is levelled instead
+	 * (engine ≥ 1.124.0, model.md §2.4i *A pairing too short to fit*): every
+	 * month's factor is k = clamp(level ÷ the CHIRPS mean annual rain), level
+	 * the station's MAP × the ratio (the area's MAP when scaled and
+	 * unclamped), so the gaps sit at the station days' level, with no monthly
+	 * bias correction. Absent or null on a fitted, pinned or refused pairing.
+	 */
+	levelled?: StationPairingLevel | null;
+	/** Refused with CHIRPS for the area (engine ≥ 1.124.0): why its CHIRPS couldn't be levelled instead (no station MAP, no complete CHIRPS year, or CHIRPS averaging 0 mm). */
+	notLevelled?: string;
+}
+
+/** StationPairingFit.levelled: why the pairing wasn't fitted, and the one factor the area's CHIRPS takes instead. */
+export interface StationPairingLevel {
+	/** Why the monthly factors couldn't be fitted (what refused the pairing before engine 1.124.0). */
+	why: string;
+	/** The level the gaps are brought to: the station's MAP × the ratio (mm/year). */
+	levelMm: number;
+	/** The area's CHIRPS mean annual rain over `years` (mm/year). */
+	chirpsMeanMm: number;
+	/** The complete calendar years averaged: inside the MAP period when it holds UNIT_MAP_MIN_YEARS of them, else every one of the record. */
+	years: number[];
+	inPeriod: boolean;
+	/** level ÷ the CHIRPS mean before the clamp, and the factor used (clamped to 0.25–4). */
+	ownFactor: number;
+	factor: number;
+	clamped: boolean;
 }
 
 /** One area's station forcing as the run applied it (summary.stations.catchment / .units). */

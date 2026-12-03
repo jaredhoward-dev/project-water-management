@@ -276,7 +276,9 @@ describe('fitStationPairing: a refusal for too few years says both records’ da
 			'the station and "Unit U"’s CHIRPS have 0 complete calendar years in common (every day a reading in both), fewer than 5: the station runs 1 Oct 2009 to 2 Jun 2024 and "Unit U"’s CHIRPS 1 Jan 1981 to 31 Jan 1998, so they don’t overlap'
 		);
 		expect(fit).toMatchObject({ stationFrom: '2009-10-01', stationTo: '2024-06-02', chirpsFrom: '1981-01-01', chirpsTo: '1998-01-31', fitFrom: null, fitTo: null, days: 0, months: [] });
-		expect(warnings).toEqual([`station pairing: "Hill station" for "Unit U" is refused: ${fit.refused}. Its CHIRPS isn’t corrected against it`]);
+		// apart() gives no station MAP, so there is no level to bring the CHIRPS to (engine ≥ 1.124.0): still refused, and says why.
+		expect(fit.notLevelled).toBe('the station has no MAP to level its CHIRPS to');
+		expect(warnings).toEqual([`station pairing: "Hill station" for "Unit U" is refused: ${fit.refused}, and its CHIRPS can’t be levelled instead: ${fit.notLevelled}. Its CHIRPS isn’t corrected against it`]);
 	});
 
 	it('the catchment’s CHIRPS is named as the catchment’s', () => {

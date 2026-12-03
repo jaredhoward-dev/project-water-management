@@ -1231,11 +1231,13 @@ export function* stationLines(st: RainStationSummary): Generator<string> {
 	for (const a of st.units) yield row(a);
 	if (!st.pairings.length) return;
 	yield csvRow(["Station CHIRPS pairings (monthly factors: the station's rain at the area's MAP ÷ the area's CHIRPS on their shared days; before engine 1.105.0 the station ÷ the CHIRPS at it)"]);
-	yield csvRow(['Station', 'CHIRPS at', 'Refused', 'Fit from', 'Fit to', 'Complete years (accumulations counted)', 'Shared days', 'Pinned', ...MONTHS]);
+	yield csvRow(['Station', 'CHIRPS at', 'Refused', 'Fit from', 'Fit to', 'Complete years (accumulations counted)', 'Shared days', 'Pinned', ...MONTHS, 'Levelled to MAP instead (engine ≥ 1.124.0: too short to fit; one factor every month)']);
 	for (const p of st.pairings) {
 		const factors = p.refused === null ? MONTHS.map((_, i) => p.months.find((m) => m.month === i + 1)?.factor ?? null) : MONTHS.map(() => null);
 		const at = 'catchment' in p.chirpsAt ? "the catchment's CHIRPS" : 'unitId' in p.chirpsAt ? `the CHIRPS of ${p.chirpsAt.unitName || p.chirpsAt.unitId}` : "the station's own CHIRPS cell";
-		yield csvRow([p.stationName, at, p.refused ?? '', p.fitFrom ?? '', p.fitTo ?? '', p.commonYears, p.days, p.pinned ? 'yes' : 'no', ...factors]);
+		// A pairing too short to fit (engine ≥ 1.124.0): its one factor fills the months, and the last column says why and how.
+		const levelled = p.levelled ? `yes: ${p.levelled.why}; ${Math.round(p.levelled.levelMm)} ÷ ${Math.round(p.levelled.chirpsMeanMm)} mm` : p.notLevelled ? `no: ${p.notLevelled}` : '';
+		yield csvRow([p.stationName, at, p.refused ?? '', p.fitFrom ?? '', p.fitTo ?? '', p.commonYears, p.days, p.pinned ? 'yes' : 'no', ...factors, levelled]);
 	}
 }
 

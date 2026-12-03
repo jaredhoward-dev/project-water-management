@@ -430,6 +430,8 @@ MUTANTS = [
     ("the patching priority's order is ignored (CHIRPS before the stations)", "            for kind, f in links:\n", '            for kind, f in sorted(links, key=lambda l: l[0] != "chirps"):\n'),
     ("a pairing takes 4 complete years in common (5)", "STATION_PAIRING_MIN_YEARS = 5", "STATION_PAIRING_MIN_YEARS = 4"),
     ("a pairing needs 6 complete years in common (5)", "STATION_PAIRING_MIN_YEARS = 5", "STATION_PAIRING_MIN_YEARS = 6"),
+    ("a pairing too short to fit is refused, not levelled to the MAP (before engine 1.124.0, RS8)", "    k = min(FACTOR_MAX, max(FACTOR_MIN, level_mm / mean))\n    diag[\"station_pairings_levelled\"] += 1\n    return [None] + [k] * 12", "    return None"),
+    ("a pairing too short to fit takes the wrong level factor (its square root, RS8)", "    k = min(FACTOR_MAX, max(FACTOR_MIN, level_mm / mean))", "    k = min(FACTOR_MAX, max(FACTOR_MIN, (level_mm / mean) ** 0.5))"),
     ("a pairing keeps the station's accumulation windows", "sv, cv = rec.fit_value(o), h.get(o)", "sv, cv = rec.value(o), h.get(o)"),
     ("a pairing's complete years leave a spread accumulation's days out (engine 1.95.0, before RS6)", "yv = rec.value(o)", "yv = rec.fit_value(o)"),
     ("a pairing month needs no 50 mm of CHIRPS", "        if n[m] >= FIT_MIN_DAYS and c[m] >= FIT_MIN_MM:\n            f = g[m] / c[m]", "        if n[m] >= FIT_MIN_DAYS:\n            f = g[m] / c[m]"),

@@ -3,8 +3,10 @@
 // products the run makes on its CHIRPS and station days. Synthetic catchment:
 // invented values only (public repo).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runModel, stationSeriesKey, toEpochDay, type ModelInput, type RainStationSettings } from '@water-management/engine';
+import { fromEpochDay, runModel, stationSeriesKey, toEpochDay, type ModelInput, type RainStationSettings } from '@water-management/engine';
 import { areaRainLines, isChain, prepareFor, unitChainLines } from './derivedRain';
+import { areaCell, areaViewColumns } from './preview';
+import { fmtNum } from '#lib/format/number.js';
 import { sourceCounts, sourceLanes, sourceSummary } from './rainSources';
 
 // Rule 7: dates, so under a skewed TZ (UTC+14 would move a local-midnight date a day).
@@ -22,6 +24,7 @@ const START = '2015-01-01';
 const D0 = toEpochDay(START);
 const DAYS = toEpochDay('2021-01-01') - D0; // six whole calendar years
 const rainOf = (k: number, phase = 0) => Array.from({ length: DAYS }, (_, i) => ((i + phase) % 13 === 0 ? 30 * k : (i + phase) % 4 === 0 ? 2 * k : 0));
+const toIso = (t: number) => fromEpochDay(D0 + t);
 const GAP = [69, 70, 71]; // 11–13 March 2015: S has no reading
 
 function input(rainStations: RainStationSettings): ModelInput {
@@ -96,15 +99,38 @@ describe('areaRainLines for a unit', () => {
 		expect(a.stationRaw[GAP[0]!]).toBeNull();
 	});
 
-	it('a refused pairing gives no corrected CHIRPS and says why; its gaps fall to the next fallback', () => {
+	it('a pairing too short to fit levels the unit’s CHIRPS to its MAP (engine ≥ 1.124.0): one factor, the column and the source say so', () => {
 		const b = areaRainLines(x, 'B')!;
 		expect(b.correctAgainst).toBe('T');
-		// T stands in no unit and has no cell series of its own, so its pairing has no CHIRPS to fit on.
-		expect(b.refused).not.toBeNull();
+		// T has four complete years only: B's CHIRPS can't be bias-corrected against it, so it is levelled to T's MAP × B's
+		// ratio (500 × 600 ÷ 500 = B's MAP 600) ÷ B's CHIRPS mean annual rain.
+		expect(b.refused).toBeNull();
+		expect(b.levelled).toMatchObject({ levelMm: 600, inPeriod: false });
+		const k = b.levelled!.factor;
+		expect(b.factors).toEqual(new Array(12).fill(k));
+		const raw = rainOf(0.5, 3);
+		expect(b.chirpsCorrected).toEqual(raw.map((v) => v * k));
+		expect(b.rainUsed).toEqual(col(out, 'rain_unit', 'B'));
+		// The run reads the levelled CHIRPS on S's gap days, as the preview says.
+		const chirpsDays = b.source.flatMap((src, t) => (src === 'chirps' ? [t] : []));
+		expect(chirpsDays.length).toBeGreaterThan(0);
+		for (const t of chirpsDays) expect(b.rainUsed[t]).toBe(Math.max(0, raw[t]! * k));
+		expect(areaCell(b, 'source', toIso(chirpsDays[0]!))).toBe('CHIRPS levelled to MAP');
+		const label = areaViewColumns({ nodeId: 'B', name: 'Unit B', lines: b }, (id) => (id === 'T' ? 'Station T' : null)).find((c) => c.id.endsWith('chirpsCorrected'))!.label;
+		expect(label).toBe(`Unit B CHIRPS levelled to Unit B’s MAP (× ${fmtNum(k, 3)}, too short to fit against Station T)`);
+	});
+
+	it('a pairing that can’t be levelled either (no station MAP) gives no corrected CHIRPS and says why; its gaps fall to the next fallback', () => {
+		const y = input({ units: { B: { stationId: 'S', correctAgainst: 'T' } }, sites: SITES });
+		y.stations = { ...y.stations!, T: { ...y.stations!.T!, mapMm: null } };
+		const b = areaRainLines(y, 'B')!;
+		expect(b.refused).toMatch(/4 complete calendar years/);
+		expect(b.notLevelled).toBe('the station has no MAP to level its CHIRPS to');
+		expect(b.levelled).toBeNull();
 		expect(b.factors).toBeNull();
 		expect(b.chirpsCorrected).toBeNull();
 		expect(b.chirpsRaw).not.toBeNull();
-		expect(b.rainUsed).toEqual(col(out, 'rain_unit', 'B'));
+		expect(b.rainUsed).toEqual(col(runModel(y), 'rain_unit', 'B'));
 		expect(sourceCounts(b.source).chirps).toBe(0);
 	});
 

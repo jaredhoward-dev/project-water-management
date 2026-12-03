@@ -7423,7 +7423,14 @@ series stored at the unit (a gauge with its m³/day; its CHIRPS series is the
 raw line already; the raw lines read their stored series, on every day of the table and not only over the run window the derived lines cover, so the search, *Missing only*, *Flagged only* and the check flags work on them and a unit's CHIRPS stored before the run window (a CHIRPS feed from 1981 beside a station from 2009) still shows; `preview.ts` `areaColumnCell`), with the twelve monthly factors (fitted for that unit since engine 1.105.0:
 its station's rain taken to the unit's MAP over the unit's own CHIRPS), the
 station they were fitted against, or why the pairing was refused, listed above
-the table (`data-testid="preview-factors"`), and, when the patching priority
+the table (`data-testid="preview-factors"`); a pairing too short to fit
+(engine ≥ 1.124.0, model.md §2.4i) instead says why and that its CHIRPS is
+levelled to the MAP, × its one factor in every month with the level and the
+CHIRPS mean it comes from (`data-testid="preview-levelled"`), its CHIRPS
+column reads *levelled to <unit>'s MAP (× k, too short to fit against
+<station>)* and those days' *rain used from* reads *CHIRPS levelled to MAP*;
+a refused pairing that couldn't be levelled either says why (no station MAP,
+no complete CHIRPS year); and, when the patching priority
 lists a station, the whole priority with each station's ratio and the days
 each source filled, or why the run skipped it
 (`data-testid="preview-patch-chain"`); and the groups **All rainfall stations**,
@@ -12139,7 +12146,9 @@ read it before.
   so a run whose catchment ran on a station gets the panel, as **Rain from
   rainfall stations** in the section list, without rain for each unit too):
   the catchment MAP the ratio used (the units' area-weighted mean, or
-  entered), a warning list (a refused pairing, a ratio held at the 0.25–4
+  entered), a warning list (a refused pairing, and why its CHIRPS couldn't be
+  levelled instead; a pairing too short to fit whose CHIRPS is levelled to
+  the MAP, engine ≥ 1.124.0; a ratio held at the 0.25–4
   bound, a missing MAP leaving the ratio at 1, an area whose gaps no pairing
   corrects and how many days fell to the next fallback), a table with one
   row per area, the catchment first, then the units in the run's farm order

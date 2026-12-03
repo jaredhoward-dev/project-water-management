@@ -24,6 +24,7 @@ import {
 	type ModelInput,
 	type PreparedRun,
 	type StationAreaForcing,
+	type StationPairingLevel,
 	type StationRainDaySource,
 	type UnitAreaRain
 } from '@water-management/engine';
@@ -48,12 +49,16 @@ export interface AreaRainLines {
 	stationScaled: (number | null)[];
 	/** The area's CHIRPS as stored (`rain_chirps_mm` for the catchment, `rain_chirps_mm@<unit>` for a unit); null when it has none. */
 	chirpsRaw: (number | null)[] | null;
-	/** That CHIRPS × the pairing's factor of the day's month; null when it has none or the pairing is refused. */
+	/** That CHIRPS × the pairing's factor of the day's month (a levelled pairing's one factor); null when it has none or the pairing is refused. */
 	chirpsCorrected: (number | null)[] | null;
 	/** The pairing's 12 factors (January first), null when refused or not fitted. */
 	factors: number[] | null;
 	/** Why the pairing was refused (the engine's words), or null. */
 	refused: string | null;
+	/** Refused with CHIRPS for the area (engine ≥ 1.124.0): why its CHIRPS couldn't be levelled instead; null otherwise. */
+	notLevelled: string | null;
+	/** The pairing couldn't be fitted, so the CHIRPS is levelled to the station days' level instead (engine ≥ 1.124.0); null otherwise. */
+	levelled: StationPairingLevel | null;
 	/** The station the area's CHIRPS is corrected against (its id). */
 	correctAgainst: string;
 	forcing: StationAreaForcing;
@@ -138,6 +143,8 @@ export function areaRainLines(input: ModelInput, nodeId: string | null, prep: Pr
 		chirpsCorrected,
 		factors,
 		refused: pairing?.refused ?? null,
+		notLevelled: pairing?.notLevelled ?? null,
+		levelled: pairing?.levelled ?? null,
 		correctAgainst,
 		forcing: r.forcing,
 		warnings: r.warnings

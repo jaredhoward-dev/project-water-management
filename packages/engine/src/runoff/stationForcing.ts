@@ -12,7 +12,9 @@
 //       `correctAgainst` (default the main station) isn't refused: the
 //       area's CHIRPS × that pairing's factor of the day's month, as is
 //       (the factors are fitted against the station's rain × r, so they
-//       already carry the area's level; ./stationPairing.ts)
+//       already carry the area's level; ./stationPairing.ts). A pairing
+//       too short to fit (engine ≥ 1.124.0) has one factor in every month,
+//       the station days' level ÷ the CHIRPS mean annual rain
 //   otherwise: the area's next fallback (the catchment: the forecast; a unit:
 //   its own forecast, then the catchment forcing), else dry.
 //
@@ -246,7 +248,7 @@ export function stationContext(args: { settings: ProjectSettings; series: ModelI
 				const areaMap = areaId === null ? catchmentMapOf(rs, args.nodes).mapMm : usableMap(node?.mapMm);
 				const ratio = stationRatio(areaMap, map(id).mapMm, a?.scaleToMap !== false).ratio;
 				const chirps = (args.series as Record<string, DailySeries | undefined>)[areaId === null ? 'rain_chirps_mm' : unitRainSeriesKey('rain_chirps_mm', areaId)] ?? null;
-				fits.set(key, fitStationPairing({ settings: args.settings, series: args.series, stations, stationId: id, area: { id: areaId, name: node?.name ?? areaId ?? 'the catchment', chirps, ratio } }, warnings));
+				fits.set(key, fitStationPairing({ settings: args.settings, series: args.series, stations, stationId: id, area: { id: areaId, name: node?.name ?? areaId ?? 'the catchment', chirps, ratio, stationMapMm: map(id).mapMm } }, warnings));
 			}
 			return fits.get(key)!;
 		},
