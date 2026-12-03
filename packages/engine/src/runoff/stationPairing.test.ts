@@ -8,6 +8,7 @@ import { mergeSettings } from '../prepare';
 import {
 	STATION_PAIRING_MIN_YEARS,
 	stationChirpsSeriesKey,
+	stationPairingKey,
 	stationSeriesKey,
 	type DailySeries,
 	type ModelInput,
@@ -37,7 +38,18 @@ const seriesOf = (m: Record<string, DailySeries>) => m as unknown as ModelInput[
 
 /** The pairing of S1 with the area U ("Unit U", or the catchment with areaId null) whose CHIRPS is `chirps`, at ratio `ratio` (default 1). */
 function pairing(
-	opts: { start?: string; end?: string; chirps?: (number | null)[]; station?: (number | null)[]; rainStations?: RainStationSettings | null; settings?: ProjectSettings; ratio?: number; areaId?: string | null; extra?: Record<string, DailySeries> } = {}
+	opts: {
+		start?: string;
+		end?: string;
+		chirps?: (number | null)[];
+		station?: (number | null)[];
+		rainStations?: RainStationSettings | null;
+		settings?: ProjectSettings;
+		ratio?: number;
+		areaId?: string | null;
+		extra?: Record<string, DailySeries>;
+		stationMapMm?: number | null;
+	} = {}
 ) {
 	const start = opts.start ?? '2015-01-01';
 	const days = daysBetween(start, opts.end ?? '2021-01-01');
@@ -48,7 +60,7 @@ function pairing(
 	const warnings: string[] = [];
 	const areaId = opts.areaId === undefined ? 'U' : opts.areaId;
 	const fit = fitStationPairing(
-		{ settings: opts.settings ?? settingsWith(opts.rainStations ?? null), series, stations: STATIONS, stationId: 'S1', area: { id: areaId, name: areaId === null ? 'the catchment' : 'Unit U', chirps: { startDate: start, values: chirps }, ratio: opts.ratio ?? 1 } },
+		{ settings: opts.settings ?? settingsWith(opts.rainStations ?? null), series, stations: STATIONS, stationId: 'S1', area: { id: areaId, name: areaId === null ? 'the catchment' : 'Unit U', chirps: { startDate: start, values: chirps }, ratio: opts.ratio ?? 1, stationMapMm: opts.stationMapMm ?? null } },
 		warnings
 	);
 	return { fit, warnings, chirps, station, start };
@@ -517,5 +529,99 @@ describe('pairingFactorOn', () => {
 		const { fit } = pairing({ start: '2016-01-01', end: '2018-01-01' });
 		expect(fit.refused).not.toBeNull();
 		expect(pairingFactorOn(fit, toEpochDay('2017-03-01'))).toBeNull();
+	});
+});
+
+describe('fitStationPairing: a pairing too short to fit is levelled to the MAP (engine 1.124.0, engine-audit.md RS8)', () => {
+	/** The mean annual total of `v` (from `start`) over the calendar years `years`. */
+	const meanOver = (start: string, v: readonly (number | null)[], years: number[]) =>
+		years.reduce((sum, y) => sum + v.slice(daysBetween(start, `${y}-01-01`), daysBetween(start, `${y + 1}-01-01`)).reduce((a: number, x) => a + (x ?? 0), 0), 0) / years.length;
+	/** The station's record blank before `from` (its first reading), so only the years after it are in common. */
+	const from = (start: string, chirps: (number | null)[], first: string) => scaled(start, chirps, (m) => K[m - 1]!).map((v, i) => (i < daysBetween(start, first) ? null : v));
+
+	it('four complete years: one factor in every month, the station’s MAP × r ÷ the CHIRPS mean over every complete year (under ten in the MAP period)', () => {
+		const { fit, warnings, chirps, start } = pairing({ end: '2019-01-01', stationMapMm: 700, ratio: 1.5 });
+		expect(fit.refused).toBeNull();
+		expect(fit.pinned).toBe(false);
+		const mean = meanOver(start, chirps, [2015, 2016, 2017, 2018]);
+		// The level is the station's MAP × r (here 1.5, as with scaling on to an area of MAP 1050), not the station's own MAP.
+		expect(fit.levelled).toMatchObject({ levelMm: 1050, years: [2015, 2016, 2017, 2018], inPeriod: false, clamped: false });
+		expect(fit.levelled!.chirpsMeanMm).toBeCloseTo(mean, 9);
+		expect(fit.levelled!.factor).toBeCloseTo(1050 / mean, 12);
+		expect(fit.levelled!.why).toMatch(/^the station and "Unit U"’s CHIRPS have 4 complete calendar years in common/);
+		expect(fit.months.map((m) => m.factor)).toEqual(new Array(12).fill(fit.levelled!.factor));
+		expect(fit.months.every((m) => !m.fitted && m.ownFactor === null)).toBe(true);
+		expect(warnings.some((w) => w.includes('can’t be fitted') && w.includes('levelled instead of bias-corrected'))).toBe(true);
+		expect(warnings.some((w) => w.includes('averages only 4 complete calendar years, fewer than 10'))).toBe(true);
+		// With the ratio 1 (scaling off, or the area's MAP missing) the level is the station's own MAP.
+		expect(pairing({ end: '2019-01-01', stationMapMm: 700 }).fit.levelled!.levelMm).toBe(700);
+	});
+
+	it('the mean reads the MAP period’s complete years when it holds ten (inPeriod), whatever the station’s record', () => {
+		const start = '2000-01-01';
+		const chirps = chirpsOver(start, daysBetween(start, '2023-01-01'));
+		const { fit } = pairing({ start, end: '2023-01-01', chirps, station: from(start, chirps, '2020-01-01'), stationMapMm: 700 });
+		const years = Array.from({ length: 21 }, (_, i) => 2000 + i); // 2000–2020, inside 1991–2020; 2021–2022 outside
+		expect(fit.levelled).toMatchObject({ inPeriod: true, years });
+		expect(fit.levelled!.chirpsMeanMm).toBeCloseTo(meanOver(start, chirps, years), 9);
+		// Another MAP period moves the mean (settings.unitRain.mapPeriod).
+		const settings = { ...settingsWith(), unitRain: { mode: 'perUnit' as const, mapPeriod: { start: '2005-01-01', end: '2022-12-31' } } };
+		expect(pairing({ start, end: '2023-01-01', chirps, station: from(start, chirps, '2020-01-01'), stationMapMm: 700, settings }).fit.levelled!.years).toEqual(Array.from({ length: 18 }, (_, i) => 2005 + i));
+	});
+
+	it('a factor past 0.25–4 is clamped, with a warning', () => {
+		const { fit, warnings } = pairing({ end: '2019-01-01', stationMapMm: 11_000 });
+		expect(fit.levelled!.ownFactor).toBeGreaterThan(4);
+		expect(fit.levelled).toMatchObject({ factor: 4, clamped: true });
+		expect(fit.months.every((m) => m.factor === 4 && m.clamped)).toBe(true);
+		expect(warnings.some((w) => w.includes('the CHIRPS level factor') && w.includes('(clamped)'))).toBe(true);
+	});
+
+	it('a station with no record at all levels the area’s CHIRPS too (a correcting station without a series)', () => {
+		const start = '2015-01-01';
+		const chirps = chirpsOver(start, daysBetween(start, '2021-01-01'));
+		const warnings: string[] = [];
+		const fit = fitStationPairing(
+			{ settings: settingsWith(), series: seriesOf({}), stations: STATIONS, stationId: 'S1', area: { id: 'U', name: 'Unit U', chirps: { startDate: start, values: chirps }, ratio: 1, stationMapMm: 700 } },
+			warnings
+		);
+		expect(fit.refused).toBeNull();
+		expect(fit.levelled).toMatchObject({ why: 'the station has no record', levelMm: 700 });
+		expect(fit.levelled!.factor).toBeCloseTo(700 / meanOver(start, chirps, [2015, 2016, 2017, 2018, 2019, 2020]), 12);
+	});
+
+	it('still refused, saying why, without a station MAP, without a complete CHIRPS year, or with CHIRPS averaging 0 mm', () => {
+		expect(pairing({ end: '2019-01-01' }).fit).toMatchObject({ months: [], notLevelled: 'the station has no MAP to level its CHIRPS to' });
+		expect(pairing({ end: '2019-01-01' }).fit.refused).toMatch(/4 complete calendar years/);
+		// A blank day in every year: no complete calendar year to average.
+		const start = '2015-01-01';
+		const gappy = chirpsOver(start, daysBetween(start, '2019-01-01')).map((v, i) => (i % 365 === 100 ? null : v));
+		const g = pairing({ end: '2019-01-01', chirps: gappy, stationMapMm: 700 });
+		expect(g.fit.refused).not.toBeNull();
+		expect(g.fit.notLevelled).toBe('its CHIRPS has no complete calendar year to level it by');
+		expect(g.warnings.some((w) => w.includes('can’t be levelled instead: its CHIRPS has no complete calendar year'))).toBe(true);
+		const dry = pairing({ end: '2019-01-01', chirps: new Array(daysBetween(start, '2019-01-01')).fill(0), stationMapMm: 700 });
+		expect(dry.fit.notLevelled).toBe('its CHIRPS averages 0 mm a year, so nothing can level it');
+		// No CHIRPS for the area: refused as before, with nothing to level.
+		const rec = chirpsOver(start, daysBetween(start, '2019-01-01'));
+		const none = fitStationPairing(
+			{ settings: settingsWith(), series: seriesOf({ [stationSeriesKey('S1')]: { startDate: start, values: rec } }), stations: STATIONS, stationId: 'S1', area: { id: 'U', name: 'Unit U', chirps: null, ratio: 1, stationMapMm: 700 } },
+			[]
+		);
+		expect(none.refused).toBe('"Unit U" has no CHIRPS of its own');
+		expect(none.notLevelled).toBeUndefined();
+	});
+
+	it('pinned (a resumed, outlook or ensemble run): the level’s factors still report as levelled, never as a monthly fit of the short record', () => {
+		const k = pairing({ end: '2019-01-01', stationMapMm: 700 }).fit.levelled!.factor;
+		const pin = (f: number[]) => pairing({ end: '2019-01-01', stationMapMm: 700, rainStations: { pinnedFactors: { [stationPairingKey('S1', 'U')]: f } } });
+		const p = pin(new Array(12).fill(k)).fit;
+		expect(p).toMatchObject({ refused: null, pinned: true });
+		expect(p.levelled!.factor).toBe(k);
+		expect(p.months.every((m) => m.factor === k && !m.fitted && m.ownFactor === null)).toBe(true);
+		// Pins that aren't the level (another record's): not levelled, and still no month claims a fit.
+		const q = pin(new Array(12).fill(1.1)).fit;
+		expect(q.levelled ?? null).toBeNull();
+		expect(q.months.every((m) => m.factor === 1.1 && !m.fitted)).toBe(true);
 	});
 });

@@ -77,7 +77,9 @@ export function pairingFactorsText(p: Pick<StationPairingFit, 'refused' | 'month
  * with those windows' days read (engine ≥ 1.96.0, model.md §2.4i), so they may cover a year the dates don't, and the
  * two are not written as one period.
  */
-export function pairingPeriodText(p: Pick<StationPairingFit, 'fitFrom' | 'fitTo' | 'commonYears'>): string {
+export function pairingPeriodText(p: Pick<StationPairingFit, 'fitFrom' | 'fitTo' | 'commonYears' | 'levelled'>): string {
+	// A pairing too short to fit (engine ≥ 1.124.0): its shared days fed no fit.
+	if (p.levelled) return `not fitted: ${p.commonYears === 1 ? '1 complete year' : `${fmtNum(p.commonYears)} complete years`} in common, too few`;
 	if (!p.fitFrom || !p.fitTo) return '–';
 	return `${p.fitFrom} to ${p.fitTo}; ${p.commonYears === 1 ? '1 complete year' : `${fmtNum(p.commonYears)} complete years`} (accumulations counted)`;
 }

@@ -260,18 +260,40 @@ export function fitStationPairing(
 		chirpsTo: chirpsSpan ? fromEpochDay(chirpsSpan.last) : null
 	};
 
+	const refused = !rec
+		? 'the station has no record'
+		: !chirps
+			? `${area.id === null ? 'the catchment has' : `"${area.name}" has`} no CHIRPS of its own`
+			: c!.years < STATION_PAIRING_MIN_YEARS
+				? `the station and ${chirpsName} have ${c!.years} complete calendar ${c!.years === 1 ? 'year' : 'years'} in common (every day a reading in both), fewer than ${STATION_PAIRING_MIN_YEARS}: ${whyTooFew(stationSpan, chirpsSpan, chirpsName, c!.years)}`
+				: null;
+	// Too short to fit (or no station record): the level the area's CHIRPS is brought to instead (see the header).
+	const levelMm = Number.isFinite(area.stationMapMm) && (area.stationMapMm as number) > 0 ? (area.stationMapMm as number) * r : null;
+	const levelled = () => (refused && chirps ? levelOf(chirps, levelMm, settings.unitRain?.mapPeriod ?? DEFAULT_UNIT_MAP_PERIOD, refused) : null);
+
+	// A pinned pairing a fit would find too short (a resumed, outlook or ensemble run of a levelled one): its factors
+	// are the level, not a monthly fit of the short record, so its months say they weren't fitted, and it carries
+	// `levelled` when the pins are that level's factor.
+	if (pinned && refused && chirps) {
+		const level = levelled();
+		const lv = level !== null && typeof level !== 'string' && pinned.every((k) => k === level.factor) ? level : null;
+		const months: UnitRainReferenceMonth[] = pinned.map((factor, m) => ({
+			month: m + 1,
+			sharedDays: c?.n[m] ?? 0,
+			gaugeMm: c?.sa[m] ?? 0,
+			chirpsMm: c?.sb[m] ?? 0,
+			ownFactor: null,
+			factor,
+			clamped: false,
+			fitted: false,
+			outsideBand: false
+		}));
+		return { ...base, refused: null, pinned: true, months, ...(lv ? { levelled: lv } : {}) };
+	}
+
 	if (!pinned) {
-		const refused = !rec
-			? 'the station has no record'
-			: !chirps
-				? `${area.id === null ? 'the catchment has' : `"${area.name}" has`} no CHIRPS of its own`
-				: c!.years < STATION_PAIRING_MIN_YEARS
-					? `the station and ${chirpsName} have ${c!.years} complete calendar ${c!.years === 1 ? 'year' : 'years'} in common (every day a reading in both), fewer than ${STATION_PAIRING_MIN_YEARS}: ${whyTooFew(stationSpan, chirpsSpan, chirpsName, c!.years)}`
-					: null;
 		if (refused) {
-			// Too short to fit (or no station record): level the area's CHIRPS to the station days' level instead.
-			const r0 = Number.isFinite(args.area.stationMapMm) && (args.area.stationMapMm as number) > 0 ? (args.area.stationMapMm as number) * r : null;
-			const level = chirps ? levelOf(chirps, r0, settings.unitRain?.mapPeriod ?? DEFAULT_UNIT_MAP_PERIOD, refused) : null;
+			const level = levelled();
 			if (level === null || typeof level === 'string') {
 				warnings.push(`${who} is refused: ${refused}${typeof level === 'string' ? `, and its CHIRPS can’t be levelled instead: ${level}` : ''}. Its CHIRPS isn’t corrected against it`);
 				return { ...base, refused, pinned: false, months: [], ...(typeof level === 'string' ? { notLevelled: level } : {}) };

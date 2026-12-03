@@ -115,6 +115,21 @@ describe('groupedCsv', () => {
 		const r = rows(groupedCsv('compact', groups, VALUES, [{ ...AREAS[0]!, lines: refused }, { nodeId: null, name: 'the catchment', sentence: null, lines: null, error: 'no model input' }], META));
 		expect(r[2]).toBe('# Unit A: CHIRPS gaps not corrected; the pairing is refused (fewer than 5 complete years)');
 		expect(r[3]).toBe('# Average catchment rainfall: not computed (no model input)');
+		const notLevelled = { ...refused, notLevelled: 'the station has no MAP to level its CHIRPS to' };
+		expect(rows(groupedCsv('compact', groups, VALUES, [{ ...AREAS[0]!, lines: notLevelled }], META))[2]).toBe(
+			"# Unit A: CHIRPS gaps not corrected; the pairing is refused (fewer than 5 complete years; can't be levelled to the MAP instead: the station has no MAP to level its CHIRPS to)"
+		);
+	});
+
+	it('a pairing too short to fit says its CHIRPS is levelled to the MAP (engine ≥ 1.124.0), and Full lists no fitted factors for it', () => {
+		const levelled = {
+			...lines('2021-01-01'),
+			factors: new Array(12).fill(1.25),
+			levelled: { why: 'fewer than 5 complete years', levelMm: 800, chirpsMeanMm: 640, years: [2010, 2011, 2012], inPeriod: false, ownFactor: 1.25, factor: 1.25, clamped: false }
+		};
+		const r = rows(groupedCsv('full', groups, VALUES, [{ ...AREAS[0]!, lines: levelled }], META));
+		expect(r[2]).toBe('# Unit A: CHIRPS gaps levelled to the MAP and not bias-corrected (fewer than 5 complete years): × 1.25 every month (800 ÷ 640 mm over 3 complete years)');
+		expect(r.some((l) => l.includes('CHIRPS factors Jan to Dec'))).toBe(false);
 	});
 });
 

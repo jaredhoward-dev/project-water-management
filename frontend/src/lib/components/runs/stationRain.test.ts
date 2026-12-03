@@ -146,6 +146,9 @@ describe('station helpers', () => {
 		};
 		const p = pairing({ stationName: 'Logger', areaId: 'u1', areaName: 'Upper', months: Array.from({ length: 12 }, (_, i) => month(i + 1, 1.25)), levelled });
 		expect(pairingFactorsText(p)).toBe('levelled to MAP: × 1.25 every month (800 ÷ 640 mm)');
+		// Its shared days fed no fit, so the period cell says so rather than reading as a fit period.
+		expect(pairingPeriodText({ ...p, commonYears: 2 })).toBe('not fitted: 2 complete years in common, too few');
+		expect(pairingPeriodText({ ...p, commonYears: 1 })).toBe('not fitted: 1 complete year in common, too few');
 		expect(stationNotes(stations({ pairings: [p] }))).toEqual([
 			'Logger: its CHIRPS pairing for Upper couldn’t be fitted (the station and "Upper"’s CHIRPS have 0 complete calendar years in common), so Upper’s CHIRPS is levelled to the MAP instead (× 1.25 every month), not bias-corrected month by month.'
 		]);

@@ -264,9 +264,17 @@ describe('a land unit on its station', () => {
 		expect(out.summary.warnings.some((w) => w.includes('its CHIRPS can’t be levelled instead: the station has no MAP'))).toBe(true);
 	});
 
-	it('a levelled pairing is pinned by a resumed run, to the bit', () => {
+	it('a levelled pairing is pinned by a resumed run, to the bit, and a run on its pins still reports it levelled', () => {
 		const x = catchment({ unitRain: PER_UNIT, rainStations: { units: { A: { stationId: 'T' } }, sites: SITES } });
 		for (const k of [0, 400, 1500]) expect(checkResume(x, k)).toBeNull();
+		// The pins a snapshot, an outlook member or an ensemble member carries (pairingFactors): 12 × k.
+		const fresh = runModel(x).summary.stations!.pairings.find((p) => p.stationId === 'T' && p.areaId === 'A')!;
+		const k = fresh.levelled!.factor;
+		const pinned = runModel(catchment({ unitRain: PER_UNIT, rainStations: { units: { A: { stationId: 'T' } }, sites: SITES, pinnedFactors: { 'T|A': new Array(12).fill(k) } } }));
+		const p = pinned.summary.stations!.pairings.find((q) => q.stationId === 'T' && q.areaId === 'A')!;
+		expect(p).toMatchObject({ refused: null, pinned: true });
+		expect(p.levelled).toEqual(fresh.levelled);
+		expect(p.months.every((m) => !m.fitted && m.ownFactor === null && m.factor === k)).toBe(true);
 	});
 
 	it('a station missing from the input warns, and the unit keeps its §2.4h rule', () => {
@@ -341,6 +349,12 @@ describe('the catchment on its station', () => {
 		// the levelled CHIRPS on those days, read as the catchment's CHIRPS (prepare.ts), with no station reading beside it.
 		const chirps = catchment().series.rain_chirps_mm!.values as number[];
 		const prep = prepareRun(catchment({ rainStations: { catchment: { stationId: 'T' } } }));
+		// With no simulationStart the run window follows the catchment rain, so it now starts with the CHIRPS (2015),
+		// not with T's record (2017) as it did while the pairing was refused, or still does without T's MAP.
+		expect(prep.startDate).toBe(START);
+		const noMap = catchment({ rainStations: { catchment: { stationId: 'T' } } });
+		noMap.stations = { ...noMap.stations!, T: { ...noMap.stations!.T!, mapMm: null } };
+		expect(prepareRun(noMap).startDate).toBe('2017-01-01');
 		const station = prep.aligned('rain_catchment_mm');
 		const filled = prep.aligned('rain_chirps_mm');
 		for (let t = 0; t < day('2017-01-01'); t++) {

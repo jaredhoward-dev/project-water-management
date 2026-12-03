@@ -237,6 +237,8 @@ describe('summary sheet', () => {
 		const lv = structuredClone(s);
 		lv.stations!.pairings[1] = {
 			...lv.stations!.pairings[1]!,
+			fitFrom: '2019-01-03',
+			fitTo: '2021-12-30',
 			refused: null,
 			months: Array.from({ length: 12 }, (_, i) => ({ month: i + 1, sharedDays: 0, gaugeMm: 0, chirpsMm: 0, ownFactor: null, factor: 1.25, clamped: false, fitted: false, outsideBand: false })),
 			levelled: { why: 'only 3 complete years in common', levelMm: 800, chirpsMeanMm: 640, years: [1991, 1992], inPeriod: true, ownFactor: 1.25, factor: 1.25, clamped: false }

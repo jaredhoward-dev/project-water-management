@@ -1237,7 +1237,8 @@ export function* stationLines(st: RainStationSummary): Generator<string> {
 		const at = 'catchment' in p.chirpsAt ? "the catchment's CHIRPS" : 'unitId' in p.chirpsAt ? `the CHIRPS of ${p.chirpsAt.unitName || p.chirpsAt.unitId}` : "the station's own CHIRPS cell";
 		// A pairing too short to fit (engine ≥ 1.124.0): its one factor fills the months, and the last column says why and how.
 		const levelled = p.levelled ? `yes: ${p.levelled.why}; ${Math.round(p.levelled.levelMm)} ÷ ${Math.round(p.levelled.chirpsMeanMm)} mm` : p.notLevelled ? `no: ${p.notLevelled}` : '';
-		yield csvRow([p.stationName, at, p.refused ?? '', p.fitFrom ?? '', p.fitTo ?? '', p.commonYears, p.days, p.pinned ? 'yes' : 'no', ...factors, levelled]);
+		// A levelled pairing fed nothing into a fit, so its fit period is blank (its complete years stay, the reason it wasn't fitted).
+		yield csvRow([p.stationName, at, p.refused ?? '', p.levelled ? '' : (p.fitFrom ?? ''), p.levelled ? '' : (p.fitTo ?? ''), p.commonYears, p.days, p.pinned ? 'yes' : 'no', ...factors, levelled]);
 	}
 }
 

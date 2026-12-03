@@ -284,7 +284,8 @@ test('a unit’s two-step patching chain: Bergwater, then Kloof raw and adjusted
 });
 
 // Production, web@0.10.0: a unit's CHIRPS stored only before its station's record (here 2010–2012 beside 2015–2020),
-// so the pairing is refused. The run window follows the catchment's rain (model.md §2.1), so the rain used and its
+// so the pairing can't be fitted; from engine 1.124.0 it is levelled to the MAP instead (model.md §2.4i), which the
+// preview says and shows as its own column, blank here since the CHIRPS ends before the run. The run window follows the catchment's rain (model.md §2.1), so the rain used and its
 // source are blank before 2015; the CHIRPS raw line, which takes the stored CHIRPS column's place in the unit's view,
 // still shows the CHIRPS as stored there (preview.ts areaColumnCell).
 test('a unit’s CHIRPS raw shows its stored CHIRPS before the run window, where the rain used is blank', async ({ page, owner }) => {
@@ -312,22 +313,35 @@ test('a unit’s CHIRPS raw shows its stored CHIRPS before the run window, where
 	const dialog = page.getByRole('dialog', { name: 'Input time series — daily preview' });
 	const headers = dialog.locator('thead th');
 	await dialog.getByLabel('View', { exact: true }).selectOption({ label: 'Upper unit' });
-	// No year in common: the pairing is refused, so no corrected CHIRPS line.
-	await expect(headers).toHaveText([/^Date/, /^Bergwater raw/, /^Bergwater adjusted to Upper unit \(× 1\.000\)/, /^Upper unit CHIRPS raw/, /^Upper unit rain used/, /^Upper unit rain used from/]);
+	// No year in common: too short to fit, so the CHIRPS is levelled to the MAP (× Bergwater's MAP ÷ its mean annual), one factor.
+	await expect(headers).toHaveText([
+		/^Date/,
+		/^Bergwater raw/,
+		/^Bergwater adjusted to Upper unit \(× 1\.000\)/,
+		/^Upper unit CHIRPS raw/,
+		/^Upper unit CHIRPS levelled to Upper unit’s MAP \(× \d+\.\d{3}, too short to fit against Bergwater\)/,
+		/^Upper unit rain used/,
+		/^Upper unit rain used from/
+	]);
+	await expect(dialog.getByTestId('preview-levelled')).toContainText('Upper unit’s CHIRPS can’t be bias-corrected against Bergwater');
+	await expect(dialog.getByTestId('preview-levelled')).toContainText('so they don’t overlap. Its CHIRPS is levelled to the MAP instead');
 
 	const search = dialog.getByLabel('Search by date or value');
 	const row = (day: string) => dialog.getByRole('table').getByRole('row').filter({ has: page.getByRole('cell', { name: day, exact: true }) }).getByRole('cell');
 	// 16 Mar 2011, day 439 of the CHIRPS: 19.2 mm stored; before the run window, so no rain used and no source.
 	await search.fill('2011-03-16');
 	const before = row('16 Mar 2011');
-	await expect(before).toHaveCount(6);
+	await expect(before).toHaveCount(7);
 	await expect(before.nth(1)).toHaveText('–');
 	await expect(before.nth(3)).toHaveText('19.20');
+	// The levelled line, the rain used and its source cover the run window only.
 	await expect(before.nth(4)).toHaveText('–');
 	await expect(before.nth(5)).toHaveText('–');
-	// A Bergwater gap day in the run window: no CHIRPS there, the pairing refused, so the next fallback.
+	await expect(before.nth(6)).toHaveText('–');
+	// A Bergwater gap day in the run window: no CHIRPS there (it ends in 2012), so the next fallback.
 	await search.fill('2015-02-13');
 	const gap = row('13 Feb 2015');
 	await expect(gap.nth(3)).toHaveText('–');
-	await expect(gap.nth(5)).toHaveText(/^(next fallback|no source \(dry\))$/);
+	await expect(gap.nth(4)).toHaveText('–');
+	await expect(gap.nth(6)).toHaveText(/^(next fallback|no source \(dry\))$/);
 });

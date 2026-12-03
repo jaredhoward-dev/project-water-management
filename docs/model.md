@@ -3582,7 +3582,9 @@ leave only 3 of them complete"). The spans are on the fit too
 corrects nothing: the area's CHIRPS gives no day, and its gaps take the next
 source. From engine 1.124.0 a pairing refused for too few complete years,
 or because the station has no record, is **levelled** instead when it can be
-(below), so only an area without CHIRPS, a station without a MAP, or CHIRPS
+(below; for the catchment this can move an unset run start back to the
+CHIRPS's first day, *The catchment under its station*), so only an area
+without CHIRPS, a station without a MAP, or CHIRPS
 with no complete year (or averaging 0 mm) is still refused.
 
 **A pairing too short to fit** (engine ≥ 1.124.0; the operator, 2026-12-03,
@@ -3597,7 +3599,11 @@ k = clamp(level ÷ CHIRPS_a's mean annual rain, 0.25, 4), level = the
 station's MAP × *r*
 
 (the area's MAP when scaled and unclamped; the station's own MAP with
-`scaleToMap` false, so the gaps sit at the station days' level either way).
+`scaleToMap` false). The station is the correcting one (`correctAgainst`,
+the main station by default) at its own ratio to the area, as a fitted
+pairing's target is (RS7): with the main station correcting, the gaps sit
+at the station days' level either way; with another correcting station
+and scaling off or a ratio clamped, at that station's level.
 The mean annual is `chirpsMeanAnnual`'s (`runoff/chirpsMean.ts`, §2.4h): the
 mean total of the complete calendar years of CHIRPS_a inside the MAP period
 (`settings.unitRain.mapPeriod`, default 1991–2020), else, with fewer than
@@ -3668,8 +3674,13 @@ patches (null where nothing patches, so the forecast fills). The stored
 station is the catchment gauge). The run window (§2.1) takes the station's
 record in the gauge's place: an unset start or end runs from the first to
 the last day the catchment rain has a value (a checked station day, not a
-blank, set-aside or unreliable one; a corrected CHIRPS day, none when the
-pairing is refused; or a forecast day), not the stored records' spans.
+blank, set-aside or unreliable one; a corrected CHIRPS day, levelled ones
+included from engine 1.124.0, none when the pairing is refused; or a
+forecast day), not the stored records' spans. So a catchment on a station
+too short to fit, with no `simulationStart`, now runs from the first day of
+its CHIRPS (1981 for `rnl`) rather than the station's first reading, and
+every statistic over the run window (MAR, the EWR, assurance, yields)
+covers those years too.
 A §2.4h reference gauge of `rain_catchment_mm` is fitted on that catchment
 rain too: station × *r* on the station's checked days (accumulation windows
 left out), not the stored gauge (`referenceGaugeRecord`); rule 2's gauge
