@@ -136,7 +136,8 @@ echo "   refused"
 
 echo "4/4 Only the runtime packages ship (no node-gyp, tar, cacache, glob or minimatch)"
 # backend/renderer.Dockerfile's final stage copies three packages; the build
-# tree's advisories (osv-scanner.toml, tar 7) rest on its staying behind.
+# tree (node-gyp and its dependencies, lifted by renderer-deps' overrides)
+# stays behind in the deps stage.
 shipped=$(docker run --rm --entrypoint sh "$IMAGE" -c 'cd /var/task/node_modules && for d in *; do case "$d" in @*) for s in "$d"/*; do echo "$s"; done ;; *) echo "$d" ;; esac; done | tr "\n" " "')
 [ "$shipped" = "@aws/lambda-invoke-store aws-lambda-ric playwright-core " ] || fail "the image ships other packages than the runtime three: $shipped (step 4)"
 echo "   $shipped"
