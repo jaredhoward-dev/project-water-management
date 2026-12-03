@@ -74,7 +74,7 @@ class Index(unittest.TestCase):
             msg = blob[f.offset : f.offset + f.length]
             self.assertEqual(msg[:4], b"GRIB")
             self.assertEqual(msg[-4:], b"7777")
-            values, _ = ecmwf_forecast.decode_field(msg, fx.FIXTURE_ISSUE, 48, f.member)
+            values, _, _ = ecmwf_forecast.decode_field(msg, fx.FIXTURE_ISSUE, 48, f.member)
             self.assertAlmostEqual(float(values[0, 0]), fx.cum_fixture_m(f.member, 48), places=6)
 
     def test_refuses_another_run_or_step_or_a_member_twice(self):
@@ -101,7 +101,7 @@ class Decode(unittest.TestCase):
     def test_cells_are_the_corner_mean_at_0_1_deg(self):
         lin = lambda lat, lon: 0.001 * (lat + 40.0) + 0.0005 * lon  # noqa: E731  linear: the corner mean is the centre value
         msg = fx.message(TODAY, 24, 1, self.field(lin), self.GRID)
-        values, g = ecmwf_forecast.decode_field(msg, TODAY, 24, 1)
+        values, g, _ = ecmwf_forecast.decode_field(msg, TODAY, 24, 1)
         cells = ecmwf_forecast.region_cells(values, g)
         self.assertEqual(cells.shape, (ecmwf_forecast.ROWS, ecmwf_forecast.COLS))
         # Row 0 is the south-west cell, centred at -35.45, 10.05; rows grow northwards.
@@ -113,7 +113,7 @@ class Decode(unittest.TestCase):
         def spike(lat, lon):
             return np.where((np.abs(lat + 20.0) < 1e-6) & (np.abs(lon - 25.0) < 1e-6), 0.004, 0.0)
 
-        values, g = ecmwf_forecast.decode_field(fx.message(TODAY, 24, 1, self.field(spike), self.GRID), TODAY, 24, 1)
+        values, g, _ = ecmwf_forecast.decode_field(fx.message(TODAY, 24, 1, self.field(spike), self.GRID), TODAY, 24, 1)
         cells = ecmwf_forecast.region_cells(values, g)
         # Point (-20.0, 25.0) is the corner of cells rows 154–155, cols 149–150.
         wet = np.argwhere(cells > 0)
@@ -132,7 +132,7 @@ class Decode(unittest.TestCase):
     def test_a_grid_that_misses_the_region_fails(self):
         small = {**self.GRID, "lat2": -30.0, "nj": 366 - 300}
         small["nj"] = int(round((small["lat1"] - small["lat2"]) / 0.1)) + 1
-        values, g = ecmwf_forecast.decode_field(fx.message(TODAY, 24, 1, 0.0, small), TODAY, 24, 1)
+        values, g, _ = ecmwf_forecast.decode_field(fx.message(TODAY, 24, 1, 0.0, small), TODAY, 24, 1)
         with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "outside"):
             ecmwf_forecast.region_cells(values, g)
 
@@ -148,21 +148,71 @@ class Decode(unittest.TestCase):
 
 
 class Daily(unittest.TestCase):
+    EXACT = np.zeros(1)
+
     def test_deaccumulates_to_mm(self):
         a = np.array([[[0.001, 0.0]]], dtype=np.float32)
         b = np.array([[[0.0035, 0.0]]], dtype=np.float32)
-        self.assertTrue(np.allclose(ecmwf_forecast.daily_mm(None, a, 0), [[[1.0, 0.0]]], atol=1e-4))
-        self.assertTrue(np.allclose(ecmwf_forecast.daily_mm(a, b, 1), [[[2.5, 0.0]]], atol=1e-4))
+        self.assertTrue(np.allclose(ecmwf_forecast.daily_mm(None, a, 0, None, self.EXACT), [[[1.0, 0.0]]], atol=1e-4))
+        self.assertTrue(np.allclose(ecmwf_forecast.daily_mm(a, b, 1, self.EXACT, self.EXACT), [[[2.5, 0.0]]], atol=1e-4))
 
     def test_round_off_below_zero_is_zero_and_a_real_drop_fails(self):
         a = np.array([[[0.01]]], dtype=np.float32)
-        self.assertEqual(float(ecmwf_forecast.daily_mm(a, a - np.float32(0.00005), 3)[0, 0, 0]), 0.0)
-        with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "falls"):
-            ecmwf_forecast.daily_mm(a, a - np.float32(0.001), 3)
+        q = np.array([0.00003])  # each field's quantum, m: a fall of up to 0.06 mm is round-off
+        self.assertEqual(float(ecmwf_forecast.daily_mm(a, a - np.float32(0.00005), 3, q, q)[0, 0, 0]), 0.0)
+        with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "falls by 1.000 mm"):
+            ecmwf_forecast.daily_mm(a, a - np.float32(0.001), 3, q, q)
         with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "over 2000"):
-            ecmwf_forecast.daily_mm(None, np.array([[[2.5]]], dtype=np.float32), 0)
+            ecmwf_forecast.daily_mm(None, np.array([[[2.5]]], dtype=np.float32), 0, None, self.EXACT)
         with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "missing"):
-            ecmwf_forecast.daily_mm(None, np.array([[[np.nan]]], dtype=np.float32), 0)
+            ecmwf_forecast.daily_mm(None, np.array([[[np.nan]]], dtype=np.float32), 0, None, self.EXACT)
+
+    def test_the_allowed_fall_is_each_members_own(self):
+        # Member 1 packed coarsely (0.244 mm), member 2 losslessly: the same 0.2 mm fall is round-off for 1 only.
+        prev = np.full((2, 1, 1), 0.01, dtype=np.float64)
+        cum = prev - 0.0002
+        coarse = np.array([0.000244140625, 0.0])
+        out = ecmwf_forecast.daily_mm(prev[:1], cum[:1], 1, coarse[:1], coarse[:1])
+        self.assertEqual(float(out[0, 0, 0]), 0.0)
+        with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "day 1 falls by 0.200 mm"):
+            ecmwf_forecast.daily_mm(prev, cum, 1, coarse, coarse)
+        with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "2 packing quanta for 1 members"):
+            ecmwf_forecast.daily_mm(prev[:1], cum[:1], 1, None, coarse)
+
+    def test_twelve_bit_ccsds_fields_deaccumulate(self):
+        """Issue #984: the open data packs tp in 12 bits (grid_ccsds) with a
+        binary scale per field, so two steps of a dry cell round apart by more
+        than the old fixed 0.1 mm. Built as ECMWF packs them: a wet cell sets
+        each field's scale, the rest of the globe is a dry cell's slow drizzle."""
+        grid = Decode.GRID
+        nj, ni = grid["nj"], grid["ni"]
+        rng = np.random.default_rng(984)
+        drizzle = rng.uniform(0.0, 0.002, size=(nj, ni))  # m by 24 h
+        wet = np.zeros((nj, ni))
+        wet[0, 0] = 1.0
+        f24 = drizzle + 0.29 * wet
+        f48 = drizzle * 1.0 + rng.uniform(0.0, 0.00002, size=(nj, ni)) + 0.77 * wet  # dry: almost no rain on day 1
+        cums, quanta = [], []
+        for step, f in ((24, f24), (48, f48)):
+            msg = fx.message(TODAY, step, 1, f, grid, packing=("grid_ccsds", 12))
+            values, g, q = ecmwf_forecast.decode_field(msg, TODAY, step, 1)
+            cums.append(ecmwf_forecast.region_cells(values, g)[None])
+            quanta.append(np.array([q]))
+        self.assertEqual(quanta[0][0], 2.0**-13)
+        self.assertEqual(quanta[1][0], 2.0**-12)
+        raw = (cums[1].astype(np.float64) - cums[0]) * 1000.0
+        self.assertLess(float(raw.min()), -0.1, "the fixture must round below the old fixed tolerance")
+        day1 = ecmwf_forecast.daily_mm(cums[0], cums[1], 1, quanta[0], quanta[1])
+        self.assertGreaterEqual(float(day1.min()), 0.0)
+        self.assertLess(float(day1.max()), 0.5)  # the dry region stays dry, to within the round-off
+
+    def test_a_lossless_or_unknown_packing(self):
+        get = lambda d: d.__getitem__  # noqa: E731
+        self.assertEqual(ecmwf_forecast.packing_quantum_m(get({"packingType": "grid_ieee", "bitsPerValue": 32})), 0.0)
+        self.assertEqual(ecmwf_forecast.packing_quantum_m(get({"packingType": "grid_simple", "bitsPerValue": 0})), 0.0)
+        self.assertEqual(ecmwf_forecast.packing_quantum_m(get({"packingType": "grid_simple", "bitsPerValue": 16, "binaryScaleFactor": -3, "decimalScaleFactor": 2})), 2.0**-3 / 100)
+        with self.assertRaisesRegex(ecmwf_forecast.EcmwfFormatError, "grid_jpeg"):
+            ecmwf_forecast.packing_quantum_m(get({"packingType": "grid_jpeg", "bitsPerValue": 12}))
 
     def test_stats(self):
         members = np.arange(1, 51, dtype=np.float64).reshape(50, 1, 1)
@@ -190,9 +240,32 @@ class Run(unittest.TestCase):
 
     def test_only_the_step_files_it_writes_count_as_held(self):
         prefix = ecmwf_forecast.work_prefix(TODAY)
-        for name in ("step-24.npy", "step-48.npy", "step-24.npy.tmp", "step-x.npy", "step-.npy", "step-25.npy", "notes.json"):
+        for name in ("step-24.npy", "step-24.quantum.npy", "step-48.npy", "step-48.quantum.npy", "step-24.npy.tmp", "step-x.npy", "step-.npy", "step-25.npy", "step-25.quantum.npy", "notes.json"):
             ecmwf_forecast._put(self.mirror, prefix + name, b"")
         self.assertEqual(ecmwf_forecast._steps_held(self.mirror, TODAY), {24, 48})  # 25 isn't one of STEPS
+
+    def test_round_off_does_not_add_up_to_rain(self):
+        """Issue #984: a dry cell whose accumulation rounds up, down, up, …
+        by half a quantum. Taking each day from the last step would count
+        every rise after a clamped fall as rain; from the highest so far, the
+        15 days sum to the highest accumulation (here half a quantum)."""
+        q = 2.0**-10  # m, about 1 mm: a late step's quantum
+        rows, cols = ecmwf_forecast.ROWS, ecmwf_forecast.COLS
+        for d, step in enumerate(ecmwf_forecast.STEPS):
+            cum = np.full((2, rows, cols), 0.01 + (q / 2 if d % 2 == 0 else -q / 2), dtype=np.float32)
+            ecmwf_forecast._save_step(self.mirror, TODAY, step, cum, np.full(2, q))
+        ecmwf_forecast._finish(self.mirror, TODAY, [None] * len(ecmwf_forecast.STEPS), lambda: "2026-12-03T00:00:00Z")
+        mean = ecmwf_forecast.read_issue(self.root, TODAY, "mean")
+        total = mean.sum(axis=0)
+        self.assertTrue(np.allclose(total, (0.01 + q / 2) * 1000.0, atol=1e-3), float(total[0, 0]))
+        self.assertTrue(np.allclose(mean[1:], 0.0, atol=1e-4), "no day after the first is rain")
+
+    def test_a_step_saved_without_its_quanta_is_copied_again(self):
+        # Work files from before issue #984's fix hold accumulations alone: those steps aren't held.
+        prefix = ecmwf_forecast.work_prefix(TODAY)
+        for name in ("step-24.npy", "step-24.quantum.npy", "step-48.npy", "step-72.quantum.npy"):
+            ecmwf_forecast._put(self.mirror, prefix + name, b"")
+        self.assertEqual(ecmwf_forecast._steps_held(self.mirror, TODAY), {24})
 
     def test_copies_the_issue_whole_with_its_stats_manifest_and_index(self):
         r = self.go()
