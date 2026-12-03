@@ -632,7 +632,9 @@ runs in the afternoon (`ecmwf_forecast.MIRRORS`, `Source`):
    (2^binaryScaleFactor / 10^decimalScaleFactor m from the GRIB header), not
    a fixed amount: the open data packs `tp` in 12 bits (`grid_ccsds`), so
    the quantum grows with the step (0.122 mm at 24 h, 0.244 mm at 48 h on
-   2026-12-03; issue #984). Per cell and
+   2026-12-03; issue #984). Each day is taken from the highest accumulation
+   so far, so a dry cell's round-off never adds up to rain: a member's days
+   sum to its highest accumulation. Per cell and
    day the ensemble mean, p10, p50 and p90 go into Zarr `ecmwf/<issue>`
    (dims stat, day, lat, lon; chunk (1, 1, 55, 62)), then its manifest, then
    `ecmwf/index.json`.

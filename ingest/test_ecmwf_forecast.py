@@ -244,6 +244,22 @@ class Run(unittest.TestCase):
             ecmwf_forecast._put(self.mirror, prefix + name, b"")
         self.assertEqual(ecmwf_forecast._steps_held(self.mirror, TODAY), {24, 48})  # 25 isn't one of STEPS
 
+    def test_round_off_does_not_add_up_to_rain(self):
+        """Issue #984: a dry cell whose accumulation rounds up, down, up, …
+        by half a quantum. Taking each day from the last step would count
+        every rise after a clamped fall as rain; from the highest so far, the
+        15 days sum to the highest accumulation (here half a quantum)."""
+        q = 2.0**-10  # m, about 1 mm: a late step's quantum
+        rows, cols = ecmwf_forecast.ROWS, ecmwf_forecast.COLS
+        for d, step in enumerate(ecmwf_forecast.STEPS):
+            cum = np.full((2, rows, cols), 0.01 + (q / 2 if d % 2 == 0 else -q / 2), dtype=np.float32)
+            ecmwf_forecast._save_step(self.mirror, TODAY, step, cum, np.full(2, q))
+        ecmwf_forecast._finish(self.mirror, TODAY, [None] * len(ecmwf_forecast.STEPS), lambda: "2026-12-03T00:00:00Z")
+        mean = ecmwf_forecast.read_issue(self.root, TODAY, "mean")
+        total = mean.sum(axis=0)
+        self.assertTrue(np.allclose(total, (0.01 + q / 2) * 1000.0, atol=1e-3), float(total[0, 0]))
+        self.assertTrue(np.allclose(mean[1:], 0.0, atol=1e-4), "no day after the first is rain")
+
     def test_a_step_saved_without_its_quanta_is_copied_again(self):
         # Work files from before issue #984's fix hold accumulations alone: those steps aren't held.
         prefix = ecmwf_forecast.work_prefix(TODAY)

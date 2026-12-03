@@ -71,7 +71,9 @@ chosen per field, so its quantum, 2^binaryScaleFactor / 10^decimalScaleFactor
 m, grows with the step as the largest accumulation on the globe grows (0.122
 mm at 24 h and 0.244 mm at 48 h on 2026-12-03). Each member's field keeps
 its quantum (`decode_field`, saved beside the step's accumulations), and a
-day may fall by up to the two fields' quanta before it fails.
+day may fall by up to the two fields' quanta before it fails. Each day is
+taken from the highest accumulation so far (and the largest quantum so
+far), so a dry cell's round-off never adds up to rain over the 15 days.
 CHIRPS-GEFS's forecast days line up the same way: an issue's day 0 is its issue date (the GEFS 00 UTC run), so
 both forecasts write from the same day and the feed's dates mean the same
 thing; ECMWF's has 15 days, CHIRPS-GEFS's 16.
@@ -666,7 +668,12 @@ def _finish(mirror, issue: dt.date, files: list[dict], now: Callable[[], str]) -
             raise EcmwfFormatError(f"step {step} h of {issue} has {cum.shape[0]} members, not {members}")
         day = daily_mm(prev, cum, d, prev_q, q)
         values[:, d] = stats(day)
-        prev, prev_q = cum, q
+        # The highest accumulation so far, not the last: a step that rounded
+        # down is not followed by a day of rain that is only its round-off.
+        # So a member's days sum to its highest accumulation (within half a
+        # quantum of its total) however the noise falls (issue #984).
+        prev = cum.astype(np.float64) if prev is None else np.maximum(prev, cum.astype(np.float64))
+        prev_q = q if prev_q is None else np.maximum(prev_q, q)
         f = files[d] if d < len(files) and files[d] else {"url": file_url(issue, step, "grib2"), "etag": None, "lastModified": None}
         entries.append(
             {
