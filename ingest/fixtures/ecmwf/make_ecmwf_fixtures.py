@@ -46,10 +46,12 @@ def name(issue: dt.date, step: int, ext: str) -> str:
     return f"{issue:%Y%m%d}000000-{step}h-enfo-ef-sfc.{ext}"
 
 
-def message(issue: dt.date, step: int, member: int, values, grid: dict = GLOBAL, short: str = "tp") -> bytes:
+def message(issue: dt.date, step: int, member: int, values, grid: dict = GLOBAL, short: str = "tp", packing: tuple[str, int] | None = None) -> bytes:
     """One GRIB2 message: an ensemble member's field accumulated from 0 h to
     `step` (tp) or at `step` (2t). `values` is a number (a constant field) or
-    an array (nj, ni) in the grid's row order (north first)."""
+    an array (nj, ni) in the grid's row order (north first). `packing`
+    (packingType, bitsPerValue) packs an array as given, as ECMWF's open data
+    does ("grid_ccsds", 12); the default is 24-bit simple packing."""
     import eccodes
 
     h = eccodes.codes_grib_new_from_samples("GRIB2")
@@ -86,7 +88,9 @@ def message(issue: dt.date, step: int, member: int, values, grid: dict = GLOBAL,
         n = grid["ni"] * grid["nj"]
         arr = np.full(n, float(values)) if np.isscalar(values) else np.asarray(values, dtype=np.float64).reshape(n)
         if not np.isscalar(values):
-            eccodes.codes_set(h, "bitsPerValue", 24)
+            if packing is not None:
+                eccodes.codes_set_string(h, "packingType", packing[0])
+            eccodes.codes_set(h, "bitsPerValue", 24 if packing is None else packing[1])
         eccodes.codes_set_values(h, arr)
         return eccodes.codes_get_message(h)
     finally:

@@ -53,9 +53,10 @@ AIFS-ENS is left out: its open data is 0.25 deg only, and adding it would
 double the requests for a second model on a coarser grid.
 
 **Decoding (eccodes).** Each field is a global regular lat/lon grid (0.1
-deg, 3600 x 1801 points from 90 N, 0 E). Its points sit on multiples of 0.1
-deg, which are our 0.1 deg grid's cell **corners** (the copy's 0.1 deg cells
-are centred on .05, origin lat -35.45, lon 10.05, 275 rows x 310 columns,
+deg, 3600 x 1801 points from 90 N; the open data's grids start at 180 E,
+and `LatLonGrid` reads each field's own first point). Its points sit on
+multiples of 0.1 deg, which are our 0.1 deg grid's cell **corners** (the
+copy's 0.1 deg cells are centred on .05, origin lat -35.45, lon 10.05, 275 rows x 310 columns,
 row 0 the south-west, rows growing northwards). So a cell takes the mean of
 the four points at its corners, which is the bilinear value at its centre.
 `tp` is accumulated from the run's start, in metres, so day d (0-14) is
@@ -63,9 +64,15 @@ the four points at its corners, which is the bilinear value at its centre.
     1000 * (tp[24 (d + 1) h] - tp[24 d h])      mm, tp[0 h] = 0,
 
 which is the UTC day issue + d, 00 to 24 UTC. A packing round-off below
-zero (down to -NEGATIVE_TOLERANCE_MM) is 0; anything further below, above
-MAX_DAILY_MM, or missing, fails the run. CHIRPS-GEFS's forecast days line up
-the same way: an issue's day 0 is its issue date (the GEFS 00 UTC run), so
+zero is 0; anything further below, above MAX_DAILY_MM, or missing, fails
+the run. The round-off is the packing's, not a fixed amount (issue #984):
+the open data packs `tp` in 12 bits (`grid_ccsds`) with a binary scale
+chosen per field, so its quantum, 2^binaryScaleFactor / 10^decimalScaleFactor
+m, grows with the step as the largest accumulation on the globe grows (0.122
+mm at 24 h and 0.244 mm at 48 h on 2026-12-03). Each member's field keeps
+its quantum (`decode_field`, saved beside the step's accumulations), and a
+day may fall by up to the two fields' quanta before it fails.
+CHIRPS-GEFS's forecast days line up the same way: an issue's day 0 is its issue date (the GEFS 00 UTC run), so
 both forecasts write from the same day and the feed's dates mean the same
 thing; ECMWF's has 15 days, CHIRPS-GEFS's 16.
 
@@ -139,7 +146,8 @@ COLS = 310
 CHUNKS = (1, 1, 55, 62)
 
 MAX_DAILY_MM = 2000.0
-NEGATIVE_TOLERANCE_MM = 0.1
+# Float slack on top of the packing's quanta when a day falls (mm).
+ROUND_OFF_SLACK_MM = 1e-4
 # A run starts a step only with this much of the Lambda's time left (51
 # requests at one a second, plus decoding), and finishes an issue (the
 # statistics and ~1,500 chunk writes) only with FINISH_RESERVE_S left.
@@ -187,6 +195,11 @@ def work_prefix(issue: dt.date) -> str:
 
 def work_key(issue: dt.date, step: int) -> str:
     return f"{work_prefix(issue)}step-{step}.npy"
+
+
+def quantum_key(issue: dt.date, step: int) -> str:
+    """Each member's packing quantum for a step (m), beside its accumulations."""
+    return f"{work_prefix(issue)}step-{step}.quantum.npy"
 
 
 # --- The index ------------------------------------------------------------------------
@@ -262,10 +275,12 @@ def _whole(k: float, what: str, n: int) -> int:
     return i
 
 
-def decode_field(message: bytes, issue: dt.date, step: int, member: int) -> tuple[np.ndarray, LatLonGrid]:
-    """One GRIB2 message: its values as (nj, ni) in the file's row order, and
-    its grid. Refuses anything but this run's `tp` (m, accumulated from 0 h)
-    for this member and step on a regular lat/lon grid."""
+def decode_field(message: bytes, issue: dt.date, step: int, member: int) -> tuple[np.ndarray, LatLonGrid, float]:
+    """One GRIB2 message: its values as (nj, ni) in the file's row order, its
+    grid, and its packing quantum in metres (the smallest step its packed
+    values can take; 0 for a field packed without loss). Refuses anything but
+    this run's `tp` (m, accumulated from 0 h) for this member and step on a
+    regular lat/lon grid."""
     import eccodes
 
     h = eccodes.codes_new_from_message(message)
@@ -298,9 +313,24 @@ def decode_field(message: bytes, issue: dt.date, step: int, member: int) -> tupl
         values = values.reshape(g.nj, g.ni)
         if missing is not None:
             values = np.where(values == missing, np.nan, values)
-        return values, g
+        return values, g, packing_quantum_m(get)
     finally:
         eccodes.codes_release(h)
+
+
+def packing_quantum_m(get: Callable[[str], object]) -> float:
+    """A field's packing quantum (m) from its header: simple and CCSDS packing
+    store (value - reference) * 10^D / 2^E as integers, so packed values sit
+    2^E / 10^D apart. Any other packing fails, since its round-off is unknown."""
+    packing = str(get("packingType"))
+    if packing == "grid_ieee" or int(get("bitsPerValue")) == 0:
+        return 0.0  # IEEE floats, or a constant field (every value the reference)
+    if packing not in ("grid_simple", "grid_ccsds", "grid_complex", "grid_complex_spatial_differencing", "grid_second_order"):
+        raise EcmwfFormatError(f"tp is packed as {packing}, whose round-off is unknown")
+    q = 2.0 ** int(get("binaryScaleFactor")) / 10.0 ** int(get("decimalScaleFactor"))
+    if not np.isfinite(q) or q < 0:
+        raise EcmwfFormatError(f"tp's packing scale gives a quantum of {q}")
+    return float(q)
 
 
 def region_cells(values: np.ndarray, g: LatLonGrid) -> np.ndarray:
@@ -318,17 +348,25 @@ def region_cells(values: np.ndarray, g: LatLonGrid) -> np.ndarray:
 # --- Daily totals and statistics --------------------------------------------------------
 
 
-def daily_mm(prev_cum_m: np.ndarray | None, cum_m: np.ndarray, day: int) -> np.ndarray:
+def daily_mm(prev_cum_m: np.ndarray | None, cum_m: np.ndarray, day: int, prev_quantum_m: np.ndarray | None, quantum_m: np.ndarray) -> np.ndarray:
     """One day's totals in mm from two accumulations in metres (members, rows,
-    cols); `prev_cum_m` None is the run's start (0). A round-off below zero
-    becomes 0; a larger drop, a missing value or more than MAX_DAILY_MM fails."""
+    cols); `prev_cum_m` None is the run's start (0, exact). Each member may
+    fall by up to its two fields' packing quanta (members,), in metres: that
+    round-off becomes 0. A larger drop, a missing value or more than
+    MAX_DAILY_MM fails."""
     prev = 0.0 if prev_cum_m is None else prev_cum_m.astype(np.float64)
     d = (cum_m.astype(np.float64) - prev) * 1000.0
     if not np.isfinite(d).all():
         raise EcmwfFormatError(f"day {day} has missing values")
+    q = np.asarray(quantum_m, dtype=np.float64) + (0.0 if prev_quantum_m is None else np.asarray(prev_quantum_m, dtype=np.float64))
+    if q.shape != (d.shape[0],):
+        raise EcmwfFormatError(f"day {day} has {q.size} packing quanta for {d.shape[0]} members")
+    allowed = (q * 1000.0 + ROUND_OFF_SLACK_MM)[:, None, None]
     lo, hi = float(d.min()), float(d.max())
-    if lo < -NEGATIVE_TOLERANCE_MM:
-        raise EcmwfFormatError(f"day {day} falls by {-lo:.3f} mm: tp is not accumulating")
+    over = d < -allowed
+    if over.any():
+        worst = float((-d - allowed).max())
+        raise EcmwfFormatError(f"day {day} falls by {-lo:.3f} mm, {worst:.3f} mm past the packing's round-off: tp is not accumulating")
     if hi > MAX_DAILY_MM:
         raise EcmwfFormatError(f"day {day} has {hi:.1f} mm, over {MAX_DAILY_MM:.0f} mm")
     return np.maximum(d, 0.0)
@@ -394,27 +432,40 @@ def _delete_prefix(mirror, prefix: str) -> int:
     return len(keys)
 
 
-def _save_step(mirror, issue: dt.date, step: int, cum: np.ndarray) -> None:
+def _npy(a: np.ndarray, dtype) -> bytes:
     buf = io.BytesIO()
-    np.save(buf, cum.astype(np.float32), allow_pickle=False)
-    _put(mirror, work_key(issue, step), buf.getvalue())
+    np.save(buf, a.astype(dtype), allow_pickle=False)
+    return buf.getvalue()
 
 
-def _load_step(mirror, issue: dt.date, step: int) -> np.ndarray | None:
-    raw = _get(mirror, work_key(issue, step))
-    return None if raw is None else np.load(io.BytesIO(raw), allow_pickle=False)
+def _save_step(mirror, issue: dt.date, step: int, cum: np.ndarray, quantum: np.ndarray) -> None:
+    # The quanta first: a step counts as held only once its accumulations are there too.
+    _put(mirror, quantum_key(issue, step), _npy(quantum, np.float64))
+    _put(mirror, work_key(issue, step), _npy(cum, np.float32))
+
+
+def _load_step(mirror, issue: dt.date, step: int) -> tuple[np.ndarray, np.ndarray] | None:
+    raw, rawq = _get(mirror, work_key(issue, step)), _get(mirror, quantum_key(issue, step))
+    if raw is None or rawq is None:
+        return None
+    return np.load(io.BytesIO(raw), allow_pickle=False), np.load(io.BytesIO(rawq), allow_pickle=False)
 
 
 _STEP_FILE = re.compile(r"step-(\d+)\.npy")
+_QUANTUM_FILE = re.compile(r"step-(\d+)\.quantum\.npy")
 
 
 def _steps_held(mirror, issue: dt.date) -> set[int]:
-    held = set()
+    """The steps whose accumulations and quanta are both saved. A step saved
+    without its quanta (a work file from before issue #984's fix) is copied again."""
+    cums, quanta = set(), set()
     for k in _list(mirror, work_prefix(issue)):
-        m = _STEP_FILE.fullmatch(k.rsplit("/", 1)[-1])
-        if m:  # anything else under the prefix isn't a step this job wrote
-            held.add(int(m[1]))
-    return held & set(STEPS)
+        name = k.rsplit("/", 1)[-1]
+        if m := _STEP_FILE.fullmatch(name):  # anything else under the prefix isn't a step this job wrote
+            cums.add(int(m[1]))
+        elif m := _QUANTUM_FILE.fullmatch(name):
+            quanta.add(int(m[1]))
+    return cums & quanta & set(STEPS)
 
 
 # --- The index and the refusal marker ----------------------------------------------------
@@ -569,11 +620,12 @@ def _published(source: Source, issue: dt.date) -> bool:
     return True
 
 
-def _copy_step(mirror, source: Source, issue: dt.date, step: int, expect_members: int | None) -> tuple[np.ndarray, dict]:
+def _copy_step(mirror, source: Source, issue: dt.date, step: int, expect_members: int | None) -> tuple[np.ndarray, np.ndarray, dict]:
     """One step: its index, then each member's tp field by range from the
     copy the index came from (or a later one, should that one throttle),
     onto our cells. Returns the accumulations (members, ROWS, COLS) in
-    metres and the file's validators for the manifest."""
+    metres, each member's packing quantum (members,) in metres, and the
+    file's validators for the manifest."""
     at, _, idx = source.get(issue, step, "index")
     fields = tp_fields((idx.body or b"").decode(), issue, step)
     if not fields:
@@ -582,6 +634,7 @@ def _copy_step(mirror, source: Source, issue: dt.date, step: int, expect_members
         raise EcmwfFormatError(f"step {step} h of {issue} lists {len(fields)} members, not {expect_members}")
     url = file_url(issue, step, "grib2", source.bases[at])
     out = np.empty((len(fields), ROWS, COLS), dtype=np.float32)
+    quanta = np.empty(len(fields), dtype=np.float64)
     etag = last_modified = None
     for i, f in enumerate(fields):
         at, url, res = source.get(issue, step, "grib2", byte_range=(f.offset, f.offset + f.length - 1), start=at)
@@ -590,29 +643,30 @@ def _copy_step(mirror, source: Source, issue: dt.date, step: int, expect_members
             body = body[f.offset : f.offset + f.length]
         if len(body) != f.length:
             raise EcmwfFormatError(f"{url} answered {len(body)} bytes for a {f.length}-byte field")
-        values, g = decode_field(body, issue, step, f.member)
+        values, g, quanta[i] = decode_field(body, issue, step, f.member)
         out[i] = region_cells(values, g)
         etag, last_modified = res.etag, res.last_modified
-    return out, {"url": url, "etag": etag, "lastModified": last_modified, "members": len(fields)}
+    return out, quanta, {"url": url, "etag": etag, "lastModified": last_modified, "members": len(fields)}
 
 
 def _finish(mirror, issue: dt.date, files: list[dict], now: Callable[[], str]) -> int:
     """Daily totals, statistics and the array from the saved steps; then the manifest."""
     values = np.empty((len(STATS), DAYS, ROWS, COLS), dtype=np.float32)
-    prev = None
+    prev = prev_q = None
     members = None
     entries = []
     for d, step in enumerate(STEPS):
-        cum = _load_step(mirror, issue, step)
-        if cum is None:
+        held = _load_step(mirror, issue, step)
+        if held is None:
             raise EcmwfFormatError(f"step {step} h of {issue} is missing from the work files")
+        cum, q = held
         if members is None:
             members = cum.shape[0]
         elif cum.shape[0] != members:
             raise EcmwfFormatError(f"step {step} h of {issue} has {cum.shape[0]} members, not {members}")
-        day = daily_mm(prev, cum, d)
+        day = daily_mm(prev, cum, d, prev_q, q)
         values[:, d] = stats(day)
-        prev = cum
+        prev, prev_q = cum, q
         f = files[d] if d < len(files) and files[d] else {"url": file_url(issue, step, "grib2"), "etag": None, "lastModified": None}
         entries.append(
             {
@@ -696,13 +750,13 @@ def run(
                         out.stopped = "deadline"
                         break
                     try:
-                        cum, meta = _copy_step(mirror, source, issue, step, expect_members)
+                        cum, quanta, meta = _copy_step(mirror, source, issue, step, expect_members)
                     except polite.HttpError as e:
                         if e.status == 404:
                             out.stopped = "partial"
                             break
                         raise
-                    _save_step(mirror, issue, step, cum)
+                    _save_step(mirror, issue, step, cum, quanta)
                     files[step] = meta
                     mirror.write_json(f"{work_prefix(issue)}files.json", {str(k): v for k, v in files.items()})
                     done.add(step)
