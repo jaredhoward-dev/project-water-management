@@ -26,4 +26,13 @@ describe('TERMS_CHANGES', () => {
 		for (let i = 1; i < TERMS_CHANGES.length; i++) expect(TERMS_CHANGES[i]!.version < TERMS_CHANGES[i - 1]!.version).toBe(true);
 		for (const c of TERMS_CHANGES) expect(c.items.length, c.version).toBeGreaterThan(0);
 	});
+
+	it('shows an account that accepted 2026-12-01 only the plan records and the trial fingerprint (issue #953)', () => {
+		const lines = changesSince(TERMS_CHANGES, '2026-12-01');
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toMatch(/^We now keep plan records: a billing account for each person who creates a project and for each team/);
+		expect(lines[0]).toContain('They are deleted with your account.');
+		expect(lines[1]).toMatch(/one-way fingerprint of your email address, not the address/);
+		expect(lines[1]).toContain('It is kept after your account is deleted.');
+	});
 });

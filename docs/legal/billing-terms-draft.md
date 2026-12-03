@@ -312,8 +312,15 @@ brackets mark a choice for the operator or counsel.
 Current notice: `frontend/src/routes/privacy/+page.svelte`, written from
 [security.md § Personal information (POPIA)](../security.md#personal-information-popia),
 which already lists the billing tables (323–346) and `reverse_trial_claim`.
-The notice itself says nothing of billing. These additions bring it level
-with security.md and add Stripe.
+Since 2026-12-02 (`LEGAL_VERSION` 2026-12-02, issue #953) the notice
+describes the billing data the service keeps before any payment is taken:
+the plan records (billing account, monthly counts, the first manual run),
+the assistant's daily cost, the operator's billing figures and the trial
+fingerprint, with their uses and retention (Privacy §3, §4, §7). It still
+says nothing of a paid plan, its subscription records, the plan emails or
+Stripe. These additions cover those and add Stripe; where an item below
+repeats what is now live (the trial fingerprint), fold it into the live
+wording rather than adding it twice.
 
 **§3 What we collect: a new item under "Information you give us".**
 

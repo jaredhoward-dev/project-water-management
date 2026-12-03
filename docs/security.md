@@ -4630,6 +4630,44 @@ PDF someone else asked for kept the person as a recipient
 | Backups | RDS automated backups | 7–35 days (`db_backup_retention_days`) | A deleted account stays in backups until they age out, never restored into use without re-applying erasures: a restore re-reads `erasure_log` and the audit log's revocations on the old instance and deletes them again before traffic is back ([deployment.md § Restoring the database](./deployment.md#restoring-the-database), step 6a). The old instance's final snapshot, which never expires, is taken only if needed and deleted within 30 days | Same |
 | Teardown snapshot | The final RDS snapshot `terraform destroy` takes (`water-management-final-<suffix>`, infra/README.md § Tearing down) | Only when the whole service is shut down: 90 days after the shutdown notice, so an organisation can ask for its projects back, then deleted (Privacy §7, operator agreement 10.2) | Stays in it | Stays in it |
 
+**Billing records: the operator's decisions (issue #953, 2026-12-02).**
+The release that starts keeping the billing tables above ships the privacy
+notice that describes them (Privacy §3, §4 and §7: plan records, the
+assistant's daily cost, the billing figures, the trial fingerprint;
+`LEGAL_VERSION` 2026-12-02, with its re-acceptance entry), rather than
+holding the metering and backfills back. Three retention and export
+positions were decided with it:
+- **`reverse_trial_claim` is kept for good**, as the table says, and the
+  notice now says so and why: the rule is one trial per canonical address
+  ever, so deleting the hash with the account would hand a second trial to
+  whoever deletes and signs up again. It stays a pseudonymous SHA-256 with
+  no link to any account (Privacy §3 says it is pseudonymous, not
+  anonymous). *For counsel:* "for good" against s14; a fixed period (for
+  example 3 years) is the alternative (billing-terms-draft.md § 3).
+- **`billing_event` and `billing_conflict` stay out of "Download my data".**
+  Both are the operator's operational logs of what the payment provider
+  sent, owner-only (RLS on with no policy, no grant to `water_app`), and
+  short-lived: a webhook event 90 days, a conflict 90 days once resolved
+  (open ones are an action for the operator, not a record kept about the
+  person). Neither holds anything about the person that the export doesn't
+  already carry in a better form: the subscriptions, plan emails and grants
+  those events set are exported under `billing`; the rows themselves are
+  provider ids, event types and amounts. Neither has a foreign key to
+  `app_user`: they name the billing account (`billing_event`'s is set null
+  when it goes, `billing_conflict` is deleted with it), and
+  `billing_conflict.resolved_by` (the operator's own audit trail) is listed
+  as excluded in `auth/export.ts` `PERSON_COLUMN_COVERAGE`.
+- **`usage_counter` and `first_manual_run` have no cut-off yet.** The
+  monthly report and evidence pack counts are what the plans' limits count
+  against, and the first manual run is the billing metrics' activation
+  signal (it survives the run cap's trimming on purpose, 407); both are
+  wanted for as long as the account exists, and both go
+  with the account (`usage_counter` by cascade from `billing_account`,
+  `first_manual_run` from `app_user`). Privacy §7 says they are kept until
+  the account is deleted. **Revisit before `BILLING_ENFORCED` is turned
+  on:** a rolling window for `usage_counter` (for example 13 months, as
+  `assistant_usage` keeps) is the likely cut-off.
+
 **Kept only in the browser, never on the server.** The assistant's past
 chats (issue #610, `lib/components/assistant/history.ts`): the questions,
 the answers' text, the tool lines and each recommended change as it was

@@ -217,7 +217,7 @@ export const PERSON_COLUMN_COVERAGE: Record<string, { section: string } | { excl
 	'audit_event.actor_label': { section: 'auditEvents' },
 	// The events about the person (subject.userId, a note's authorId), beside the ones they made.
 	'audit_event.subject': { section: 'auditEvents' },
-	// Billing is an open operator decision (#944): what is exported today is listed, not widened here.
+	// Billing's operational logs stay out of the export (the operator's decision, issue #953; security.md § Personal information).
 	'billing_conflict.resolved_by': {
 		excluded: 'the operator’s staff member who resolved a price conflict by hand, or `event` (406): the operator’s own audit trail, owner-only, never the customer’s'
 	},
