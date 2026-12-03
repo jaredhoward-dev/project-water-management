@@ -384,7 +384,13 @@ network so some pairings have their five years):
   common, counted on the record as the forcing reads it (engine 1.96.0,
   engine-audit.md RS6): a spread accumulation's days count as read, while
   an unreliable day, a blank outage and the reading set aside after it, or
-  a window's blank days run as recorded make the year incomplete.
+  a window's blank days run as recorded make the year incomplete. A pairing
+  with too few complete years, or a correcting station with no record, is
+  **levelled** instead (engine 1.124.0, engine-audit.md RS8): the area's
+  CHIRPS × one factor in every month, clamp(the station's MAP × r ÷ the
+  CHIRPS mean annual rain over the MAP period's complete years, else every
+  complete year); still refused with no CHIRPS for the area, no station MAP,
+  no complete CHIRPS year or a 0 mm mean.
 - **The catchment under its station**: the stored gauge unread, no §2.4b
   factors, the catchment MAP `catchmentMapMm` (when in 1–12 000 mm) else the
   land units' area-weighted mean (none, so r = 1, when a land unit has no
@@ -413,9 +419,10 @@ without CHIRPS, a unit without a MAP, a unit without a station; gap,
 no-data, zero-run and unreliable days on the corrected CHIRPS; a pairing on
 a site unit's CHIRPS with a month under 50 mm, one on a cell with a clamped
 month; the catchment's missing list not applied), `station-pairing-refused`
-(five complete years fitted, four refused, a spread accumulation window
-counted as read so its year is complete, a station with no CHIRPS at it,
-`correctAgainst` a refused pairing), `station-patch` (issue #612, on
+(five complete years fitted, four levelled to the MAP (engine 1.124.0), a
+unit without CHIRPS on the four-year station refused, a spread accumulation
+window counted as read so its year is complete, a station with no CHIRPS at
+it, `correctAgainst` a levelled pairing), `station-patch` (issue #612, on
 station-units' network: a unit patched from another station at that
 station's own ratio then CHIRPS, one with CHIRPS first, a station without a
 MAP skipped under scaling and read × 1 without it, an empty priority),

@@ -77,6 +77,7 @@ import type { LocationAssignment } from '../calibrate/locations';
 import type { Gr4jParams } from './params';
 import { simulateRunoff, type RunoffForcing, type RunoffTrace } from './simulate';
 import { isLandUnit, MM_KM2_TO_M3 } from './area';
+import { chirpsMeanAnnual, UNIT_MAP_MIN_YEARS } from './chirpsMean';
 import { recipeLevel } from './unitRainFingerprint';
 import { checkedReferenceGauge, checkedUnitGauge, unitGaugeCheckWarnings } from './unitGaugeChecks';
 import {
@@ -100,14 +101,8 @@ import type { RainStationInputs, StationAreaForcing, UnitRainZoneSummary } from 
 import { warn } from '../warningCodes';
 
 export { isLandUnit, perUnitAreaKm2 } from './area';
+export { chirpsMeanAnnual, UNIT_MAP_MIN_YEARS } from './chirpsMean';
 export * from './unitRainFingerprint';
-
-/**
- * Complete calendar years a unit's CHIRPS MAP factor (or k_unit) needs inside
- * the MAP period (§2.4h, issue #500 decision 4, engine ≥ 1.85.0; 5 before):
- * with fewer it averages every complete year of the record, and warns.
- */
-export const UNIT_MAP_MIN_YEARS = 10;
 
 /** The source codes of a unit's day (UnitForcing.source): which link of the chain gave its rain. */
 export const UNIT_RAIN_SOURCE = { unitGauge: 0, gaugeMap: 1, unitChirps: 2, catchment: 3, forecast: 4, station: 5, stationChirps: 6, stationPatch: 7 } as const;
@@ -202,38 +197,6 @@ const factorWarning = (what: string, own: number, used: number, how: string): st
 		: outsideArealRainBand(own)
 			? `${what} is ${fmt(own)} (${how}), outside ${BAND}: used as it is, but check the records it comes from`
 			: null;
-
-/**
- * The CHIRPS MAP factor's mean annual rain: the mean total of the complete
- * calendar years (every day a reading) of `s` inside `period`, or, with fewer
- * than UNIT_MAP_MIN_YEARS there, of every complete year of the record.
- * `scale` multiplies each day's reading first (k_unit's mean of CHIRPS × the
- * reference factor of its month). Null without a complete year.
- */
-export function chirpsMeanAnnual(
-	s: DailySeries,
-	period: { start: string; end: string },
-	scale?: (epochDay: number) => number
-): { meanAnnualMm: number; years: number[]; inPeriod: boolean } | null {
-	const d0 = toEpochDay(s.startDate);
-	const totals = new Map<number, { days: number; mm: number }>();
-	for (let i = 0; i < s.values.length; i++) {
-		const v = s.values[i];
-		if (!reading(v)) continue;
-		const y = Number(fromEpochDay(d0 + i).slice(0, 4));
-		const t = totals.get(y) ?? totals.set(y, { days: 0, mm: 0 }).get(y)!;
-		t.days++;
-		t.mm += scale ? v * scale(d0 + i) : v;
-	}
-	const daysIn = (y: number) => toEpochDay(`${y + 1}-01-01`) - toEpochDay(`${y}-01-01`);
-	const complete = [...totals].filter(([y, t]) => t.days === daysIn(y)).sort(([a], [b]) => a - b);
-	if (!complete.length) return null;
-	const from = toEpochDay(period.start);
-	const to = toEpochDay(period.end);
-	const inside = complete.filter(([y]) => toEpochDay(`${y}-01-01`) >= from && toEpochDay(`${y}-12-31`) <= to);
-	const use = inside.length >= UNIT_MAP_MIN_YEARS ? inside : complete;
-	return { meanAnnualMm: use.reduce((a, [, t]) => a + t.mm, 0) / use.length, years: use.map(([y]) => y), inPeriod: use === inside };
-}
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

@@ -209,27 +209,72 @@ describe('a land unit on its station', () => {
 		expect(out.summary.warnings.some((w) => w.includes('"Unit C" on "Station S"') && w.includes('clamped'))).toBe(true);
 	});
 
-	it('a refused pairing (four complete years) sends the gaps to the catchment forcing, and a unit without CHIRPS too', () => {
+	it('a pairing too short to fit (four complete years) levels the unit’s CHIRPS to the station days’ level (engine 1.124.0); a unit without CHIRPS still falls back', () => {
 		const x = catchment({ unitRain: PER_UNIT, rainStations: { units: { A: { stationId: 'T' }, C: { stationId: 'S' } }, sites: SITES } });
 		const out = runModel(x);
 		const fitT = out.summary.stations!.pairings.find((p) => p.stationId === 'T' && p.areaId === 'A')!;
+		expect(fitT.refused).toBeNull();
+		// The level: T's MAP 500 × A's ratio 900 ÷ 500 = A's MAP; the mean: A's CHIRPS over its six complete years (2015–2020, under ten in the MAP period, so every one).
+		const chirpsA = x.series['rain_chirps_mm@A']!.values as number[];
+		const mean = [2015, 2016, 2017, 2018, 2019, 2020].reduce((sum, y) => sum + chirpsA.slice(day(`${y}-01-01`), day(`${y + 1}-01-01`)).reduce((a, v) => a + v, 0), 0) / 6;
+		expect(fitT.levelled).toMatchObject({ levelMm: 900, years: [2015, 2016, 2017, 2018, 2019, 2020], inPeriod: false, clamped: false });
+		expect(fitT.levelled!.chirpsMeanMm).toBeCloseTo(mean, 9);
+		expect(fitT.levelled!.factor).toBeCloseTo(900 / mean, 12);
+		expect(fitT.levelled!.why).toMatch(/4 complete calendar years/);
+		expect(fitT.months.map((m) => m.factor)).toEqual(new Array(12).fill(fitT.levelled!.factor));
+		expect(fitT.months.every((m) => !m.fitted)).toBe(true);
+		expect(out.summary.warnings.some((w) => w.includes('"Station T" for "Unit A" can’t be fitted') && w.includes('levelled instead of bias-corrected'))).toBe(true);
+		const a = col(out, 'rain_unit', 'A');
+		// Before T's record (2015–2016): A's own CHIRPS × the one factor, not the catchment rain.
+		for (let t = 0; t < day('2017-01-01'); t++) expect(a[t]).toBe(chirpsA[t]! * fitT.levelled!.factor);
+		expect(out.summary.stations!.units.find((u) => u.nodeId === 'A')).toMatchObject({ correctedBy: 'T', days: { station: DAYS - day('2017-01-01'), patch: 0, chirps: day('2017-01-01'), fallback: 0, none: 0 } });
+		expect(out.summary.warningCodes!.filter((w) => w.code === 'rain.unit.catchmentFallback').map((w) => w.params.unit)).not.toContain('A');
+		// Over a year the levelled gaps sit at A's MAP: 2015's rain is its CHIRPS total × 900 ÷ the CHIRPS mean.
+		const y2015 = a.slice(0, day('2016-01-01')).reduce((s2, v) => s2 + v, 0);
+		expect(y2015).toBeCloseTo(chirpsA.slice(0, day('2016-01-01')).reduce((s2, v) => s2 + v, 0) * (900 / mean), 6);
+		// C has no CHIRPS of its own: its pairing is still refused, and S's gaps fall to the catchment forcing.
+		const fitC = out.summary.stations!.pairings.find((p) => p.stationId === 'S' && p.areaId === 'C')!;
+		expect(fitC.refused).toMatch(/no CHIRPS of its own/);
+		expect(fitC.levelled ?? null).toBeNull();
+		const uc = out.summary.stations!.units.find((u) => u.nodeId === 'C')!;
+		expect(uc.correctedBy).toBeNull();
+		expect(uc.days.chirps).toBe(0);
+		expect(uc.days.fallback).toBeGreaterThan(0);
+		const fell = out.summary.warningCodes!.filter((w) => w.code === 'rain.unit.catchmentFallback');
+		expect(fell.map((w) => w.params.unit)).toContain('C');
+		for (const w of fell) expect(out.summary.warnings).toContain(w.text);
+	});
+
+	it('a pairing too short to fit stays refused, as before, when the station has no MAP to level the CHIRPS to', () => {
+		const x = catchment({ unitRain: PER_UNIT, rainStations: { units: { A: { stationId: 'T' } }, sites: SITES } });
+		x.stations = { ...x.stations!, T: { ...x.stations!.T!, mapMm: null } };
+		const out = runModel(x);
+		const fitT = out.summary.stations!.pairings.find((p) => p.stationId === 'T' && p.areaId === 'A')!;
 		expect(fitT.refused).toMatch(/4 complete calendar years/);
+		expect(fitT.notLevelled).toBe('the station has no MAP to level its CHIRPS to');
+		expect(fitT.months).toEqual([]);
 		const prep = prepareRun(x);
 		const c = prep.aligned('rain_catchment_mm');
 		const a = col(out, 'rain_unit', 'A');
 		// Before T's record (2015–2016): the catchment rain, × 1.
 		for (let t = 0; t < day('2017-01-01'); t += 37) expect(a[t]).toBe(Math.max(0, c[t]!));
 		expect(out.summary.stations!.units.find((u) => u.nodeId === 'A')).toMatchObject({ correctedBy: null, days: { station: DAYS - day('2017-01-01'), patch: 0, chirps: 0, fallback: day('2017-01-01'), none: 0 } });
-		// The run says so, with its stable code (engine ≥ 1.102.0, warningCodes.ts), the text exactly the warning's.
 		const fell = out.summary.warningCodes!.filter((w) => w.code === 'rain.unit.catchmentFallback');
-		expect(fell.map((w) => w.params.unit)).toEqual(expect.arrayContaining(['A', 'C']));
-		for (const w of fell) expect(out.summary.warnings).toContain(w.text);
 		expect(fell.find((w) => w.params.unit === 'A')!.params.days).toBe(day('2017-01-01'));
-		// C has no CHIRPS of its own: S's gaps fall to the catchment forcing.
-		const uc = out.summary.stations!.units.find((u) => u.nodeId === 'C')!;
-		expect(uc.correctedBy).toBeNull();
-		expect(uc.days.chirps).toBe(0);
-		expect(uc.days.fallback).toBeGreaterThan(0);
+		expect(out.summary.warnings.some((w) => w.includes('its CHIRPS can’t be levelled instead: the station has no MAP'))).toBe(true);
+	});
+
+	it('a levelled pairing is pinned by a resumed run, to the bit, and a run on its pins still reports it levelled', () => {
+		const x = catchment({ unitRain: PER_UNIT, rainStations: { units: { A: { stationId: 'T' } }, sites: SITES } });
+		for (const k of [0, 400, 1500]) expect(checkResume(x, k)).toBeNull();
+		// The pins a snapshot, an outlook member or an ensemble member carries (pairingFactors): 12 × k.
+		const fresh = runModel(x).summary.stations!.pairings.find((p) => p.stationId === 'T' && p.areaId === 'A')!;
+		const k = fresh.levelled!.factor;
+		const pinned = runModel(catchment({ unitRain: PER_UNIT, rainStations: { units: { A: { stationId: 'T' } }, sites: SITES, pinnedFactors: { 'T|A': new Array(12).fill(k) } } }));
+		const p = pinned.summary.stations!.pairings.find((q) => q.stationId === 'T' && q.areaId === 'A')!;
+		expect(p).toMatchObject({ refused: null, pinned: true });
+		expect(p.levelled).toEqual(fresh.levelled);
+		expect(p.months.every((m) => !m.fitted && m.ownFactor === null && m.factor === k)).toBe(true);
 	});
 
 	it('a station missing from the input warns, and the unit keeps its §2.4h rule', () => {
@@ -290,11 +335,32 @@ describe('the catchment on its station', () => {
 		expect(col(out, 'rain_final')).toEqual(stationAreaRain(x, null)!.rainMm);
 	});
 
-	it('a refused pairing leaves the gaps to the forecast (dry here), and a missing station runs the catchment rain as before', () => {
+	it('a pairing too short to fit is levelled for the catchment too (engine 1.124.0), and a missing station runs the catchment rain as before', () => {
 		const out = runModel(catchment({ rainStations: { catchment: { stationId: 'T' } } }));
 		const c = out.summary.stations!.catchment!;
-		expect(c.correctedBy).toBeNull();
-		expect(c.days).toEqual({ station: DAYS - day('2017-01-01'), patch: 0, chirps: 0, fallback: 0, none: 0 });
+		// T's four complete years can't be fitted, so the catchment's CHIRPS is levelled to T's MAP × the catchment's ratio,
+		// and fills 2015–2016, before T's record (before 1.124.0 those days had no catchment rain).
+		const p = out.summary.stations!.pairings.find((x) => x.stationId === 'T' && x.areaId === null)!;
+		expect(p.refused).toBeNull();
+		expect(p.levelled!.levelMm).toBeCloseTo(500 * c.ratio, 9);
+		expect(c.correctedBy).toBe('T');
+		expect(c.days).toEqual({ station: DAYS - day('2017-01-01'), patch: 0, chirps: day('2017-01-01'), fallback: 0, none: 0 });
+		// The catchment forcing (what demand, the dams and a rule-4 unit read; under per-unit rain, the default, rain_used is the units'):
+		// the levelled CHIRPS on those days, read as the catchment's CHIRPS (prepare.ts), with no station reading beside it.
+		const chirps = catchment().series.rain_chirps_mm!.values as number[];
+		const prep = prepareRun(catchment({ rainStations: { catchment: { stationId: 'T' } } }));
+		// With no simulationStart the run window follows the catchment rain, so it now starts with the CHIRPS (2015),
+		// not with T's record (2017) as it did while the pairing was refused, or still does without T's MAP.
+		expect(prep.startDate).toBe(START);
+		const noMap = catchment({ rainStations: { catchment: { stationId: 'T' } } });
+		noMap.stations = { ...noMap.stations!, T: { ...noMap.stations!.T!, mapMm: null } };
+		expect(prepareRun(noMap).startDate).toBe('2017-01-01');
+		const station = prep.aligned('rain_catchment_mm');
+		const filled = prep.aligned('rain_chirps_mm');
+		for (let t = 0; t < day('2017-01-01'); t++) {
+			expect(station[t] ?? null).toBeNull();
+			expect(filled[t]).toBeCloseTo(chirps[t]! * p.levelled!.factor, 12);
+		}
 		const plain = runModel(catchment());
 		const missing = runModel(catchment({ rainStations: { catchment: { stationId: 'nowhere' } } }));
 		expect(col(missing, 'rain_used')).toEqual(col(plain, 'rain_used'));

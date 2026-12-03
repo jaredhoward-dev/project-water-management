@@ -1591,11 +1591,13 @@ def ewr_split_short_run() -> dict:
 def station_pairing_refused() -> dict:
     """Pairings at the five-year minimum (§2.4i): station C (MAP 500) starts
     on 1 March 2013, so 2014–2017 are its four complete calendar years in
-    common with the CHIRPS at it (refused); D (MAP 800) from 1 January 2013
-    has five (fitted). Unit p on C: C's days × 1.4, its gaps the catchment
-    forcing (no pairing to correct its CHIRPS with). Unit q on D with its
-    CHIRPS corrected against C: D's days × its ratio, its gaps the catchment
-    forcing too. Unit d on D: its gaps (before 2013) D's corrected CHIRPS.
+    common with the CHIRPS at it (too short to fit: from engine 1.124.0,
+    engine-audit.md RS8, levelled instead); D (MAP 800) from 1 January 2013
+    has five (fitted). Unit p on C: C's days × 1.4, its gaps its own CHIRPS
+    levelled to C's MAP × 1.4 (its MAP) ÷ the CHIRPS mean annual. Unit q on D
+    with its CHIRPS corrected against C: D's days × its ratio, its gaps its
+    CHIRPS levelled the same way against C. Unit g on C has no CHIRPS of its
+    own: refused, its gaps the catchment forcing. Unit d on D: its gaps (before 2013) D's corrected CHIRPS.
     Station E (MAP 700) is D's record with an accumulation in June 2014:
     four blank days, then 60 mm. Spread, the blanks hold rain in the checked
     record, so 2014 is complete (the window's days count as read, engine
@@ -1653,8 +1655,9 @@ def station_pairing_refused() -> dict:
         _node("d", "farm", "o", areaKm2=1.5, mapMm=880, **src),
         _node("e", "farm", "o", areaKm2=0.5, mapMm=650, **src),
         _node("f", "farm", "o", areaKm2=0.7, mapMm=500, **src),
+        _node("g", "farm", "o", areaKm2=0.4, mapMm=560, **src),
     ]
-    rs = {"units": {"p": {"stationId": "C"}, "q": {"stationId": "D", "correctAgainst": "C"}, "d": {"stationId": "D"}, "e": {"stationId": "E"}, "f": {"stationId": "F"}}}
+    rs = {"units": {"p": {"stationId": "C"}, "q": {"stationId": "D", "correctAgainst": "C"}, "d": {"stationId": "D"}, "e": {"stationId": "E"}, "f": {"stationId": "F"}, "g": {"stationId": "C"}}}
     doc = _net(nodes, series, unitRain={"mode": "perUnit", "gaugeMapMm": 640, "gaugeMapSource": "invented"}, rainStations=rs)
     doc["stations"] = {"C": _station("C", 500), "D": _station("D", 800), "E": _station("E", 700), "F": _station("F", 450)}
     return doc
@@ -1665,7 +1668,8 @@ def station_pairing_as_recorded() -> dict:
     "Run as recorded (one day)"): station E's 60 mm stays on its day and
     the window's four blank days stay blank, so the station doesn't supply
     them and 2014 isn't complete (RS6: only a spread total counts as read):
-    four years, refused. Unit e's gaps fall to the catchment forcing."""
+    four years: too short to fit, so e's CHIRPS is levelled to E's MAP × its
+    ratio instead (engine 1.124.0) and fills its gaps."""
     doc = station_pairing_refused()
     doc["settings"]["zeroRainRuns"] = {
         "mode": "missing", "keepDry": [], "missing": [], "accumulationMode": "asRecorded", "keepReadings": [], "addAccumulations": [],

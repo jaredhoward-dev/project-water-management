@@ -103,11 +103,16 @@ export function exportComments(size: ExportSize, areas: readonly ExportArea[], m
 			continue;
 		}
 		if (a.sentence) out.push(`${who}: ${a.sentence}`);
-		if (a.lines?.refused) out.push(`${who}: CHIRPS gaps not corrected; the pairing is refused (${a.lines.refused})`);
+		if (a.lines?.refused) out.push(`${who}: CHIRPS gaps not corrected; the pairing is refused (${a.lines.refused}${a.lines.notLevelled ? `; can't be levelled to the MAP instead: ${a.lines.notLevelled}` : ''})`);
+		// A pairing too short to fit (engine ≥ 1.124.0): one factor that levels the CHIRPS to the MAP, not fitted month by month.
+		if (a.lines?.levelled) {
+			const l = a.lines.levelled;
+			out.push(`${who}: CHIRPS gaps levelled to the MAP and not bias-corrected (${l.why}): × ${Math.round(l.factor * 1000) / 1000} every month (${Math.round(l.levelMm)} ÷ ${Math.round(l.chirpsMeanMm)} mm over ${l.years.length} complete years)`);
+		}
 		if (a.chain) out.push(`${who}: no rainfall station; its rain follows rule ${a.chain.rule} of the per-unit chain (§2.4h)${a.chain.recipe.gaugeMapFactor !== null ? `, MAP ratio ${Math.round(a.chain.recipe.gaugeMapFactor * 1000) / 1000}` : ''}`);
 		if (a.lines?.patches?.length)
 			out.push(`${who}: station gaps patched from ${a.lines.patches.map((p) => `patch ${p.place}: ${p.stationName} × ${Math.round(p.ratio * 1000) / 1000}`).join(', then ')}`);
-		if (size === 'full' && a.lines?.factors)
+		if (size === 'full' && a.lines?.factors && !a.lines.levelled)
 			out.push(
 				`${who}: CHIRPS factors Jan to Dec ${a.lines.factors.map((k) => (Math.round(k * 1000) / 1000).toString()).join(' ')} (fitted for this area: its CHIRPS against ${a.lines.correctAgainst === a.lines.forcing.stationId ? a.lines.forcing.stationName : 'its correcting station'} adjusted to its MAP)`
 			);

@@ -214,7 +214,7 @@
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div class="table-wrap" tabindex="0" role="region" aria-label="Stations’ CHIRPS pairings">
 				<table class="data compact" aria-labelledby="{uid}-pcap">
-					<caption id="{uid}-pcap">Each CHIRPS pairing: the monthly factors that bring an area’s CHIRPS to its station’s rain at the area’s MAP</caption>
+					<caption id="{uid}-pcap">Each CHIRPS pairing: the monthly factors that bring an area’s CHIRPS to its station’s rain at the area’s MAP, or, when too short to fit, the one factor that levels it to the MAP</caption>
 					<thead>
 						<tr>
 							<th scope="col">Station</th>

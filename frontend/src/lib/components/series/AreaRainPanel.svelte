@@ -92,7 +92,11 @@
 		<p class="facts" data-testid="area-rain-days">
 			{sourceSummary(lines.source)}
 			{#if lines.refused}
-				The station pairing for its CHIRPS gaps is refused: {lines.refused}.
+				The station pairing for its CHIRPS gaps is refused: {lines.refused}.{lines.notLevelled ? ` Its CHIRPS can’t be levelled to the MAP instead: ${lines.notLevelled}.` : ''}
+			{:else if lines.levelled}
+				<!-- A pairing too short to fit (engine 1.124.0, model.md §2.4i): one factor, not fitted month by month. -->
+				Its CHIRPS can’t be bias-corrected against {correctingName} ({lines.levelled.why}), so it is levelled to the MAP: × {fmtNum(lines.levelled.factor, 3)} in every month ({fmtNum(lines.levelled.levelMm, 0)} ÷
+				{fmtNum(lines.levelled.chirpsMeanMm, 0)} mm).
 			{:else if lines.factors}
 				CHIRPS factors for {name}, fitted against {correctingName} adjusted to its MAP, January to December: {lines.factors.map((k, m) => `${MONTHS[m]} ${fmtNum(k, 2)}`).join(', ')}.
 			{/if}

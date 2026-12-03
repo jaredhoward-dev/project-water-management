@@ -1447,6 +1447,8 @@ STATION_DIAG = (
     "station_unit_fallback_days", "station_checks_set_aside", "station_windows", "station_units",
     # The patching priority (issue #612, engine 1.105.0).
     "station_patch_days", "station_patch_skipped",
+    # A pairing too short to fit, levelled to the station days' level (engine 1.124.0, engine-audit.md RS8).
+    "station_pairings_levelled",
 )
 
 PATCH_MAX = 8
@@ -1478,6 +1480,12 @@ def resolve_patch(raw, main: str) -> list:
 
 def station_key(sid: str) -> str:
     return f"rain_station_mm#{sid}"
+
+
+def station_settings_unit_rain(settings: dict) -> dict:
+    """settings.unitRain as a dict ({} without one): its mapPeriod is the period a levelled pairing's CHIRPS mean reads."""
+    ur = settings.get("unitRain")
+    return ur if isinstance(ur, dict) else {}
 
 
 def station_settings(settings: dict) -> dict:
@@ -1538,7 +1546,27 @@ class StationRecord:
         return None if o in self.prep["fit_window_days"] else self.value(o)
 
 
-def fit_station_pairing(rec: StationRecord, h, r: float, diag: dict):
+def level_station_pairing(h, level_mm, period, diag: dict):
+    """§2.4i *A pairing too short to fit* (engine 1.124.0, engine-audit.md
+    RS8): the area's CHIRPS × one factor in every month, k = clamp(level ÷
+    the CHIRPS mean annual rain), level = the station's MAP × r (the area's
+    MAP when scaled and unclamped); the mean over the complete calendar years
+    of the MAP period, else every complete year (unit_chirps_mean's rule).
+    None (refused, as before) with no CHIRPS, no station MAP, no complete
+    year or a mean of 0 mm."""
+    if h is None or not h or level_mm is None:
+        diag["station_pairings_refused"] += 1
+        return None
+    mean = unit_chirps_mean(h, period, None, {"unit_map_all_years": 0})
+    if mean is None or not mean > 0:
+        diag["station_pairings_refused"] += 1
+        return None
+    k = min(FACTOR_MAX, max(FACTOR_MIN, level_mm / mean))
+    diag["station_pairings_levelled"] += 1
+    return [None] + [k] * 12
+
+
+def fit_station_pairing(rec: StationRecord, h, r: float, diag: dict, level_mm=None, period=None):
     """§2.4i's pairing of a station with an area (per area since engine
     1.105.0, issue #612): per calendar month Σ (station × r) ÷ Σ CHIRPS of
     the area (`h`: a unit's own, or the catchment's) over the days both have
@@ -1548,10 +1576,14 @@ def fit_station_pairing(rec: StationRecord, h, r: float, diag: dict):
     no CHIRPS for the area or fewer than 5 complete calendar years in common
     (every day of the year a reading in both, the station's record as the
     forcing reads it: a spread accumulation's days count as read, engine
-    1.96.0, engine-audit.md RS6)."""
-    if h is None or not h or not rec.stored:
+    1.96.0, engine-audit.md RS6). From engine 1.124.0 a pairing with too few
+    complete years, or no station record, is levelled instead when it can be
+    (level_station_pairing)."""
+    if h is None or not h:
         diag["station_pairings_refused"] += 1
         return None
+    if not rec.stored:
+        return level_station_pairing(h, level_mm, period, diag)
     lo, hi = max(rec.stored.start, h.start), min(rec.stored.end, h.end)
     n = [0] * 13
     g = [0.0] * 13
@@ -1571,8 +1603,7 @@ def fit_station_pairing(rec: StationRecord, h, r: float, diag: dict):
             per_year[y] = per_year.get(y, 0) + 1
     complete = sum(1 for y, k in per_year.items() if k == (_dt.date(y, 12, 31) - _dt.date(y, 1, 1)).days + 1)
     if complete < STATION_PAIRING_MIN_YEARS:
-        diag["station_pairings_refused"] += 1
-        return None
+        return level_station_pairing(h, level_mm, period, diag)
     out = [None]
     for m in range(1, 13):
         if n[m] >= FIT_MIN_DAYS and c[m] >= FIT_MIN_MM:
@@ -1608,9 +1639,15 @@ class Stations:
         key = (sid, area_id)
         if key not in self._pair:
             rec = self.record(sid)
+            # The level a pairing too short to fit brings the CHIRPS to: the station's MAP × r (engine 1.124.0).
+            st_map = (self.stations.get(sid) or {}).get("mapMm")
+            level = st_map * r if isinstance(st_map, (int, float)) and MAP_MM_MIN <= st_map <= MAP_MM_MAX else None
+            pd = (station_settings_unit_rain(self.settings).get("mapPeriod")) or {"start": "1991-01-01", "end": "2020-12-31"}
+            period = (iso_to_ord(pd["start"]), iso_to_ord(pd["end"]))
             if rec is None:
-                self.diag["station_pairings_refused"] += 1
-            self._pair[key] = None if rec is None else fit_station_pairing(rec, h, r, self.diag)
+                self._pair[key] = level_station_pairing(h, level, period, self.diag)
+            else:
+                self._pair[key] = fit_station_pairing(rec, h, r, self.diag, level, period)
         return self._pair[key]
 
     def ratio(self, a: dict, sid: str, area_map) -> float:

@@ -3470,7 +3470,7 @@ differs. On run day *t* of calendar month *m*:
 | The main station has a reading in its checked record | station(*t*) × *r*, *r* = clamp(area MAP ÷ station MAP, 0.25, 4); *r* = 1 with `scaleToMap` false or either MAP missing (warns) |
 | Otherwise, the first source of `patch` (default `[CHIRPS]`) with a value on *t*: | |
 | · a patch station with a reading in its checked record (its own §2.4c/§2.4d checks and unreliable periods) | patch(*t*) × *r*ₚ, *r*ₚ = clamp(area MAP ÷ its MAP, 0.25, 4); × 1 with `scaleToMap` false or the area's MAP missing. With scaling on and no MAP of its own, or no record in the input, it is **skipped**, with a warning (never × 1, which would put gap days at the wrong level) |
-| · CHIRPS, when the area has CHIRPS on *t* and the area's pairing against `correctAgainst` isn't refused | CHIRPS_area(*t*) × f_area(*m*), **as is**: the area's level is inside the factors (below) |
+| · CHIRPS, when the area has CHIRPS on *t* and the area's pairing against `correctAgainst` isn't refused | CHIRPS_area(*t*) × f_area(*m*), **as is**: the area's level is inside the factors (below). A pairing too short to fit (engine ≥ 1.124.0) has one factor k in every month, the CHIRPS levelled to the station days' level (*A pairing too short to fit*, below) |
 | Otherwise | the area's next fallback: the catchment → the forecast (`rain_forecast_mm`); a unit → its own forecast (`rain_forecast_mm@<unit>`, outlook members only), then the catchment forcing (catchment ?? CHIRPS ?? forecast, × 1); else dry (0 mm, counted) |
 
 CHIRPS_area is the catchment's `rain_chirps_mm` for the catchment and the
@@ -3580,7 +3580,53 @@ leave only 3 of them complete"). The spans are on the fit too
 (`stationFrom`/`stationTo`, `chirpsFrom`/`chirpsTo`, ISO; absent before
 1.112.0). A refused pairing
 corrects nothing: the area's CHIRPS gives no day, and its gaps take the next
-source. A pairing is fitted once per run for each (correcting station, area)
+source. From engine 1.124.0 a pairing refused for too few complete years,
+or because the station has no record, is **levelled** instead when it can be
+(below; for the catchment this can move an unset run start back to the
+CHIRPS's first day, *The catchment under its station*), so only an area
+without CHIRPS, a station without a MAP, or CHIRPS
+with no complete year (or averaging 0 mm) is still refused.
+
+**A pairing too short to fit** (engine ≥ 1.124.0; the operator, 2026-12-03,
+PR #986). Before it, a refused pairing dropped the area's CHIRPS from its
+patching priority, so a station with a few months of record (a new logger)
+sent every earlier day of its unit to the catchment rain × 1, and with no
+catchment rain there, to 0 mm: decades of a unit run dry. Now the area's
+CHIRPS is levelled to the level the station days sit at, as a CHIRPS-driven
+unit's is (§2.4h rule 3), with no monthly bias correction:
+
+k = clamp(level ÷ CHIRPS_a's mean annual rain, 0.25, 4), level = the
+station's MAP × *r*
+
+(the area's MAP when scaled and unclamped; the station's own MAP with
+`scaleToMap` false). The station is the correcting one (`correctAgainst`,
+the main station by default) at its own ratio to the area, as a fitted
+pairing's target is (RS7): with the main station correcting, the gaps sit
+at the station days' level either way; with another correcting station
+and scaling off or a ratio clamped, at that station's level.
+The mean annual is `chirpsMeanAnnual`'s (`runoff/chirpsMean.ts`, §2.4h): the
+mean total of the complete calendar years of CHIRPS_a inside the MAP period
+(`settings.unitRain.mapPeriod`, default 1991–2020), else, with fewer than
+`UNIT_MAP_MIN_YEARS` = 10 there, of every complete year of the record (a
+warning either way). The pairing is then not refused: `refused` null, its 12
+months all k (`fitted` false), and `levelled` (`StationPairingLevel`: `why`,
+the reason it couldn't be fitted, `levelMm`, `chirpsMeanMm`, `years`,
+`inPeriod`, `ownFactor`, `factor`, `clamped`). Everything that reads a
+pairing's factors (the daily rule, a snapshot's pins, the fingerprints, the
+preview's corrected column) reads k like a fitted factor. The run warns that
+the CHIRPS is levelled, not bias-corrected, and a k outside 0.5–2 or clamped
+warns as every factor does. Still refused, as before, with no level or no
+mean to divide it by: the station has no MAP, the area's CHIRPS has no
+complete calendar year, or it averages 0 mm a year; `notLevelled` then says
+which (the refusal's own reason in `refused` is unchanged). Why a flat k and
+not the fit's 12: five complete years is the least the monthly factors are
+trusted on (§2.4b's 90 shared days a month); under it the station can't
+say what CHIRPS's season is wrong by, only, through its MAP, how much rain
+falls in a year. The station's MAP is a long-term figure (a map grid's, or
+the area's own) that doesn't depend on the station's short record. Test:
+`stationForcing.test.ts` (a unit on a four-year station takes its CHIRPS ×
+k before the record and its year totals sit at its MAP; the catchment the
+same; no station MAP: refused as before; a resumed run pins k to the bit). A pairing is fitted once per run for each (correcting station, area)
 whose patching priority has CHIRPS, so two units on one station get factors
 of their own; its factors are what a snapshot pins. Mass check
 (`stationPairing.test.ts`): on the shared days, Σ CHIRPS_a × f_a(*m*) per
@@ -3628,8 +3674,13 @@ patches (null where nothing patches, so the forecast fills). The stored
 station is the catchment gauge). The run window (§2.1) takes the station's
 record in the gauge's place: an unset start or end runs from the first to
 the last day the catchment rain has a value (a checked station day, not a
-blank, set-aside or unreliable one; a corrected CHIRPS day, none when the
-pairing is refused; or a forecast day), not the stored records' spans.
+blank, set-aside or unreliable one; a corrected CHIRPS day, levelled ones
+included from engine 1.124.0, none when the pairing is refused; or a
+forecast day), not the stored records' spans. So a catchment on a station
+too short to fit, with no `simulationStart`, now runs from the first day of
+its CHIRPS (1981 for `rnl`) rather than the station's first reading, and
+every statistic over the run window (MAR, the EWR, assurance, yields)
+covers those years too.
 A §2.4h reference gauge of `rain_catchment_mm` is fitted on that catchment
 rain too: station × *r* on the station's checked days (accumulation windows
 left out), not the stored gauge (`referenceGaugeRecord`); rule 2's gauge
@@ -3686,7 +3737,8 @@ then area, the catchment first: `StationPairingFit` with its `areaId` (null
 for the catchment), `areaName` and `ratio` since 1.105.0, the CHIRPS it
 corrected (`chirpsAt`), fit period, complete years,
 shared days, pinned, the 12 months as the reference gauge's, or `refused`
-with its reason), `catchment` and `units` (`StationAreaForcing`: the
+with its reason (and, from 1.124.0, `notLevelled`), or a levelled pairing's
+`levelled`), `catchment` and `units` (`StationAreaForcing`: the
 station, both MAPs and sources, `ownRatio` and `ratio`, `clamped`,
 `scaleToMap`, `correctedBy`, the run days by source `{ station, patch,
 chirps, fallback, none }` (`patch` since 1.105.0), the station days set

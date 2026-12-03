@@ -132,6 +132,31 @@ describe('station helpers', () => {
 		]);
 		expect(stationNotes(stations())).toEqual([]);
 	});
+
+	it('words a pairing too short to fit, levelled to the MAP (engine ≥ 1.124.0), and one that can’t be levelled', () => {
+		const levelled = {
+			why: 'the station and "Upper"’s CHIRPS have 0 complete calendar years in common',
+			levelMm: 800,
+			chirpsMeanMm: 640,
+			years: [1991, 1992],
+			inPeriod: true,
+			ownFactor: 1.25,
+			factor: 1.25,
+			clamped: false
+		};
+		const p = pairing({ stationName: 'Logger', areaId: 'u1', areaName: 'Upper', months: Array.from({ length: 12 }, (_, i) => month(i + 1, 1.25)), levelled });
+		expect(pairingFactorsText(p)).toBe('levelled to MAP: × 1.25 every month (800 ÷ 640 mm)');
+		// Its shared days fed no fit, so the period cell says so rather than reading as a fit period.
+		expect(pairingPeriodText({ ...p, commonYears: 2 })).toBe('not fitted: 2 complete years in common, too few');
+		expect(pairingPeriodText({ ...p, commonYears: 1 })).toBe('not fitted: 1 complete year in common, too few');
+		expect(stationNotes(stations({ pairings: [p] }))).toEqual([
+			'Logger: its CHIRPS pairing for Upper couldn’t be fitted (the station and "Upper"’s CHIRPS have 0 complete calendar years in common), so Upper’s CHIRPS is levelled to the MAP instead (× 1.25 every month), not bias-corrected month by month.'
+		]);
+		const refused = pairing({ stationName: 'Logger', areaId: 'u1', areaName: 'Upper', refused: 'too short', notLevelled: 'the station has no MAP to level its CHIRPS to', months: [] });
+		expect(stationNotes(stations({ pairings: [refused] }))).toEqual([
+			'Logger: its CHIRPS pairing for Upper was refused (too short; its CHIRPS can’t be levelled to the MAP instead: the station has no MAP to level its CHIRPS to), so its CHIRPS doesn’t patch that area’s gaps.'
+		]);
+	});
 });
 
 const unitRain: UnitRainResult = { mode: 'perUnit', gaugeMapMm: null, gaugeMapSource: null, mapPeriod: { start: '1991-01-01', end: '2020-12-31' }, units: [] };

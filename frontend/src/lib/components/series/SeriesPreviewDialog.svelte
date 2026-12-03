@@ -435,7 +435,18 @@
 					{/if}
 				{:else if lines}
 					{#if lines.refused}
-						<p>The pairing that corrects {viewArea.name}’s CHIRPS against {stationNameOf(lines.correctAgainst)} is refused: {lines.refused}. Its CHIRPS isn’t corrected, so its gaps fall to the next fallback.</p>
+						<p>
+							The pairing that corrects {viewArea.name}’s CHIRPS against {stationNameOf(lines.correctAgainst)} is refused: {lines.refused}.{lines.notLevelled
+								? ` Its CHIRPS can’t be levelled to the MAP instead: ${lines.notLevelled}.`
+								: ''} Its CHIRPS isn’t corrected, so its gaps fall to the next fallback.
+						</p>
+					{:else if lines.levelled}
+						<!-- A pairing too short to fit (engine 1.124.0, model.md §2.4i): one factor, the station days' level ÷ the CHIRPS mean annual rain. -->
+						<p data-testid="preview-levelled">
+							{viewArea.name}’s CHIRPS can’t be bias-corrected against {stationNameOf(lines.correctAgainst)}: {lines.levelled.why}. Its CHIRPS is levelled to the MAP instead: × {fmtNum(lines.levelled.factor, 3)} in every
+							month ({fmtNum(lines.levelled.levelMm, 0)} mm ÷ {fmtNum(lines.levelled.chirpsMeanMm, 0)} mm, the station days’ level ÷ the CHIRPS mean annual rain over {lines.levelled.years.length}
+							complete {lines.levelled.years.length === 1 ? 'year' : 'years'}{lines.levelled.inPeriod ? ' of the MAP period' : ''}{lines.levelled.clamped ? `, held at the bound from ${fmtNum(lines.levelled.ownFactor, 3)}` : ''}), so its gaps keep CHIRPS’s own season.
+						</p>
 					{:else if lines.factors}
 						<!-- One pairing per area since engine 1.105.0 (issue #612): fitted against the station's rain taken to this area's MAP over this area's own CHIRPS. -->
 						<p>

@@ -40,6 +40,19 @@
 // Those checks still compare it with the CHIRPS at the station
 // (./stationRecord.ts); the pairing doesn't read that CHIRPS.
 //
+// A pairing too short to fit (engine ≥ 1.124.0, model.md §2.4i): with too
+// few complete years in common, or no station record at all, the area's
+// CHIRPS is levelled instead of dropped. Every month's factor is
+//   k = clamp(level ÷ CHIRPS_a's mean annual rain)
+// level = the station's MAP × r (the area's MAP when scaled and unclamped),
+// the level the station days sit at; the mean is ./chirpsMean.ts's, over the
+// complete calendar years of the MAP period (settings.unitRain.mapPeriod,
+// default 1991–2020), else every complete year of the record. The gaps then
+// sit at the station days' level with CHIRPS's own season, as a CHIRPS-driven
+// unit's do (§2.4h rule 3). Still refused, as before, without CHIRPS for the
+// area, without the station's MAP (no level to bring it to), or with CHIRPS
+// that has no complete year or averages 0 mm a year.
+//
 // Pinned factors (settings.rainStations.pinnedFactors[stationPairingKey(id,
 // area)], 12 positive finite numbers) replace the fit, and a pinned pairing
 // is never refused.
@@ -61,11 +74,14 @@ import {
 	type ModelInput,
 	type ProjectSettings,
 	type RainStationInputs,
+	DEFAULT_UNIT_MAP_PERIOD,
 	type StationPairingFit,
+	type StationPairingLevel,
 	type UnitRainReferenceMonth
 } from '../project';
 import { CHIRPS_FACTOR_MIN_DAYS, CHIRPS_FACTOR_MIN_MM } from '../rain';
 import { checkedStationRecord } from './stationRecord';
+import { chirpsMeanAnnual, UNIT_MAP_MIN_YEARS } from './chirpsMean';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const reading = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
@@ -167,12 +183,31 @@ function common(a: DailySeries, b: DailySeries) {
 	return { n, sa, sb, first, last };
 }
 
-/** The area a pairing corrects the CHIRPS of: a land unit (its node id) or the catchment (null), its own CHIRPS, and the ratio it reads the station at. */
+/**
+ * The area a pairing corrects the CHIRPS of: a land unit (its node id) or the catchment (null), its own CHIRPS, the
+ * ratio it reads the station at, and the station's MAP (null without one), which with the ratio is the level a pairing
+ * too short to fit brings the CHIRPS to.
+ */
 export interface PairingArea {
 	id: string | null;
 	name: string;
 	chirps: DailySeries | null | undefined;
 	ratio: number;
+	stationMapMm?: number | null;
+}
+
+/**
+ * The level a pairing too short to fit takes the area's CHIRPS to (see the header), or why it can't: a string when the
+ * pairing stays refused.
+ */
+function levelOf(chirps: DailySeries, levelMm: number | null, period: { start: string; end: string }, why: string): StationPairingLevel | string {
+	if (levelMm === null) return 'the station has no MAP to level its CHIRPS to';
+	const mean = chirpsMeanAnnual(chirps, period);
+	if (!mean) return 'its CHIRPS has no complete calendar year to level it by';
+	if (!(mean.meanAnnualMm > 0)) return 'its CHIRPS averages 0 mm a year, so nothing can level it';
+	const own = levelMm / mean.meanAnnualMm;
+	const factor = clampFactor(own);
+	return { why, levelMm, chirpsMeanMm: mean.meanAnnualMm, years: mean.years, inPeriod: mean.inPeriod, ownFactor: own, factor, clamped: factor !== own };
 }
 
 /**
@@ -225,17 +260,65 @@ export function fitStationPairing(
 		chirpsTo: chirpsSpan ? fromEpochDay(chirpsSpan.last) : null
 	};
 
+	const refused = !rec
+		? 'the station has no record'
+		: !chirps
+			? `${area.id === null ? 'the catchment has' : `"${area.name}" has`} no CHIRPS of its own`
+			: c!.years < STATION_PAIRING_MIN_YEARS
+				? `the station and ${chirpsName} have ${c!.years} complete calendar ${c!.years === 1 ? 'year' : 'years'} in common (every day a reading in both), fewer than ${STATION_PAIRING_MIN_YEARS}: ${whyTooFew(stationSpan, chirpsSpan, chirpsName, c!.years)}`
+				: null;
+	// Too short to fit (or no station record): the level the area's CHIRPS is brought to instead (see the header).
+	const levelMm = Number.isFinite(area.stationMapMm) && (area.stationMapMm as number) > 0 ? (area.stationMapMm as number) * r : null;
+	const levelled = () => (refused && chirps ? levelOf(chirps, levelMm, settings.unitRain?.mapPeriod ?? DEFAULT_UNIT_MAP_PERIOD, refused) : null);
+
+	// A pinned pairing a fit would find too short (a resumed, outlook or ensemble run of a levelled one): its factors
+	// are the level, not a monthly fit of the short record, so its months say they weren't fitted, and it carries
+	// `levelled` when the pins are that level's factor.
+	if (pinned && refused && chirps) {
+		const level = levelled();
+		const lv = level !== null && typeof level !== 'string' && pinned.every((k) => k === level.factor) ? level : null;
+		const months: UnitRainReferenceMonth[] = pinned.map((factor, m) => ({
+			month: m + 1,
+			sharedDays: c?.n[m] ?? 0,
+			gaugeMm: c?.sa[m] ?? 0,
+			chirpsMm: c?.sb[m] ?? 0,
+			ownFactor: null,
+			factor,
+			clamped: false,
+			fitted: false,
+			outsideBand: false
+		}));
+		return { ...base, refused: null, pinned: true, months, ...(lv ? { levelled: lv } : {}) };
+	}
+
 	if (!pinned) {
-		const refused = !rec
-			? 'the station has no record'
-			: !chirps
-				? `${area.id === null ? 'the catchment has' : `"${area.name}" has`} no CHIRPS of its own`
-				: c!.years < STATION_PAIRING_MIN_YEARS
-					? `the station and ${chirpsName} have ${c!.years} complete calendar ${c!.years === 1 ? 'year' : 'years'} in common (every day a reading in both), fewer than ${STATION_PAIRING_MIN_YEARS}: ${whyTooFew(stationSpan, chirpsSpan, chirpsName, c!.years)}`
-					: null;
 		if (refused) {
-			warnings.push(`${who} is refused: ${refused}. Its CHIRPS isn’t corrected against it`);
-			return { ...base, refused, pinned: false, months: [] };
+			const level = levelled();
+			if (level === null || typeof level === 'string') {
+				warnings.push(`${who} is refused: ${refused}${typeof level === 'string' ? `, and its CHIRPS can’t be levelled instead: ${level}` : ''}. Its CHIRPS isn’t corrected against it`);
+				return { ...base, refused, pinned: false, months: [], ...(typeof level === 'string' ? { notLevelled: level } : {}) };
+			}
+			const yrs = `${level.years.length} complete calendar ${level.years.length === 1 ? 'year' : 'years'}${level.inPeriod ? ' of the MAP period' : ''}`;
+			warnings.push(
+				`${who} can’t be fitted (${refused}), so its CHIRPS is levelled instead of bias-corrected: × ${fmt(level.factor)} in every month (${Math.round(level.levelMm)} ÷ ${Math.round(level.chirpsMeanMm)} mm, the station days’ level ÷ the CHIRPS mean annual rain over ${yrs})`
+			);
+			if (!level.inPeriod && level.years.length < UNIT_MAP_MIN_YEARS)
+				warnings.push(`${who}: the CHIRPS mean annual rain it is levelled by averages only ${yrs}, fewer than ${UNIT_MAP_MIN_YEARS}`);
+			else if (!level.inPeriod) warnings.push(`${who}: the MAP period holds fewer than ${UNIT_MAP_MIN_YEARS} complete years of its CHIRPS, so its mean annual rain averages every complete year of the record`);
+			const w = factorWarning(`${who}: the CHIRPS level factor`, level.ownFactor, level.factor, `${Math.round(level.levelMm)} ÷ ${Math.round(level.chirpsMeanMm)} mm`);
+			if (w) warnings.push(w);
+			const months: UnitRainReferenceMonth[] = Array.from({ length: 12 }, (_, m) => ({
+				month: m + 1,
+				sharedDays: c?.n[m] ?? 0,
+				gaugeMm: c?.sa[m] ?? 0,
+				chirpsMm: c?.sb[m] ?? 0,
+				ownFactor: null,
+				factor: level.factor,
+				clamped: level.clamped,
+				fitted: false,
+				outsideBand: outsideArealRainBand(level.ownFactor)
+			}));
+			return { ...base, refused: null, pinned: false, months, levelled: level };
 		}
 	}
 
@@ -272,7 +355,7 @@ export function fitStationPairing(
 	return { ...base, refused: null, pinned: !!pinned, months };
 }
 
-/** The factor of `epochDay`'s calendar month; null when the pairing is refused. */
+/** The factor of `epochDay`'s calendar month (a levelled pairing's one factor in every month); null when the pairing is refused. */
 export function pairingFactorOn(fit: StationPairingFit, epochDay: number): number | null {
 	if (fit.refused !== null || fit.months.length !== 12) return null;
 	return fit.months[monthOfEpochDay(epochDay) - 1]!.factor;

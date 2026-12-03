@@ -587,7 +587,9 @@ export function areaViewColumns(a: PreviewArea, stationName: (id: string) => str
 		stationRaw: `${station} raw`,
 		stationScaled: `${station} adjusted to ${to} (× ${fmtNum(f.ratio, 3)})`,
 		chirpsRaw: `${name} CHIRPS raw`,
-		chirpsCorrected: `${name} CHIRPS bias-corrected (f(m) against ${against})`,
+		chirpsCorrected: lines.levelled
+			? `${name} CHIRPS levelled to ${a.nodeId === null ? 'the catchment’s' : `${a.name}’s`} MAP (× ${fmtNum(lines.levelled.factor, 3)}, too short to fit against ${against})`
+			: `${name} CHIRPS bias-corrected (f(m) against ${against})`,
 		rainUsed: `${name} rain used`,
 		source: `${name} rain used from`
 	};
@@ -775,7 +777,12 @@ export function areaCell(lines: AreaRainLines | UnitChainLines, line: AreaLine, 
 		return v == null || !Number.isFinite(v) ? null : v;
 	}
 	// A patch day names its station and its place in the priority (issue #612), "patch 1: Ridge".
-	if (line === 'source') return (lines.source[i] === 'patch' ? lines.patchFrom?.[i] : null) ?? RAIN_FROM_LABEL[lines.source[i]!];
+	if (line === 'source') {
+		if (lines.source[i] === 'patch' && lines.patchFrom?.[i]) return lines.patchFrom[i];
+		// A pairing too short to fit (engine ≥ 1.124.0): its CHIRPS days are levelled, not bias-corrected.
+		if (lines.source[i] === 'chirps' && 'levelled' in lines && lines.levelled) return 'CHIRPS levelled to MAP';
+		return RAIN_FROM_LABEL[lines.source[i]!];
+	}
 	const v =
 		line === 'rainUsed'
 			? lines.rainUsed[i]
