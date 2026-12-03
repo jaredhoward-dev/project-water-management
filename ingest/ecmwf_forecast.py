@@ -3,12 +3,26 @@
 Event: {"product": "ecmwf", "mode": "daily"}
 
 ECMWF's open data (CC BY 4.0) publishes each ENS run as one GRIB2 file per
-forecast step, mirrored without sign-in in AWS eu-central-1 (the bulk path
-ECMWF documents beside data.ecmwf.int):
+forecast step, mirrored without sign-in on Google Cloud and in AWS
+eu-central-1 (the bulk paths ECMWF documents beside data.ecmwf.int), the
+same bytes under the same names (MIRRORS):
 
+    https://storage.googleapis.com/ecmwf-open-data/
     https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/
       <YYYYMMDD>/00z/ifs/0p1/enfo/<YYYYMMDD>000000-<step>h-enfo-ef-sfc.grib2
       … and the same name with `.index`
+
+**Which copy (issue #984).** Google Cloud's first. AWS's bucket answers 503
+SlowDown (no Retry-After) to a share of the GETs all through the hours after
+publication: from 2026-11-01 to 2026-12-02 no run there finished an issue
+before ECMWF dropped it. Google's copy lands later (the 00 UTC run's last
+0.1 deg step at 13:42 UTC on 2026-12-02, against 10:02 on AWS), which is why
+the job runs in the afternoon (infra/ecmwf.tf). `Source` asks the next copy
+for a request the current one answers 404 (that request only: a step not on
+Google's copy yet), and, when one still throttles after the client's
+retries (polite.RetryLater), moves to the next for the rest of the run. A
+step's member ranges go to the copy its index came from. A 403 from either
+stops the run, as from any upstream.
 
 From 2026-10-20 the IFS data is published at 0.1 deg as well as 0.25 deg,
 about two hours after the 0.25 deg files (the 00 UTC run's 0.1 deg files
@@ -29,8 +43,8 @@ about 1.1 GB. Every request starts at least a second after the one before
 leaves a marker (`ecmwf/refused.json`) so the day's later runs ask nothing.
 At one a second an issue takes ~13 minutes, about a Lambda's maximum, so a
 run stops starting steps when its time is short and the work goes on in the
-next run (the rule runs every 20 minutes through the late morning,
-infra/ecmwf.tf): each finished step is saved under
+next run (the rule runs every 20 minutes through the afternoon, from
+14:00 UTC, once both copies hold the issue; infra/ecmwf.tf): each finished step is saved under
 `ingest-state/ecmwf/work/<issue>/step-<h>.npy`, the members' accumulations
 on our grid, and a later run picks up from the steps held. One run at a time
 (lease.py, product `ecmwf`).
@@ -102,7 +116,12 @@ import polite
 import zarrstore
 
 PRODUCT = "ecmwf"
-BASE_URL = "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com"
+# ECMWF's open data copies, in the order asked (issue #984; see the docstring).
+MIRRORS = (
+    "https://storage.googleapis.com/ecmwf-open-data",
+    "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+)
+BASE_URL = MIRRORS[0]
 RESOLUTION = "0p1"
 DAYS = 15
 STEPS = tuple(24 * (d + 1) for d in range(DAYS))
@@ -508,11 +527,41 @@ class _Budget:
         return left is None or left >= reserve
 
 
-def _published(client: polite.PoliteClient, issue: dt.date) -> bool:
-    """Whether the issue's last step is out (ECMWF writes a run's steps in
-    order, so without the last the issue isn't complete)."""
+class Source:
+    """ECMWF's copies (MIRRORS), in order, over one polite client (see the
+    module docstring, § Which copy)."""
+
+    def __init__(self, client: polite.PoliteClient, bases: tuple[str, ...] = MIRRORS):
+        self.client = client
+        self.bases = tuple(bases)
+        self.at = 0  # the copy the run starts each request at
+
+    def get(self, issue: dt.date, step: int, ext: str, byte_range=None, start: int | None = None) -> tuple[int, str, polite.Response]:
+        """One file (or a range of it) from the first copy that has it, from
+        `start` (default: the run's current copy) on. Returns the copy's
+        position, the URL asked and the response."""
+        i = self.at if start is None else max(start, self.at)
+        while True:
+            url = file_url(issue, step, ext, self.bases[i])
+            try:
+                return i, url, self.client.get(url, byte_range=byte_range)
+            except polite.HttpError as e:
+                if e.status != 404 or i + 1 >= len(self.bases):
+                    raise
+                i += 1
+            except polite.RetryLater as e:
+                if i + 1 >= len(self.bases):
+                    raise
+                i += 1
+                self.at = max(self.at, i)
+                log.warning("ecmwf: %s; asking %s for the rest of this run", e, self.bases[i])
+
+
+def _published(source: Source, issue: dt.date) -> bool:
+    """Whether the issue's last step is out on some copy (ECMWF writes a
+    run's steps in order, so without the last the issue isn't complete)."""
     try:
-        client.get(file_url(issue, STEPS[-1], "index"))
+        source.get(issue, STEPS[-1], "index")
     except polite.HttpError as e:
         if e.status == 404:
             return False
@@ -520,21 +569,22 @@ def _published(client: polite.PoliteClient, issue: dt.date) -> bool:
     return True
 
 
-def _copy_step(mirror, client: polite.PoliteClient, issue: dt.date, step: int, expect_members: int | None) -> tuple[np.ndarray, dict]:
-    """One step: its index, then each member's tp field by range, onto our
-    cells. Returns the accumulations (members, ROWS, COLS) in metres and the
-    file's validators for the manifest."""
-    idx = client.get(file_url(issue, step, "index"))
+def _copy_step(mirror, source: Source, issue: dt.date, step: int, expect_members: int | None) -> tuple[np.ndarray, dict]:
+    """One step: its index, then each member's tp field by range from the
+    copy the index came from (or a later one, should that one throttle),
+    onto our cells. Returns the accumulations (members, ROWS, COLS) in
+    metres and the file's validators for the manifest."""
+    at, _, idx = source.get(issue, step, "index")
     fields = tp_fields((idx.body or b"").decode(), issue, step)
     if not fields:
         raise EcmwfFormatError(f"step {step} h of {issue} lists no tp fields")
     if expect_members is not None and len(fields) != expect_members:
         raise EcmwfFormatError(f"step {step} h of {issue} lists {len(fields)} members, not {expect_members}")
-    url = file_url(issue, step, "grib2")
+    url = file_url(issue, step, "grib2", source.bases[at])
     out = np.empty((len(fields), ROWS, COLS), dtype=np.float32)
     etag = last_modified = None
     for i, f in enumerate(fields):
-        res = client.get(url, byte_range=(f.offset, f.offset + f.length - 1))
+        at, url, res = source.get(issue, step, "grib2", byte_range=(f.offset, f.offset + f.length - 1), start=at)
         body = res.body or b""
         if res.status == 200 and len(body) > f.length:
             body = body[f.offset : f.offset + f.length]
@@ -616,6 +666,7 @@ def run(
     now = now or manifest.utc_now
     budget = _Budget(context)
     out = Outcome()
+    source = Source(client)
     index = read_index(mirror)
     out.held, out.archived = index["issues"], index["archived"]
 
@@ -632,7 +683,7 @@ def run(
                     out.stopped = "up_to_date"
                     break
                 done = _steps_held(mirror, issue)
-                if not done and not _published(client, issue):
+                if not done and not _published(source, issue):
                     continue
                 out.working = issue.isoformat()
                 files: dict[int, dict] = {}
@@ -645,7 +696,7 @@ def run(
                         out.stopped = "deadline"
                         break
                     try:
-                        cum, meta = _copy_step(mirror, client, issue, step, expect_members)
+                        cum, meta = _copy_step(mirror, source, issue, step, expect_members)
                     except polite.HttpError as e:
                         if e.status == 404:
                             out.stopped = "partial"

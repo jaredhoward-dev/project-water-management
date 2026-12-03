@@ -2391,9 +2391,10 @@ EventBridge, daily
 
 - **The second forecast** (issue #604 D17, R4-C). The mirror-ingest
   Lambda's ECMWF runs (`ingest/ecmwf_forecast.py`, `{"product":"ecmwf","mode":"daily"}`,
-  every 20 minutes 10:00–13:40 UTC, `infra/ecmwf.tf`) copy each 00 UTC ENS
-  run's total precipitation from ECMWF's open data bucket
-  (`ecmwf-forecasts`, eu-central-1): per step (24 … 360 h) the `.index`,
+  every 20 minutes 14:10–17:50 UTC, `infra/ecmwf.tf`) copy each 00 UTC ENS
+  run's total precipitation from ECMWF's open data, Google Cloud's copy
+  (`ecmwf-open-data`) first and AWS's (`ecmwf-forecasts`, eu-central-1)
+  for a file Google's lacks or after it keeps throttling (issue #984): per step (24 … 360 h) the `.index`,
   then a range request per member for its `tp` field, one a second, resumed
   across runs from saved steps. Decoded with eccodes onto our 0.1° grid
   (each cell the mean of the four 0.1° points at its corners),
@@ -2409,8 +2410,8 @@ EventBridge, daily
   one, issue #835) when that covers the place and season, else
   writes the model's own value with `last_meta.calibration` = `not yet
   calibrated`. Today's issue, else yesterday's; a copy with neither waits
-  without a failure. The feeds fall due at 14:00 UTC
-  (253_feed_source_ecmwf.sql). Locally the committed copy holds one
+  without a failure. The feeds fall due at 15:30 UTC
+  (436_feed_slot_ecmwf_afternoon.sql; 14:00 in 253). Locally the committed copy holds one
   invented issue over a 4 × 4 block, read as today's anywhere in the region.
 - **Reference evapotranspiration** (issue #604 R5-E): the same Python job
   copies AgERA5 v2.0's daily FAO-56 reference ET a month at a time through

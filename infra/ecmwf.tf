@@ -3,9 +3,10 @@
 # docs/deployment.md § The data mirror → ECMWF, docs/data-sources.md
 # ecmwf-ens)
 #
-#   EventBridge (every 20 min, 10:00–13:40 UTC) --async--> mirror-ingest Lambda
+#   EventBridge (every 20 min, 14:10–17:50 UTC) --async--> mirror-ingest Lambda
 #       {"product": "ecmwf", "mode": "daily"}            (ingest/ecmwf_forecast.py)
-#   mirror-ingest --GET index + Range, 1/s--> ecmwf-forecasts (S3, eu-central-1)
+#   mirror-ingest --GET index + Range, 1/s--> ecmwf-open-data (Google Cloud),
+#                                            else ecmwf-forecasts (S3, eu-central-1)
 #   mirror-ingest --Put/Get/List/Delete--> the mirror bucket's ecmwf/ and
 #                                          ingest-state/ecmwf/
 #   mirror-ingest --PutMetricData--> MirrorLagDays{Product=ecmwf}
@@ -16,15 +17,22 @@
 # open data needs no key, so there is no secret.
 #
 # Why that schedule: ECMWF publishes the 00 UTC run's 0.1° files about two
-# hours after the 0.25° ones (09:40 UTC on 2026-10-26), and reading one issue
-# politely takes ~13 minutes (765 requests at one a second), about a
-# Lambda's 900 s. So the job runs every 20 minutes from 10:00 to 13:40 UTC:
-# each run picks up the steps the last one saved, a run that finds the issue
-# held asks nothing (no request at all), and a run that finds the lease
-# held (the previous one still going) ends at once. 12 invocations a day,
-# never two at once (the lease; reserved concurrency 2 is shared with the
-# CHIRPS finals runs at 02:00 and 02:20). The feeds read it from 14:00 UTC
-# (253_feed_source_ecmwf.sql).
+# hours after the 0.25° ones (09:40 UTC on 2026-10-26) on AWS, and its
+# Google Cloud copy, the one the job reads first, holds the whole run some
+# hours later (its last step at 13:42 UTC on 2026-12-02, against 10:02 on
+# AWS). Until 2026-12 the job ran 10:00–13:40 against AWS alone, whose
+# bucket answered 503 SlowDown to a share of the GETs all morning, and never
+# finished an issue (issue #984; ingest/ecmwf_forecast.py § Which copy).
+# Reading one issue politely takes ~13 minutes (765 requests at one a
+# second), about a Lambda's 900 s. So the job runs every 20 minutes from
+# 14:10 to 17:50 UTC: each run picks up the steps the last one saved, a run
+# that finds the issue held asks nothing (no request at all), and a run that
+# finds the lease held (the previous one still going) ends at once. 12
+# invocations a day, never two at once (the lease). Reserved concurrency 2 is
+# shared with C3S at 14:20 (c3s.tf) and IMERG at 16:40 (imerg.tf): at :10,
+# :30 and :50 an ECMWF run never starts beside them, so at most one ECMWF
+# run and one of theirs hold the two slots. The feeds read it from 15:30
+# UTC (436_feed_slot_ecmwf_afternoon.sql).
 #
 # Gated by ecmwf_enabled (default false) as well as the ingest function
 # existing (ingest_image_tag): the rule stays DISABLED, with no target, and
@@ -47,22 +55,22 @@
 # ----------------------------------------------------------------------------
 
 variable "ecmwf_enabled" {
-  description = "Turn on the ECMWF ENS forecast copy (ecmwf.tf, issue #604 R4-C): the mirror-ingest job's daily ECMWF runs (every 20 minutes, 10:00–13:40 UTC) and its freshness alarm (MirrorLagDays{Product=ecmwf}, breaching on missing data). Needs ingest_image_tag too, with an image whose requirements include eccodes. Off (the default) until then, or the alarm would fire for a job that doesn't run. Runbook: docs/deployment.md § The data mirror → ECMWF."
+  description = "Turn on the ECMWF ENS forecast copy (ecmwf.tf, issue #604 R4-C): the mirror-ingest job's daily ECMWF runs (every 20 minutes, 14:10–17:50 UTC) and its freshness alarm (MirrorLagDays{Product=ecmwf}, breaching on missing data). Needs ingest_image_tag too, with an image whose requirements include eccodes. Off (the default) until then, or the alarm would fire for a job that doesn't run. Runbook: docs/deployment.md § The data mirror → ECMWF."
   type        = bool
   default     = false
 }
 
 locals {
   ecmwf_enabled = var.ecmwf_enabled && local.ingest_enabled
-  # Every 20 minutes from 10:00 to 13:40 UTC (see the header).
-  ecmwf_schedule = "cron(0/20 10-13 * * ? *)"
+  # Every 20 minutes from 14:10 to 17:50 UTC (see the header).
+  ecmwf_schedule = "cron(10/20 14-17 * * ? *)"
   # MirrorLagDays{Product=ecmwf} at or past this alarms: neither today's nor yesterday's issue held.
   ecmwf_lag_alarm_days = 2
 }
 
 resource "aws_cloudwatch_event_rule" "ecmwf_ingest" {
   name                = "${local.project}-mirror-ingest-ecmwf"
-  description         = "ECMWF ENS forecast into the data mirror (ingest/ecmwf_forecast.py): every 20 minutes 10:00-13:40 UTC, each run resuming the last; a no-op once the day's issue is held. Disabled until ecmwf_enabled and ingest_image_tag are set."
+  description         = "ECMWF ENS forecast into the data mirror (ingest/ecmwf_forecast.py): every 20 minutes 14:10-17:50 UTC, each run resuming the last; a no-op once the day's issue is held. Disabled until ecmwf_enabled and ingest_image_tag are set."
   schedule_expression = local.ecmwf_schedule
   state               = local.ecmwf_enabled ? "ENABLED" : "DISABLED"
 }

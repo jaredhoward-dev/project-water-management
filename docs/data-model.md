@@ -5340,7 +5340,7 @@ One scheduled feed per row ([architecture.md § Data feeds](./architecture.md#da
     never scheduled; or not scheduled within a day, with a minute's slack;
     or, for a **`chirps_gefs`** feed, scheduled before the latest 08:45 UTC
     (after CHC publishes the day's issue, #33), and for an **`ecmwf_ens`**
-    feed before the latest 14:00 UTC (after the copy's ECMWF runs, 253); or, while failing, after
+    feed before the latest 15:30 UTC (after the copy's ECMWF runs; 436, 14:00 in 253); or, while failing, after
     15 min × 2^(failures − 1), capped at the day. UTC whatever the session
     time zone. 111 dropped the hourly interval; the `schedule` argument
     stays so the callers are unchanged. 242 adds the feed's `last_error`:

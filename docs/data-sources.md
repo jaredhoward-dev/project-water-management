@@ -112,7 +112,7 @@ Every job that fetches from an upstream:
 | [gauge-stations](#gauge-stations) | DWS hydrological station catalogue | blocked | `www.dws.gov.za` | – | `pnpm import:gauge-stations` |
 | [dws-evaporation](#dws-evaporation) | DWS evaporation station records (Class-A and Symons pans, verified daily) | built (#646 item 6); blocked in production until DWS's permission covers them (synthetic stations in dev, CI and e2e) | `www.dws.gov.za` (the operator's request; never fetched) | – | `backend/src/geo/dwsEvaporation.ts`, `backend/src/geo/evaporationStations.ts`, `pnpm import:evaporation-stations` |
 | [era5-land](#era5-land) | ERA5-Land daily precipitation | built R4-A; off until `era5l_enabled` (the operator's CDS key first) | `cds.climate.copernicus.eu` (backfill too) | – | `ingest/era5land.py`, `infra/era5land.tf` |
-| [ecmwf-ens](#ecmwf-ens) | ECMWF open data ENS 15-day precipitation (0.1°) | built (R4-C); the copy's job off in production until `ecmwf_enabled` | `ecmwf-forecasts.s3.eu-central-1.amazonaws.com` | `ecmwf_ens` | `ingest/ecmwf_forecast.py` (the copy), `ingest/ecmwf_qm_fit.py` (the fit), `backend/src/feeds/fromMirrorEcmwf.ts` (feeds read it) |
+| [ecmwf-ens](#ecmwf-ens) | ECMWF open data ENS 15-day precipitation (0.1°) | built (R4-C); the copy's job on in production since 2026-11-01, no issue copied until #984 | `storage.googleapis.com` (bucket `ecmwf-open-data` only), then `ecmwf-forecasts.s3.eu-central-1.amazonaws.com` | `ecmwf_ens` | `ingest/ecmwf_forecast.py` (the copy), `ingest/ecmwf_qm_fit.py` (the fit), `backend/src/feeds/fromMirrorEcmwf.ts` (feeds read it) |
 | [imerg](#imerg) | IMERG Late V07 daily (GSMaP Gauge-NRT second) | the copy built (R4-D), off until `imerg_enabled` (needs the operator's Earthdata login or token) | `cmr.earthdata.nasa.gov`, `opendap.earthdata.nasa.gov`, `urs.earthdata.nasa.gov` (token API, stored login only) | – | `ingest/imerg.py`, `infra/imerg.tf` |
 | [sanlc](#sanlc) | SANLC orchard and vine classes | built R5-D; blocked in production until its terms are recorded (synthetic grid in dev, CI and e2e) | `egis.environment.gov.za` | `crop_type_dataset` | `pnpm import:crop-types` |
 | [agera5](#agera5) | AgERA5 v2.0 daily FAO-56 reference ET | built R5-E; the copy's job off in production until `agera5_enabled` (the CDS key is ERA5-Land's) | `cds.climate.copernicus.eu` | `agera5_et0` | `ingest/agera5.py` (the copy), `backend/src/feeds/fromMirrorEt0.ts` (feeds read it), `infra/agera5.tf` |
@@ -1013,9 +1013,17 @@ the worker. Off by default (`ET_OBSERVATIONS=off`, Terraform
   after the 0.25° files; the 00 UTC run's 0.1° files appeared at 09:40 UTC
   on 2026-10-26), 50 perturbed members, steps 24 to 360 h. AIFS-ENS is not
   used: its open data is 0.25° only.
-- **Host:** `ecmwf-forecasts.s3.eu-central-1.amazonaws.com`, the AWS
-  mirror of data.ecmwf.int (the bulk path ECMWF documents), anonymous. ECMWF
-  keeps only the last ~12 runs, so what we keep, we copy.
+- **Host:** `storage.googleapis.com` (bucket `ecmwf-open-data` only), the
+  Google Cloud copy of data.ecmwf.int, first; then
+  `ecmwf-forecasts.s3.eu-central-1.amazonaws.com`, the AWS copy, for a
+  file Google's doesn't hold yet or once Google's keeps throttling (issue
+  #984). Both are bulk paths ECMWF documents, anonymous, the same bytes
+  (checked 2026-12-03: an index's sha256 and a GRIB2 range match). AWS's
+  answered 503 SlowDown, no Retry-After, to a share of GETs through every
+  morning from 2026-11-01 to 2026-12-02, so no issue was ever finished there;
+  Google's holds the 00 UTC run's last step from about 13:42 UTC, hours
+  after AWS's. ECMWF keeps only the last ~12 runs, so what we keep, we
+  copy.
 - **Licence and attribution:** CC BY 4.0 and the ECMWF Terms of Use, read on
   ECMWF's open data page 2026-10-27: commercial use and redistribution
   allowed with attribution. Credit "ECMWF open data, CC BY 4.0" wherever its
@@ -1038,7 +1046,7 @@ the worker. Off by default (`ET_OBSERVATIONS=off`, Terraform
   path to ECMWF.
 - **Limits we keep to:** 1 + 50 requests a step, 765 an issue (~1.1 GB), at
   most one a second, one run at a time (a lease), spread over the runs of
-  one morning (every 20 minutes from 10:00 to 13:40 UTC; a run that finds
+  one afternoon (every 20 minutes from 14:10 to 17:50 UTC; a run that finds
   the day's issue held asks nothing); a 403 stops the run, never retried,
   and a same-day marker (`ecmwf/refused.json`) stops the day's later runs.
 - **Fallback:** CHIRPS-GEFS; then a day-old issue (a feed reads today's,

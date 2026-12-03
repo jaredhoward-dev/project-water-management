@@ -2139,14 +2139,19 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
   wheels for arm64, no system package), deploy it (`ingest_image_tag`),
   then set `ecmwf_enabled = true` and apply. Without both, the rule stays
   disabled with no target and there is no alarm. ECMWF's open data needs no
-  key. The feeds fall due at 14:00 UTC (253_feed_source_ecmwf.sql).
+  key. The feeds fall due at 15:30 UTC (436_feed_slot_ecmwf_afternoon.sql).
 - **The alarm fires on the day you turn it on.** It is created with the
   rule, and CloudWatch evaluates its two daily periods at once: both are
   empty (the copy holds no issue, so nothing is published) and missing data
   is breaching, so it goes to ALARM within the hour. That is expected. It
-  clears after the first morning window (10:00–13:40 UTC) in which a run
+  clears after the first afternoon window (14:10–17:50 UTC) in which a run
   finishes an issue and publishes `MirrorLagDays{Product=ecmwf} = 0`,
-  usually the 10:20 or 10:40 run. Seen 2026-11-01: enabled 21:07 UTC,
+  usually the 14:30 or 14:50 run. Until 2026-12 the window was 10:00–13:40
+  against AWS's bucket alone, whose 503 SlowDown answers kept it in ALARM
+  from 2026-11-01 (issue #984): the job now reads Google Cloud's copy first
+  and AWS's when Google's lacks a file or keeps throttling
+  (`ingest/ecmwf_forecast.py` § Which copy). A log line `ecmwf: … asking
+  https://ecmwf-forecasts… for the rest of this run` is that switch. Seen 2026-11-01: enabled 21:07 UTC,
   ALARM at 22:05 UTC, no run until 10:00 UTC the next day. Apply after
   13:40 UTC only if you accept that night's alarm; applying before 10:00 UTC
   avoids it.

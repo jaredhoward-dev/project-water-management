@@ -676,14 +676,15 @@ describe('the scheduler', () => {
 			expect(await next('dws', 5, '2026-03-01T09:00:00Z', refused)).toBe('2026-03-02T08:59:00.000Z');
 			// A failing GEFS feed whose slot comes before its backoff ends: the slot.
 			expect(await next('chirps_gefs', 1, '2026-03-01T08:40:00Z', outage)).toBe('2026-03-01T08:45:00.000Z');
-			// ECMWF ENS (253): the first 14:00 UTC after it was scheduled, strictly after.
-			expect(await next('ecmwf_ens', 0, '2026-03-01T10:00:00Z')).toBe('2026-03-01T14:00:00.000Z');
-			expect(await next('ecmwf_ens', 0, '2026-03-01T14:00:00Z')).toBe('2026-03-02T14:00:00.000Z');
-			expect(await next('ecmwf_ens', 0, '2026-03-01T14:00:01Z')).toBe('2026-03-02T14:00:00.000Z');
+			// ECMWF ENS (436, 14:00 in 253): the first 15:30 UTC after it was scheduled, strictly after.
+			expect(await next('ecmwf_ens', 0, '2026-03-01T10:00:00Z')).toBe('2026-03-01T15:30:00.000Z');
+			expect(await next('ecmwf_ens', 0, '2026-03-01T14:00:00Z')).toBe('2026-03-01T15:30:00.000Z');
+			expect(await next('ecmwf_ens', 0, '2026-03-01T15:30:00Z')).toBe('2026-03-02T15:30:00.000Z');
+			expect(await next('ecmwf_ens', 0, '2026-03-01T15:30:01Z')).toBe('2026-03-02T15:30:00.000Z');
 			// Failing: the backoff when it ends first (an outage, a refusal), else the slot.
 			expect(await next('ecmwf_ens', 1, '2026-03-01T10:00:00Z', outage)).toBe('2026-03-01T10:14:00.000Z');
 			expect(await next('ecmwf_ens', 1, '2026-03-01T10:00:00Z', refused)).toBe('2026-03-01T11:59:00.000Z');
-			expect(await next('ecmwf_ens', 3, '2026-03-01T10:00:00Z', refused)).toBe('2026-03-01T14:00:00.000Z');
+			expect(await next('ecmwf_ens', 3, '2026-03-01T10:00:00Z', refused)).toBe('2026-03-01T15:30:00.000Z');
 			// Reference ET (260): no slot of its own, the day's rule and the usual backoff.
 			expect(await next('agera5_et0', 0, '2026-03-01T06:00:00Z')).toBe('2026-03-02T05:59:00.000Z');
 			expect(await next('agera5_et0', 1, '2026-03-01T09:00:00Z', outage)).toBe('2026-03-01T09:14:00.000Z');
