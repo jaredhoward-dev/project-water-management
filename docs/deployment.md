@@ -3886,11 +3886,11 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
   Chromium e2e uses, pinned by digest, plus the Lambda runtime interface
   client and playwright-core, installed with `npm ci` from the lockfile in
   `backend/renderer-deps/`, whose `overrides` lift the runtime client's
-  build-time glob and minimatch past advisories no upstream range reaches
-  yet (the Dockerfile's header says when to drop them). Its build-time tar
-  stays on 7.x, which node-gyp needs, with advisories fixed only in tar 8
-  (recorded in `osv-scanner.toml`): the image's final stage copies only
-  the three runtime packages (the runtime client, its invoke store and
+  build-time glob, minimatch and tar past advisories no upstream range
+  reaches yet (the Dockerfile's header says when to drop them; tar 8 can't
+  unpack node-gyp's header download, so node-gyp builds against the base
+  image's own Node headers, `npm_package_config_node_gyp_nodedir=/usr`). The image's final
+  stage copies only the three runtime packages (the runtime client, its invoke store and
   playwright-core), so none of that build tree ships, and
   `pnpm check:renderer-image` fails if anything else does; moving Playwright means the tag and digest there,
   that package.json and backend's, and a refreshed lock, and `pnpm

@@ -31,21 +31,26 @@
 # a digest left on the old version fails `pnpm check:renderer-image`
 # (infra/scripts/smoke-renderer-image.sh) whenever the new version brings a
 # new Chromium build, which the image then lacks. CI runs both on every PR.
-# renderer-deps/package.json's `overrides` lift glob to 14.0.6 and minimatch
-# to 11.0.8, past their advisories (glob GHSA-3g3m-2fjr-6pw4,
+# renderer-deps/package.json's `overrides` lift glob to 14.0.6, minimatch
+# to 11.0.8 and tar to 8.0.5, past their advisories (glob GHSA-3g3m-2fjr-6pw4,
 # GHSA-qxr8-q827-836c; minimatch GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4,
-# GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75; read 2026-12-01): aws-lambda-ric's
-# node-gyp → make-fetch-happen → cacache asks for glob ^10, both affected.
-# cacache calls just `glob()`, which glob 14 keeps. Drop the overrides once
-# cacache's own range reaches a fixed glob; on a move of aws-lambda-ric, check
-# they still apply.
-# tar stays on 7.x (node-gyp asks for ^7): every 7.x is affected by advisories
-# fixed only in tar 8 (GHSA-25mm-r35j-6hgm, …), and tar 8's extract refuses
-# node-gyp 11's call ("extract needs input or file", 2026-12-01). It runs only
-# here, in the build stage, unpacking nodejs.org's headers over HTTPS, and the
-# final stage below copies only the packages the renderer runs, so neither tar
-# nor node-gyp, cacache, glob or minimatch ships in the image
-# (osv-scanner.toml records it; re-check when node-gyp takes tar 8).
+# GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75, read 2026-12-01; tar
+# GHSA-25mm-r35j-6hgm and the rest of the 7.x advisories, fixed in 8.0.2,
+# read 2026-12-02): aws-lambda-ric's node-gyp → make-fetch-happen → cacache
+# asks for glob ^10, and node-gyp and cacache for tar ^7, all affected.
+# cacache calls just `glob()`, which glob 14 keeps, and never loads tar.
+# node-gyp loads tar only to unpack nodejs.org's headers, and tar 8's
+# extract() refuses node-gyp's streaming call ("extract needs input or
+# file", tar 8 dropped the writable-stream form). So the deps stage gives
+# node-gyp the base image's own headers instead (nodedir /usr:
+# the nodejs package's /usr/include/node, the same build as the node that
+# runs the image), and node-gyp downloads and unpacks nothing. Were that
+# ever lost, the build fails on that error rather than reaching tar 7.
+# Drop the overrides once node-gyp's and cacache's own ranges reach fixed
+# releases (node-gyp 13.1.0 still asks for tar ^7.5.7, 2026-12-02); on a
+# move of aws-lambda-ric or Playwright, check they still apply. The final
+# stage below copies only the packages the renderer runs, so none of node-gyp,
+# cacache, tar, glob or minimatch ships in the image either.
 
 FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 AS deps
 # aws-lambda-ric compiles a native addon at install (its preinstall and
@@ -111,7 +116,11 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 	&& rm -rf /var/lib/apt/lists/*
 WORKDIR /deps
 COPY renderer-deps/package.json renderer-deps/package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+# node-gyp builds against the base image's Node headers (/usr/include/node,
+# from its nodejs package), never a download: see the header on tar 8. The
+# npm_package_config_node_gyp_ prefix is the one node-gyp reads since npm 11
+# deprecated arbitrary npm_config_ keys (npm warns on npm_config_nodedir).
+RUN npm_package_config_node_gyp_nodedir=/usr npm ci --omit=dev --no-audit --no-fund
 
 FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
 WORKDIR /var/task
