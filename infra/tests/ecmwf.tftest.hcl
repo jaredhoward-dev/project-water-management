@@ -807,9 +807,9 @@ run "ecmwf_on" {
   assert {
     condition = (
       aws_cloudwatch_event_rule.ecmwf_ingest.state == "ENABLED" &&
-      aws_cloudwatch_event_rule.ecmwf_ingest.schedule_expression == "cron(0/20 10-13 * * ? *)"
+      aws_cloudwatch_event_rule.ecmwf_ingest.schedule_expression == "cron(10/20 14-17 * * ? *)"
     )
-    error_message = "On: every 20 minutes from 10:00 to 13:40 UTC, after ECMWF publishes the 00 UTC run's 0.1° files (~09:40)."
+    error_message = "On: every 20 minutes from 14:10 to 17:50 UTC, once Google Cloud's copy holds the 00 UTC run's 0.1° files (issue #984)."
   }
   assert {
     condition = (

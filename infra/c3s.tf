@@ -20,8 +20,9 @@
 # 14:20 UTC is the first after each release (the job asks for a system's
 # init only 30 minutes after its release, c3srequest.release_at), and the
 # other days' runs collect what is ready and drain the hindcast backfill.
-# 14:20 is clear of ECMWF ENS's runs (10:00-13:40, ecmwf.tf) and IMERG's
-# (10:40, 16:40, imerg.tf), so the function's two reserved slots stay free.
+# 14:20 is clear of the starts of ECMWF ENS's runs (14:10-17:50 at :10, :30
+# and :50, ecmwf.tf) and IMERG's (10:40, 16:40, imerg.tf), so at most an
+# ECMWF run and this one hold the function's two reserved slots.
 #
 # No new secret: the runs read era5land.tf's CDS key secret (created with no
 # value; the operator puts it in), whose read policy and the Lambda's

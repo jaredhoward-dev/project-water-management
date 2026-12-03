@@ -601,9 +601,16 @@ the files' chunking (and so how much of each a region read costs), and the
 ## The ECMWF forecast job
 
 `ecmwf_forecast.py` (issue #604 D17, R4-C; its docstring is the spec) copies each
-00 UTC run of ECMWF's ensemble from its open data bucket
-(`https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/<YYYYMMDD>/00z/ifs/0p1/enfo/<YYYYMMDD>000000-<step>h-enfo-ef-sfc.{index,grib2}`,
-the 0.1° files ECMWF publishes from 2026-10-20, about 09:40 UTC):
+00 UTC run of ECMWF's ensemble from its open data
+(`<copy>/<YYYYMMDD>/00z/ifs/0p1/enfo/<YYYYMMDD>000000-<step>h-enfo-ef-sfc.{index,grib2}`,
+the 0.1° files ECMWF publishes from 2026-10-20). `<copy>` is Google Cloud's
+`https://storage.googleapis.com/ecmwf-open-data` first, then AWS's
+`https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com` for a file
+Google's doesn't have yet (404, that request only) or once Google's keeps
+throttling past the client's retries (the rest of the run). The two hold
+the same bytes; AWS's answered 503 SlowDown all morning for a month (issue
+#984), and Google's holds the whole run from about 13:42 UTC, so the job
+runs in the afternoon (`ecmwf_forecast.MIRRORS`, `Source`):
 
 1. **Today's issue, else yesterday's.** One held already ends the run. With
    no work saved for it, the last step's index is asked for first: a 404

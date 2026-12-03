@@ -235,7 +235,7 @@ class Run(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.mirror = zarrstore.LocalMirror(self.root)
         r = self.go(opener=ecmwf_fixturehttp.EcmwfFixtureOpener(published_through=TODAY - dt.timedelta(days=5)))
-        self.assertEqual((r["stopped"], r["requests"], r["lagDays"]), ("not_published", 2, None))
+        self.assertEqual((r["stopped"], r["requests"], r["lagDays"]), ("not_published", 4, None))  # each day's probe on both copies (MIRRORS)
         self.assertEqual(self.metrics.published, [])  # nothing held: no value (the alarm treats missing data as breaching)
 
     def test_a_partial_issue_is_never_listed(self):
@@ -299,15 +299,84 @@ class Run(unittest.TestCase):
         self.assertEqual(slept, [30.0, 60.0])  # polite.PoliteClient's default backoff, doubling
         self.assertEqual(r["requests"], 2 + 1 + 15 * (1 + fx.FIXTURE_MEMBERS))
 
-    def test_a_503_that_persists_on_the_probe_fails_the_run_after_three_retries_and_writes_nothing(self):
-        opener, inner = self.probe_503(10)
+    def copies(self, throttle: tuple[str, ...] = (), missing: dict[str, set[int]] | None = None):
+        """An opener over the fixtures where every request to a copy in `throttle`
+        answers 503, and the steps `missing` names 404 on that copy (Google's lags
+        AWS's by hours, issue #984)."""
+        import urllib.error
+
+        inner = ecmwf_fixturehttp.EcmwfFixtureOpener()
+        missing = missing or {}
+
+        def opener(req, timeout=None):
+            url = req.full_url
+            base = next(b for b in ecmwf_forecast.MIRRORS if url.startswith(b + "/"))
+            if base in throttle:
+                inner.requests.append((url, {}))
+                raise urllib.error.HTTPError(url, 503, "Slow Down", ecmwf_fixturehttp._headers({}), None)
+            if any(f"000000-{s}h-" in url for s in missing.get(base, ())):
+                inner.requests.append((url, {}))
+                raise urllib.error.HTTPError(url, 404, "Not Found", ecmwf_fixturehttp._headers({}), None)
+            return inner(req, timeout)
+
+        return opener, inner
+
+    def hosts(self, inner) -> list[str]:
+        return [next(b for b in ecmwf_forecast.MIRRORS if u.startswith(b + "/")) for u, _ in inner.requests]
+
+    def daily(self, opener, slept):
+        return ecmwf_forecast.handle({"product": "ecmwf", "mode": "daily"}, None, mirror=self.mirror, live=False, opener=opener, metrics=cloudwatch.LocalSink(), today=TODAY, sleep=slept.append)
+
+    def test_a_run_reads_google_clouds_copy_first_and_asks_aws_nothing(self):
+        opener, inner = self.copies()
+        r = self.daily(opener, [])
+        self.assertEqual(r["stopped"], "copied")
+        self.assertEqual(set(self.hosts(inner)), {ecmwf_forecast.MIRRORS[0]})
+        files = json.loads((self.root / "ecmwf" / TODAY.isoformat() / "manifest.json").read_text())["files"]
+        self.assertTrue(all(f["url"].startswith(ecmwf_forecast.MIRRORS[0] + "/") for f in files))
+
+    def test_a_copy_that_keeps_throttling_hands_the_rest_of_the_run_to_the_next(self):
+        gcs, aws = ecmwf_forecast.MIRRORS
+        opener, inner = self.copies(throttle=(gcs,))
+        slept: list[float] = []
+        with self.assertLogs("ingest", "WARNING") as logs:
+            r = self.daily(opener, slept)
+        self.assertEqual(r["stopped"], "copied")
+        self.assertEqual(self.hosts(inner)[:4], [gcs] * 4)  # the probe and 3 retries, once
+        self.assertEqual(set(self.hosts(inner)[4:]), {aws})  # never back to the throttling copy this run
+        self.assertEqual(slept, [30.0, 60.0, 120.0])
+        self.assertEqual(r["requests"], 4 + 1 + 15 * (1 + fx.FIXTURE_MEMBERS))
+        self.assertTrue(any(f"asking {aws} for the rest of this run" in m for m in logs.output))
+        self.assertTrue(np.allclose(ecmwf_forecast.read_issue(self.root, TODAY, "mean")[:, 10, 10], expected_issue_stats()[0], atol=1e-3))
+
+    def test_every_copy_throttling_fails_the_run_and_writes_nothing(self):
+        opener, inner = self.copies(throttle=ecmwf_forecast.MIRRORS)
         slept: list[float] = []
         with self.assertRaises(polite.RetryLater):
-            ecmwf_forecast.handle({"product": "ecmwf", "mode": "daily"}, None, mirror=self.mirror, live=False, opener=opener, metrics=cloudwatch.LocalSink(), today=TODAY, sleep=slept.append)
-        self.assertEqual(len(inner.requests), 4)  # the probe and 3 retries
-        self.assertEqual(slept, [30.0, 60.0, 120.0])
+            self.daily(opener, slept)
+        self.assertEqual(len(inner.requests), 8)  # the probe and 3 retries, on each copy
+        self.assertEqual(slept, [30.0, 60.0, 120.0] * 2)
         self.assertIsNone(self.mirror.read_json("ecmwf/index.json"))
         self.assertIsNone(self.mirror.read_json("ecmwf/refused.json"))  # not a refusal: the next scheduled run asks again
+
+    def test_a_step_not_on_the_first_copy_yet_comes_from_the_next_and_the_run_goes_back(self):
+        gcs, aws = ecmwf_forecast.MIRRORS
+        opener, inner = self.copies(missing={gcs: {48}})
+        r = self.daily(opener, [])
+        self.assertEqual(r["stopped"], "copied")
+        step48 = [h for (u, _), h in zip(inner.requests, self.hosts(inner)) if "000000-48h-" in u]
+        self.assertEqual(step48, [gcs] + [aws] * (1 + fx.FIXTURE_MEMBERS))  # its index 404 on Google's, then all of it from AWS's
+        later = [h for (u, _), h in zip(inner.requests, self.hosts(inner)) if "000000-72h-" in u]
+        self.assertEqual(set(later), {gcs})  # a 404 moves that request only
+        files = json.loads((self.root / "ecmwf" / TODAY.isoformat() / "manifest.json").read_text())["files"]
+        self.assertEqual([f["url"].split("/")[2] for f in files[:3]], [gcs.split("/")[2], aws.split("/")[2], gcs.split("/")[2]])
+
+    def test_an_issue_on_no_copy_is_not_published(self):
+        steps = set(ecmwf_forecast.STEPS)
+        opener, inner = self.copies(missing={b: steps for b in ecmwf_forecast.MIRRORS})
+        r = self.daily(opener, [])
+        self.assertEqual(r["stopped"], "not_published")
+        self.assertEqual(len(inner.requests), 4)  # today's and yesterday's probe, each on both copies
 
     def test_a_403_stops_writes_the_marker_and_the_day_asks_nothing_more(self):
         self.go(today=TODAY - dt.timedelta(days=1))  # something held, so the lag has a value

@@ -9,7 +9,7 @@ to the one asked for (the index's `date`, and each GRIB message's
 It answers a `Range` with 206 and those bytes, carries an ETag and a
 Last-Modified, and answers 404 for a step it doesn't have or an issue after
 `published_through` (to play a run that isn't out yet). `refuse` makes
-every request a 403. Tests read `requests`. Not shipped in the Lambda image.
+every request a 403. It serves each of ecmwf_forecast.MIRRORS alike. Tests read `requests`. Not shipped in the Lambda image.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from pathlib import Path
 import ecmwf_forecast
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "ecmwf"
-_URL = re.compile(r"^" + re.escape(ecmwf_forecast.BASE_URL) + r"/(\d{8})/00z/ifs/0p1/enfo/(\d{8})000000-(\d+)h-enfo-ef-sfc\.(index|grib2)$")
+_URL = re.compile(r"^(?:" + "|".join(re.escape(b) for b in ecmwf_forecast.MIRRORS) + r")/(\d{8})/00z/ifs/0p1/enfo/(\d{8})000000-(\d+)h-enfo-ef-sfc\.(index|grib2)$")
 
 
 class _Response(io.BytesIO):
