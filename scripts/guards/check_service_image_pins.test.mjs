@@ -53,3 +53,16 @@ test("the repo's workflows start no service container through services:", () => 
 		assert.match(readFileSync(join(dir, f), 'utf8'), /service-image\.sh load "?\$svc"?/, f);
 	}
 });
+
+test("Dependabot ignores Postgres majors under the name compose's image gives it (the path without the registry)", () => {
+	const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+	const read = (...p) => readFileSync(join(root, ...p), 'utf8');
+	const image = /^\s*image:\s*(\S*postgres):/m.exec(read('docker-compose.yml'))?.[1];
+	assert.ok(image, 'docker-compose.yml names a postgres image');
+	// A first part with a dot or a port is the registry, which Dependabot leaves out of the dependency name.
+	const name = image.replace(/^[^/]*[.:][^/]*\//, '');
+	const entry = read('.github', 'dependabot.yml')
+		.split(/^ {2}- package-ecosystem: /m)
+		.find((e) => e.startsWith('docker-compose'));
+	assert.ok(entry?.includes(`- dependency-name: "${name}"\n        update-types: ["version-update:semver-major"]`), `ignore ${name} majors`);
+});
