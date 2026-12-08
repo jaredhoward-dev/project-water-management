@@ -52,7 +52,7 @@
 # stage below copies only the packages the renderer runs, so none of node-gyp,
 # cacache, tar, glob or minimatch ships in the image either.
 
-FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 AS deps
+FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5 AS deps
 # aws-lambda-ric compiles a native addon at install (its preinstall and
 # install scripts: the ones renderer-deps/package.json's allowScripts lets
 # run, since npm 11.16+ skips every other package's); its preinstall unpacks
@@ -100,7 +100,7 @@ RUN sed -i 's/^Components: .*/Components: main/' /etc/apt/sources.list.d/ubuntu.
 	&& rm -f /etc/apt/sources.list.d/nodesource.list \
 	&& printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu/' 'Suites: noble noble-updates noble-security' 'Components: main' 'Snapshot: disable' 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/ubuntu-live.sources \
 	&& printf '%s\n' 'Package: *' 'Pin: origin "archive.ubuntu.com"' 'Pin-Priority: 100' > /etc/apt/preferences.d/80-live-archive-fallback
-ARG APT_SNAPSHOT=20261117T000000Z
+ARG APT_SNAPSHOT=20261208T000000Z
 RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 	&& apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
 		g++=4:13.2.0-7ubuntu1 \
@@ -122,7 +122,7 @@ COPY renderer-deps/package.json renderer-deps/package-lock.json ./
 # deprecated arbitrary npm_config_ keys (npm warns on npm_config_nodedir).
 RUN npm_package_config_node_gyp_nodedir=/usr npm ci --omit=dev --no-audit --no-fund
 
-FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
 WORKDIR /var/task
 # Only what runs: the runtime client (its index.mjs and the addon it built),
 # its one runtime dependency, and Playwright. node-gyp and its tree (tar,
