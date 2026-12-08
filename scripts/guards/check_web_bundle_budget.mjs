@@ -154,7 +154,8 @@ export const BUDGET = Object.freeze({
 	// 440 from maplibre-gl 6.14 (#570): its worker is self-contained since 6.13 and now counts here (bundle-budget/README.md).
 	// 450 from maplibre-gl 6.15 (#586, Dependabot #599): custom projections and CRS support grew both halves (bundle-budget/README.md).
 	// 460 from maplibre-gl 6.19 (Dependabot #856): the worker grew 10 KB and the main thread 2.5 KB, gzip (bundle-budget/README.md).
-	mapKb: 460,
+	// 470 from maplibre-gl 6.20 (#992): the main thread grew 3.4 KB and the worker 1.7 KB, gzip (bundle-budget/README.md).
+	mapKb: 470,
 });
 
 /** The entry files that raise (or lower) BUDGET.totalCodeKb, one per change. */
