@@ -11,7 +11,7 @@ import { runTick } from '../jobs/runner.js';
 import { FEED_KEY_PREFIX, FEED_REFUSED_PREFIX } from './errors.js';
 import { STATION_BACKFILL_NEXT_SECONDS, STATION_EMPTY_WINDOWS_MAX } from './ingest.js';
 import { STATION_FIRST_DAYS, STATION_KEY_PROBLEMS } from './sources/station.js';
-import { STATION_FIXTURE_KEY, stationFixtureRain } from './stationFixtures.js';
+import { STATION_FIXTURE_KEY, stationFixtureMissing, stationFixtureRain } from './stationFixtures.js';
 
 type User = Awaited<ReturnType<typeof signUp>>;
 
@@ -64,9 +64,10 @@ describe('station API feed: fetched inline from the synthetic API', () => {
 		expect(s!.startDate >= first).toBe(true);
 		// Every day the series holds is the fixture's rain for that date (a missing day stays a gap).
 		s!.values.forEach((v, i) => expect(v).toBe(stationFixtureRain(fromEpochDay(toEpochDay(s!.startDate) + i))));
-		const newest = fromEpochDay(toEpochDay(s!.startDate) + s!.values.length - 1);
-		expect(newest <= last).toBe(true);
-		expect(row.last_data_date).toBe(newest);
+		// The series runs through yesterday even when that is one of the fixture's missing days (every 29th, a gap at the
+		// end); the feed's newest data date is the newest day with rain, the day before in that case.
+		expect(fromEpochDay(toEpochDay(s!.startDate) + s!.values.length - 1)).toBe(last);
+		expect(row.last_data_date).toBe(stationFixtureMissing(toEpochDay(last)) ? fromEpochDay(toEpochDay(last) - 1) : last);
 		expect(row.last_meta).toMatchObject({ through: last, requests: 3 });
 		// The meta names no URL, host or key.
 		expect(JSON.stringify(row.last_meta)).not.toMatch(/station\.example|keyed|fixture-station-key/);

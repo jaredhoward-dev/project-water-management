@@ -148,7 +148,10 @@ updates:
   # (pgsty/minio; upstream stopped publishing images, docs/followups.md
   # § Server-side reports): still maintained, still S3-compatible for the
   # report tests. Postgres majors are ignored: production runs RDS Postgres
-  # 17 (infra/), and local dev and CI stay on the same major.
+  # 17 (infra/), and local dev and CI stay on the same major. Dependabot names
+  # an image by its path without the registry, so the ignore says
+  # docker/library/postgres, as compose pulls it from ECR Public ("postgres"
+  # matched nothing, and PR #993 proposed 19).
   - package-ecosystem: docker-compose
     directory: "/"
     schedule:
@@ -157,7 +160,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     ignore:
-      - dependency-name: "postgres"
+      - dependency-name: "docker/library/postgres"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: terraform
