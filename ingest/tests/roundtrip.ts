@@ -21,7 +21,8 @@
 //
 // The reference evaporation products (issue #604 R5-E: `agera5_et0` finals,
 // `power_et0` daily, both 0.1°) are read whole, a region block per file, on
-// their own grid (openFinals + readFinalsBlock, or openDaily + readDailyBlock):
+// their own grid (openFinals + readFinalsBlock, or openDaily + readDailyBlock),
+// and so is IMERG Final (issue #1007: `imerg_final`, finals, 0.1°, one file a day):
 //
 // spec.json: { mode: "blocks", product, files: [{ url, start, days, values: "<file of float32 LE, (day, lat, lon) C order>" }] }
 // Prints JSON: { manifest: {revision, finalThrough, prelimThrough, years, files: [{url, valuesSha256}]},

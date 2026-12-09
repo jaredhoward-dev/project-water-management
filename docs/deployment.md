@@ -1685,7 +1685,7 @@ below, production keeps `CHIRPS_SOURCE=chc` and behaves as before.
   (a monthly refresh rewrites ~130 MB, so a month of old versions is cents)
   and incomplete multipart uploads aborted after a day. It holds one Zarr v3
   array per product (`rnl/`, `sat/`, `prelim/`, `gefs/<issue>/`,
-  `ecmwf/<issue>/`, `era5l/` and `imerg_late/`), each with its
+  `ecmwf/<issue>/`, `era5l/`, `imerg_late/` and `imerg_final/`), each with its
   `manifest.json`, and `gefs/index.json` and `ecmwf/index.json` listing the
   forecast issues held.
 - **The ingest job** `water-management-mirror-ingest`: a Python 3.14
@@ -2482,6 +2482,77 @@ version for each day, re-copying a held day once (its revision moves only
 if its values changed). A day CMR never lists (or lists only after it has
 left the 10-day search) stays a gap: the readers treat it as not held, and
 the days after it are read as usual, so one missing day blocks nothing.
+
+### IMERG Final
+
+The gauge-adjusted IMERG run for the whole record (issue #1007): NASA's
+IMERG Final daily, `GPM_3IMERGDF`, V07 from 1998-01-01 to 2025-09-30 and
+then V08 as GES DISC publishes it (about 3.5 months after each month), into
+`imerg_final/` (0.1°, finals layout from 1998, each day's version in the
+manifest; `ingest/imerg_final.py`, ingest/README.md § IMERG Final, the
+source register's [imerg-final](./data-sources.md#imerg-final)). The same
+ingest Lambda, image and Earthdata secret as IMERG Late; `infra/imerg_final.tf`
+adds a rule sending `{"product":"imerg_final","mode":"update"}`: daily at
+07:10 UTC, or every 20 minutes in the backfill's slots while
+`imerg_final_backfill` is on. Each run continues after the newest day held,
+copies what its 15 minutes allow (about 300–450 days), and writes a month at
+a time; a run with nothing new is one CMR search. Off until
+`imerg_final_enabled`, which needs IMERG Late on (`imerg_enabled`, its
+secret filled: § IMERG Late). Nothing reads the copy yet: the feeds and the
+engine take it up in later items of #1007.
+
+Once, by the operator (after § IMERG Late's steps 1–4: the account, GES
+DISC's approval and the secret are the same):
+
+1. **Check one real CMR granule record for Final** (no sign-in), as for
+   Late:
+   `curl -s "https://cmr.earthdata.nasa.gov/search/granules.umm_json?short_name=GPM_3IMERGDF&version=07&temporal=2025-09-30T00:00:00Z,2025-09-30T23:59:59Z" | jq '.items[0].umm | {GranuleUR, urls: [.RelatedUrls[].URL]}'`
+   The `GranuleUR` should be `GPM_3IMERGDF.07:3B-DAY.MS.MRG.3IMERG.20250930-S000000-E235959.V07B.nc4`
+   and exactly one URL should start `https://opendap.earthdata.nasa.gov/`.
+2. **Turn it on with the backfill schedule**: `imerg_final_enabled = true`
+   and `imerg_final_backfill = true` in the prod tfvars (with an
+   `ingest_image_tag` whose release has `ingest/imerg_final.py`),
+   `terraform plan`, then apply with the operator's go-ahead. That creates
+   the rule, its target and permission. Leave `imerg_final_lag_alarm_days`
+   unset for now (below).
+3. **First run** without waiting, to see it work:
+   `aws lambda invoke --profile water-management --cli-read-timeout 900 --function-name water-management-mirror-ingest --cli-binary-format raw-in-base64-out --payload '{"product":"imerg_final","mode":"update","maxDays":31}' /tmp/imerg-final.json && cat /tmp/imerg-final.json`
+   should show `"copied": 31`, `"first": "1998-01-01"`, `"last": "1998-01-31"`,
+   `"versions": ["V07"]` and `"stopped": "max_days"` (a minute or two;
+   `--cli-read-timeout` keeps the CLI from giving up and invoking again).
+   The schedule then carries on from 1998-02-01 by itself.
+4. **Watch the backfill**: each run's result in the `mirror-ingest` log
+   group (`imerg_final: wrote … finalThrough …`), or the manifest's
+   `finalThrough`:
+   `aws s3 cp --profile water-management s3://<mirror bucket>/imerg_final/manifest.json - | jq '{finalThrough, revision, files: (.files | length)}'`.
+   It is done when `finalThrough` is 2025-09-30 (or later, once V08 days
+   are out) and runs end `up_to_date`: about 25–35 runs, one or two days.
+   An `unlisted` count in a run's result names days CMR has no granule for;
+   they stay gaps (not held). Expect none in the V07 record.
+5. **Back to daily**: `imerg_final_backfill = false`, plan, apply.
+
+**When V08 Final is published.** The daily run takes V08's days after
+2025-09-30 by itself (each with `"version": "V08"`). The days already held
+as V07 stay V07 until the operator chooses to re-walk the record onto V08
+(a decision for the bias fits, which are kept per version): send
+`{"product":"imerg_final","mode":"update","from":"1998-01-01"}` once, with
+the backfill schedule on, and the scheduled runs carry the re-walk on from
+its cursor (`ingest-state/imerg_final/walk.json`, deleted when it is caught
+up). Days held from the same granule cost no request. The same re-walk takes
+a GES DISC reprocessing that moves the minor letter (V07B to V07C).
+
+**Watching it.** Each run publishes `MirrorLagDays{Product=imerg_final}`,
+today minus `finalThrough`. A healthy copy reads about 100–160 days (Final
+is ~3.5 months late and published a month at a time); until V08 Final
+ships, the newest day is 2025-09-30 and the lag grows past a year. So the
+`mirror-lag-imerg-final` alarm is opt-in: once V08 days are flowing, set
+`imerg_final_lag_alarm_days` (at least 150; 200 suits) and apply. A 401 or
+403 writes `ingest-state/imerg_final/refused.json` (separate from Late's)
+and asks nothing more that UTC day; the token alarm and the credential
+runbook are § IMERG Late's. Each live run also publishes
+`EarthdataTokenDaysLeft{Product=imerg_final}`. Both IMERG jobs share the
+stored login: each uses the account's longest-lived token and creates one
+only when none has more than 7 days left, so they rarely both renew.
 
 ### ERA5-Land
 

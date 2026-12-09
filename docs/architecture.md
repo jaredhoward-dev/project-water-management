@@ -2334,6 +2334,30 @@ EventBridge, daily
   stored there (`ingest/imerg.py`, `ingest/earthdata.py`, `infra/imerg.tf`, off until
   `imerg_enabled`). Nothing reads it yet: the engine will take a day from
   it only where CHIRPS has no preliminary value (R4-B).
+- **IMERG Final, the whole record (issue #1007).** The same Lambda copies
+  NASA's IMERG Final daily rain (`GPM_3IMERGDF`, gauge-adjusted, about 3.5
+  months behind) from 1998-01-01 into `imerg_final/`: the **finals layout**
+  on the same 0.1° cells as `imerg_late` (275 × 310, chunk (1, 366, 20,
+  20), year axis from 1998), so a cell's 28 years are 28 chunk reads. V07
+  covers 1998-01-01 to 2025-09-30; V08 days follow as GES DISC publishes
+  them, and each day's manifest entry carries its `version`. Each run
+  continues after `finalThrough` (the newest held day), pages CMR oldest
+  first, asks OPeNDAP only for the days not held from the same granule, and
+  writes a month at a time, so the ~10,100-day backfill is the same event
+  repeated in 15-minute batches (`ingest/imerg_final.py`,
+  `infra/imerg_final.tf`, off until `imerg_final_enabled`). Its held days
+  are the days a file names, each on its own (a day NASA never published is
+  a gap, not final no-data). A re-walk (`"from"`) takes a reprocessing.
+  Nothing reads it yet (later items of #1007).
+- **Final over Late, per day.** Where both IMERG runs have a day, a reader
+  takes **Final**: a day `imerg_final` holds (a file names it) is read from
+  `imerg_final` with that file's `version`; otherwise a day `imerg_late`
+  holds is read from `imerg_late` with its own; otherwise IMERG has no
+  value that day. Never a mix within one day, and never Late over Final.
+  Final's manifest says which days it holds and Late's which it holds, so
+  the rule needs nothing else; the series and the bias fits keep the run
+  and the version apart (`IMERG Final V07`, `IMERG Late V07`, …) when the
+  engine reads them.
 - **Products and grids** (issue #604 R4-B; `mirror/grid.ts`
   `PRODUCT_GRIDS`, mirrored by `ingest/grid.py` `for_product`, so the
   writers and the reader share one definition). Every product holds the
@@ -2347,6 +2371,7 @@ EventBridge, daily
   | `prelim`, `gefs/<issue>` | daily | 0.05° | 550 × 620 | (1, 110, 124) | through `prelimThrough` / the issue's 16 days |
   | `era5l` (ERA5-Land, from 1950) | finals | 0.1° | 275 × 310 | (finals: 1, 366, 20, 20) | through `finalThrough` |
   | `imerg_late` (IMERG Late, from June 2000) | daily | 0.1° | 275 × 310 | (1, 55, 62) | the days with a file (each on its own: a missing day is not held and blocks none after it), through `prelimThrough`, the newest; a file a day with its `version` (V07, V08) |
+  | `imerg_final` (IMERG Final, from 1998) | finals | 0.1° | 275 × 310 | (finals: 1, 366, 20, 20) | the days with a file (each on its own), through `finalThrough`, the newest; a file a day, each with its `version` (V07, V08); no preliminary days |
 
   The 0.1° grid's `[0, 0]` is centred at 35.45° S, 10.05° E. The cell cache
   (`chirps_cell_year`, 252) keys a row by its product's global grid (row 0

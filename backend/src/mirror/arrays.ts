@@ -4,7 +4,7 @@
 // with "/". A chunk never written is all fill: zarr-python skips writing
 // all-NaN chunks, so a reader treats a missing chunk as NaN (zarrita does).
 //
-//   finals (`rnl`, `sat`, `era5l`): (year, doy[366], lat, lon), chunk
+//   finals (`rnl`, `sat`, `era5l`, `agera5_et0`, `imerg_final`): (year, doy[366], lat, lon), chunk
 //     (1, 366, 20, 20) on either grid. year index = year − attrs.firstYear;
 //     doy index = days since 1 January, so index 365 stays NaN in a year with
 //     no 29 February.
@@ -14,7 +14,7 @@
 //
 // Both carry attrs.region {w,s,e,n} and attrs.grid {origin {lat, lon}, step},
 // the step the product's (grid.ts PRODUCT_GRIDS): an array on another grid is
-// refused. era5l's year axis starts in 1950 and agera5_et0's in 1979; those
+// refused. era5l's year axis starts in 1950, agera5_et0's in 1979 and imerg_final's in 1998; the first
 // two and power_et0 may carry attrs.attribution, their source's credit (a
 // string); no other array may.
 import type { AbsolutePath } from '@zarrita/storage';
@@ -41,10 +41,10 @@ export const FINALS_FIRST_YEAR = 1981;
 
 /** The products each layout holds, as the store's paths name them. */
 export type ChcFinalsProduct = 'rnl' | 'sat';
-export type FinalsProduct = ChcFinalsProduct | 'era5l' | 'agera5_et0';
+export type FinalsProduct = ChcFinalsProduct | 'era5l' | 'agera5_et0' | 'imerg_final';
 export type DailyProduct = 'prelim' | 'imerg_late' | 'power_et0' | `gefs/${string}`;
 export type MirrorProduct = FinalsProduct | DailyProduct;
-export const PRODUCT_RE = /^(rnl|sat|prelim|era5l|imerg_late|agera5_et0|power_et0|gefs\/\d{4}-\d{2}-\d{2})$/;
+export const PRODUCT_RE = /^(rnl|sat|prelim|era5l|imerg_late|imerg_final|agera5_et0|power_et0|gefs\/\d{4}-\d{2}-\d{2})$/;
 /** The products whose arrays carry their source's credit as attrs.attribution (the ingest writes it beside the values). */
 export const ATTRIBUTED_PRODUCTS: readonly string[] = ['era5l', 'agera5_et0', 'power_et0'];
 
@@ -132,7 +132,7 @@ export async function openFinals(store: MirrorStore, product: FinalsProduct): Pr
 	const firstYear = (arr.attrs as { firstYear?: unknown }).firstYear;
 	if (!Number.isInteger(firstYear)) throw new MirrorFormatError(`the rain data copy's ${product} array has no firstYear`);
 	// era5l's year axis starts with its record (1950); a CHIRPS finals array's start is its own attribute.
-	if ((product === 'era5l' || product === 'agera5_et0') && firstYear !== PRODUCT_GRIDS[product].firstYear) {
+	if ((product === 'era5l' || product === 'agera5_et0' || product === 'imerg_final') && firstYear !== PRODUCT_GRIDS[product].firstYear) {
 		throw new MirrorFormatError(`the rain data copy's ${product} array starts in ${String(firstYear)}, not ${PRODUCT_GRIDS[product].firstYear}`);
 	}
 	return { kind: 'finals', arr, firstYear: firstYear as number, region, grid };

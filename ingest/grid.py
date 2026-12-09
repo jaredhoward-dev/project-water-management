@@ -8,7 +8,7 @@ matching coordinate values: CHC stores coordinates as float32 (10.024994).
 
 The module's constants are CHC's 0.05 deg grid. Each product's own grid (issue
 #604 R4-B) comes from `for_product`: the same region at 0.05 deg for the
-CHIRPS products and 0.1 deg for `era5l`, `imerg_late`, `agera5_et0` and
+CHIRPS products and 0.1 deg for `era5l`, `imerg_late`, `imerg_final`, `agera5_et0` and
 `power_et0` (275 rows x 310
 columns, [0, 0] centred at lat -35.45, lon 10.05), with its daily chunk (25
 chunks a day at either step) and its finals' first year. The third grid,
@@ -90,6 +90,8 @@ TENTH = _grid(0.1, (1, 55, 62))
 ERA5L = dataclasses.replace(TENTH, first_year=1950)
 #: AgERA5's daily reference ET (R5-E), finals from 1979; NASA POWER's computed ET0 (`power_et0`) is daily on TENTH.
 AGERA5 = dataclasses.replace(TENTH, first_year=1979)
+#: IMERG Final daily (issue #1007, imerg_final.py): the same 0.1 deg cells as imerg_late, in the finals layout from 1998.
+IMERG_FINAL = dataclasses.replace(TENTH, first_year=1998)
 
 
 
@@ -137,7 +139,7 @@ CMIP6_PRODUCT = re.compile(r"^cmip6/[A-Za-z0-9][A-Za-z0-9-]*/(historical|ssp245|
 _C3S_PRODUCT = re.compile(r"^(c3s/\d{4}-(0[1-9]|1[0-2])|c3s-hc/[a-z_]+-\d+/(0[1-9]|1[0-2]))$")
 
 #: Each product's grid; a forecast issue (`gefs/<issue>`, `ecmwf/<issue>`) by its prefix.
-PRODUCT_GRIDS = {"rnl": CHC, "sat": CHC, "prelim": CHC, "era5l": ERA5L, "imerg_late": TENTH, "agera5_et0": AGERA5, "power_et0": TENTH}
+PRODUCT_GRIDS = {"rnl": CHC, "sat": CHC, "prelim": CHC, "era5l": ERA5L, "imerg_late": TENTH, "imerg_final": IMERG_FINAL, "agera5_et0": AGERA5, "power_et0": TENTH}
 _FORECAST_GRIDS = {"gefs": CHC, "ecmwf": TENTH}
 
 

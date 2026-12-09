@@ -140,8 +140,26 @@ URS_HOST = "urs.earthdata.nasa.gov"
 
 UNITS_MM_PER_DAY = frozenset({"mm/day", "mm day-1", "mm d-1", "mm/d", "mm day^-1"})
 
-_GRANULE = re.compile(r"3B-DAY-L\.MS\.MRG\.3IMERG\.(\d{8})-S000000-E235959\.(V(\d{2})[A-Z]?)\.nc4$")
-_GRANULE_UR = re.compile(r"^GPM_3IMERGDL\.(\d{2}):(3B-DAY-L\.MS\.MRG\.3IMERG\.\d{8}-S000000-E235959\.V\d{2}[A-Z]?\.nc4)$")
+
+@dataclasses.dataclass(frozen=True)
+class Collection:
+    """One GES DISC daily IMERG collection: its CMR short name and its granules' name prefix.
+    Late (`GPM_3IMERGDL`, `3B-DAY-L.MS.MRG.…`) here; Final (`GPM_3IMERGDF`, `3B-DAY.MS.MRG.…`) in imerg_final.py."""
+
+    short_name: str
+    file_prefix: str
+
+    @property
+    def granule(self) -> re.Pattern:
+        return re.compile(rf"{re.escape(self.file_prefix)}\.MS\.MRG\.3IMERG\.(\d{{8}})-S000000-E235959\.(V(\d{{2}})[A-Z]?)\.nc4$")
+
+    @property
+    def granule_ur(self) -> re.Pattern:
+        return re.compile(rf"^{re.escape(self.short_name)}\.(\d{{2}}):({re.escape(self.file_prefix)}\.MS\.MRG\.3IMERG\.\d{{8}}-S000000-E235959\.V\d{{2}}[A-Z]?\.nc4)$")
+
+
+LATE = Collection(SHORT_NAME, "3B-DAY-L")
+
 _TIME_UNITS = re.compile(r"^\s*(days|hours|minutes|seconds) since (\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*Z?\s*(?:UTC)?\s*$")
 
 HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
@@ -155,8 +173,8 @@ class BadEvent(ValueError):
     pass
 
 
-def refused_key() -> str:
-    return f"ingest-state/{PRODUCT}/refused.json"
+def refused_key(product: str = PRODUCT) -> str:
+    return f"ingest-state/{product}/refused.json"
 
 
 def array_key() -> str:
@@ -194,20 +212,20 @@ class Granule:
     url: str  # the OPeNDAP granule URL (no constraint)
 
 
-def search_url(first: dt.date, last: dt.date) -> str:
-    q = [("short_name", SHORT_NAME), *(("version[]", v) for v in VERSIONS), ("temporal", f"{first.isoformat()}T00:00:00Z,{last.isoformat()}T23:59:59Z"), ("page_size", "100"), ("sort_key", "-start_date")]
+def search_url(first: dt.date, last: dt.date, collection: Collection = LATE, page_size: int = 100, sort_key: str = "-start_date") -> str:
+    q = [("short_name", collection.short_name), *(("version[]", v) for v in VERSIONS), ("temporal", f"{first.isoformat()}T00:00:00Z,{last.isoformat()}T23:59:59Z"), ("page_size", str(page_size)), ("sort_key", sort_key)]
     return f"{CMR_SEARCH}?{urllib.parse.urlencode(q)}"
 
 
-def granule_day(url: str) -> tuple[dt.date, str] | None:
-    """(day, file version tag) a granule URL names, or None."""
-    m = _GRANULE.search(urllib.parse.unquote(url))
+def granule_day(url: str, collection: Collection = LATE) -> tuple[dt.date, str] | None:
+    """(day, file version tag) a granule URL of `collection` names, or None."""
+    m = collection.granule.search(urllib.parse.unquote(url))
     if not m:
         return None
     return dt.datetime.strptime(m[1], "%Y%m%d").date(), m[2]
 
 
-def parse_search(body: bytes, first: dt.date, last: dt.date) -> dict[dt.date, Granule]:
+def parse_search(body: bytes, first: dt.date, last: dt.date, collection: Collection = LATE) -> dict[dt.date, Granule]:
     """The newest-version granule for each day CMR lists in [first, last]."""
     try:
         doc = json.loads(body)
@@ -217,10 +235,10 @@ def parse_search(body: bytes, first: dt.date, last: dt.date) -> dict[dt.date, Gr
     best: dict[dt.date, Granule] = {}
     for item in items:
         umm = item.get("umm") or {}
-        m = _GRANULE_UR.match(str(umm.get("GranuleUR", "")))
+        m = collection.granule_ur.match(str(umm.get("GranuleUR", "")))
         if not m:
             raise ImergFormatError(f"CMR listed a granule this job doesn't know the name of: {umm.get('GranuleUR')!r}")
-        named = granule_day(m[2])
+        named = granule_day(m[2], collection)
         assert named is not None
         day, tag = named
         if tag[1:3] != m[1]:
@@ -442,10 +460,10 @@ def drop_days(mirror: zarrstore.Mirror, days: list[dt.date]) -> None:
 # --- the refusal marker ------------------------------------------------------------
 
 
-def read_refused(mirror: zarrstore.Mirror) -> dict | None:
+def read_refused(mirror: zarrstore.Mirror, product: str = PRODUCT) -> dict | None:
     """The last refusal ({"day": the run's UTC day, "at": ISO UTC, …}), or
     None; a marker that isn't one never blocks a run."""
-    doc = mirror.read_json(refused_key())
+    doc = mirror.read_json(refused_key(product))
     if not isinstance(doc, dict) or doc.get("v") != 1 or not isinstance(doc.get("at"), str) or not isinstance(doc.get("day"), str):
         return None
     try:
@@ -456,9 +474,9 @@ def read_refused(mirror: zarrstore.Mirror) -> dict | None:
     return doc
 
 
-def write_refused(mirror: zarrstore.Mirror, day: dt.date, at: str, status: int, url: str) -> None:
+def write_refused(mirror: zarrstore.Mirror, day: dt.date, at: str, status: int, url: str, product: str = PRODUCT) -> None:
     host = urllib.parse.urlparse(url).hostname
-    mirror.write_json(refused_key(), {"v": 1, "day": day.isoformat(), "at": at, "status": status, "host": host})
+    mirror.write_json(refused_key(product), {"v": 1, "day": day.isoformat(), "at": at, "status": status, "host": host})
 
 
 class Refused(polite.StopRun):
@@ -599,7 +617,7 @@ def _record(mirror, m: dict, g: Granule, values: np.ndarray, r: polite.Response,
     return {"day": g.day.isoformat(), "version": g.version, "tag": g.tag, "outcome": outcome}
 
 
-def _live_token(secret: str, clock, sleep, edl_opener, publish_days) -> str:
+def _live_token(secret: str, clock, sleep, edl_opener, publish_days, product: str = PRODUCT) -> str:
     """The token this run sends (earthdata.resolve: the bare token, or one got
     from the stored login), publishing its days left (0 on a refused login)."""
     now = dt.datetime.fromtimestamp(clock(), dt.UTC) if clock else dt.datetime.now(dt.UTC)
@@ -610,9 +628,9 @@ def _live_token(secret: str, clock, sleep, edl_opener, publish_days) -> str:
         raise
     left = earthdata.days_left(cred.expires, now)
     if left is None:
-        log.warning("%s: the Earthdata token (%s mode) names no end; %s not published", PRODUCT, cred.mode, earthdata.METRIC)
+        log.warning("%s: the Earthdata token (%s mode) names no end; %s not published", product, cred.mode, earthdata.METRIC)
     else:
-        log.info("%s: Earthdata token (%s mode), %d days left", PRODUCT, cred.mode, left)
+        log.info("%s: Earthdata token (%s mode), %d days left", product, cred.mode, left)
         publish_days(left)
     return cred.token
 
