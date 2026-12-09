@@ -7,7 +7,9 @@
 	band, CHIRPS skipped as unusable). The units to look at come first;
 	long lists fold. Shown when the summary carries summary.unitRain or
 	summary.stations (issue #553: the rainfall stations forcing the catchment
-	and the units, shown without rain for each unit too).
+	and the units, shown without rain for each unit too). A unit whose satellite rain isn't CHIRPS (engine ≥ 1.126.0,
+	issue #1007) says so under its rule, and "Each unit's satellite rain" gives its IMERG and CHIRPS days and the
+	factors a gap combination fills with.
 	Its own chunk. Helpers in ./unitRain.ts and ./stationRain.ts.
 -->
 <script lang="ts">
@@ -15,7 +17,20 @@
 	import { foldList } from '#lib/components/common/fold.js';
 	import { fmtNum } from '#lib/format/number.js';
 	import { catchmentMapText, chirpsAtText, correctedByName, pairingFactorsText, pairingPeriodText, patchText, ratioText, stationAreas, stationNotes, type StationsResult } from './stationRain';
-	import { factorClamped, factorOutsideBand, factorText, periodText, referenceFactorsText, referenceFitText, RULE_LABEL, sortResultUnits, unitRainNotes, type UnitRainResult } from './unitRain';
+	import {
+		factorClamped,
+		factorOutsideBand,
+		factorText,
+		periodText,
+		referenceFactorsText,
+		referenceFitText,
+		RULE_LABEL,
+		satelliteCellText,
+		satelliteResultText,
+		sortResultUnits,
+		unitRainNotes,
+		type UnitRainResult
+	} from './unitRain';
 
 	/** order: node ids in the run's farm order (summary.farms), which the rows follow within each rank. */
 	let { result, stations = null, order = [] }: { result: UnitRainResult | null; stations?: StationsResult | null; order?: string[] } = $props();
@@ -30,6 +45,13 @@
 	const fold = $derived(foldList(units, (u) => u.nodeId, null, allUnits, FOLD));
 	const noteFold = $derived(foldList(notes, (n) => n, null, allNotes, NOTES_FOLD));
 	const withDays = $derived(units.filter((u) => u.days));
+	// Each unit's satellite rain (issue #1007), in the table's order.
+	const satellites = $derived(
+		units.flatMap((u) => {
+			const text = satelliteResultText(u);
+			return text ? [{ id: u.nodeId, text }] : [];
+		})
+	);
 	const refFactors = $derived(result ? referenceFactorsText(result) : null);
 	// The rainfall stations (issue #553): the catchment first, then the units.
 	const sAreas = $derived(stations ? stationAreas(stations, order) : []);
@@ -91,6 +113,7 @@
 							<td>
 								<span class="rule">{RULE_LABEL[u.rule] ?? u.rule}</span>
 								<span class="factor">{factorText(u)}{#if factorClamped(u)}{' '}<strong class="tag">held at the bound</strong>{:else if factorOutsideBand(u)}{' '}<strong class="tag">outside 0.5–2</strong>{/if}</span>
+								{#if satelliteCellText(u)}<span class="factor" data-testid="run-unit-rain-satellite">{satelliteCellText(u)}</span>{/if}
 							</td>
 							<td class="num">{u.mapMm === null ? '–' : fmtNum(u.mapMm)}</td>
 							<td class="num">{fmtNum(u.rainMm, 0)}</td>
@@ -111,6 +134,14 @@
 				<summary>Where each unit’s MAP comes from</summary>
 				<ul class="sources" data-testid="run-unit-rain-sources">
 					{#each units.filter((u) => u.mapSource) as u (u.nodeId)}<li><strong>{u.name}</strong>: {u.mapSource}</li>{/each}
+				</ul>
+			</details>
+		{/if}
+		{#if satellites.length}
+			<details>
+				<summary>Each unit’s satellite rain</summary>
+				<ul class="sources" data-testid="run-unit-rain-satellites">
+					{#each satellites as s (s.id)}<li>{s.text}</li>{/each}
 				</ul>
 			</details>
 		{/if}

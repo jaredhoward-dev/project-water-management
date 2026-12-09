@@ -26,7 +26,10 @@ import {
 	type SeriesMeta,
 	type UnitChirpsCorrection,
 	type UnitChirpsLevel,
-	type UnitRainSettings
+	type UnitRainSettings,
+	type UnitSatelliteRain,
+	UNIT_SATELLITE_LABEL,
+	UNIT_SATELLITE_RAINS
 } from '@water-management/engine';
 import { fmtNum } from '#lib/format/number.js';
 
@@ -311,6 +314,45 @@ export function withUnitsDriver(
 	return { rainStations, unitRain };
 }
 
+// ---------------------------------------------------------------------------
+// A unit's satellite rain (engine ≥ 1.126.0, issue #1007, docs/model.md §2.4h *A unit's satellite rain*): CHIRPS (the
+// default, stored as none), IMERG, or a gap combination (settings.unitRain.satelliteUnits). It stands where the unit's
+// CHIRPS is read, so it sits beside the driver: a unit may have a station and a satellite rain both.
+// ---------------------------------------------------------------------------
+
+/** The Satellite rain select's options: CHIRPS ('', stored as none) first, then the engine's choices, in its words. */
+export const SATELLITE_OPTIONS: readonly { value: '' | UnitSatelliteRain; label: string }[] = [
+	{ value: '', label: UNIT_SATELLITE_LABEL.chirps },
+	...UNIT_SATELLITE_RAINS.map((v) => ({ value: v, label: UNIT_SATELLITE_LABEL[v] }))
+];
+
+/** The select's value as a stored choice: one the engine knows, else null (CHIRPS). */
+export const satelliteOfValue = (v: string): UnitSatelliteRain | null => ((UNIT_SATELLITE_RAINS as readonly string[]).includes(v) ? (v as UnitSatelliteRain) : null);
+
+/** What the Satellite rain column means, under the table. */
+export const SATELLITE_HELP =
+	'Satellite rain: the rain that stands where the unit’s CHIRPS is used: its level to its MAP, a CHIRPS driver, and a station’s gaps (CHIRPS, corrected). IMERG is IMERG Final, else IMERG Late for the newest days. IMERG starts in 1998 and CHIRPS in 1981, so a gap combination covers the earlier years; its filling product is first brought to the main one’s level, month by month.';
+
+/**
+ * The unit-rain setting with a unit's satellite rain set; null (or CHIRPS) takes it away. An emptied map is stored as
+ * none, and a unit already at CHIRPS returns the setting as it was, so a form that never picks one leaves it.
+ */
+export function withUnitSatellite(ur: UnitRainSettings | null | undefined, unitId: string, choice: UnitSatelliteRain | null): UnitRainSettings | null | undefined {
+	if ((ur?.satelliteUnits?.[unitId] ?? null) === choice) return ur;
+	const satelliteUnits = { ...(ur?.satelliteUnits ?? {}) };
+	if (choice) satelliteUnits[unitId] = choice;
+	else delete satelliteUnits[unitId];
+	const { satelliteUnits: _s, ...rest } = ur ?? { mode: 'perUnit' as const };
+	return { ...rest, mode: 'perUnit', ...(Object.keys(satelliteUnits).length ? { satelliteUnits } : {}) };
+}
+
+/** The unit-rain setting with each of `unitIds` given `choice` (the select-several action). */
+export function withUnitsSatellite(ur: UnitRainSettings | null | undefined, unitIds: readonly string[], choice: UnitSatelliteRain | null): UnitRainSettings | null | undefined {
+	let next = ur;
+	for (const id of unitIds) next = withUnitSatellite(next, id, choice);
+	return next;
+}
+
 /** What a unit's CHIRPS driver runs as (the engine's UnitChirpsPreview, or null before it loads). */
 export interface ChirpsDriverPreview {
 	applies: boolean;
@@ -363,6 +405,8 @@ export interface UnitStationRow<N extends UnitNode = UnitNode> {
 	correctAgainst: string | null;
 	/** "Level CHIRPS to the MAP only" (issue #1006): ticked = levelOnly stored. */
 	levelOnly: boolean;
+	/** Its satellite rain (settings.unitRain.satelliteUnits, issue #1007), or null for CHIRPS. */
+	satellite: UnitSatelliteRain | null;
 	ratio: ReturnType<typeof unitRatio>;
 	/** Why the station's rain isn't scaled although scaling is on: no MAP on one side. */
 	noRatioWhy: string | null;
@@ -374,7 +418,7 @@ export function unitStationRows<N extends UnitNode>(
 	nodes: readonly N[],
 	rs: RainStationSettings | null | undefined,
 	stations: readonly StationOption[],
-	ur?: Pick<UnitRainSettings, 'chirpsUnits'> | null
+	ur?: Pick<UnitRainSettings, 'chirpsUnits' | 'satelliteUnits'> | null
 ): UnitStationRow<N>[] {
 	const byId = new Map(stations.map((s) => [s.id, s]));
 	return landUnits(nodes).map((unit) => {
@@ -395,6 +439,7 @@ export function unitStationRows<N extends UnitNode>(
 			scale,
 			correctAgainst: assignment ? (assignment.correctAgainst ?? assignment.stationId) : null,
 			levelOnly: assignment?.levelOnly === true,
+			satellite: satelliteOfValue(ur?.satelliteUnits?.[unit.id] ?? ''),
 			ratio: unitRatio(unit.mapMm, sMap, scale && !!station),
 			noRatioWhy,
 			patch: assignment ? patchValues(patchOf(assignment)) : []
@@ -425,8 +470,10 @@ export function assignmentLine(rows: readonly UnitStationRow[]): string {
 	if (!rows.length) return 'No unit has land yet: give a unit an area in Network to list it here.';
 	const assigned = rows.filter((r) => r.station).length;
 	const chirps = rows.filter((r) => r.chirps).length;
+	const sat = rows.filter((r) => r.satellite).length;
 	const of = rows.length === 1 ? '1 unit' : `${rows.length} units`;
-	return `${assigned} of ${of} with land ${assigned === 1 ? 'has' : 'have'} a rainfall station${chirps ? `, and ${chirps} ${chirps === 1 ? 'runs' : 'run'} on ${chirps === 1 ? 'its' : 'their'} own CHIRPS` : ''}.`;
+	const satellite = sat ? ` ${sat === 1 ? '1 unit reads' : `${sat} units read`} a satellite rain other than CHIRPS.` : '';
+	return `${assigned} of ${of} with land ${assigned === 1 ? 'has' : 'have'} a rainfall station${chirps ? `, and ${chirps} ${chirps === 1 ? 'runs' : 'run'} on ${chirps === 1 ? 'its' : 'their'} own CHIRPS` : ''}.${satellite}`;
 }
 
 
