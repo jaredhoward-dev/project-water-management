@@ -38,9 +38,9 @@ export interface GridCell {
 	col: number;
 }
 
-/** The products the cell cache keeps (252): CHIRPS's two finals, and the 0.1° rain products of our copy. */
-export const CACHE_PRODUCTS = ['sat', 'rnl', 'era5l', 'imerg_late'] as const;
-export type CacheProduct = ChirpsDailyProduct | 'era5l' | 'imerg_late';
+/** The products the cell cache keeps (252; imerg_final since 437): CHIRPS's two finals, and the 0.1° rain products of our copy. */
+export const CACHE_PRODUCTS = ['sat', 'rnl', 'era5l', 'imerg_late', 'imerg_final'] as const;
+export type CacheProduct = ChirpsDailyProduct | 'era5l' | 'imerg_late' | 'imerg_final';
 
 /**
  * The CHC cell holding a point, by the same rule the reader uses on the real

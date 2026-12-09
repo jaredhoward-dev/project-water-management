@@ -1,0 +1,906 @@
+{
+  "product": "imerg_final",
+  "revision": 1,
+  "region": {
+    "w": 10,
+    "s": -35.5,
+    "e": 41,
+    "n": -8
+  },
+  "grid": {
+    "origin": {
+      "lat": -35.45,
+      "lon": 10.05
+    },
+    "step": 0.1
+  },
+  "years": {
+    "first": 2025,
+    "last": 2026
+  },
+  "finalThrough": "2026-01-28",
+  "prelimThrough": null,
+  "files": [
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251101-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-7de6d5c63b61481a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "b582d94fab6a9f37681ff6ca5a71b5c41a4284d5e4366a01a1a02f2c53c8f2ee",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251102-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5ba5cc56e956f606\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "c2f87e271d666f217c6002bdfadb69e8687853550ef806ac47427d14c2ff1caf",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251103-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-fe1f42333ed9a64d\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "fc416d420e949a55d48d4c71b15e9207e46f490a9874529b213513022a890c51",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251104-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-698666b2aea16c69\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "deab39de39c3104cd676ec82cc192457b942a5773548f4966ce6bacfae9dab56",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251105-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-823bc1eb37a77587\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "0d280ba0a3161090b64f10041ae962c7a7b4bd41e96459bb8760875a48aa0d78",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251106-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-2fc5027e6c2aaa3b\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "ad6569f026a2803cbaae12f52e101571a689afe3364488e0d9170da329eff5db",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251107-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-668e1384aea57188\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "25c103972cf952eb248e43e13a146b3f7825d8a533f9d2c395bd4d7ac86c8801",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251108-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1a1257ff20ff5e98\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "5a18e74d276e890b26cdfc7d6439c5b0ff3b8bc19d0ff5716e8b1b1d28bf45b4",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251109-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-8ca62d9e6f1aed26\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "91ce80332ec7a86f3652ea3cebef4048e6d7b356dd1601fd5508439cf97be34c",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251110-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-97fb47924f7ca786\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "f18d5c3c111e8c36fb59a3925e9428ca872e4703da101a92ffda43e2b18cc558",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251111-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-83d1af54c69b447a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "d0b1cba063fecfbfb3038f14dadeb8ab00c94688fefac51d7107ae9b44e20684",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251112-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5c69088e4a5e0c2e\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "f026393111900d189ccdb554bc22342373276dad32e9fdcc72b078f512fe54dc",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251113-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-c88fdefc0f6cffca\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "e15f42bb964e11697ce3a38a80e95d90994d83fed2363a189112ebf34a2a481d",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251114-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-47be6a092582c029\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "3aa277f41c55637f97aa15928f7ba840d116fd7986e95e33223de7bf7ad3fa6a",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251115-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-aedc79debf5eb019\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "63ceae95aad14afb87695fa4b347ce11b8d2fde88a3c8d24ac0ebe857aa231fe",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251116-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-c4ddd36c9ab495a2\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "0752b5fabc59995d0ef57174a305b11cb24c18e0b0a26aa73fda531ed86e0c3a",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251117-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-c1b1126fe5dd12e1\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "b32bd82ea7d9b2c4a5254b9c03166f9b3a582745bc8261cf9a1e9b6985c17949",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251118-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-9bfdeb15100b94d0\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "542dc7ffa1d9bd772b5a404a77ed4469e71cf92e9dd17a8fc8b676d1d7199ce0",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251119-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-48232208df77dc3c\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "a0476eac5b5897de1574a229a1cdde7a0b05c1c19ca0ec897d1574e7823e9f2d",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251120-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-ae471c35da52a2e8\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "cc64f3ef47f6c39a03af8a75beb62407cdce69556f7668f66b57adcc7425b39f",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251121-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-a1140b1963ffc591\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "8179b07a4f16bf8bcf16f4b1b3ffef2c25b7af9aeedf35f045a25a6ad9b826d8",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251122-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-061ebb29a59616ff\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "119fa560de61cc6bd9c58b2cd51e57264b67e9bcbf01cf9b3c192f01dbe6e5c6",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251123-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1b67a25166f4705d\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "b17087370f85b194f99b61f25c0e52495cecb96dd72d42e4892a1114fce2293d",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251124-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-081328ad915612aa\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "9ff7874541814c9ee7e2bea2a7a18c9ae790a313b46ed82787cc6b7d114357e3",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251125-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5da409fa6674802a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "ec470d723f82503a0efc4403bbde442c938b0768aac06b178ee239fa9d497dc1",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251126-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-581d810ff7d1ca85\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "874c2d9e94ba459adb39db691c911750d6c4b5d2cd7bf4419e69f7befabaebc8",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251127-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-f1afa6e0913dd048\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "665ae8f6727f94200c0b39827ca519479caf13a0fbe2b82cf128bbce788c89ae",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251128-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-575f2f711ff5b701\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "35af75fdbe5f2aa348d1ab6fe1ed89a91c7eab5d58c9443dbaa451e2b77105b3",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251129-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-d1e8996ff6590e7a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "48b0d61233ce6aaf2e441930469bf6e9967139c38b83f0aea874e91c46404d7e",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251130-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-9a2a66746eaf809a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "bb2812f17ae6623705288f71e6157c00f19da508fb740939496e4d384ba5f415",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251201-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-80153f1648ac0d7e\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "d0627dddbf2b827bd253a7176714adf2d05ec4b40b6dc6fc36b290d66d1634f8",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251202-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5259da44ee2d0c62\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "5d0852a015bd3c8cf1e852e9d9c8e02628f2efbc64957a16ca8e66942f71a9cc",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251203-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-50cbdf80814364bb\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "cb1414751114666c8461df13c857d4f2ee00b3627dae17981136697f4bcc61c9",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251204-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1ca93c1040a86a02\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "fdb5f43393df028210a2c0cc50715923520bf19b97b90c11b447eef28e7e80ac",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251205-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-26b3053076b9a14c\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "5220b1555aee3189e91befd8c033397a3d4a806ea673cef04529f2d8c2e5db70",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251206-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-6d5c957e61500b81\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "7c179e63d385d77b5edad4ec4f91f96b8a6e673f24ea21e621c5418602f18d3a",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251207-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1725c73c09feac46\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "088ee4c15fa42c93f3f6048665c2ed43c74e7e2aaf96b22c7b6e529dd7ca35f9",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251208-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-7de6d5c63b61481a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "b582d94fab6a9f37681ff6ca5a71b5c41a4284d5e4366a01a1a02f2c53c8f2ee",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251209-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5ba5cc56e956f606\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "c2f87e271d666f217c6002bdfadb69e8687853550ef806ac47427d14c2ff1caf",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251210-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-fe1f42333ed9a64d\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "fc416d420e949a55d48d4c71b15e9207e46f490a9874529b213513022a890c51",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251211-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-698666b2aea16c69\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "deab39de39c3104cd676ec82cc192457b942a5773548f4966ce6bacfae9dab56",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251212-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-823bc1eb37a77587\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "0d280ba0a3161090b64f10041ae962c7a7b4bd41e96459bb8760875a48aa0d78",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251213-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-2fc5027e6c2aaa3b\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "ad6569f026a2803cbaae12f52e101571a689afe3364488e0d9170da329eff5db",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251214-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-668e1384aea57188\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "25c103972cf952eb248e43e13a146b3f7825d8a533f9d2c395bd4d7ac86c8801",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251215-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1a1257ff20ff5e98\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "5a18e74d276e890b26cdfc7d6439c5b0ff3b8bc19d0ff5716e8b1b1d28bf45b4",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251216-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-8ca62d9e6f1aed26\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "91ce80332ec7a86f3652ea3cebef4048e6d7b356dd1601fd5508439cf97be34c",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251217-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-97fb47924f7ca786\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "f18d5c3c111e8c36fb59a3925e9428ca872e4703da101a92ffda43e2b18cc558",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251218-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-83d1af54c69b447a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "d0b1cba063fecfbfb3038f14dadeb8ab00c94688fefac51d7107ae9b44e20684",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251219-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5c69088e4a5e0c2e\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "f026393111900d189ccdb554bc22342373276dad32e9fdcc72b078f512fe54dc",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251220-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-c88fdefc0f6cffca\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "e15f42bb964e11697ce3a38a80e95d90994d83fed2363a189112ebf34a2a481d",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251221-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-47be6a092582c029\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "3aa277f41c55637f97aa15928f7ba840d116fd7986e95e33223de7bf7ad3fa6a",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251222-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-aedc79debf5eb019\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "63ceae95aad14afb87695fa4b347ce11b8d2fde88a3c8d24ac0ebe857aa231fe",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251223-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-c4ddd36c9ab495a2\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "0752b5fabc59995d0ef57174a305b11cb24c18e0b0a26aa73fda531ed86e0c3a",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251224-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-c1b1126fe5dd12e1\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "b32bd82ea7d9b2c4a5254b9c03166f9b3a582745bc8261cf9a1e9b6985c17949",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251226-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-48232208df77dc3c\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "a0476eac5b5897de1574a229a1cdde7a0b05c1c19ca0ec897d1574e7823e9f2d",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251227-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-ae471c35da52a2e8\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "cc64f3ef47f6c39a03af8a75beb62407cdce69556f7668f66b57adcc7425b39f",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251228-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-a1140b1963ffc591\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "8179b07a4f16bf8bcf16f4b1b3ffef2c25b7af9aeedf35f045a25a6ad9b826d8",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251229-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-061ebb29a59616ff\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "119fa560de61cc6bd9c58b2cd51e57264b67e9bcbf01cf9b3c192f01dbe6e5c6",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251230-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1b67a25166f4705d\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "b17087370f85b194f99b61f25c0e52495cecb96dd72d42e4892a1114fce2293d",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20251231-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-081328ad915612aa\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "9ff7874541814c9ee7e2bea2a7a18c9ae790a313b46ed82787cc6b7d114357e3",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260101-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5da409fa6674802a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "ec470d723f82503a0efc4403bbde442c938b0768aac06b178ee239fa9d497dc1",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260102-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-581d810ff7d1ca85\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "874c2d9e94ba459adb39db691c911750d6c4b5d2cd7bf4419e69f7befabaebc8",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260103-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-f1afa6e0913dd048\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "665ae8f6727f94200c0b39827ca519479caf13a0fbe2b82cf128bbce788c89ae",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260104-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-575f2f711ff5b701\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "35af75fdbe5f2aa348d1ab6fe1ed89a91c7eab5d58c9443dbaa451e2b77105b3",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260105-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-d1e8996ff6590e7a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "48b0d61233ce6aaf2e441930469bf6e9967139c38b83f0aea874e91c46404d7e",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260106-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-9a2a66746eaf809a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "bb2812f17ae6623705288f71e6157c00f19da508fb740939496e4d384ba5f415",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260107-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-80153f1648ac0d7e\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "d0627dddbf2b827bd253a7176714adf2d05ec4b40b6dc6fc36b290d66d1634f8",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260108-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5259da44ee2d0c62\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "5d0852a015bd3c8cf1e852e9d9c8e02628f2efbc64957a16ca8e66942f71a9cc",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260109-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-50cbdf80814364bb\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "cb1414751114666c8461df13c857d4f2ee00b3627dae17981136697f4bcc61c9",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260110-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1ca93c1040a86a02\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "fdb5f43393df028210a2c0cc50715923520bf19b97b90c11b447eef28e7e80ac",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260111-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-26b3053076b9a14c\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "5220b1555aee3189e91befd8c033397a3d4a806ea673cef04529f2d8c2e5db70",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260112-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-6d5c957e61500b81\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "7c179e63d385d77b5edad4ec4f91f96b8a6e673f24ea21e621c5418602f18d3a",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260113-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1725c73c09feac46\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "088ee4c15fa42c93f3f6048665c2ed43c74e7e2aaf96b22c7b6e529dd7ca35f9",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260114-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-7de6d5c63b61481a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "b582d94fab6a9f37681ff6ca5a71b5c41a4284d5e4366a01a1a02f2c53c8f2ee",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260115-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5ba5cc56e956f606\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "c2f87e271d666f217c6002bdfadb69e8687853550ef806ac47427d14c2ff1caf",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260116-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-fe1f42333ed9a64d\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "fc416d420e949a55d48d4c71b15e9207e46f490a9874529b213513022a890c51",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260117-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-698666b2aea16c69\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "deab39de39c3104cd676ec82cc192457b942a5773548f4966ce6bacfae9dab56",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260118-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-823bc1eb37a77587\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "0d280ba0a3161090b64f10041ae962c7a7b4bd41e96459bb8760875a48aa0d78",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260119-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-2fc5027e6c2aaa3b\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "ad6569f026a2803cbaae12f52e101571a689afe3364488e0d9170da329eff5db",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260120-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-668e1384aea57188\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "25c103972cf952eb248e43e13a146b3f7825d8a533f9d2c395bd4d7ac86c8801",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260121-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-1a1257ff20ff5e98\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "5a18e74d276e890b26cdfc7d6439c5b0ff3b8bc19d0ff5716e8b1b1d28bf45b4",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260122-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-8ca62d9e6f1aed26\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "91ce80332ec7a86f3652ea3cebef4048e6d7b356dd1601fd5508439cf97be34c",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260123-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-97fb47924f7ca786\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "f18d5c3c111e8c36fb59a3925e9428ca872e4703da101a92ffda43e2b18cc558",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260124-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-83d1af54c69b447a\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "d0b1cba063fecfbfb3038f14dadeb8ab00c94688fefac51d7107ae9b44e20684",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260125-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-5c69088e4a5e0c2e\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "f026393111900d189ccdb554bc22342373276dad32e9fdcc72b078f512fe54dc",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260126-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-c88fdefc0f6cffca\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "e15f42bb964e11697ce3a38a80e95d90994d83fed2363a189112ebf34a2a481d",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260127-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-47be6a092582c029\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "3aa277f41c55637f97aa15928f7ba840d116fd7986e95e33223de7bf7ad3fa6a",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    },
+    {
+      "url": "https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.20260128-S000000-E235959.V07B.nc4",
+      "etag": "\"fx-aedc79debf5eb019\"",
+      "lastModified": null,
+      "size": null,
+      "valuesSha256": "63ceae95aad14afb87695fa4b347ce11b8d2fde88a3c8d24ac0ebe857aa231fe",
+      "revision": 1,
+      "fetchedAt": "2026-02-09T00:00:00Z",
+      "version": "V07"
+    }
+  ],
+  "changes": []
+}

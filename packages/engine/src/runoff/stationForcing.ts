@@ -28,6 +28,7 @@
 // other days), so every reader of the catchment rain (GR4J, demand, the
 // WR2012 check, a rule-4 unit) reads the same rain. A unit's is built in
 // ./unitRain.ts (rule 'station'). This module is pure: no I/O.
+import { unitSatelliteSeries } from './satelliteRain';
 import { fromEpochDay, toEpochDay } from '../calendar';
 import { cmpStr } from '../order';
 import {
@@ -250,7 +251,8 @@ export function stationContext(args: { settings: ProjectSettings; series: ModelI
 				const a = areaId === null ? rs?.catchment : rs?.units?.[areaId];
 				const areaMap = areaId === null ? catchmentMapOf(rs, args.nodes).mapMm : usableMap(node?.mapMm);
 				const ratio = stationRatio(areaMap, map(id).mapMm, a?.scaleToMap !== false).ratio;
-				const chirps = (args.series as Record<string, DailySeries | undefined>)[areaId === null ? 'rain_chirps_mm' : unitRainSeriesKey('rain_chirps_mm', areaId)] ?? null;
+				// A unit's own CHIRPS is its satellite rain (engine ≥ 1.126.0, issue #1007: IMERG, or a combination, where it chose one).
+				const chirps = (areaId === null ? args.series.rain_chirps_mm : unitSatelliteSeries(args.settings, args.series, areaId)) ?? null;
 				fits.set(key, fitStationPairing({ settings: args.settings, series: args.series, stations, stationId: id, area: { id: areaId, name: node?.name ?? areaId ?? 'the catchment', chirps, ratio, stationMapMm: map(id).mapMm, levelOnly: a?.levelOnly === true } }, warnings));
 			}
 			return fits.get(key)!;

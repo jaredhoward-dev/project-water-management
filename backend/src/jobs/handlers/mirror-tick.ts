@@ -3,7 +3,7 @@
 // calls it once per tick, with no user, before it queues the due feeds.
 //
 // Only with CHIRPS_SOURCE=mirror (mirror/source.ts). For each product (rnl,
-// sat, prelim, and since 252 era5l and imerg_late) it reads the manifest from
+// sat, prelim, since 252 era5l and imerg_late, and since 437 imerg_final) it reads the manifest from
 // the copy (mirrorStore) and, when it changed, records how far the product
 // runs in mirror_copy (246, app_mirror_record_copy): the API's data feeds
 // panel reads that, since only the worker reaches the copy. For the products
@@ -53,7 +53,7 @@ import { chirpsSource, mirrorStore, mirrorUrl } from '../../mirror/source.js';
 import { type S3Sender, S3Store } from '../../mirror/store.js';
 
 /** The products whose revisions reach the cache (the preliminary values replace themselves). */
-export const MIRROR_FINALS = ['rnl', 'sat', 'era5l', 'imerg_late'] as const;
+export const MIRROR_FINALS = ['rnl', 'sat', 'era5l', 'imerg_late', 'imerg_final'] as const;
 export type MirrorFinalsProduct = (typeof MIRROR_FINALS)[number];
 /** Every product whose manifest is recorded in mirror_copy. */
 export const MIRROR_PRODUCTS = [...MIRROR_FINALS, 'prelim'] as const;

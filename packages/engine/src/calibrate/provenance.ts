@@ -1048,7 +1048,15 @@ function unitRainSettingChanged(now: unknown, then: UnitRainFingerprint | null, 
 	const ref = u.reference ?? null;
 	const was = then.reference ?? null;
 	const refChanged = !ref || !was ? !ref !== !was : ref.gauge !== was.gauge || ref.unitId !== was.unitId;
-	return gauge !== then.gaugeMapMm || period.start !== then.mapPeriod.start || period.end !== then.mapPeriod.end || refChanged || unitStationsChanged(stations, then) || unitChirpsChoicesChanged(u.chirpsUnits, stations, then);
+	return gauge !== then.gaugeMapMm || period.start !== then.mapPeriod.start || period.end !== then.mapPeriod.end || refChanged || unitStationsChanged(stations, then) || unitChirpsChoicesChanged(u.chirpsUnits, stations, then) || unitSatelliteChoicesChanged(u.satelliteUnits, then);
+}
+
+/**
+ * Whether the land units' satellite rain (settings.unitRain.satelliteUnits, engine ≥ 1.126.0, issue #1007) differs from
+ * what the fit's units read: another choice, or one on a side only (CHIRPS is none on both).
+ */
+function unitSatelliteChoicesChanged(choices: UnitRainSettings['satelliteUnits'], then: UnitRainFingerprint): boolean {
+	return then.units.some((u) => (choices?.[u.nodeId] ?? null) !== (u.satellite ?? null));
 }
 
 /**

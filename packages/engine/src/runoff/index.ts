@@ -34,6 +34,7 @@ export {
 export { stationAreaRain, stationPatchChoices, type StationAreaRain, type StationRainDaySource } from './stationAreaRain';
 export { unitAreaRain, type UnitAreaRain, type UnitRainDaySource } from './unitAreaRain';
 export { unitChirpsChoicePreview, type UnitChirpsPreview } from './unitChirpsPreview';
+export { satelliteFillFactors, unitSatellite, unitSatelliteChoice, unitSatelliteSeries, type UnitSatellite } from './satelliteRain';
 export {
 	catchmentMapOf,
 	resolvePatch,

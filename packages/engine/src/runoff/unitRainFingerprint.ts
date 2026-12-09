@@ -1,7 +1,7 @@
 // What a fit records of the per-unit rain (engine ≥ 1.78.0, docs/model.md
 // §2.4h, §2.10b), apart from ./unitRain.ts so the fit-provenance code the
 // Settings forms load doesn't pull in the runoff model (issue #9).
-import { DEFAULT_UNIT_MAP_PERIOD, MAP_MM_MAX, MAP_MM_MIN, resolveUnitRain, stationSeriesKey, unitRainSeriesKey, type RainStationSummary, type UnitRainRule, type UnitRainSettings, type UnitRainSummary, type UnitChirpsCorrection, type UnitChirpsLevel, type UnitRainUnit } from '../project';
+import { DEFAULT_UNIT_MAP_PERIOD, MAP_MM_MAX, MAP_MM_MIN, resolveUnitRain, stationSeriesKey, unitRainSeriesKey, type RainStationSummary, type UnitRainRule, type UnitRainSettings, type UnitRainSummary, type UnitChirpsCorrection, type UnitChirpsLevel, type UnitRainUnit, type UnitSatelliteRain, UNIT_SATELLITE_RAINS } from '../project';
 import type { UnitRainRecipe } from './unitRain';
 import { patchChainOfForcing } from './stationFingerprint';
 
@@ -59,6 +59,8 @@ export interface UnitRainFingerprint {
 		stationPatch?: string[];
 		/** Its CHIRPS driver as it ran (engine ≥ 1.114.0, settings.unitRain.chirpsUnits); absent = none, so a fit from before reads as none. */
 		chirpsChoice?: UnitChirpsCorrection;
+		/** Its satellite rain when it isn't CHIRPS (engine ≥ 1.126.0, settings.unitRain.satelliteUnits, issue #1007); absent = CHIRPS, so a fit from before reads as CHIRPS. */
+		satellite?: UnitSatelliteRain;
 	}[];
 }
 
@@ -102,6 +104,7 @@ export function unitRainFingerprint(raw: UnitRainSettings | null | undefined, re
 			...chirpsLevel(r.chirps),
 			...gaugeChecked(r.rule),
 			...(r.chirpsChoice ? { chirpsChoice: r.chirpsChoice } : {}),
+			...(u.satelliteUnits?.[r.nodeId] ? { satellite: u.satelliteUnits[r.nodeId] } : {}),
 			...(r.station
 				? {
 						stationCorrectAgainst: r.station.correctAgainst,
@@ -135,6 +138,7 @@ export function unitRainFingerprintOfSummary(s: UnitRainSummary | null | undefin
 			...chirpsLevel(x.chirps),
 			...gaugeChecked(x.rule),
 			...(x.chirpsChoice ? { chirpsChoice: x.chirpsChoice } : {}),
+			...(x.satellite ? { satellite: x.satellite.choice } : {}),
 			...stationOfSummary(x.nodeId, stations)
 		}))
 	};
@@ -185,7 +189,9 @@ export function unitRainFingerprintChanged(a: UnitRainFingerprint | null | undef
 		const fitRule = x.stationFit !== y.stationFit || (!!x.stationPatch && !!y.stationPatch && (x.stationPatch.length !== y.stationPatch.length || x.stationPatch.some((k, j) => k !== y.stationPatch![j])));
 		// Its CHIRPS driver (engine ≥ 1.114.0): on one side only, or another correction.
 		const choice = (x.chirpsChoice ?? null) !== (y.chirpsChoice ?? null);
-		return choice || x.nodeId !== y.nodeId || x.rule !== y.rule || x.rainKey !== y.rainKey || x.factorSource !== y.factorSource || !near(x.factor, y.factor) || !near(x.gaugeMapFactor, y.gaugeMapFactor) || chirps || checks || pairing || fitRule;
+		// Its satellite rain (engine ≥ 1.126.0): on one side only, or another choice.
+		const satellite = (x.satellite ?? null) !== (y.satellite ?? null);
+		return choice || satellite || x.nodeId !== y.nodeId || x.rule !== y.rule || x.rainKey !== y.rainKey || x.factorSource !== y.factorSource || !near(x.factor, y.factor) || !near(x.gaugeMapFactor, y.gaugeMapFactor) || chirps || checks || pairing || fitRule;
 	});
 }
 
@@ -219,6 +225,7 @@ export function unitRainFingerprintError(raw: unknown): string | null {
 		if (x.stationPatch !== undefined && !(Array.isArray(x.stationPatch) && x.stationPatch.length <= 8 && x.stationPatch.every((k) => typeof k === 'string' && k.length > 0 && k.length <= 210)))
 			return 'a unit has a bad patching priority';
 		if (x.chirpsChoice !== undefined && x.chirpsChoice !== 'bias' && x.chirpsChoice !== 'raw') return 'a unit has an unknown CHIRPS driver';
+		if (x.satellite !== undefined && !(UNIT_SATELLITE_RAINS as readonly unknown[]).includes(x.satellite)) return 'a unit has an unknown satellite rain';
 	}
 	return null;
 }

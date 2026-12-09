@@ -357,6 +357,8 @@ function unitNaturalFlow(input: ModelInput, ctx: RunContext, p: Gr4jParams, warm
 			{ nodeId: u.nodeId, key: UNIT_RAIN_SERIES.rain.key, label: UNIT_RAIN_SERIES.rain.label, unit: 'mm', values: Array.from(u.rainMm) },
 			{ nodeId: u.nodeId, key: UNIT_RAIN_SERIES.runoff.key, label: UNIT_RAIN_SERIES.runoff.label, unit: 'm³/day', values: Array.from(runoff) }
 		);
+		// The unit's IMERG as read, when its satellite rain read IMERG (engine ≥ 1.126.0, issue #1007): beside its rain in the exports.
+		if (u.imergRaw) nodeSeries.push({ nodeId: u.nodeId, key: UNIT_RAIN_SERIES.imerg.key, label: UNIT_RAIN_SERIES.imerg.label, unit: 'mm', values: u.imergRaw.map((v) => v ?? NaN) });
 	});
 	const series = [
 		{ key: 'rain_used', label: 'Rain used (the units\u2019 own rain, area-weighted)', unit: 'mm', values: Array.from(rain) },

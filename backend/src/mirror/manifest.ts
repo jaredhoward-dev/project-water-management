@@ -271,6 +271,16 @@ export function imergFinalFile(url: string): { day: string; version: string } | 
 	return isIsoDate(day) ? { day, version: m[4]! } : null;
 }
 
+/** imerg_final: each held day's version (`V07`, `V08`), by ISO day, from its Final granule's name (issue #1007; readCells reads these as its held days). */
+export function imergFinalDays(files: readonly { url: string }[]): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const f of files) {
+		const n = imergFinalFile(f.url);
+		if (n) out.set(n.day, n.version);
+	}
+	return out;
+}
+
 /** imerg_late: each held day's IMERG version, by ISO day, from its file. */
 export function imergVersions(m: Pick<Manifest, 'files'>): Map<string, string> {
 	const out = new Map<string, string>();
