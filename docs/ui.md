@@ -7460,7 +7460,28 @@ Full CSV does (*own gauge, checked*, *catchment gauge × MAP ratio*, *CHIRPS
 levelled*, rain used and the day's link as the engine's code: unitGauge,
 gaugeMap, unitChirps, catchment, forecast or none; Compact its rain used),
 with a `#` line naming its rule and ratio (help `preview.areaOwnGauge`,
-`preview.areaGaugeScaled`, `preview.areaChirpsLevelled`). A unit whose lines
+`preview.areaGaugeScaled`, `preview.areaChirpsLevelled`). A unit whose
+**Satellite rain** (Settings → Flow generation, issue #1007) isn't CHIRPS
+reads that rain wherever these lines say its CHIRPS (the engine's
+`unitSatelliteSeries`; `derivedRain.ts` `SatelliteLines`), so, when the model
+input holds its IMERG (`rain_imerg_mm@<unit>`, IMERG Final, else Late), its
+view adds *<unit> CHIRPS as stored* (the stored series' place, help
+`preview.areaChirpsStored`) and *<unit> IMERG as read (Final, else Late)*
+(help `preview.areaImerg`) before its CHIRPS lines, and those name the chosen
+rain: *<unit> IMERG, gaps from CHIRPS, raw*, *… bias-corrected (f(m) against
+<station>)* or *… levelled (…)*, a day's source *corrected IMERG, gaps from
+CHIRPS* or *own IMERG (levelled)*; IMERG alone has no separate raw line (the
+IMERG line is it). A line above the table says what it reads, its days of
+IMERG and of CHIRPS and, for a gap combination, the twelve factors that bring
+the filling product to the main one's level, or that the stored inputs hold no
+IMERG for it yet, so a run reads its CHIRPS
+(`data-testid="preview-satellite"`, `rainSources.ts` `satelliteSentence`). All
+and the Full CSV gain *<unit>: IMERG as read* after the station × ratio (or
+the chain's links), the corrected or levelled column is named after the
+chosen rain (*IMERG, gaps from CHIRPS, corrected*), and a `#` line says what
+the unit reads; IMERG Final's and IMERG Late's citations join the dialog's
+credits. The Data tab's area panel (`AreaRainPanel.svelte`) draws *IMERG as
+read* beside *CHIRPS as stored* and says the same line. A unit whose lines
 couldn't be computed says why above the table in place of its derived
 columns (`data-testid="preview-area-error"`), and with per-unit rain off a
 unit without a station has no derived lines, so its view says so and shows
@@ -8897,11 +8918,28 @@ two.
     rain; unticked: monthly bias factors with 5 complete years in common,
     levelled to the MAP with fewer; [model.md §2.4i](./model.md)). The
     preview, the Rain for each unit panel, the run's notes and pairing table
-    and the exports then say the level was chosen. A unit
+    and the exports then say the level was chosen. **Satellite rain**
+    (issue #1007, engine ≥ 1.126.0; `settings.unitRain.satelliteUnits`,
+    helpers `withUnitSatellite`, `SATELLITE_OPTIONS`,
+    [model.md §2.4h *A unit's satellite rain*](./model.md)), a select per
+    unit, beside a station or a CHIRPS driver alike: *CHIRPS* (the default,
+    stored as none, so an untouched project's settings never change; the
+    last choice taken away stores the map as none), *IMERG*, *CHIRPS, gaps
+    from IMERG* and *IMERG, gaps from CHIRPS* (the engine's
+    `UNIT_SATELLITE_LABEL`). The chosen rain stands where the unit's CHIRPS
+    is read: its level to its MAP, a CHIRPS driver and a station's gaps
+    (*CHIRPS, corrected*). A line under the table says so, and that IMERG
+    starts in 1998 and CHIRPS in 1981, so a gap combination covers the
+    earlier years; the select is described by it. The state line adds "1
+    unit reads a satellite rain other than CHIRPS.", and the panel's
+    summary "1 unit on IMERG satellite rain". A unit whose IMERG isn't in
+    the cell cache yet isn't flagged here: the run warns and runs it on its
+    CHIRPS, and the Data tab's preview says so. A unit
     whose station was deleted says so in red and keeps its id until another
     is picked. Editors tick rows (or every row) and give the ticked units one
     driver with **Assign to the ticked units**, and, once a station is
-    picked there, one patching priority too. Under the table, each station
+    picked there, one patching priority too; **Set their satellite rain**
+    gives them one satellite rain. Under the table, each station
     in use once (main, correcting or patching, however many units share
     it): its MAP and source, the units it runs and patches, a link to edit it in
     Series details, and either where its CHIRPS is read (its coordinates) or
@@ -12149,7 +12187,22 @@ read it before.
   mm a year)"), "held at the bound" or "outside 0.5–2" in words; MAP; rain and runoff in mm; the runoff coefficient; the
   wrap focusable so a keyboard can scroll it), **Where each unit's MAP
   comes from** and **Days by where the rain came from** (disclosures, with
-  full-height targets),
+  full-height targets); a unit whose **Satellite rain** isn't CHIRPS
+  (`summary.unitRain.units[].satellite`, engine ≥ 1.126.0, issue #1007;
+  `runs/unitRain.ts` `satelliteOf`, `satelliteCellText`,
+  `satelliteResultText`) says under its rule "Satellite rain: IMERG, gaps
+  from CHIRPS" (or "IMERG chosen, ran on CHIRPS (no IMERG)"), **Each unit's
+  satellite rain** (a disclosure) gives its record's days of IMERG (with
+  their first and last day) and of CHIRPS and, for a gap combination, the
+  twelve factors that bring the filling product to the main one's level (the
+  months that took the whole overlap's factor named), and a unit that had no
+  IMERG to read is one of the things to check. Its own CHIRPS days and
+  level in the panel are then that rain's. A run's per-unit `rain_imerg`
+  output (IMERG as read, before any correction) is stored beside the unit's
+  `rain_unit` and `runoff_natural`; IMERG Final's and IMERG Late's
+  citations join the run's credits (engine `runRainCredits`, the report and
+  the exports alike), and the report's Rain for each unit row counts the
+  units by satellite rain,
   and the **rainfall stations** (issue #553, engine ≥ 1.91.0,
   in the same panel, helpers in `runs/stationRain.ts`; shown when the summary carries `summary.stations`,
   so a run whose catchment ran on a station gets the panel, as **Rain from

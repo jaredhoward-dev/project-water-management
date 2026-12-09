@@ -68,6 +68,7 @@
 		type PreviewFlag,
 		type RainSource
 	} from './preview';
+	import { satelliteSentence } from './rainSources';
 
 	let {
 		open = $bindable(false),
@@ -202,7 +203,10 @@
 	const credits = $derived.by(() => {
 		const era5l = rows.some((r) => r.derived.rainSource === 'era5l');
 		const versions = rows.filter((r) => r.derived.rainSource === 'imergLate' && r.derived.rainSourceVersion).map((r) => r.derived.rainSourceVersion!);
-		return era5l || versions.length ? rainCredits({ era5l, imergVersions: versions.sort() }, new Date().toISOString().slice(0, 10)) : [];
+		// A unit's IMERG as read (issue #1007): IMERG Final, else Late, so both are credited once an area shows it.
+		const unitImerg = (areas ?? []).some((a) => !!areaData(a)?.imerg);
+		if (unitImerg) versions.push('V07');
+		return era5l || versions.length ? rainCredits({ era5l, ...(unitImerg ? { imergFinalVersions: ['V07'] } : {}), imergVersions: versions.sort() }, new Date().toISOString().slice(0, 10)) : [];
 	});
 	const noValues = $derived(rows.length === 0 && list.length > 0 && missingIds.length === list.length);
 	// Still waiting on at least one series and none has failed; once one fails, the error shows instead.
@@ -410,7 +414,10 @@
 		{#if viewArea && !areasLoading && !areasError}
 			{@const lines = stationLinesOf(viewArea.found?.lines)}
 			{@const chain = chainOf(viewArea.found?.chain)}
+			<!-- A unit's satellite rain (issue #1007): what stands where its CHIRPS is read, or that it has none to read. -->
+			{@const satText = viewArea.found?.error ? null : satelliteSentence(viewArea.name, (lines ?? chain)?.satellite)}
 			<div class="factors" data-testid="preview-factors">
+				{#if satText}<p data-testid="preview-satellite">{satText}</p>{/if}
 				{#if viewArea.found?.error}
 					<p data-testid="preview-area-error">Couldn’t compute {viewArea.name}’s rain: {viewArea.found.error}. Its derived columns are left out; the series stored for it are shown.</p>
 				{:else if chain}

@@ -19,7 +19,7 @@
 //
 // Pure and deterministic (no sampling): the same input and options give the
 // same result. Nothing here is stored; it is a live diagnostic.
-import { parseUnitRainSeriesKey, type DailySeries, type ModelInput, type ModelOutput, type UnitRainSeriesKey } from '../project';
+import { parseUnitRainSeriesKey, unitImergSeriesKey, type DailySeries, type ModelInput, type ModelOutput, type UnitRainSeriesKey } from '../project';
 import { prepareRun } from '../prepare';
 import { runModelWithoutChecks } from '../run';
 import { applyScenario } from '../scenario/overrides';
@@ -129,7 +129,9 @@ export function sensitivityPlan(
 	const unitKeys = (Object.keys(input.series ?? {}).filter((k) => parseUnitRainSeriesKey(k) !== null).sort() as UnitRainSeriesKey[]);
 	const hasRain = (k: string) => (input.series as Record<string, DailySeries | undefined>)?.[k]?.values.some((v) => typeof v === 'number' && v > 0) ?? false;
 	const rainKinds = [...RAIN_KINDS, ...unitKeys].filter(hasRain);
-	const opKeys = new Set<string>([...RAIN_KINDS, ...unitKeys]);
+	// A unit's IMERG (engine ≥ 1.126.0) moves with its CHIRPS's series.scale op (scenario/overrides.ts), so not again here.
+	const imergOf = new Set(rainKinds.map((k) => parseUnitRainSeriesKey(k)).flatMap((u) => (u?.kind === 'rain_chirps_mm' ? [unitImergSeriesKey(u.nodeId)] : [])));
+	const opKeys = new Set<string>([...RAIN_KINDS, ...unitKeys, ...imergOf]);
 	const otherKeys = Object.keys(input.series ?? {}).filter((k) => isClimateRainKey(k) && !opKeys.has(k)).sort();
 	const otherRain = otherKeys.filter(hasRain);
 	if (rainKinds.length || otherRain.length) {
@@ -150,7 +152,7 @@ export function sensitivityPlan(
 				'rain',
 				(k) => rainKinds.map((kind) => ({ op: 'series.scale', kind, factor: k }) as ScenarioOp),
 				[
-					`${rainKinds.length + otherRain.length} rain series scaled`,
+					`${rainKinds.length + otherRain.length + [...imergOf].filter(hasRain).length} rain series scaled`,
 					...(maps ? [`${maps} MAP${maps === 1 ? '' : 's'} scaled with them`] : [])
 				],
 				scaleRest

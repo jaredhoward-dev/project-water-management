@@ -55,7 +55,7 @@ export interface ProductGrid {
  *   era5l        ERA5-Land daily total precipitation (D15), finals layout, 0.1°, from 1950.
  *   imerg_late   IMERG Late V07 daily (D16), daily layout, 0.1°, from June 2000; a version per day in the manifest's files.
  *   imerg_final  IMERG Final daily (issue #1007, ingest/imerg_final.py), finals layout, 0.1° (imerg_late's cells), from 1998;
- *                a version per day in the manifest's files. Not in the cell cache yet (a later item of #1007 reads it).
+ *                a version per day in the manifest's files. In the cell cache since 437 (a land unit's IMERG, runs/unitImergInput.ts).
  *   gefs/<issue> the CHIRPS-GEFS forecast, 0.05°; ecmwf/<issue> the ECMWF ensemble forecast, 0.1° (R4-C).
  *   agera5_et0   AgERA5 v2.0 daily FAO-56 reference evapotranspiration (R5-E), finals layout, 0.1°, from 1979, mm/day.
  *   power_et0    FAO-56 reference evapotranspiration we compute from NASA POWER's daily meteorology (R5-E, the

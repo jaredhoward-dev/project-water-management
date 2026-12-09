@@ -27,6 +27,7 @@ import { blankFitExcluded, checkedCatchmentRainRecord, checkedRain } from '../pr
 import { unitRainSeriesKey, type DailySeries, type ModelInput, type ProjectSettings } from '../project';
 import { unreliableRanges } from '../recordPeriods';
 import { warn } from '../warningCodes';
+import { unitSatelliteSeries } from './satelliteRain';
 
 /** A unit gauge's checked rain over a window, and what the checks did there. */
 export interface CheckedUnitGauge {
@@ -60,11 +61,12 @@ function unitCheckSettings(settings: ProjectSettings): ProjectSettings {
 }
 
 /** The series the checks read for a unit: its gauge as the catchment rain, and its own CHIRPS (else the catchment's) as the CHIRPS. */
-function unitCheckSeries(series: ModelInput['series'], nodeId: string): ModelInput['series'] | null {
+function unitCheckSeries(settings: ProjectSettings, series: ModelInput['series'], nodeId: string): ModelInput['series'] | null {
 	const all = series as Record<string, DailySeries | undefined>;
 	const gauge = all[unitRainSeriesKey('rain_catchment_mm', nodeId)];
 	if (!gauge) return null;
-	const chirps = all[unitRainSeriesKey('rain_chirps_mm', nodeId)] ?? series.rain_chirps_mm;
+	// Its satellite rain (engine ≥ 1.126.0, issue #1007): its CHIRPS, or IMERG or a combination where it chose one.
+	const chirps = unitSatelliteSeries(settings, series, nodeId) ?? series.rain_chirps_mm;
 	return { rain_catchment_mm: gauge, ...(chirps ? { rain_chirps_mm: chirps } : {}) };
 }
 
@@ -85,7 +87,7 @@ export function checkedUnitGauge(
 	days: number,
 	opts: { fitExcludeAccumulations?: boolean } = {}
 ): CheckedUnitGauge | null {
-	const sub = unitCheckSeries(series, nodeId);
+	const sub = unitCheckSeries(settings, series, nodeId);
 	if (!sub) return null;
 	const r = checkedRain(unitCheckSettings(settings), sub, start, days);
 	if (opts.fitExcludeAccumulations) blankFitExcluded(r, start);

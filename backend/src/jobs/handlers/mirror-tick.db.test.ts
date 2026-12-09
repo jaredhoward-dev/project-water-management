@@ -107,6 +107,8 @@ describe('runMirrorTick', () => {
 			sat: { status: 'unchanged' },
 			era5l: { status: 'unchanged' },
 			imerg_late: { status: 'unchanged' },
+			// The sample copy has no IMERG Final yet (issue #1007): read, found missing, nothing recorded.
+			imerg_final: { status: 'missing' },
 			prelim: { status: 'unchanged' }
 		});
 		// The ingest adds a month: finalThrough moves, the revision doesn't.

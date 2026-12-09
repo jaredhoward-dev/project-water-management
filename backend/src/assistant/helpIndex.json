@@ -4493,6 +4493,32 @@
 		},
 		{
 			"kind": "glossary",
+			"id": "preview-area-chirps-stored",
+			"title": "Unit CHIRPS as stored (daily preview)",
+			"aliases": [
+				"stored CHIRPS",
+				"CHIRPS under IMERG"
+			],
+			"url": "/help/glossary/input-data#preview-area-chirps-stored",
+			"summary": "A unit’s CHIRPS as stored, shown when its satellite rain is IMERG or a gap combination, which then stands where its CHIRPS is read. (mm/day)",
+			"text": "A unit’s own CHIRPS as stored (its CHIRPS feed), on every day of the table, shown in its own view when its Satellite rain (Settings → Flow generation, each unit’s row) is IMERG or a gap combination and the run has IMERG for it. That rain then stands where the unit’s CHIRPS is read: its level to its MAP, a CHIRPS driver, a station’s gaps (CHIRPS, corrected). So the raw and corrected (or levelled) lines beside it are that rain’s and are named after it, “IMERG, gaps from CHIRPS, bias-corrected …”, and this column keeps the stored CHIRPS in view. The All view leaves it out: the CHIRPS series is a stored series column there already."
+		},
+		{
+			"kind": "glossary",
+			"id": "preview-area-imerg",
+			"title": "Unit IMERG as read (daily preview)",
+			"aliases": [
+				"IMERG",
+				"IMERG Final",
+				"GPM IMERG",
+				"satellite rain"
+			],
+			"url": "/help/glossary/input-data#preview-area-imerg",
+			"summary": "The IMERG a run reads for a unit whose satellite rain reads it: IMERG Final, else Late, before any correction. From 1998; not stored. (mm/day)",
+			"text": "The IMERG a run reads for a unit whose Satellite rain (Settings → Flow generation) is IMERG, CHIRPS with its gaps from IMERG, or IMERG with its gaps from CHIRPS: NASA’s GPM IMERG Final where our copy holds the day, else IMERG Late for the newest days, averaged over the cells of the unit’s CHIRPS feed, each cell its weight, before any correction. IMERG starts in 1998 (CHIRPS in 1981), so a gap combination takes the earlier years from CHIRPS, brought to IMERG’s level month by month (or the other way round). It is read from the shared cell cache, not a stored series, so the column shows only when the inputs a run would read hold it; a unit whose IMERG isn’t in the cache yet runs on its CHIRPS and the run warns. Derived when the preview opens, never stored: the Full CSV’s “IMERG as read” column, and a run’s per-unit rain_imerg output."
+		},
+		{
+			"kind": "glossary",
 			"id": "preview-area-chirps-corrected",
 			"title": "Area CHIRPS corrected (daily preview)",
 			"url": "/help/glossary/input-data#preview-area-chirps-corrected",

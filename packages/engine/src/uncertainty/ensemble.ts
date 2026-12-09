@@ -31,7 +31,7 @@ import type { Gr4jParams } from '../runoff/params';
 import { censoredObserved } from '../calibrate/dayFlags';
 import { CALIBRATION_BOUNDS, CALIBRATION_PARAMS, type ParamSet } from '../calibrate/params';
 import { fitScores } from '../calibrate/objective';
-import { calibrationRecordsAt, parseUnitRainSeriesKey, resolveUnitRain, unitRainSeriesKey, type CalibrationFlowKind, type DailySeries, type ModelInput, type ModelOutput } from '../project';
+import { calibrationRecordsAt, parseUnitRainSeriesKey, resolveUnitRain, unitImergSeriesKey, unitRainSeriesKey, type CalibrationFlowKind, type DailySeries, type ModelInput, type ModelOutput } from '../project';
 import type { Wr2012FlagLevel } from '../reference/wr2012';
 import { chirpsColumns, runModelWithoutChecks } from '../run';
 import { ENGINE_VERSION } from '../version';
@@ -276,14 +276,16 @@ function griddedOnly(input: ModelInput, run: PreparedRun, values: (number | null
 	);
 	for (const r of recipes ?? []) {
 		if (r.chirps?.source !== 'bias') continue;
-		const key = unitRainSeriesKey('rain_chirps_mm', r.nodeId);
-		const s = (series as Record<string, DailySeries | undefined>)[key];
-		if (!s) continue;
-		const d0 = toEpochDay(s.startDate);
-		(series as Record<string, DailySeries>)[key] = {
-			startDate: s.startDate,
-			values: s.values.map((v, i) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v * (chirpsFactorOn(run.chirpsCorrection, d0 + i) ?? 1) : v))
-		};
+		// The unit's IMERG too (engine ≥ 1.126.0, §2.4h): the unit may read it in its CHIRPS's place, levelled the same way.
+		for (const key of [unitRainSeriesKey('rain_chirps_mm', r.nodeId), unitImergSeriesKey(r.nodeId)]) {
+			const s = (series as Record<string, DailySeries | undefined>)[key];
+			if (!s) continue;
+			const d0 = toEpochDay(s.startDate);
+			(series as Record<string, DailySeries>)[key] = {
+				startDate: s.startDate,
+				values: s.values.map((v, i) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v * (chirpsFactorOn(run.chirpsCorrection, d0 + i) ?? 1) : v))
+			};
+		}
 	}
 	// Rainfall stations (engine ≥ 1.91.0, §2.4i): each station's record blanked (kept, so the station rule still applies),
 	// so every area reads its CHIRPS × the base input's pairing factors on every day, pinned since the member has no

@@ -38,6 +38,7 @@ import { credentialBinding, type CredentialTarget, type FeedCredential } from '.
 import { feedSourceMode } from './http.js';
 import { rainCopy } from './rainCopy.js';
 import { gapRainProducts, viewWindowQuery } from './gapRainView.js';
+import { unitImergView } from '../runs/unitImergInput.js';
 import {
 	clearFeedCredential,
 	createFeed,
@@ -354,6 +355,15 @@ export const feedRoutes = new Hono<AuthEnv>()
 		return withUser(c.get('userId'), async (db) => {
 			await requireRole(db, id, 'viewer');
 			return c.json(await gapRainProducts(db, id, feed, undefined, ask));
+		});
+	})
+	// Each land unit's IMERG (issue #1007, docs/api.md § Data feeds): what a run reads for a unit whose satellite rain
+	// reads IMERG, for the Data tab's preview. Read from the shared cell cache only (the unit feed's fetch fills it).
+	.get('/:id/feeds/unit-imerg', async (c) => {
+		const id = c.req.param('id');
+		return withUser(c.get('userId'), async (db) => {
+			await requireRole(db, id, 'viewer');
+			return c.json(await unitImergView(db, id));
 		});
 	})
 	.get('/:id/feeds', async (c) => {

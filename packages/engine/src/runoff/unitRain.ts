@@ -55,6 +55,7 @@ import {
 	referenceCellSeriesKey,
 	MAP_MM_MIN,
 	unitForecastSeriesKey,
+	unitImergSeriesKey,
 	unitRainSeriesKey,
 	type DailySeries,
 	type ModelInput,
@@ -68,7 +69,8 @@ import {
 	type UnitRainRule,
 	type UnitRainSettings,
 	type UnitRainSummary,
-	type UnitRainUnit
+	type UnitRainUnit,
+	type UnitSatelliteSummary
 } from '../project';
 import { CHIRPS_FACTOR_MIN_DAYS, CHIRPS_FACTOR_MIN_MM, chirpsFactorOn, type ChirpsCorrection } from '../rain';
 import { cmpStr } from '../order';
@@ -79,6 +81,7 @@ import { simulateRunoff, type RunoffForcing, type RunoffTrace } from './simulate
 import { isLandUnit, MM_KM2_TO_M3 } from './area';
 import { chirpsMeanAnnual, UNIT_MAP_MIN_YEARS } from './chirpsMean';
 import { recipeLevel } from './unitRainFingerprint';
+import { satelliteWarnings, unitSatellite, unitSatelliteSeries } from './satelliteRain';
 import { checkedReferenceGauge, checkedUnitGauge, unitGaugeCheckWarnings } from './unitGaugeChecks';
 import {
 	alignReadings,
@@ -152,6 +155,10 @@ export interface UnitForcing {
 	patchIndex?: Int8Array;
 	/** UNIT_RAIN_SOURCE of each day's rain; NaN where it had none. */
 	source: Float64Array;
+	/** Its satellite rain when it isn't CHIRPS (engine ≥ 1.126.0, issue #1007); absent = CHIRPS. */
+	satellite?: UnitSatelliteSummary;
+	/** Its IMERG as read on each run day (null where none), when its satellite rain read IMERG; absent otherwise. */
+	imergRaw?: (number | null)[];
 }
 
 /** What the per-unit forcing reads from a prepared run. */
@@ -351,7 +358,8 @@ export function unitRainRecipes(
 		if (station) return { nodeId: n.id, rule: 'station' as const, hasGauge: false, gaugeMapFactor: null, gaugeMapOwnFactor: null, gaugeMapClamped: false, gaugeMapOutsideBand: false, chirps: null, station };
 		const map = usableMap(n.mapMm);
 		const hasGauge = hasReading(series[unitRainSeriesKey('rain_catchment_mm', n.id)]);
-		const chirpsSeries = series[unitRainSeriesKey('rain_chirps_mm', n.id)];
+		// Its satellite rain (engine ≥ 1.126.0, issue #1007): CHIRPS, or IMERG or a combination where it chose one.
+		const chirpsSeries = unitSatelliteSeries(ctx.settings, series, n.id);
 		// Rule 2's ratio, whenever its conditions hold: it also scales the catchment rain and forecast filling the unit's gaps.
 		let gaugeMapFactor: number | null = null;
 		let gaugeMapOwnFactor: number | null = null;
@@ -497,13 +505,27 @@ export function unitRainForcing(
 		const n = ctx.nodes[i]!;
 		const rainMm = new Float64Array(days);
 		const source = new Float64Array(days).fill(NaN);
-		const base = { node: i, nodeId: n.id, name: n.name, areaKm2: n.areaKm2, mapMm: usableMap(n.mapMm), mapSource: typeof n.mapSource === 'string' ? n.mapSource : null, recipe: r };
+		// Its satellite rain when it isn't CHIRPS (engine ≥ 1.126.0, issue #1007): what it read in its CHIRPS's place, said in the run's notes.
+		const sat = unitSatellite(ctx.settings, ctx.series, n.id);
+		if (sat) warnings.push(...satelliteWarnings(n.name, sat.summary, { reference: !!ctx.settings.unitRain?.reference && r.chirps?.source === 'reference' }));
+		const imergRaw = sat && sat.summary.ran !== 'chirps' ? align(ctx.series[unitImergSeriesKey(n.id)]) : null;
+		const base = {
+			node: i,
+			nodeId: n.id,
+			name: n.name,
+			areaKm2: n.areaKm2,
+			mapMm: usableMap(n.mapMm),
+			mapSource: typeof n.mapSource === 'string' ? n.mapSource : null,
+			recipe: r,
+			...(sat ? { satellite: sat.summary } : {}),
+			...(imergRaw ? { imergRaw } : {})
+		};
 		if (r.rule === 'station' && r.station) {
 			const sc = stationsOf(ctx, warnings) ?? stationContext({ settings: ctx.settings, series: ctx.series, stations: ctx.stationInputs, nodes: ctx.nodes }, warnings);
 			const st = r.station;
 			const station = alignReadings(sc.record(st.stationId)?.record, d0, days);
-			const chirpsKey = unitRainSeriesKey('rain_chirps_mm', n.id);
-			const own = ctx.series[chirpsKey] ? alignReadings(ctx.series[chirpsKey], d0, days) : null;
+			const ownSeries = unitSatelliteSeries(ctx.settings, ctx.series, n.id);
+			const own = ownSeries ? alignReadings(ownSeries, d0, days) : null;
 			const pairing = recipePairing(sc, st, n.id);
 			const patch = recipePatch(st);
 			const links = patchLinks(sc, patch, d0, days, own, pairing);
@@ -595,7 +617,7 @@ export function unitRainForcing(
 		const ownForecast = ctx.series[unitForecastSeriesKey(n.id)] ? align(ctx.series[unitForecastSeriesKey(n.id)]) : null;
 		// An unusable CHIRPS (all-zero years) is never read: its days fall to the next link.
 		const level = r.chirps && r.chirps.source !== 'unusable' ? r.chirps : null;
-		const chirps = level ? align(ctx.series[unitRainSeriesKey('rain_chirps_mm', n.id)]) : null;
+		const chirps = level ? align(unitSatelliteSeries(ctx.settings, ctx.series, n.id)) : null;
 		const k2 = r.gaugeMapFactor;
 		const kFill = k2 ?? 1;
 		// The level on a unit's CHIRPS day t: its MAP factor, the §2.4b factor of the day, or the reference factor of its month × k_unit.
@@ -769,6 +791,8 @@ export function unitRainSummary(
 				chirps: r.chirps ? structuredClone(r.chirps) : null,
 				// Only on a unit that ran on its CHIRPS driver (engine ≥ 1.114.0), so a summary without one is as before.
 				...(r.chirpsChoice ? { chirpsChoice: r.chirpsChoice } : {}),
+				// Only on a unit whose satellite rain isn't CHIRPS (engine ≥ 1.126.0), so a summary without one is as before.
+				...(x.satellite ? { satellite: structuredClone(x.satellite) } : {}),
 				days,
 				rainMm,
 				petMm: petTotal(k),

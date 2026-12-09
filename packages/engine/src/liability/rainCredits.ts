@@ -32,6 +32,14 @@ export const imergCitation = (accessed: string, version = 'V07'): string =>
 	`Huffman, G.J., E.F. Stocker, D.T. Bolvin, E.J. Nelkin, J. Tan (2024), GPM IMERG Late Precipitation L3 1 day 0.1 degree x 0.1 degree ${version}, edited by Andrey Savtchenko, Greenbelt, MD, Goddard Earth Sciences Data and Information Services Center (GES DISC), accessed ${accessed}, doi:10.5067/GPM/IMERGDL/DAY/07.`;
 
 /**
+ * NASA's citation for IMERG Final (docs/data-sources.md § imerg-final, CMR's
+ * collection citation), the record a unit's satellite rain reads where our
+ * copy holds the day (issue #1007). `accessed` and `version` as Late's.
+ */
+export const imergFinalCitation = (accessed: string, version = 'V07'): string =>
+	`Huffman, G.J., E.F. Stocker, D.T. Bolvin, E.J. Nelkin, J. Tan (2023), GPM IMERG Final Precipitation L3 1 day 0.1 degree x 0.1 degree ${version}, Greenbelt, MD, Goddard Earth Sciences Data and Information Services Center (GES DISC), accessed ${accessed}, doi:10.5067/GPM/IMERGDF/DAY/07.`;
+
+/**
  * C3S's seasonal forecasts (issue #620, docs/data-sources.md § c3s-seasonal):
  * CDS dataset `seasonal-original-single-levels`, under CC BY 4.0 and the
  * Additional licence to use non European contributions, which asks that the
@@ -101,7 +109,7 @@ export const NASA_POWER_ET0_CREDIT =
 export type CreditedEt0Product = 'agera5_et0' | 'power_et0';
 
 /** A product whose credit must go with its values: the rain products, then the reference ET ones. */
-export type CreditedRainProduct = 'era5l' | 'imerg_late' | 'ecmwf_ens' | CreditedEt0Product;
+export type CreditedRainProduct = 'era5l' | 'imerg_final' | 'imerg_late' | 'ecmwf_ens' | CreditedEt0Product;
 
 const ET0_PRODUCTS: readonly CreditedEt0Product[] = ['agera5_et0', 'power_et0'];
 
@@ -152,18 +160,20 @@ export interface RainCredit {
 
 /**
  * The credits a run (or a view of the products) owes: ERA5-Land's Copernicus
- * notice and citation, IMERG Late's citation per version, ECMWF's credit,
+ * notice and citation, IMERG Final's and IMERG Late's citations per version, ECMWF's credit,
  * then the reference ET products' (AgERA5's Copernicus notice and citation,
  * NASA POWER's credit), in that order, each once. `accessed` is the day the
  * values were read (YYYY-MM-DD, the run's creation day); its year goes in the
  * Copernicus lines.
  */
 export function rainCredits(
-	used: { era5l?: boolean; imergVersions?: readonly string[]; ecmwf?: boolean; agera5?: boolean; power?: boolean },
+	used: { era5l?: boolean; imergFinalVersions?: readonly string[]; imergVersions?: readonly string[]; ecmwf?: boolean; agera5?: boolean; power?: boolean },
 	accessed: string
 ): RainCredit[] {
 	const out: RainCredit[] = [];
 	if (used.era5l) out.push({ product: 'era5l', name: 'ERA5-Land', lines: [copernicusEra5lNotice(accessed.slice(0, 4)), ERA5L_CITATION] });
+	const finals = [...new Set(used.imergFinalVersions ?? [])].sort();
+	if (finals.length) out.push({ product: 'imerg_final', name: 'IMERG Final', lines: finals.map((v) => imergFinalCitation(accessed, v)) });
 	const versions = [...new Set(used.imergVersions ?? [])];
 	if (versions.length) out.push({ product: 'imerg_late', name: 'IMERG Late', lines: versions.map((v) => imergCitation(accessed, v)) });
 	if (used.ecmwf) out.push({ product: 'ecmwf_ens', name: 'ECMWF ENS forecast', lines: [ECMWF_CREDIT] });
@@ -181,11 +191,19 @@ export function rainCredits(
  * runs/execute.ts forecastRainEcmwf). ERA5-Land's and IMERG's presence is
  * the products' own, never all-or-nothing. AgERA5 and NASA POWER when the
  * run's daily reference ET held their values on a day GR4J read
- * (`et0Products`, backend runs/execute.ts, et0ProductsRead).
+ * (`et0Products`, backend runs/execute.ts, et0ProductsRead). IMERG Final and
+ * IMERG Late when a land unit read IMERG as its satellite rain
+ * (summary.unitRain.units[].satellite, engine ≥ 1.126.0, issue #1007): its
+ * IMERG is Final where our copy holds the day, else Late, and the summary
+ * names the runs and versions its IMERG was read from (imergVersions), so each
+ * is credited; a summary without them credits both at V07.
  */
 export function runRainCredits(
 	run: {
-		summary?: { gapRain?: { products: readonly { product: string; version: string | null; present: boolean }[] } | null } | null;
+		summary?: {
+			gapRain?: { products: readonly { product: string; version: string | null; present: boolean }[] } | null;
+			unitRain?: { units?: readonly { satellite?: { ran: string; imergDays: number; imergVersions?: string } | null }[] } | null;
+		} | null;
 		forecastRainSource?: unknown;
 		forecastRainEcmwf?: unknown;
 		et0Products?: unknown;
@@ -194,10 +212,29 @@ export function runRainCredits(
 ): RainCredit[] {
 	const products = run.summary?.gapRain?.products.filter((p) => p.present) ?? [];
 	const et0 = et0ProductsOf(run.et0Products);
+	// A stored summary is JSON from whichever engine made the run: read defensively.
+	const units = run.summary?.unitRain?.units;
+	const read = Array.isArray(units) ? units.flatMap((u) => (u?.satellite && u.satellite.ran !== 'chirps' && u.satellite.imergDays > 0 ? [u.satellite] : [])) : [];
+	// Each unit's IMERG names the runs and versions it read ("Final V07, Late V08"); one that doesn't (not recorded)
+	// credits both runs at V07, the version every day before the V08 transition is.
+	const finals = new Set<string>();
+	const lates = new Set<string>();
+	for (const s of read) {
+		const v = typeof s.imergVersions === 'string' ? s.imergVersions : '';
+		const f = [...v.matchAll(/Final (V\d{2})/g)].map((m) => m[1]!);
+		const l = [...v.matchAll(/Late (V\d{2})/g)].map((m) => m[1]!);
+		if (!f.length && !l.length) {
+			finals.add('V07');
+			lates.add('V07');
+		}
+		f.forEach((x) => finals.add(x));
+		l.forEach((x) => lates.add(x));
+	}
 	return rainCredits(
 		{
 			era5l: products.some((p) => p.product === 'era5l'),
-			imergVersions: products.filter((p) => p.product === 'imerg_late' && p.version).map((p) => p.version!),
+			...(finals.size ? { imergFinalVersions: [...finals].sort() } : {}),
+			imergVersions: [...products.filter((p) => p.product === 'imerg_late' && p.version).map((p) => p.version!), ...[...lates].sort()],
 			ecmwf: run.forecastRainSource === 'ecmwf_ens' || run.forecastRainEcmwf === true,
 			agera5: et0.includes('agera5_et0'),
 			power: et0.includes('power_et0')

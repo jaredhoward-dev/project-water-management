@@ -1225,6 +1225,16 @@ export interface UnitRainSettings {
 	 */
 	chirpsUnits?: Record<string, UnitChirpsChoice> | null;
 	/**
+	 * Each land unit whose satellite rain isn't CHIRPS (engine ≥ 1.126.0, issue
+	 * #1007, docs/model.md §2.4h *A unit's satellite rain*): land unit id →
+	 * `imerg` (IMERG instead of CHIRPS), `chirpsThenImerg` (CHIRPS, its gaps
+	 * from IMERG) or `imergThenChirps` (IMERG, its gaps from CHIRPS). The chosen
+	 * rain takes the place of the unit's own CHIRPS (`rain_chirps_mm@<unit>`)
+	 * for every reader: its level to the MAP, a CHIRPS driver, a station's
+	 * pairing and patching. Absent or null = CHIRPS for every unit.
+	 */
+	satelliteUnits?: Record<string, UnitSatelliteRain> | null;
+	/**
 	 * Engine-only (never stored by the API): each unit's rule and factors to
 	 * use instead of fitting them on the input's records. A seasonal outlook's
 	 * re-run member sets it to the base input's, so a history cut at the
@@ -1244,6 +1254,29 @@ export interface UnitChirpsChoice {
 }
 /** Most units settings.unitRain.chirpsUnits may name (the rainfall stations' own limit). */
 export const UNIT_CHIRPS_UNITS_MAX = 500;
+
+/**
+ * A land unit's satellite rain when it isn't CHIRPS (settings.unitRain.satelliteUnits, engine ≥ 1.126.0, issue #1007):
+ * IMERG alone, CHIRPS with its gaps from IMERG, or IMERG with its gaps from CHIRPS. CHIRPS alone is stored as none.
+ */
+export const UNIT_SATELLITE_RAINS = ['imerg', 'chirpsThenImerg', 'imergThenChirps'] as const;
+export type UnitSatelliteRain = (typeof UNIT_SATELLITE_RAINS)[number];
+/** A unit's satellite rain in words, as Settings names it (CHIRPS: none chosen). */
+export const UNIT_SATELLITE_LABEL: Record<UnitSatelliteRain | 'chirps', string> = {
+	chirps: 'CHIRPS',
+	imerg: 'IMERG',
+	chirpsThenImerg: 'CHIRPS, gaps from IMERG',
+	imergThenChirps: 'IMERG, gaps from CHIRPS'
+};
+
+/**
+ * The run input's key for a land unit's IMERG (engine ≥ 1.126.0, issue #1007): IMERG Final on a day the copy holds
+ * it, else IMERG Late, over the cells of the CHIRPS feed that writes the unit's CHIRPS, each cell its weight
+ * (backend runs/unitImergInput.ts). Read from the shared cell cache, not a stored series, so only the run's input
+ * snapshot keeps it. Only for a unit whose satellite rain reads IMERG.
+ */
+export type UnitImergSeriesKey = `rain_imerg_mm@${string}`;
+export const unitImergSeriesKey = (nodeId: string): UnitImergSeriesKey => `rain_imerg_mm@${nodeId}`;
 
 /**
  * `settings.rainStations` (issue #553, engine ≥ 1.91.0, docs/model.md §2.4i).
@@ -1506,6 +1539,16 @@ export function unitRainError(raw: unknown): string | null {
 				return `pinned reference factors must be 12 numbers from ${AREAL_RAIN_FACTOR_MIN} to ${AREAL_RAIN_FACTOR_MAX}`;
 		}
 	}
+	const satellite = (raw as { satelliteUnits?: unknown }).satelliteUnits;
+	if (satellite !== null && satellite !== undefined) {
+		if (typeof satellite !== 'object' || Array.isArray(satellite)) return 'the satellite rain choices must be a map of unit → choice';
+		const entries = Object.entries(satellite as Record<string, unknown>);
+		if (entries.length > UNIT_CHIRPS_UNITS_MAX) return `at most ${UNIT_CHIRPS_UNITS_MAX} units can have a satellite rain other than CHIRPS`;
+		for (const [id, c] of entries) {
+			if (!id || id.length > 200) return 'a satellite rain choice needs its unit';
+			if (!(UNIT_SATELLITE_RAINS as readonly unknown[]).includes(c)) return `a unit's satellite rain must be one of ${UNIT_SATELLITE_RAINS.join(', ')} (CHIRPS alone is none)`;
+		}
+	}
 	const chirps = (raw as { chirpsUnits?: unknown }).chirpsUnits;
 	if (chirps !== null && chirps !== undefined) {
 		if (typeof chirps !== 'object' || Array.isArray(chirps)) return 'the CHIRPS drivers must be a map of unit → correction';
@@ -1552,6 +1595,10 @@ export function resolveUnitRain(raw: unknown, warnings: string[]): UnitRainSetti
 		// Only when set (engine ≥ 1.114.0), so a setting without it resolves as before.
 		...(r.chirpsUnits && Object.keys(r.chirpsUnits).length
 			? { chirpsUnits: Object.fromEntries(Object.keys(r.chirpsUnits).sort().map((id) => [id, { correction: r.chirpsUnits![id]!.correction }])) }
+			: {}),
+		// Only when set (engine ≥ 1.126.0, issue #1007), so a setting without it resolves as before.
+		...(r.satelliteUnits && Object.keys(r.satelliteUnits).length
+			? { satelliteUnits: Object.fromEntries(Object.keys(r.satelliteUnits).sort().map((id) => [id, r.satelliteUnits![id]!])) }
 			: {}),
 		...(Array.isArray(r.pinned) ? { pinned: structuredClone(r.pinned) } : {})
 	};
@@ -3331,7 +3378,8 @@ export interface DailySeries {
 	 * The product and version the values come from (time_series.product /
 	 * product_version, 032_series_provenance.sql); null = not recorded, absent
 	 * = not known here. The model never reads it: a run records it in its input
-	 * snapshot, for the run comparison and the fit record's forcing.
+	 * snapshot, for the run comparison and the fit record's forcing (and a unit's
+	 * IMERG's, in its satellite summary, for the run's data credits).
 	 */
 	provenance?: SeriesProvenance | null;
 	/**
@@ -3450,7 +3498,7 @@ export interface ModelInput {
 	 * node's own observed records (engine ≥ 1.4.0) are keyed GaugeSeriesKey,
 	 * and a land unit's own rain (issue #482) UnitRainSeriesKey.
 	 */
-	series: Partial<Record<SeriesKind, DailySeries>> & { [key: GaugeSeriesKey]: DailySeries } & { [key: UnitRainSeriesKey]: DailySeries } & { [key: UnitForecastSeriesKey]: DailySeries } & { [key: StationSeriesKey]: DailySeries } & { [key: ImergSeriesKey]: DailySeries } & { rain_era5l_mm?: DailySeries };
+	series: Partial<Record<SeriesKind, DailySeries>> & { [key: GaugeSeriesKey]: DailySeries } & { [key: UnitRainSeriesKey]: DailySeries } & { [key: UnitForecastSeriesKey]: DailySeries } & { [key: StationSeriesKey]: DailySeries } & { [key: ImergSeriesKey]: DailySeries } & { [key: UnitImergSeriesKey]: DailySeries } & { rain_era5l_mm?: DailySeries };
 	/**
 	 * Where the forecast rain (`rain_forecast_mm`) came from (engine ≥ 1.85.0,
 	 * docs/model.md §2.4h): 'chirps_gefs' when a CHIRPS-GEFS feed wrote every
@@ -4295,6 +4343,12 @@ export interface UnitRainUnit {
 	 */
 	chirpsChoice?: UnitChirpsCorrection;
 	/**
+	 * The unit's satellite rain when it isn't CHIRPS (settings.unitRain.satelliteUnits, engine ≥ 1.126.0, issue
+	 * #1007): what the run read in the place of its own CHIRPS. Absent = CHIRPS. Everything this summary says of the
+	 * unit's CHIRPS (its level, `days.unitChirps`, its station pairing) is of this rain.
+	 */
+	satellite?: UnitSatelliteSummary;
+	/**
 	 * Run days by where the day's rain came from: the unit's gauge, the
 	 * catchment gauge × the MAP ratio, the unit's CHIRPS, the catchment's rain
 	 * (gauge, else corrected CHIRPS; × the MAP ratio when there is one, × the
@@ -4315,9 +4369,39 @@ export interface UnitRainUnit {
 	runoffCoefficient: number | null;
 }
 
+/** A land unit's satellite rain as a run read it (UnitRainUnit.satellite, engine ≥ 1.126.0, docs/model.md §2.4h *A unit's satellite rain*). */
+export interface UnitSatelliteSummary {
+	/** The choice in the settings. */
+	choice: UnitSatelliteRain;
+	/** What the run read: the choice, or `chirps` when the input held no IMERG for the unit (it warns). */
+	ran: UnitSatelliteRain | 'chirps';
+	/** Days of the record (the merged series, its whole span, not only the run window) that came from each product. */
+	chirpsDays: number;
+	imergDays: number;
+	/** The first and last day the unit's IMERG has a reading (ISO), null without one. */
+	imergFrom: string | null;
+	imergTo: string | null;
+	/**
+	 * The gap combinations only: the filling product's 12 factors (January first) that bring it to the main
+	 * product's level before it fills, Σ main ÷ Σ filler over the days both have, by calendar month (the
+	 * month's own with 90 shared days and 50 mm of the filler, else the whole overlap's, else 1), clamped 0.25–4.
+	 * Null otherwise.
+	 */
+	fillFactors: number[] | null;
+	/** fillFactors' months that took the whole overlap's factor, or 1 with no overlap to fit (1-based). */
+	fillPooledMonths?: number[];
+	/**
+	 * The IMERG runs and versions the unit's IMERG was read from, as its input series' provenance names them
+	 * (`Final V07, Late V07`; backend runs/unitImergInput.ts), for the run's data credits; absent when not recorded.
+	 */
+	imergVersions?: string;
+}
+
 /** The per-unit output series under settings.unitRain `perUnit` (engine ≥ 1.78.0, docs/model.md §2.4h), one of each per land unit. */
 export const UNIT_RAIN_SERIES = {
 	rain: { key: 'rain_unit', label: 'Rain on the unit (its own rain, as GR4J ran on it)' },
+	/** Only on a unit whose satellite rain reads IMERG (engine ≥ 1.126.0, issue #1007). */
+	imerg: { key: 'rain_imerg', label: 'IMERG over the unit as read (Final, else Late), before any correction' },
 	runoff: { key: 'runoff_natural', label: 'Natural runoff from the unit’s own rain (GR4J, before land cover)' }
 } as const;
 

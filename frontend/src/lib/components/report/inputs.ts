@@ -4,7 +4,7 @@
 // a thin template.
 import { projectDay } from '#lib/components/project/project.js';
 import { gapRainChoiceText } from '#lib/components/series/gapRain.js';
-import { arealRainText, resolveGapRain, runRainCredits, type RainCredit, DEFAULT_UNIT_MAP_PERIOD, defaultProjectSettings, describeEwrDailySource, diversionMonthsOf, diversionMonthsProblem, fitPeriodText, hasMonthlyDiversion, hasMonthlyRates, isRiverOfftake, isSplitTransfer, transferDestinations, type MonthDiversion, modelFarmEfficiency, upgradeLegacyModel, resolveArealRain, rainSourceText, toEpochDay, transferRatesM3s, type ProjectModel, type ProjectSettings, type SeriesMeta, type StoredRunoffModelId, type Transfer, type EwrSplitInfo } from '@water-management/engine';
+import { arealRainText, resolveGapRain, runRainCredits, UNIT_SATELLITE_LABEL, type RainCredit, DEFAULT_UNIT_MAP_PERIOD, defaultProjectSettings, describeEwrDailySource, diversionMonthsOf, diversionMonthsProblem, fitPeriodText, hasMonthlyDiversion, hasMonthlyRates, isRiverOfftake, isSplitTransfer, transferDestinations, type MonthDiversion, modelFarmEfficiency, upgradeLegacyModel, resolveArealRain, rainSourceText, toEpochDay, transferRatesM3s, type ProjectModel, type ProjectSettings, type SeriesMeta, type StoredRunoffModelId, type Transfer, type EwrSplitInfo } from '@water-management/engine';
 import { findSystem, systemLabel } from '#lib/model/systems.js';
 import { describeWindow, FLOW_KIND_LABEL } from '#lib/components/calibration/metrics.js';
 import { describeMonths, WATER_YEAR_MONTHS } from '#lib/format/months.js';
@@ -59,7 +59,15 @@ export function settingsRows(s: RunSettings, run: { startDate: string; endDate: 
 		if (u?.mode === 'perUnit') {
 			const p = u.mapPeriod ?? DEFAULT_UNIT_MAP_PERIOD;
 			const gauge = u.gaugeMapMm != null ? `; rain gauge’s MAP ${fmtNum(u.gaugeMapMm)} mm${u.gaugeMapSource ? ` (${u.gaugeMapSource})` : ''}` : '; no rain gauge MAP';
-			rows.push(['Rain for each unit (GR4J rain)', `on: GR4J ran once per unit with land on its own rain; MAP period ${p.start.slice(0, 4)}–${p.end.slice(0, 4)}${gauge}`]);
+			// Each unit's satellite rain other than CHIRPS (engine ≥ 1.126.0, issue #1007), only when one is set: the choices, counted.
+			const sat = Object.values(u.satelliteUnits ?? {}).filter((c) => c in UNIT_SATELLITE_LABEL);
+			const satText = sat.length
+				? `; satellite rain in the place of CHIRPS: ${[...new Set(sat)]
+						.sort()
+						.map((c) => `${UNIT_SATELLITE_LABEL[c]} (${sat.filter((x) => x === c).length === 1 ? '1 unit' : `${sat.filter((x) => x === c).length} units`})`)
+						.join(', ')}`
+				: '';
+			rows.push(['Rain for each unit (GR4J rain)', `on: GR4J ran once per unit with land on its own rain; MAP period ${p.start.slice(0, 4)}–${p.end.slice(0, 4)}${gauge}${satText}`]);
 		}
 		// Rainfall stations (issue #553, docs/model.md §2.4i): only on a run that assigned one; the stations tables below name them.
 		const st = s.rainStations;

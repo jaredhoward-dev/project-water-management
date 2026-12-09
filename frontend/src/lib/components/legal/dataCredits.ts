@@ -7,7 +7,7 @@
 // Plain text, never HTML: the page renders it as text.
 
 // From the credits' own subpath, not the engine's barrel: this module is on the public Data sources page and the map's attribution, which need nothing else of the engine.
-import { AGERA5_CITATION, copernicusAgera5Notice, copernicusEra5lNotice, ECMWF_CREDIT, ERA5L_CITATION, imergCitation, NASA_POWER_ET0_CREDIT } from '@water-management/engine/credits';
+import { AGERA5_CITATION, copernicusAgera5Notice, copernicusEra5lNotice, ECMWF_CREDIT, ERA5L_CITATION, imergCitation, imergFinalCitation, NASA_POWER_ET0_CREDIT } from '@water-management/engine/credits';
 import { APP_NAME } from '#lib/brand.js';
 
 /** A `YYYY-MM-DD` day in words, "1 October 2026" (UTC, so the day never shifts). */
@@ -246,12 +246,24 @@ export const DATA_CREDITS: readonly DataCredit[] = [
 	{
 		id: 'imerg',
 		name: 'GPM IMERG Late Run, daily (V07)',
-		usedFor: 'Filling the last few days of the catchment rain, before CHIRPS’ first values, where a project’s Rain gaps setting chooses it.',
+		usedFor: 'Filling the last few days of the catchment rain, before CHIRPS’ first values, where a project’s Rain gaps setting chooses it; and the newest days of a land unit’s IMERG, past IMERG Final’s.',
 		publisher: 'NASA Goddard Earth Sciences Data and Information Services Center (GES DISC)',
 		licence: 'NASA open data (CC0 by NASA’s data use guidance; CC BY 4.0 on the AWS Open Data registry), credited as CC BY asks',
 		licenceUrl: 'https://www.earthdata.nasa.gov/engage/open-data-services-software-policies/data-use-guidance',
 		read: '2026-10-27',
 		statements: [imergCitation(new Date().toISOString().slice(0, 10))]
+	},
+	// IMERG Final (issue #1007, docs/data-sources.md § imerg-final): a land unit's satellite rain where its settings choose IMERG, alone or
+	// with CHIRPS; IMERG Late for the days Final doesn't have yet. NASA's terms as for Late (read the same day).
+	{
+		id: 'imerg-final',
+		name: 'GPM IMERG Final Run, daily (V07)',
+		usedFor: 'A land unit’s satellite rain where its flow settings choose IMERG, alone or with CHIRPS filling its gaps (or filling CHIRPS’s).',
+		publisher: 'NASA Goddard Earth Sciences Data and Information Services Center (GES DISC)',
+		licence: 'NASA open data (CC0 by NASA’s data use guidance; CC BY 4.0 on the AWS Open Data registry), credited as CC BY asks',
+		licenceUrl: 'https://www.earthdata.nasa.gov/engage/open-data-services-software-policies/data-use-guidance',
+		read: '2026-10-27',
+		statements: [imergFinalCitation(new Date().toISOString().slice(0, 10))]
 	},
 	{
 		id: 'ecmwf-ens',

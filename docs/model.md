@@ -3346,6 +3346,77 @@ at the fit is not a change from the settings alone. A model-state snapshot
 pins it with the recipe. Run comparison writes the setting's words ("…; CHIRPS
 as the driver of the unit <id> (raw)").
 
+#### A unit's satellite rain (engine ≥ 1.126.0, issue #1007)
+
+`settings.unitRain.satelliteUnits`: land unit id → `'imerg'` |
+`'chirpsThenImerg'` | `'imergThenChirps'`, chosen per unit in Settings →
+Flow generation as **Satellite rain**. CHIRPS alone is stored as none
+(absent, null or `{}`), so a unit left out runs on its CHIRPS to the bit and
+no existing project, fit fingerprint or golden case changes.
+
+**What it replaces.** The chosen rain stands wherever the engine reads the
+unit's own CHIRPS (`rain_chirps_mm@<unit>`), through one rule
+(`runoff/satelliteRain.ts` `unitSatelliteSeries`): rule 3 and its k_unit
+level to the MAP (above), a CHIRPS driver (`chirpsUnits`, bias-corrected or
+raw), a rainfall station's pairing and its "CHIRPS, corrected" patch entry
+(§2.4i), a unit's areal rain, and the record checks that compare a gauge with
+it. So the same station bias correction and level-to-MAP rules apply to IMERG
+as to CHIRPS, unchanged; the catchment's own CHIRPS (`rain_chirps_mm`) is not
+affected. A unit may have both a station and a satellite choice: the station
+drives it, and the chosen rain is what the station's pairing and patching read.
+
+**The unit's IMERG** is the input series `rain_imerg_mm@<unit>`
+(`unitImergSeriesKey`): over the cells of the unit's own CHIRPS feed, each day
+**IMERG Final** where our copy holds it, else **IMERG Late**, else no value (a
+gap, never 0 mm; architecture.md § Data feeds, *Final over Late, per day*).
+Final starts in 1998 (CHIRPS in 1981), so for a record from before 1998 a gap
+combination is the choice that keeps the early years.
+
+**Gap combinations.** `chirpsThenImerg` reads CHIRPS and fills its missing
+days from IMERG; `imergThenChirps` the other way round. The filling product is
+first brought to the main one's level month by month over the days both hold:
+factor[m] = Σ main ÷ Σ filler, §2.4b's linear scaling with its minimum sample
+(`CHIRPS_FACTOR_MIN_DAYS` 90 days and `CHIRPS_FACTOR_MIN_MM` 50 mm in the
+month); a month short of it takes the ratio over the whole overlap, and with
+no usable overlap the factor is 1; each is clamped to 0.25–4. CHIRPS and IMERG
+don't sit at the same level (IMERG Final ran some 15 % below the gauge-merged
+monthly product in the comparison behind the issue), so an unscaled fill would
+step the record where a gap starts. The merged record then goes through the
+unit's rules as one record. `imerg` alone reads IMERG only: its days without
+IMERG are days without the unit's satellite rain, which fall to the
+catchment's rain as a rule-3 unit's missing CHIRPS days do.
+
+**Where it can't apply.** A choice with no `rain_imerg_mm@<unit>` in the input
+(the unit's CHIRPS isn't written by a feed, or the cache doesn't hold its
+IMERG yet: it fills on that feed's fetches, Final a few years a fetch) runs on
+the unit's CHIRPS with a warning naming it. The API refuses a choice for a
+node that isn't a land unit. A reference gauge's monthly factors
+(`settings.unitRain.reference`) were fitted against CHIRPS; on an IMERG unit
+they still shape the season and k_unit still sets the level, and the run says
+so in a warning.
+
+**What the run records.** `summary.unitRain.units[].satellite`: the `choice`,
+what it `ran` on (`'chirps'` when it fell back), the days of each product it
+read (`chirpsDays`, `imergDays`), IMERG's span (`imergFrom`, `imergTo`), and a
+gap combination's 12 `fillFactors` with the months that took the pooled ratio
+(`fillPooledMonths`), and `imergVersions`, the runs and versions its IMERG was
+read from as its input series' provenance names them (`Final V07, Late V08`),
+which the run's data credits cite (`liability/rainCredits.ts`). The unit's output gains a `rain_imerg` column (IMERG as
+read, before any correction; a day without IMERG is a gap) when it reads
+IMERG, beside `rain_unit`, the rain GR4J ran on. Every note and output that says the unit's CHIRPS
+means the chosen rain; one warning per unit says so. The fit's per-unit
+fingerprint records the choice (`satellite`): another choice is "Forcing
+changed since fit", from the settings alone as from a run. Run comparison
+writes "…; satellite rain IMERG at the unit <id>".
+
+**Scenarios, the sensitivity and the ensemble.** A `series.scale` op on a
+unit's CHIRPS (`rain_chirps_mm@<unit>`) scales its IMERG over the same dates
+too, so the op moves the rain the unit reads whatever its choice; the rain
+sensitivity scales each unit's IMERG once, with its CHIRPS's op, and a
+climate delta scales it as every `rain_*` series. The ensemble's CHIRPS-only
+members carry the base run's §2.4b factors on a unit's IMERG as on its CHIRPS
+when the unit levels by them (`satelliteRain.test.ts`).
+
 ### 2.4i Rainfall stations (engine ≥ 1.91.0, issue #553; patching priority and per-area pairing ≥ 1.105.0, issue #612)
 
 `settings.rainStations` (`RainStationSettings` in

@@ -106,6 +106,8 @@ describe('the data credits', () => {
 		expect(maps).toContain(copernicusEra5lNotice('[year]'));
 		expect(byId('era-land').citation).toBe(ERA5L_CITATION);
 		expect(byId('imerg').statements[0]).toMatch(/^Huffman, G\.J\..* accessed \d{4}-\d{2}-\d{2}, doi:10\.5067\/GPM\/IMERGDL\/DAY\/07\.$/);
+		// IMERG Final (issue #1007): a unit's satellite rain, NASA's citation from the engine.
+		expect(byId('imerg-final').statements[0]).toMatch(/^Huffman, G\.J\..* \(2023\), GPM IMERG Final Precipitation .* accessed \d{4}-\d{2}-\d{2}, doi:10\.5067\/GPM\/IMERGDF\/DAY\/07\.$/);
 		expect(byId('ecmwf-ens').statements).toEqual([ECMWF_CREDIT]);
 		expect(maps).toContain(`"${ECMWF_CREDIT}"`);
 	});

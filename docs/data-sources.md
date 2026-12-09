@@ -114,7 +114,7 @@ Every job that fetches from an upstream:
 | [era5-land](#era5-land) | ERA5-Land daily precipitation | built R4-A; off until `era5l_enabled` (the operator's CDS key first) | `cds.climate.copernicus.eu` (backfill too) | – | `ingest/era5land.py`, `infra/era5land.tf` |
 | [ecmwf-ens](#ecmwf-ens) | ECMWF open data ENS 15-day precipitation (0.1°) | built (R4-C); the copy's job on in production since 2026-11-01, no issue copied until #984 | `storage.googleapis.com` (bucket `ecmwf-open-data` only), then `ecmwf-forecasts.s3.eu-central-1.amazonaws.com` | `ecmwf_ens` | `ingest/ecmwf_forecast.py` (the copy), `ingest/ecmwf_qm_fit.py` (the fit), `backend/src/feeds/fromMirrorEcmwf.ts` (feeds read it) |
 | [imerg](#imerg) | IMERG Late V07 daily (GSMaP Gauge-NRT second) | the copy built (R4-D), off until `imerg_enabled` (needs the operator's Earthdata login or token) | `cmr.earthdata.nasa.gov`, `opendap.earthdata.nasa.gov`, `urs.earthdata.nasa.gov` (token API, stored login only) | – | `ingest/imerg.py`, `infra/imerg.tf` |
-| [imerg-final](#imerg-final) | IMERG Final daily, the whole record from 1998 (V07 to 2025-09-30, then V08 as published) | the copy built (issue #1007 items 1–2), off until `imerg_final_enabled` (needs IMERG Late's Earthdata secret); nothing reads it yet | `cmr.earthdata.nasa.gov`, `opendap.earthdata.nasa.gov`, `urs.earthdata.nasa.gov` (token API, stored login only) | – | `ingest/imerg_final.py`, `infra/imerg_final.tf` |
+| [imerg-final](#imerg-final) | IMERG Final daily, the whole record from 1998 (V07 to 2025-09-30, then V08 as published) | the copy built (issue #1007 items 1–2), off until `imerg_final_enabled` (needs IMERG Late's Earthdata secret); read as a land unit's satellite rain where its choice asks (issue #1007, engine ≥ 1.126.0) | `cmr.earthdata.nasa.gov`, `opendap.earthdata.nasa.gov`, `urs.earthdata.nasa.gov` (token API, stored login only) | – | `ingest/imerg_final.py`, `infra/imerg_final.tf` |
 | [sanlc](#sanlc) | SANLC orchard and vine classes | built R5-D; blocked in production until its terms are recorded (synthetic grid in dev, CI and e2e) | `egis.environment.gov.za` | `crop_type_dataset` | `pnpm import:crop-types` |
 | [agera5](#agera5) | AgERA5 v2.0 daily FAO-56 reference ET | built R5-E; the copy's job off in production until `agera5_enabled` (the CDS key is ERA5-Land's) | `cds.climate.copernicus.eu` | `agera5_et0` | `ingest/agera5.py` (the copy), `backend/src/feeds/fromMirrorEt0.ts` (feeds read it), `infra/agera5.tf` |
 | [nasa-power](#nasa-power) | NASA POWER daily weather, our FAO-56 ET₀ from it (AgERA5's fallback) | built R5-E; off until `power_et0_enabled` | `power.larc.nasa.gov` | – (read by `agera5_et0` feeds) | `ingest/nasapower.py`, `ingest/fao56.py`, `infra/agera5.tf` |
@@ -1042,9 +1042,9 @@ the worker. Off by default (`ET_OBSERVATIONS=off`, Terraform
   degree V07, Greenbelt, MD, Goddard Earth Sciences Data and Information
   Services Center (GES DISC), accessed [date], doi:10.5067/GPM/IMERGDF/DAY/07."
   (CMR's collection citation, release date 2023-07-12, read 2026-12-09.) V08
-  gets its own citation when its collection is published; series will be
-  labelled `IMERG Final` with the day's version, as Late's are, when a later
-  item of #1007 reads them.
+  gets its own citation when its collection is published. A land unit's
+  IMERG series carries `IMERG (Final, else Late)` with the versions it read
+  (`Final V07, Late V08`, …) as its provenance.
 - **Contact:** as [imerg](#imerg) (GES DISC user services, the Earthdata
   forum).
 - **Access pattern:** the mirror-ingest Lambda, `{"product":"imerg_final","mode":"update"}`:
@@ -1062,8 +1062,10 @@ the worker. Off by default (`ET_OBSERVATIONS=off`, Terraform
   only for the days whose granule changed. The manifest records each day's
   `version` (`V07`, `V08`). **Which run a reader takes for a day:** Final
   when `imerg_final` holds that day, else Late when `imerg_late` holds it
-  ([architecture.md § Data feeds](./architecture.md#data-feeds)); the engine
-  and feeds reading Final are later items of #1007.
+  ([architecture.md § Data feeds](./architecture.md#data-feeds)). A land
+  unit that chooses IMERG as its satellite rain (model.md §2.4h *A unit's
+  satellite rain*) has it read into the cell cache over its CHIRPS feed's
+  cells on that feed's fetches, from our copy only: no request to NASA.
 - **Limits we keep to:** about 1 request a second, one at a time (one run
   per product, the lease): at most ~3,600 an hour while backfilling, ~10,500
   requests for the whole record, then a few dozen a month. A 403 or 401

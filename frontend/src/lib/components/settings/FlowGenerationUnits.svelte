@@ -12,6 +12,10 @@
 	CHIRPS mean annual rain and the factor (chirpsDriverPreview.ts, loaded when a unit has one), and says when it won't
 	run as chosen. "Not set" keeps the unit on the rule it ran on before stations (§2.4h), so a project from
 	before them runs as it did. Several units may share a station; ticking rows sets one driver for all of them.
+	Each unit's Satellite rain (engine ≥ 1.126.0, issue #1007, §2.4h *A unit's satellite rain*) is CHIRPS (stored as none),
+	IMERG or a gap combination (settings.unitRain.satelliteUnits): it stands where the unit's CHIRPS is read, its level
+	to the MAP, a CHIRPS driver and a station's gaps alike, so a unit may have a station and a satellite rain both;
+	ticking rows sets one for all of them too.
 	Bind the settings (null = none). Its own chunk (lazySections.ts): the Settings tab chunk sits at its ceiling.
 -->
 <script lang="ts">
@@ -38,6 +42,11 @@
 		withUnitLevelOnly,
 		LEVEL_ONLY_OFF,
 		LEVEL_ONLY_ON,
+		SATELLITE_HELP,
+		SATELLITE_OPTIONS,
+		satelliteOfValue,
+		withUnitSatellite,
+		withUnitsSatellite,
 		withUnitScale,
 		type PatchUsability,
 		type PatchValue,
@@ -80,6 +89,8 @@
 	const pickedNow = $derived(picked.filter((id) => rows.some((r) => r.unit.id === id)));
 	let bulkStation = $state('');
 	const bulkChirps = $derived(chirpsOfDriver(bulkStation));
+	/** The satellite rain the select-several action gives (issue #1007): '' is CHIRPS. */
+	let bulkSatellite = $state('');
 	/** The patching priority the select-several action gives (issue #612): the default, the corrected CHIRPS alone. */
 	let bulkPatch = $state<PatchValue[]>([CHIRPS_PATCH]);
 
@@ -176,6 +187,15 @@
 		setDriver(pickedNow, bulkStation, patchFromValues(bulkPatch));
 		picked = [];
 	}
+	/** Give `ids` the satellite rain `v` ('' for CHIRPS, stored as none). */
+	function setSatellite(ids: readonly string[], v: string) {
+		const next = withUnitsSatellite(unitRain, ids, satelliteOfValue(v));
+		if (next !== unitRain) unitRain = next;
+	}
+	function satellitePicked() {
+		setSatellite(pickedNow, bulkSatellite);
+		picked = [];
+	}
 </script>
 
 <!-- One patching priority (issue #612): PatchChain.svelte, shared with the catchment's station. -->
@@ -215,6 +235,11 @@
 					{/if}
 				</select>
 				<button type="button" class="btn btn-sm" disabled={!pickedNow.length} onclick={assignPicked}>Assign to the ticked units</button>
+				<label class="visually-hidden" for="{uid}-bulk-sat">Satellite rain for the ticked units</label>
+				<select id="{uid}-bulk-sat" bind:value={bulkSatellite} disabled={!pickedNow.length} data-testid="flowgen-bulk-satellite">
+					{#each SATELLITE_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+				</select>
+				<button type="button" class="btn btn-sm" disabled={!pickedNow.length} onclick={satellitePicked}>Set their satellite rain</button>
 				{#if bulkStation && !bulkChirps}
 					<div class="bulk-chain">
 						<span class="lbl">Then patch gaps from</span>
@@ -237,6 +262,7 @@
 							{/if}
 							<th scope="col">Unit and its MAP</th>
 							<th scope="col">Driver rainfall</th>
+							<th scope="col">Satellite rain</th>
 							<th scope="col">Then patch gaps from</th>
 							<th scope="col">Scale to unit MAP</th>
 							<th scope="col">Gaps: CHIRPS corrected against</th>
@@ -283,6 +309,21 @@
 											{#if line.fallback}<span class="warn block" data-testid="flowgen-chirps-fallback">{line.fallback}</span>{/if}
 										</span>
 									{/if}
+								</td>
+								<td data-label="Satellite rain">
+									<select
+										aria-label="Satellite rain for {r.unit.name}"
+										aria-describedby="{uid}-sat-help"
+										data-testid="flowgen-satellite"
+										disabled={readonly}
+										value={r.satellite ?? ''}
+										onchange={(e) => {
+											const next = withUnitSatellite(unitRain, r.unit.id, satelliteOfValue(e.currentTarget.value));
+											if (next !== unitRain) unitRain = next;
+										}}
+									>
+										{#each SATELLITE_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+									</select>
 								</td>
 								<td data-label="Then patch gaps from">
 									{#if r.station}
@@ -354,6 +395,7 @@
 			annual rain; bias-corrected runs raw when there is no point rainfall record to correct against. A unit left Not set keeps the rule it ran on
 			before stations (Units without a station, below).
 		</span>
+		<span class="hint explain" id="{uid}-sat-help" data-testid="flowgen-satellite-help">{SATELLITE_HELP}</span>
 	{/if}
 	{#if inUse.length}
 		<!-- Each station once, however many units share it (issue #553): its MAP and where its CHIRPS is read for the pairing. -->

@@ -347,8 +347,8 @@ export async function fetchFromMirror(db: Db, feed: FeedRow, window: FetchWindow
 
 // --- The other rain products: ERA5-Land and IMERG Late ---------------------------------------
 
-/** The rain products of the copy a caller fills and reads for any cells, besides a CHIRPS feed's own. */
-export const OTHER_RAIN_PRODUCTS = ['era5l', 'imerg_late'] as const;
+/** The rain products of the copy a caller fills and reads for any cells, besides a CHIRPS feed's own (imerg_final: a land unit's IMERG, issue #1007). */
+export const OTHER_RAIN_PRODUCTS = ['era5l', 'imerg_late', 'imerg_final'] as const;
 export type OtherRainProduct = (typeof OTHER_RAIN_PRODUCTS)[number];
 
 /** The most days one fill reads: the cache's merge takes at most 366 days a call. */
@@ -363,8 +363,8 @@ export interface FillResult {
 	revised: number;
 }
 
-/** The tag a day read from the copy carries into chirps_file: its IMERG version for imerg_late, else MIRROR_TAG. */
-const tagOf = (product: CacheProduct, version: string | null | undefined) => (product === 'imerg_late' && version ? version : MIRROR_TAG);
+/** The tag a day read from the copy carries into chirps_file: its IMERG version for imerg_late and imerg_final, else MIRROR_TAG. */
+const tagOf = (product: CacheProduct, version: string | null | undefined) => ((product === 'imerg_late' || product === 'imerg_final') && version ? version : MIRROR_TAG);
 
 /**
  * Fill `product`'s cell cache for `cells` (cells of the product's grid,
@@ -446,8 +446,8 @@ export async function readProductSeries(
 	return seriesFromCache(cells, view, window, opts.noData, product);
 }
 
-/** imerg_late: the IMERG version of each day of `window` the cache holds (its chirps_file tag), null where none is held. Any signed-in session. */
-export async function productVersions(db: Db, product: 'imerg_late', window: FetchWindow, opts: { origin?: CacheOrigin } = {}): Promise<(string | null)[]> {
+/** imerg_late, imerg_final: the IMERG version of each day of `window` the cache holds (its chirps_file tag), null where none is held. Any signed-in session. */
+export async function productVersions(db: Db, product: 'imerg_late' | 'imerg_final', window: FetchWindow, opts: { origin?: CacheOrigin } = {}): Promise<(string | null)[]> {
 	if (window.start > window.end) return [];
 	const { rows } = await db.query<{ day: string; tag: string | null }>(
 		`SELECT to_char(day, 'YYYY-MM-DD') AS day, tag FROM chirps_file WHERE origin = $1 AND product = $2 AND day BETWEEN $3::date AND $4::date`,

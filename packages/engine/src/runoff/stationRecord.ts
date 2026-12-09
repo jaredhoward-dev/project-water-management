@@ -30,6 +30,7 @@ import { fromEpochDay, isIsoDate, toEpochDay } from '../calendar';
 import { blankFitExcluded, checkedRain } from '../prepare';
 import { stationChirpsSeriesKey, stationSeriesKey, unitRainSeriesKey, type DailySeries, type ModelInput, type ProjectSettings } from '../project';
 import { warn } from '../warningCodes';
+import { unitSatelliteSeries } from './satelliteRain';
 
 /** Where the CHIRPS at a station is read: its own cell, the unit it stands in, or none. */
 export type StationChirpsSource = { at: 'cell'; key: string; series: DailySeries } | { at: 'unit'; unitId: string; key: string; series: DailySeries | null } | { at: 'none' };
@@ -47,7 +48,8 @@ export function stationChirpsSource(settings: ProjectSettings, series: ModelInpu
 	const unitId = settings.rainStations?.sites?.[stationId]?.unitId;
 	if (typeof unitId === 'string' && unitId) {
 		const key = unitRainSeriesKey('rain_chirps_mm', unitId);
-		return { at: 'unit', unitId, key, series: all[key] ?? null };
+		// The unit's satellite rain (engine ≥ 1.126.0, issue #1007): its CHIRPS, or IMERG or a combination where it chose one.
+		return { at: 'unit', unitId, key, series: unitSatelliteSeries(settings, series, unitId) ?? null };
 	}
 	return { at: 'none' };
 }

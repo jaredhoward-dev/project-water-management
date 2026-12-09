@@ -2348,7 +2348,7 @@ EventBridge, daily
   `infra/imerg_final.tf`, off until `imerg_final_enabled`). Its held days
   are the days a file names, each on its own (a day NASA never published is
   a gap, not final no-data). A re-walk (`"from"`) takes a reprocessing.
-  Nothing reads it yet (later items of #1007).
+  A land unit's IMERG reads it (below).
 - **Final over Late, per day.** Where both IMERG runs have a day, a reader
   takes **Final**: a day `imerg_final` holds (a file names it) is read from
   `imerg_final` with that file's `version`; otherwise a day `imerg_late`
@@ -2358,6 +2358,18 @@ EventBridge, daily
   the rule needs nothing else; the series and the bias fits keep the run
   and the version apart (`IMERG Final V07`, `IMERG Late V07`, …) when the
   engine reads them.
+- **A land unit's IMERG (issue #1007, engine ≥ 1.126.0).** A unit whose
+  `settings.unitRain.satelliteUnits` choice reads IMERG has it filled into
+  the cell cache on each fetch of the unit's own CHIRPS feed, over that
+  feed's cells (`feeds/gapRainFill.ts` `fillUnitImerg`, after the gap-rain
+  fill, in its own savepoints and time budget): `imerg_final` a year window
+  at a time from 1998, newest first, `GAP_FILL_WINDOWS` a fetch, then
+  `imerg_late`'s last 30 days; each outcome on the feed as
+  `last_meta.gapImergFinal` / `gapImergLate` (437). A run reads it as
+  `rain_imerg_mm@<unit>` by the rule above, Final where the cache holds the
+  day, else Late (`runs/unitImergInput.ts`, from `loadLiveInput`), and the
+  Data tab's preview reads the same through `GET …/feeds/unit-imerg`. Only
+  for a unit that asks: the cache never holds IMERG no run reads.
 - **Products and grids** (issue #604 R4-B; `mirror/grid.ts`
   `PRODUCT_GRIDS`, mirrored by `ingest/grid.py` `for_product`, so the
   writers and the reader share one definition). Every product holds the

@@ -1,7 +1,7 @@
 // Where each day of an area's rain used came from (issue #553 round 5, docs/ui.md § Data): the day counts, the
 // chart's source strip and the sentence AreaRainPanel shows. Kept apart from ./derivedRain.ts, whose engine run
 // preparation is loaded only when an area row opens (it would otherwise enter the Data tab's chunk). Pure.
-import { fromEpochDay, toEpochDay, type StationRainDaySource } from '@water-management/engine';
+import { fromEpochDay, toEpochDay, UNIT_SATELLITE_LABEL, type StationRainDaySource, type UnitSatelliteRain, type UnitSatelliteSummary } from '@water-management/engine';
 import { fmtNum } from '#lib/format/number.js';
 
 /** The days by source, as the run counts them (StationAreaForcing.days). */
@@ -55,4 +55,33 @@ export function sourceSummary(source: readonly StationRainDaySource[]): string {
 	if (n.fallback) parts.push(`${fmtNum(n.fallback)} from the next fallback`);
 	if (n.none) parts.push(`${fmtNum(n.none)} with no rain from any source`);
 	return `${parts.join(', ')}.`;
+}
+
+// --- A unit's satellite rain (issue #1007, engine ≥ 1.126.0, docs/model.md §2.4h *A unit's satellite rain*) ---
+
+/** The rain a unit's lines read in the place of its CHIRPS: its choice when the run reads it, else null (CHIRPS: none chosen, or no IMERG to read). */
+export const satelliteRead = (l: { satellite?: UnitSatelliteSummary | null } | null | undefined): UnitSatelliteRain | null =>
+	l?.satellite && l.satellite.ran !== 'chirps' ? l.satellite.choice : null;
+
+/** What a unit's lines call its own CHIRPS: "CHIRPS", or the satellite rain read in its place ("IMERG, gaps from CHIRPS"). */
+export const satelliteWord = (l: { satellite?: UnitSatelliteSummary | null } | null | undefined): string => UNIT_SATELLITE_LABEL[satelliteRead(l) ?? 'chirps'];
+
+const fmtFactor = (k: number) => fmtNum(k, 2, true);
+
+/**
+ * What a unit's satellite rain is, in one sentence over its lines: the rain read in its CHIRPS's place, its days from
+ * each product and, for a gap combination, the factors that bring the filling product to the main one's level; or
+ * that it has none to read, so it reads its CHIRPS. Null without a choice.
+ */
+export function satelliteSentence(name: string, s: UnitSatelliteSummary | null | undefined): string | null {
+	if (!s) return null;
+	const label = UNIT_SATELLITE_LABEL[s.choice];
+	if (s.ran === 'chirps')
+		return `${name}’s satellite rain is ${label}, but the stored inputs hold no IMERG for it yet (not in the cell cache, or its CHIRPS isn’t written by a data feed), so a run reads its CHIRPS.`;
+	const span = s.imergFrom && s.imergTo ? ` (${s.imergFrom} to ${s.imergTo})` : '';
+	const days = `${fmtNum(s.imergDays)} ${s.imergDays === 1 ? 'day' : 'days'} of IMERG${span}${s.chirpsDays ? `, ${fmtNum(s.chirpsDays)} of CHIRPS` : ''}`;
+	const filler = s.choice === 'chirpsThenImerg' ? 'IMERG' : 'CHIRPS';
+	const main = s.choice === 'chirpsThenImerg' ? 'CHIRPS' : 'IMERG';
+	const fill = s.fillFactors ? `; its ${filler} days × ${s.fillFactors.map(fmtFactor).join(', ')} (January to December) to the ${main} level` : '';
+	return `${name} reads ${label} in the place of its CHIRPS: ${days}${fill}. IMERG is IMERG Final, else IMERG Late; where the words below say its CHIRPS, they mean this rain.`;
 }

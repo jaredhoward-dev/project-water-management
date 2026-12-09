@@ -23,6 +23,7 @@ import { defuseCsv, SEPARATOR_FORMULA } from '#lib/spreadsheet/export/names.js';
 import { kindLabel } from '#lib/series/kinds.js';
 import type { Daily } from './coverage';
 import type { AreaRainLines, UnitChainLines } from './derivedRain';
+import { satelliteRead, satelliteSentence, satelliteWord } from './rainSources';
 import type { SeriesGroup } from './groups';
 
 export type ExportSize = 'compact' | 'full';
@@ -91,6 +92,8 @@ export interface ExportArea {
 
 const seriesName = (s: Pick<SeriesMeta, 'name' | 'kind'>) => s.name || kindLabel(s.kind);
 const seriesHeader = (s: Pick<SeriesMeta, 'name' | 'kind' | 'unit'>) => `${seriesName(s)} (${s.unit || (s.kind.endsWith('_mm') ? 'mm' : 'm³/s')})`;
+/** What a unit's CHIRPS columns are: "CHIRPS", or its satellite rain read in that place ("IMERG, gaps from CHIRPS,", issue #1007). */
+const rainWord = (l: AreaRainLines | UnitChainLines) => (satelliteRead(l) ? `${satelliteWord(l)},` : 'CHIRPS');
 const areaHeader = (a: ExportArea, what: string) => `${a.nodeId === null ? 'Average catchment rainfall' : a.name}: ${what}`;
 
 /** The `#` lines: what the file is, then each area's station, MAPs, ratio and correction (and, in Full, the factors). */
@@ -103,6 +106,9 @@ export function exportComments(size: ExportSize, areas: readonly ExportArea[], m
 			continue;
 		}
 		if (a.sentence) out.push(`${who}: ${a.sentence}`);
+		// A unit's satellite rain (issue #1007): what stands where its CHIRPS is read, or that it had none to read.
+		const sat = satelliteSentence(who, (a.lines ?? a.chain)?.satellite);
+		if (sat) out.push(sat);
 		if (a.lines?.refused) out.push(`${who}: CHIRPS gaps not corrected; the pairing is refused (${a.lines.refused}${a.lines.notLevelled ? `; can't be levelled to the MAP instead: ${a.lines.notLevelled}` : ''})`);
 		// A pairing too short to fit (engine ≥ 1.124.0): one factor that levels the CHIRPS to the MAP, not fitted month by month.
 		if (a.lines?.levelled) {
@@ -141,7 +147,9 @@ export function exportColumns(size: ExportSize, groups: readonly SeriesGroup<Ser
 			if (size === 'full') {
 				if (ch.ownGauge) cols.push({ header: areaHeader(a, 'own gauge, checked (mm)'), startDate: ch.startDate, values: ch.ownGauge });
 				if (ch.gaugeScaled) cols.push({ header: areaHeader(a, 'catchment gauge × MAP ratio (mm)'), startDate: ch.startDate, values: ch.gaugeScaled });
-				if (ch.chirpsLevelled) cols.push({ header: areaHeader(a, 'CHIRPS levelled (mm)'), startDate: ch.startDate, values: ch.chirpsLevelled });
+				// Its IMERG as read, under a satellite rain that reads it (issue #1007): a run input no stored series holds.
+				if (ch.imerg) cols.push({ header: areaHeader(a, 'IMERG as read (mm)'), startDate: ch.startDate, values: ch.imerg });
+				if (ch.chirpsLevelled) cols.push({ header: areaHeader(a, `${rainWord(ch)} levelled (mm)`), startDate: ch.startDate, values: ch.chirpsLevelled });
 			}
 			cols.push({ header: areaHeader(a, 'rain used (mm)'), startDate: ch.startDate, values: ch.rainUsed });
 			if (size === 'full') cols.push({ header: areaHeader(a, 'rain used from'), startDate: ch.startDate, values: ch.source });
@@ -153,7 +161,8 @@ export function exportColumns(size: ExportSize, groups: readonly SeriesGroup<Ser
 			cols.push({ header: areaHeader(a, 'station × ratio (mm)'), startDate: l.startDate, values: l.stationScaled });
 			// Each patch station × its ratio, in the patching priority (issue #613 slice 3).
 			for (const p of l.patches ?? []) cols.push({ header: areaHeader(a, `patch ${p.place}: ${p.stationName} × ratio (mm)`), startDate: l.startDate, values: p.scaled });
-			if (l.chirpsCorrected) cols.push({ header: areaHeader(a, 'CHIRPS corrected (mm)'), startDate: l.startDate, values: l.chirpsCorrected });
+			if (l.imerg) cols.push({ header: areaHeader(a, 'IMERG as read (mm)'), startDate: l.startDate, values: l.imerg });
+			if (l.chirpsCorrected) cols.push({ header: areaHeader(a, `${rainWord(l)} corrected (mm)`), startDate: l.startDate, values: l.chirpsCorrected });
 		}
 		cols.push({ header: areaHeader(a, 'rain used (mm)'), startDate: l.startDate, values: l.rainUsed });
 		// The engine's codes, a patch day naming its station (issue #612): "patch 1: Ridge".

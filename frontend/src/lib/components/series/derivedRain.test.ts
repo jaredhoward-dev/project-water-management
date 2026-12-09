@@ -266,3 +266,58 @@ describe('unitChainLines for a unit without a station (issue #613 slice 2)', () 
 		expect(areaRainLines(x, 'B')).toBeNull();
 	});
 });
+
+// A unit's satellite rain (issue #1007, engine ≥ 1.126.0): its IMERG (`rain_imerg_mm@<unit>`, invented values) stands
+// where its CHIRPS is read. A on its station with IMERG, gaps from CHIRPS; B on its chain with IMERG alone.
+describe('a unit’s satellite rain (issue #1007)', () => {
+	// IMERG from 2016 only: before it, A's gaps come from its CHIRPS at IMERG's level.
+	const IMERG_FROM = toEpochDay('2016-01-01') - D0;
+	const imergOf = (k: number, phase: number) => ({ startDate: '2016-01-01', values: rainOf(k, phase).slice(IMERG_FROM) });
+	const base = input({ units: { A: { stationId: 'S' } }, sites: SITES });
+	const x: ModelInput = {
+		...base,
+		settings: { ...base.settings, unitRain: { mode: 'perUnit', satelliteUnits: { A: 'imergThenChirps', B: 'imerg' } } },
+		series: { ...base.series, 'rain_imerg_mm@A': imergOf(0.9, 2), 'rain_imerg_mm@B': imergOf(0.6, 4) }
+	};
+	const out = runModel(x);
+
+	it('a station unit: the rain used is still the run’s rain_unit to the bit; the corrected line is the merged rain × its factor', () => {
+		const a = areaRainLines(x, 'A')!;
+		expect(a.rainUsed).toEqual(col(out, 'rain_unit', 'A'));
+		expect(a.satellite).toMatchObject({ choice: 'imergThenChirps', ran: 'imergThenChirps' });
+		// Its CHIRPS as stored and its IMERG as read sit beside the merged record the pairing was fitted on.
+		expect(a.chirpsStored).toEqual(rainOf(0.8, 1));
+		expect(a.imerg!.slice(0, IMERG_FROM).every((v) => v === null)).toBe(true);
+		expect(a.imerg!.slice(IMERG_FROM)).toEqual(rainOf(0.9, 2).slice(IMERG_FROM));
+		// From 2016 the merged record is IMERG; before it, CHIRPS × its month's fill factor.
+		expect(a.chirpsRaw!.slice(IMERG_FROM)).toEqual(a.imerg!.slice(IMERG_FROM));
+		const k = a.satellite!.fillFactors!;
+		expect(a.chirpsRaw![10]).toBeCloseTo(rainOf(0.8, 1)[10]! * k[0]!, 12);
+		for (let t = 0; t < a.rainUsed.length; t++) if (a.source[t] === 'chirps') expect(a.rainUsed[t]).toBe(a.chirpsCorrected![t]);
+		// The run's own IMERG column for the unit, as read.
+		expect(out.series.some((s) => s.nodeId === 'A' && s.key === 'rain_imerg')).toBe(true);
+	});
+
+	it('a chain unit: its CHIRPS link reads its IMERG; the run’s rain_unit to the bit', () => {
+		const b = unitChainLines(x, 'B', prepareFor(x))!;
+		expect(b.rainUsed).toEqual(col(out, 'rain_unit', 'B'));
+		expect(b.satellite).toMatchObject({ choice: 'imerg', ran: 'imerg', chirpsDays: 0 });
+		expect(b.chirpsRaw!.slice(IMERG_FROM)).toEqual(b.imerg!.slice(IMERG_FROM));
+		expect(b.chirpsStored).toEqual(rainOf(0.5, 3));
+		const v = areaViewColumns({ nodeId: 'B', name: 'Unit B', lines: null, chain: b });
+		expect(v.map((c) => c.label)).toEqual(['Unit B CHIRPS as stored', 'Unit B IMERG as read (Final, else Late)', `Unit B IMERG, levelled (${'× ' + fmtNum(b.recipe.chirps!.source === 'map' ? b.recipe.chirps!.factor : 0, 3)} to its MAP)`, 'Unit B rain used', 'Unit B rain used from']);
+		const day = b.source.findIndex((s) => s === 'unitChirps');
+		expect(areaCell(b, 'source', fromEpochDay(toEpochDay(b.startDate) + day))).toBe('own IMERG (levelled)');
+	});
+
+	it('a choice with no IMERG in the input runs on the stored CHIRPS: the lines stay CHIRPS’s, with no stored or IMERG line', () => {
+		const none: ModelInput = { ...x, series: base.series };
+		const a = areaRainLines(none, 'A')!;
+		expect(a.satellite).toMatchObject({ choice: 'imergThenChirps', ran: 'chirps' });
+		expect(a.chirpsRaw).toEqual(rainOf(0.8, 1));
+		expect(a.chirpsStored).toBeNull();
+		expect(a.imerg).toBeNull();
+		// And a unit with no choice has none of it.
+		expect(areaRainLines(base, 'A')).toMatchObject({ satellite: null, chirpsStored: null, imerg: null });
+	});
+});

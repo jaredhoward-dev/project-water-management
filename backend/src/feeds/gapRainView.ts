@@ -60,7 +60,7 @@ export interface GapFillState {
 }
 
 const FILL_STATE = /^(ok|not_ready|failed:(format|unavailable|refused))$/;
-function fillState(v: unknown, at: string | null): GapFillState | null {
+export function fillState(v: unknown, at: string | null): GapFillState | null {
 	if (typeof v !== 'string' || !FILL_STATE.test(v)) return null;
 	const [status, error] = v.split(':') as [GapFillState['status'], GapFillState['error'] | undefined];
 	return { status, error: error ?? null, at };
