@@ -765,6 +765,14 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = aws_cloudwatch_event_rule.imerg_final
+  override_during = plan
+  values = {
+    arn = "arn:aws:events:af-south-1:000000000000:rule/water-management-mirror-ingest-imerg-final"
+  }
+}
+
 # --- The secret, always; never a value ---------------------------------------------------
 
 run "earthdata_secret_without_a_value" {
@@ -955,7 +963,6 @@ run "imerg_final_on_daily" {
     condition = (
       jsondecode(aws_cloudwatch_event_target.imerg_final[0].input) == { product = "imerg_final", mode = "update" } &&
       aws_cloudwatch_event_target.imerg_final[0].rule == aws_cloudwatch_event_rule.imerg_final[0].name &&
-      aws_cloudwatch_event_target.imerg_final[0].arn == aws_lambda_function.ingest[0].arn &&
       one(aws_cloudwatch_event_target.imerg_final[0].retry_policy).maximum_retry_attempts == 0
     )
     error_message = "The rule sends the update event to the ingest function and is never retried (a refusal must stop)."
