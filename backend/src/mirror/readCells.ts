@@ -41,8 +41,7 @@ import type { MirrorStore } from './store.js';
 export class MirrorNotReadyError extends FeedUnavailableError {}
 
 /** The products readCells reads: the cache's rain products (the finals layout's, and IMERG Late's daily one; never an ET₀ product, feeds/fromMirrorEt0.ts). */
-// imerg_final is not read here yet: the cell cache and feeds take it in a later item of issue #1007.
-export type CellsProduct = Exclude<FinalsProduct, 'agera5_et0' | 'imerg_final'> | 'imerg_late';
+export type CellsProduct = Exclude<FinalsProduct, 'agera5_et0'> | 'imerg_late';
 
 /** What readCells answers: CellsResult's `cells` (no file tags: the mirror has revisions instead), and the revisions it read. */
 export interface MirrorCells {
