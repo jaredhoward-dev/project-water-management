@@ -4,7 +4,9 @@
 # gets its ARN, never the token; the 4-times-a-day schedule, its target and
 # the freshness alarm exist only with imerg_enabled AND the ingest function,
 # send the recent-mode event, never retry, and the alarm breaches on missing
-# data.
+# data. Then IMERG Final's (imerg_final.tf, issue #1007): off until
+# imerg_final_enabled AND IMERG Late, its daily and backfill schedules in
+# free slots, the update event, never retried, and the opt-in lag alarm.
 #
 # The mocks, overrides and variables below are copied from
 # ingest.tftest.hcl (itself from guardrails_*.tftest.hcl; a test file can't
@@ -900,4 +902,122 @@ run "rejects_an_imerg_lag_alarm_that_fires_on_a_healthy_copy" {
   }
 
   expect_failures = [var.imerg_lag_alarm_days]
+}
+
+# --- IMERG Final (imerg_final.tf, issue #1007) -------------------------------------------
+
+run "imerg_final_off_by_default" {
+  command = plan
+
+  variables {
+    ingest_image_tag = "0.7.0-0123456789ab"
+    imerg_enabled    = true
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.imerg_final) == 0 && length(aws_cloudwatch_event_target.imerg_final) == 0 && length(aws_lambda_permission.imerg_final) == 0 && length(aws_cloudwatch_metric_alarm.mirror_lag_imerg_final) == 0
+    error_message = "IMERG Final is off until imerg_final_enabled: no schedule, target, permission or alarm."
+  }
+}
+
+run "imerg_final_needs_imerg_late_on" {
+  command = plan
+
+  variables {
+    ingest_image_tag    = "0.7.0-0123456789ab"
+    imerg_final_enabled = true
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.imerg_final) == 0
+    error_message = "imerg_final_enabled without imerg_enabled creates nothing: the Earthdata secret and its token alarm come with IMERG Late."
+  }
+}
+
+run "imerg_final_on_daily" {
+  command = plan
+
+  variables {
+    ingest_image_tag    = "0.7.0-0123456789ab"
+    imerg_enabled       = true
+    imerg_final_enabled = true
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_event_rule.imerg_final[0].schedule_expression == "cron(10 7 * * ? *)" &&
+      aws_cloudwatch_event_rule.imerg_final[0].name == "water-management-mirror-ingest-imerg-final" &&
+      !contains([for r in aws_cloudwatch_event_rule.ingest : r.schedule_expression], aws_cloudwatch_event_rule.imerg_final[0].schedule_expression)
+    )
+    error_message = "IMERG Final runs daily at 07:10, a minute no other ingest rule uses."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_cloudwatch_event_target.imerg_final[0].input) == { product = "imerg_final", mode = "update" } &&
+      aws_cloudwatch_event_target.imerg_final[0].rule == aws_cloudwatch_event_rule.imerg_final[0].name &&
+      aws_cloudwatch_event_target.imerg_final[0].arn == aws_lambda_function.ingest[0].arn &&
+      one(aws_cloudwatch_event_target.imerg_final[0].retry_policy).maximum_retry_attempts == 0
+    )
+    error_message = "The rule sends the update event to the ingest function and is never retried (a refusal must stop)."
+  }
+  assert {
+    condition = (
+      aws_lambda_permission.imerg_final[0].principal == "events.amazonaws.com" &&
+      aws_lambda_permission.imerg_final[0].source_arn == aws_cloudwatch_event_rule.imerg_final[0].arn &&
+      aws_lambda_permission.imerg_final[0].function_name == aws_lambda_function.ingest[0].function_name
+    )
+    error_message = "Only IMERG Final's own rule may invoke the job for it."
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.mirror_lag_imerg_final) == 0
+    error_message = "The lag alarm is opt-in (imerg_final_lag_alarm_days): until V08 Final ships, the newest day is 2025-09-30."
+  }
+}
+
+run "imerg_final_backfill_schedule" {
+  command = plan
+
+  variables {
+    ingest_image_tag     = "0.7.0-0123456789ab"
+    imerg_enabled        = true
+    imerg_final_enabled  = true
+    imerg_final_backfill = true
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_rule.imerg_final[0].schedule_expression == "cron(0,20 0,1,3,4,6-13,18-23 * * ? *)"
+    error_message = "The backfill runs at :00 and :20, never in hours 02 (the finals, era5l), 05 (reference ET) or 14-17 (ECMWF, C3S), and never at IMERG Late's :40."
+  }
+}
+
+run "imerg_final_lag_alarm_when_set" {
+  command = plan
+
+  variables {
+    ingest_image_tag           = "0.7.0-0123456789ab"
+    imerg_enabled              = true
+    imerg_final_enabled        = true
+    imerg_final_lag_alarm_days = 200
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.mirror_lag_imerg_final[0].threshold == 200 &&
+      aws_cloudwatch_metric_alarm.mirror_lag_imerg_final[0].dimensions["Product"] == "imerg_final" &&
+      aws_cloudwatch_metric_alarm.mirror_lag_imerg_final[0].metric_name == "MirrorLagDays" &&
+      aws_cloudwatch_metric_alarm.mirror_lag_imerg_final[0].treat_missing_data == "breaching" &&
+      aws_cloudwatch_metric_alarm.mirror_lag_imerg_final[0].alarm_actions == toset([aws_sns_topic.alerts.arn])
+    )
+    error_message = "With imerg_final_lag_alarm_days set, the alarm reads MirrorLagDays{Product=imerg_final} against it and breaches on missing data."
+  }
+}
+
+run "rejects_an_imerg_final_lag_alarm_under_a_healthy_lag" {
+  command = plan
+
+  variables {
+    imerg_final_lag_alarm_days = 120
+  }
+
+  expect_failures = [var.imerg_final_lag_alarm_days]
 }

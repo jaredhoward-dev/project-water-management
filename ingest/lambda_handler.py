@@ -6,6 +6,7 @@ Event: {"product": "rnl" | "sat", "mode": "monthly"}
         "hold"?: {"execution": "<execution id>", "pauseSeconds": n}}
        {"mode": "release_hold", "hold": {"execution": "<execution id>"}}
        {"product": "imerg_late", "mode": "recent", "days": 1-30?}   (imerg.py)
+       {"product": "imerg_final", "mode": "update", "from"?: "YYYY-MM-DD", "maxDays"?}   (imerg_final.py)
        {"product": "ecmwf", "mode": "daily"}   (ecmwf_forecast.py, its own run)
        {"product": "agera5_et0", "mode": "monthly" | "backfill", "month"?}  (agera5.py)
        {"product": "power_et0", "mode": "recent", "days": 1-60?}  (nasapower.py)
@@ -75,6 +76,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chirps_final  # noqa: E402
 import cloudwatch  # noqa: E402
 import imerg  # noqa: E402  (R4-D: IMERG Late, its own event)
+import imerg_final  # noqa: E402  (issue #1007: IMERG Final, its own event)
 import lease  # noqa: E402
 import manifest  # noqa: E402
 import polite  # noqa: E402
@@ -210,6 +212,10 @@ def handler(event, context=None, s3_client=None, opener=None, metrics=None, cloc
     if isinstance(event, dict) and event.get("product") == imerg.PRODUCT:
         return imerg.handle(event, context, s3_client=s3_client, opener=opener, metrics=metrics, today=today, clock=clock, sleep=sleep)
     # --- end IMERG Late ---
+    # --- IMERG Final (issue #1007): {"product": "imerg_final", "mode": "update"}, imerg_final.py ---
+    if isinstance(event, dict) and event.get("product") == imerg_final.PRODUCT:
+        return imerg_final.handle(event, context, s3_client=s3_client, opener=opener, metrics=metrics, today=today, clock=clock, sleep=sleep)
+    # --- end IMERG Final ---
     # --- era5l (issue #604 R4-A): its own submit-then-collect run, era5land.handler.
     # Event {"product": "era5l", "mode": "monthly" | "backfill", "month"?}.
     if isinstance(event, dict) and event.get("product") == era5land.PRODUCT:

@@ -1,9 +1,12 @@
-"""Write synthetic IMERG Late daily files in IMERG's real layout (issue #604 R4-D).
+"""Write synthetic IMERG daily files in IMERG's real layout (issue #604 R4-D; Final, issue #1007).
 
     ingest/.venv/bin/python ingest/fixtures/imerg/make_imerg_fixture.py [OUTDIR] [YYYY-MM-DD]
 
 Writes one global file, `3B-DAY-L.MS.MRG.3IMERG.<YYYYMMDD>-S000000-E235959.V07C.nc4`,
 for the day given (default 2024-10-01). Invented values, nothing real.
+IMERG Final's daily granules (`GPM_3IMERGDF`) have the same layout and
+variables; only the name differs (`3B-DAY.MS.MRG.…`, `file_name(day, tag,
+FINAL_PREFIX)`), so the fake serves both from the same field.
 
 The layout is GES DISC's `GPM_3IMERGDL` V07 daily NetCDF-4 (HDF5):
 
@@ -38,11 +41,14 @@ LAT0 = -89.95
 FILL = np.float32(-9999.9)
 EPOCH = dt.date(1970, 1, 1)
 VERSION_TAG = "V07C"
+#: The daily granule name's prefix: Late's (`GPM_3IMERGDL`) and Final's (`GPM_3IMERGDF`).
+LATE_PREFIX = "3B-DAY-L"
+FINAL_PREFIX = "3B-DAY"
 DEFAULT_DAY = dt.date(2024, 10, 1)
 
 
-def file_name(day: dt.date, tag: str = VERSION_TAG) -> str:
-    return f"3B-DAY-L.MS.MRG.3IMERG.{day:%Y%m%d}-S000000-E235959.{tag}.nc4"
+def file_name(day: dt.date, tag: str = VERSION_TAG, prefix: str = LATE_PREFIX) -> str:
+    return f"{prefix}.MS.MRG.3IMERG.{day:%Y%m%d}-S000000-E235959.{tag}.nc4"
 
 
 def lons() -> np.ndarray:

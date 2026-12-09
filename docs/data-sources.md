@@ -114,6 +114,7 @@ Every job that fetches from an upstream:
 | [era5-land](#era5-land) | ERA5-Land daily precipitation | built R4-A; off until `era5l_enabled` (the operator's CDS key first) | `cds.climate.copernicus.eu` (backfill too) | – | `ingest/era5land.py`, `infra/era5land.tf` |
 | [ecmwf-ens](#ecmwf-ens) | ECMWF open data ENS 15-day precipitation (0.1°) | built (R4-C); the copy's job on in production since 2026-11-01, no issue copied until #984 | `storage.googleapis.com` (bucket `ecmwf-open-data` only), then `ecmwf-forecasts.s3.eu-central-1.amazonaws.com` | `ecmwf_ens` | `ingest/ecmwf_forecast.py` (the copy), `ingest/ecmwf_qm_fit.py` (the fit), `backend/src/feeds/fromMirrorEcmwf.ts` (feeds read it) |
 | [imerg](#imerg) | IMERG Late V07 daily (GSMaP Gauge-NRT second) | the copy built (R4-D), off until `imerg_enabled` (needs the operator's Earthdata login or token) | `cmr.earthdata.nasa.gov`, `opendap.earthdata.nasa.gov`, `urs.earthdata.nasa.gov` (token API, stored login only) | – | `ingest/imerg.py`, `infra/imerg.tf` |
+| [imerg-final](#imerg-final) | IMERG Final daily, the whole record from 1998 (V07 to 2025-09-30, then V08 as published) | the copy built (issue #1007 items 1–2), off until `imerg_final_enabled` (needs IMERG Late's Earthdata secret); nothing reads it yet | `cmr.earthdata.nasa.gov`, `opendap.earthdata.nasa.gov`, `urs.earthdata.nasa.gov` (token API, stored login only) | – | `ingest/imerg_final.py`, `infra/imerg_final.tf` |
 | [sanlc](#sanlc) | SANLC orchard and vine classes | built R5-D; blocked in production until its terms are recorded (synthetic grid in dev, CI and e2e) | `egis.environment.gov.za` | `crop_type_dataset` | `pnpm import:crop-types` |
 | [agera5](#agera5) | AgERA5 v2.0 daily FAO-56 reference ET | built R5-E; the copy's job off in production until `agera5_enabled` (the CDS key is ERA5-Land's) | `cds.climate.copernicus.eu` | `agera5_et0` | `ingest/agera5.py` (the copy), `backend/src/feeds/fromMirrorEt0.ts` (feeds read it), `infra/agera5.tf` |
 | [nasa-power](#nasa-power) | NASA POWER daily weather, our FAO-56 ET₀ from it (AgERA5's fallback) | built R5-E; off until `power_et0_enabled` | `power.larc.nasa.gov` | – (read by `agera5_et0` feeds) | `ingest/nasapower.py`, `ingest/fao56.py`, `infra/agera5.tf` |
@@ -1005,6 +1006,75 @@ the worker. Off by default (`ET_OBSERVATIONS=off`, Terraform
   week or so; GSMaP Gauge-NRT (commercial use allowed with credit, FTP
   after registration) is the second near-real-time option if IMERG stops.
 - **Owner:** the operator; code `ingest/imerg.py`, `infra/imerg.tf`.
+
+### imerg-final
+
+- **Source:** NASA GPM IMERG **Final** Run, daily, `GPM_3IMERGDF`, the
+  gauge-adjusted run (GPCC's monthly gauge analysis goes in), 0.1° grid.
+  **Version 07** (DOI 10.5067/GPM/IMERGDF/DAY/07, CMR concept
+  `C2723754864-GES_DISC`) covers **1998-01-01 to 2025-09-30** (CMR's
+  collection `TemporalExtents`, read 2026-12-09) and stops there: NASA ended
+  the V07 Final record at September 2025 because its parent products
+  (CORRA, GPROF) moved to V08, and running V07 code on V08 inputs could put
+  a break in the record
+  ([GPM, IMERG V08 Transition Schedule](https://gpm.nasa.gov/data/news/imerg-v08-transition-schedule),
+  dated 2026-04-28, read 2026-12-09). **V08 Final** reprocesses the record
+  from January 1998 "with the usual 4-month latency"; that page planned it
+  for summer 2026, and Earthdata's transition alert ([imerg](#imerg)) says
+  "fall 2026". CMR lists no `GPM_3IMERGDF` version 08 collection yet
+  (`collections.umm_json?short_name=GPM_3IMERGDF&version=08`: 0 hits, read
+  2026-12-09). One NetCDF-4 file a day,
+  `3B-DAY.MS.MRG.3IMERG.YYYYMMDD-S000000-E235959.V07B.nc4` (CMR's granule
+  records for 2025-09-29 and -30, read 2026-12-09), the same variables and
+  layout as Late's ([imerg](#imerg)): `precipitation(time, lon, lat)`,
+  mm/day.
+- **Hosts:** the same as [imerg](#imerg): `cmr.earthdata.nasa.gov` (the
+  granule search, no sign-in, oldest first) and `opendap.earthdata.nasa.gov`
+  (each granule's one `OPENDAP DATA` link in CMR's `RelatedUrls`,
+  `https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.…V07B.nc4`,
+  read 2026-12-09), with `urs.earthdata.nasa.gov`'s token API when the
+  login is stored. The same Earthdata secret and token as Late.
+- **Licence:** as [imerg](#imerg): NASA's data use guidance says data from
+  a NASA-led mission is CC0 unless marked otherwise, and GPM is NASA-led;
+  commercial use allowed. We attribute as CC BY would ask, as for Late.
+- **Attribution:** "Huffman, G.J., E.F. Stocker, D.T. Bolvin, E.J. Nelkin,
+  J. Tan (2023), GPM IMERG Final Precipitation L3 1 day 0.1 degree x 0.1
+  degree V07, Greenbelt, MD, Goddard Earth Sciences Data and Information
+  Services Center (GES DISC), accessed [date], doi:10.5067/GPM/IMERGDF/DAY/07."
+  (CMR's collection citation, release date 2023-07-12, read 2026-12-09.) V08
+  gets its own citation when its collection is published; series will be
+  labelled `IMERG Final` with the day's version, as Late's are, when a later
+  item of #1007 reads them.
+- **Contact:** as [imerg](#imerg) (GES DISC user services, the Earthdata
+  forum).
+- **Access pattern:** the mirror-ingest Lambda, `{"product":"imerg_final","mode":"update"}`:
+  each run continues after the newest day held (the manifest's
+  `finalThrough`), one CMR search per 64 granules (oldest first), then for
+  each day not held from the same granule one OPeNDAP DAP4 request for
+  region D1 only (310 × 275 cells, ~0.2 MB instead of the ~26 MB global
+  file), into Zarr `imerg_final` (0.1°, finals layout from 1998), written a
+  month at a time. The backfill of the whole record (~10,100 days) is the
+  same event repeated in 15-minute runs, about 300–450 days each, every 20
+  minutes while `imerg_final_backfill` is on; then once a day, which adds
+  each month as Final publishes it (~3.5 months after the month). A
+  reprocessing (a new minor letter, or V08's record from 1998) is taken by a
+  re-walk the operator starts (`"from": "1998-01-01"`), which asks again
+  only for the days whose granule changed. The manifest records each day's
+  `version` (`V07`, `V08`). **Which run a reader takes for a day:** Final
+  when `imerg_final` holds that day, else Late when `imerg_late` holds it
+  ([architecture.md § Data feeds](./architecture.md#data-feeds)); the engine
+  and feeds reading Final are later items of #1007.
+- **Limits we keep to:** about 1 request a second, one at a time (one run
+  per product, the lease): at most ~3,600 an hour while backfilling, ~10,500
+  requests for the whole record, then a few dozen a month. A 403 or 401
+  stops the run with no retry and writes its own same-day marker
+  (`ingest-state/imerg_final/refused.json`; Late's is separate). As for
+  Late, we have found no published GES DISC rate limit for OPeNDAP; if GES
+  DISC asks us to slow down, the backfill schedule is the knob.
+- **Fallback:** IMERG Late for the days it still holds, CHIRPS finals and
+  ERA5-Land for the record; the backfill resumes where it stopped.
+- **Owner:** the operator; code `ingest/imerg_final.py`,
+  `infra/imerg_final.tf`.
 
 ### ecmwf-ens
 
