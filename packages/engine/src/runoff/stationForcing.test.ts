@@ -197,6 +197,31 @@ describe('a land unit on its station', () => {
 		expect(sa.days.gaugeMap + sa.days.unitChirps).toBe(DAYS);
 	});
 
+	it('"Level CHIRPS to the MAP only" (levelOnly, engine 1.125.0): A’s gaps read its CHIRPS × one level factor; B, unticked, keeps its monthly factors', () => {
+		const base = input();
+		const x = { ...base, settings: { ...base.settings, rainStations: { ...base.settings.rainStations!, units: { ...base.settings.rainStations!.units!, A: { stationId: 'S', levelOnly: true } } } } };
+		const out = runModel(x);
+		const rec = checkedStationRecord(settingsOf(x), x.series, 'S')!.record.values;
+		const chA = x.series['rain_chirps_mm@A']!.values as number[];
+		const fit = out.summary.stations!.pairings.find((p) => p.stationId === 'S' && p.areaId === 'A')!;
+		const fitB = out.summary.stations!.pairings.find((p) => p.stationId === 'S' && p.areaId === 'B')!;
+		expect(fit.levelled).toMatchObject({ chosen: true, levelMm: 900 });
+		expect(fitB.levelled ?? null).toBeNull();
+		expect(fitB.months.some((m) => m.fitted)).toBe(true);
+		const k = fit.levelled!.factor;
+		const a = col(out, 'rain_unit', 'A');
+		let gaps = 0;
+		for (let t = 0; t < DAYS; t++)
+			if (rec[t] == null && chA[t] != null && !(t >= day(UNRELIABLE[0]) && t <= day(UNRELIABLE[1]))) {
+				expect(a[t]).toBe(chA[t]! * k);
+				gaps++;
+			}
+		expect(gaps).toBeGreaterThan(0);
+		expect(out.summary.warnings.some((w) => w.includes('levelled to the MAP as its rain settings choose'))).toBe(true);
+		// A resumed run pins the chosen level to the bit.
+		for (const at of [0, 400]) expect(checkResume(x, at)).toBeNull();
+	});
+
 	it('scaleToMap false runs the station as it is; a clamped ratio warns', () => {
 		const x = catchment({ unitRain: PER_UNIT, rainStations: { units: { A: { stationId: 'S', scaleToMap: false }, C: { stationId: 'S' } }, sites: SITES } });
 		x.model.nodes.find((n) => n.id === 'C')!.mapMm = 9000;

@@ -194,7 +194,12 @@ export interface PairingArea {
 	chirps: DailySeries | null | undefined;
 	ratio: number;
 	stationMapMm?: number | null;
+	/** The area's assignment chose "Level CHIRPS to the MAP only" (RainStationAssignment.levelOnly, engine ≥ 1.125.0, issue #1006). */
+	levelOnly?: boolean;
 }
+
+/** StationPairingLevel.why when the area's assignment chose the level rather than a pairing too short to fit (issue #1006). */
+export const LEVEL_CHOSEN_WHY = 'chosen in the area’s rain settings (Level CHIRPS to the MAP only)';
 
 /**
  * The level a pairing too short to fit takes the area's CHIRPS to (see the header), or why it can't: a string when the
@@ -267,14 +272,23 @@ export function fitStationPairing(
 			: c!.years < STATION_PAIRING_MIN_YEARS
 				? `the station and ${chirpsName} have ${c!.years} complete calendar ${c!.years === 1 ? 'year' : 'years'} in common (every day a reading in both), fewer than ${STATION_PAIRING_MIN_YEARS}: ${whyTooFew(stationSpan, chirpsSpan, chirpsName, c!.years)}`
 				: null;
-	// Too short to fit (or no station record): the level the area's CHIRPS is brought to instead (see the header).
+	// Too short to fit (or no station record), or levelled by choice (levelOnly, issue #1006): the level the area's
+	// CHIRPS is brought to instead (see the header).
 	const levelMm = Number.isFinite(area.stationMapMm) && (area.stationMapMm as number) > 0 ? (area.stationMapMm as number) * r : null;
-	const levelled = () => (refused && chirps ? levelOf(chirps, levelMm, settings.unitRain?.mapPeriod ?? DEFAULT_UNIT_MAP_PERIOD, refused) : null);
+	const levelAt = (why: string) => {
+		const l = chirps ? levelOf(chirps, levelMm, settings.unitRain?.mapPeriod ?? DEFAULT_UNIT_MAP_PERIOD, why) : null;
+		return l !== null && typeof l !== 'string' && why === LEVEL_CHOSEN_WHY ? { ...l, chosen: true } : l;
+	};
+	// A chosen level that can't be computed (no station MAP, no complete CHIRPS year) falls back to the monthly fit.
+	const chosenLevel = refused === null && area.levelOnly === true ? levelAt(LEVEL_CHOSEN_WHY) : null;
+	const chosenFails = typeof chosenLevel === 'string' ? chosenLevel : null;
+	const levelWhy = refused ?? (chosenLevel !== null && !chosenFails ? LEVEL_CHOSEN_WHY : null);
+	const levelled = () => (levelWhy ? levelAt(levelWhy) : null);
 
 	// A pinned pairing a fit would find too short (a resumed, outlook or ensemble run of a levelled one): its factors
 	// are the level, not a monthly fit of the short record, so its months say they weren't fitted, and it carries
 	// `levelled` when the pins are that level's factor.
-	if (pinned && refused && chirps) {
+	if (pinned && levelWhy && chirps) {
 		const level = levelled();
 		const lv = level !== null && typeof level !== 'string' && pinned.every((k) => k === level.factor) ? level : null;
 		const months: UnitRainReferenceMonth[] = pinned.map((factor, m) => ({
@@ -292,15 +306,19 @@ export function fitStationPairing(
 	}
 
 	if (!pinned) {
-		if (refused) {
+		if (levelWhy) {
 			const level = levelled();
-			if (level === null || typeof level === 'string') {
+			if (refused && (level === null || typeof level === 'string')) {
 				warnings.push(`${who} is refused: ${refused}${typeof level === 'string' ? `, and its CHIRPS can’t be levelled instead: ${level}` : ''}. Its CHIRPS isn’t corrected against it`);
 				return { ...base, refused, pinned: false, months: [], ...(typeof level === 'string' ? { notLevelled: level } : {}) };
 			}
+			if (level === null || typeof level === 'string') throw new Error('unreachable: a chosen level is computed before it is used');
 			const yrs = `${level.years.length} complete calendar ${level.years.length === 1 ? 'year' : 'years'}${level.inPeriod ? ' of the MAP period' : ''}`;
+			const how = `× ${fmt(level.factor)} in every month (${Math.round(level.levelMm)} ÷ ${Math.round(level.chirpsMeanMm)} mm, the station days’ level ÷ the CHIRPS mean annual rain over ${yrs})`;
 			warnings.push(
-				`${who} can’t be fitted (${refused}), so its CHIRPS is levelled instead of bias-corrected: × ${fmt(level.factor)} in every month (${Math.round(level.levelMm)} ÷ ${Math.round(level.chirpsMeanMm)} mm, the station days’ level ÷ the CHIRPS mean annual rain over ${yrs})`
+				refused
+					? `${who} can’t be fitted (${refused}), so its CHIRPS is levelled instead of bias-corrected: ${how}`
+					: `${who}: its CHIRPS is levelled to the MAP as its rain settings choose (Level CHIRPS to the MAP only), not bias-corrected month by month: ${how}`
 			);
 			if (!level.inPeriod && level.years.length < UNIT_MAP_MIN_YEARS)
 				warnings.push(`${who}: the CHIRPS mean annual rain it is levelled by averages only ${yrs}, fewer than ${UNIT_MAP_MIN_YEARS}`);
@@ -342,6 +360,7 @@ export function fitStationPairing(
 		};
 	});
 	if (!pinned) {
+		if (chosenFails) warnings.push(`${who}: its rain settings choose to level its CHIRPS to the MAP only, but it can’t be levelled (${chosenFails}), so it is bias-corrected month by month as usual`);
 		const short = months.filter((x) => !x.fitted);
 		if (short.length)
 			warnings.push(
@@ -352,7 +371,7 @@ export function fitStationPairing(
 			if (w) warnings.push(w);
 		}
 	}
-	return { ...base, refused: null, pinned: !!pinned, months };
+	return { ...base, refused: null, pinned: !!pinned, months, ...(chosenFails ? { notLevelled: chosenFails } : {}) };
 }
 
 /** The factor of `epochDay`'s calendar month (a levelled pairing's one factor in every month); null when the pairing is refused. */

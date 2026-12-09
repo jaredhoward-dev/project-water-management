@@ -79,6 +79,7 @@ export function pairingFactorsText(p: Pick<StationPairingFit, 'refused' | 'month
  */
 export function pairingPeriodText(p: Pick<StationPairingFit, 'fitFrom' | 'fitTo' | 'commonYears' | 'levelled'>): string {
 	// A pairing too short to fit (engine ≥ 1.124.0): its shared days fed no fit.
+	if (p.levelled?.chosen) return 'not fitted: levelled to the MAP by choice';
 	if (p.levelled) return `not fitted: ${p.commonYears === 1 ? '1 complete year' : `${fmtNum(p.commonYears)} complete years`} in common, too few`;
 	if (!p.fitFrom || !p.fitTo) return '–';
 	return `${p.fitFrom} to ${p.fitTo}; ${p.commonYears === 1 ? '1 complete year' : `${fmtNum(p.commonYears)} complete years`} (accumulations counted)`;
@@ -113,8 +114,13 @@ export function stationNotes(s: Pick<StationsResult, 'pairings' | 'catchment' | 
 			);
 		else if (p.levelled)
 			out.push(
-				`${p.stationName}: its CHIRPS pairing for ${area} couldn’t be fitted (${p.levelled.why}), so ${area}’s CHIRPS is levelled to the MAP instead (× ${fmtNum(p.levelled.factor, 3, true)} every month), not bias-corrected month by month.`
+				p.levelled.chosen
+					? `${p.stationName}: ${area}’s CHIRPS is levelled to the MAP (× ${fmtNum(p.levelled.factor, 3, true)} every month) as its rain settings choose (Level CHIRPS to the MAP only), not bias-corrected month by month.`
+					: `${p.stationName}: its CHIRPS pairing for ${area} couldn’t be fitted (${p.levelled.why}), so ${area}’s CHIRPS is levelled to the MAP instead (× ${fmtNum(p.levelled.factor, 3, true)} every month), not bias-corrected month by month.`
 			);
+		else if (p.notLevelled)
+			// Level to the MAP only was ticked but nothing to level to (engine ≥ 1.125.0): the monthly fit ran instead.
+			out.push(`${p.stationName}: ${area} is set to level its CHIRPS to the MAP only, but it can’t be levelled (${p.notLevelled}), so it is bias-corrected month by month.`);
 	}
 	for (const a of stationAreas(s)) {
 		if (a.clamped) out.push(`${a.name}: the MAP ratio ${fmtNum(a.ownRatio, 2, true)} was held at the ${AREAL_RAIN_FACTOR_MIN}–${AREAL_RAIN_FACTOR_MAX} bound; check its MAP and ${a.stationName}’s.`);

@@ -19,6 +19,8 @@ export interface CatchmentStationRow {
 	scale: boolean;
 	/** The station correcting the catchment's CHIRPS: the assignment's, else its own station. */
 	correctAgainst: string | null;
+	/** "Level CHIRPS to the MAP only" (issue #1006): ticked = levelOnly stored. */
+	levelOnly: boolean;
 	/** The patching priority as the pull-downs hold it: [`chirps`] by default; [] without a station. */
 	patch: PatchValue[];
 }
@@ -32,6 +34,7 @@ export function catchmentStationRow(rs: RainStationSettings | null | undefined, 
 		missing: !!assignment && !station,
 		scale: assignment?.scaleToMap !== false,
 		correctAgainst: assignment ? (assignment.correctAgainst ?? assignment.stationId) : null,
+		levelOnly: assignment?.levelOnly === true,
 		patch: assignment ? patchValues(patchOf(assignment)) : []
 	};
 }
@@ -64,6 +67,14 @@ export function withCatchmentScale(rs: RainStationSettings | null | undefined, s
 	if (!a) return rs ?? null;
 	const { scaleToMap: _s, ...rest } = a;
 	return tidyStations({ ...rs, catchment: scale ? rest : { ...rest, scaleToMap: false } });
+}
+
+/** The setting with the catchment's "Level CHIRPS to the MAP only" set (issue #1006). Unticked is the default, so it stores none. */
+export function withCatchmentLevelOnly(rs: RainStationSettings | null | undefined, on: boolean): RainStationSettings | null {
+	const a = rs?.catchment;
+	if (!a) return rs ?? null;
+	const { levelOnly: _l, ...rest } = a;
+	return tidyStations({ ...rs, catchment: on ? { ...rest, levelOnly: true } : rest });
 }
 
 /** The setting with the station that corrects the catchment's CHIRPS ('' / null / its own station: the default, stored as none). */

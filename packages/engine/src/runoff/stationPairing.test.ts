@@ -16,7 +16,7 @@ import {
 	type RainStationInputs,
 	type RainStationSettings
 } from '../project';
-import { fitStationPairing, pairingFactorOn } from './stationPairing';
+import { fitStationPairing, LEVEL_CHOSEN_WHY, pairingFactorOn } from './stationPairing';
 
 const daysBetween = (a: string, b: string) => toEpochDay(b) - toEpochDay(a);
 // A CHIRPS-like record: a wet day every 4th (2 mm) and every 13th (30 mm), wetter Oct–Mar.
@@ -49,6 +49,7 @@ function pairing(
 		areaId?: string | null;
 		extra?: Record<string, DailySeries>;
 		stationMapMm?: number | null;
+		levelOnly?: boolean;
 	} = {}
 ) {
 	const start = opts.start ?? '2015-01-01';
@@ -60,7 +61,7 @@ function pairing(
 	const warnings: string[] = [];
 	const areaId = opts.areaId === undefined ? 'U' : opts.areaId;
 	const fit = fitStationPairing(
-		{ settings: opts.settings ?? settingsWith(opts.rainStations ?? null), series, stations: STATIONS, stationId: 'S1', area: { id: areaId, name: areaId === null ? 'the catchment' : 'Unit U', chirps: { startDate: start, values: chirps }, ratio: opts.ratio ?? 1, stationMapMm: opts.stationMapMm ?? null } },
+		{ settings: opts.settings ?? settingsWith(opts.rainStations ?? null), series, stations: STATIONS, stationId: 'S1', area: { id: areaId, name: areaId === null ? 'the catchment' : 'Unit U', chirps: { startDate: start, values: chirps }, ratio: opts.ratio ?? 1, stationMapMm: opts.stationMapMm ?? null, levelOnly: opts.levelOnly } },
 		warnings
 	);
 	return { fit, warnings, chirps, station, start };
@@ -623,5 +624,42 @@ describe('fitStationPairing: a pairing too short to fit is levelled to the MAP (
 		const q = pin(new Array(12).fill(1.1)).fit;
 		expect(q.levelled ?? null).toBeNull();
 		expect(q.months.every((m) => m.factor === 1.1 && !m.fitted)).toBe(true);
+	});
+});
+
+describe('fitStationPairing: "Level CHIRPS to the MAP only" (levelOnly, engine 1.125.0, issue #1006)', () => {
+	it('six complete years in common: unticked fits monthly factors; ticked levels to the MAP instead, said as chosen', () => {
+		const fitted = pairing({ stationMapMm: 700 }).fit;
+		expect(fitted.levelled ?? null).toBeNull();
+		expect(fitted.months.some((m) => m.fitted)).toBe(true);
+		const { fit, warnings } = pairing({ stationMapMm: 700, levelOnly: true });
+		expect(fit.refused).toBeNull();
+		expect(fit.levelled).toMatchObject({ why: LEVEL_CHOSEN_WHY, chosen: true, levelMm: 700, years: [2015, 2016, 2017, 2018, 2019, 2020] });
+		expect(fit.months.every((m) => m.factor === fit.levelled!.factor && !m.fitted && m.ownFactor === null)).toBe(true);
+		expect(warnings.some((w) => w.includes('levelled to the MAP as its rain settings choose'))).toBe(true);
+		expect(warnings.some((w) => w.includes('can’t be fitted'))).toBe(false);
+	});
+
+	it('too few years and ticked: levelled for the short record, not marked chosen', () => {
+		const { fit } = pairing({ end: '2019-01-01', stationMapMm: 700, levelOnly: true });
+		expect(fit.levelled!.chosen).toBeUndefined();
+		expect(fit.levelled!.why).toMatch(/4 complete calendar years in common/);
+	});
+
+	it('ticked but nothing to level to (no station MAP): the monthly fit as usual, with a warning and notLevelled', () => {
+		const { fit, warnings } = pairing({ levelOnly: true });
+		expect(fit.refused).toBeNull();
+		expect(fit.levelled ?? null).toBeNull();
+		expect(fit.months.some((m) => m.fitted)).toBe(true);
+		expect(fit.notLevelled).toBe('the station has no MAP to level its CHIRPS to');
+		expect(warnings.some((w) => w.includes('choose to level its CHIRPS to the MAP only, but it can’t be levelled') && w.includes('bias-corrected month by month as usual'))).toBe(true);
+	});
+
+	it('pinned to the chosen level (a resumed run): reported levelled and chosen, months not fitted', () => {
+		const k = pairing({ stationMapMm: 700, levelOnly: true }).fit.levelled!.factor;
+		const p = pairing({ stationMapMm: 700, levelOnly: true, rainStations: { pinnedFactors: { [stationPairingKey('S1', 'U')]: new Array(12).fill(k) } } }).fit;
+		expect(p).toMatchObject({ refused: null, pinned: true });
+		expect(p.levelled).toMatchObject({ factor: k, chosen: true });
+		expect(p.months.every((m) => !m.fitted)).toBe(true);
 	});
 });

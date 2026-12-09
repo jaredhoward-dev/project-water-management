@@ -65,6 +65,8 @@ const Assignment = z
 		stationId,
 		scaleToMap: z.boolean().optional(),
 		correctAgainst: stationId.nullable().optional(),
+		// "Level CHIRPS to the MAP only" (engine ≥ 1.125.0, issue #1006): absent = the monthly bias correction when it can be fitted.
+		levelOnly: z.boolean().optional(),
 		patch: z.array(PatchSource).max(RAIN_PATCH_MAX, `rainfall stations: at most ${RAIN_PATCH_MAX} sources to patch a station’s gaps from`).nullable().optional()
 	})
 	.strict()
