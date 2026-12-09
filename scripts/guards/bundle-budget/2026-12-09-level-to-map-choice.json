@@ -1,0 +1,4 @@
+{
+	"addKb": 1,
+	"why": "Issue #1006, the Level CHIRPS to the MAP only tick box on each station unit and the catchment station, its on/off descriptions and the chosen-level wording in the preview, rain panel and run notes: CI measured 2601 KB against 2600 on main @ f9c8ecf54 (+1 KB), no headroom left."
+}
