@@ -96,8 +96,7 @@
 	{:else}
 		<div class="area-head">
 		<p class="facts" data-testid="area-rain-days">
-			{sourceSummary(lines.source)}
-			{#if satelliteText}<span data-testid="area-rain-satellite">{satelliteText}</span>{/if}
+			{sourceSummary(lines.source)}{#if satelliteText}{' '}<span data-testid="area-rain-satellite">{satelliteText}</span>{/if}
 			{#if lines.refused}
 				The station pairing for its CHIRPS gaps is refused: {lines.refused}.{lines.notLevelled ? ` Its CHIRPS can’t be levelled to the MAP instead: ${lines.notLevelled}.` : ''}
 			{:else if lines.levelled}

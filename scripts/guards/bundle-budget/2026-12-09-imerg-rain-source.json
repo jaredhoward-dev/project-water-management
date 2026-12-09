@@ -1,4 +1,4 @@
 {
-	"addKb": 5,
-	"why": "Issue #1007: each land unit's satellite rain choice, its IMERG preview columns and run-results lines: measured 2606 KB locally with #1008 (+1 KB, its own entry) merged in, against 2600 on main @ f9c8ecf54 (+5 KB of its own), no headroom left."
+	"addKb": 6,
+	"why": "Issue #1007: each land unit's satellite rain choice, its IMERG preview columns and run-results lines: CI's build measured 2607 KB with #1008 (+1 KB, its own entry) on main @ f9c8ecf54 at 2600 + 1, so +6 KB of its own; a local build rounded it to 2606."
 }

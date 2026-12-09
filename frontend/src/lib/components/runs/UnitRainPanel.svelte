@@ -112,8 +112,7 @@
 							<th scope="row">{u.name}</th>
 							<td>
 								<span class="rule">{RULE_LABEL[u.rule] ?? u.rule}</span>
-								<span class="factor">{factorText(u)}{#if factorClamped(u)}{' '}<strong class="tag">held at the bound</strong>{:else if factorOutsideBand(u)}{' '}<strong class="tag">outside 0.5–2</strong>{/if}</span>
-								{#if satelliteCellText(u)}<span class="factor" data-testid="run-unit-rain-satellite">{satelliteCellText(u)}</span>{/if}
+								<span class="factor">{factorText(u)}{#if factorClamped(u)}{' '}<strong class="tag">held at the bound</strong>{:else if factorOutsideBand(u)}{' '}<strong class="tag">outside 0.5–2</strong>{/if}</span>{#if satelliteCellText(u)}{' '}<span class="factor" data-testid="run-unit-rain-satellite">{satelliteCellText(u)}</span>{/if}
 							</td>
 							<td class="num">{u.mapMm === null ? '–' : fmtNum(u.mapMm)}</td>
 							<td class="num">{fmtNum(u.rainMm, 0)}</td>
