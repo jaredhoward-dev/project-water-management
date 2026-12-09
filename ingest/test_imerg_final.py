@@ -383,6 +383,7 @@ class LeaseAndS3(Base):
             out = self.run_job(self.fake(), {"maxDays": 3}, s3_client=s3)
             self.assertEqual(out["copied"], 3)
             out = self.run_job(self.fake(v07=(START, D(1998, 1, 3)), final_v08=(START, D(1998, 1, 3))), {"from": "1998-01-01"}, s3_client=s3)
+        self.assertEqual((out["stopped"], out["copied"], out["walking"]), ("copied", 3, False))  # the V08 re-walk replaced all three days
         keys = s3.keys("bucket")
         self.assertIn("imerg_final/manifest.json", keys)
         self.assertTrue(any(k.startswith("imerg_final/c/0/") for k in keys))
