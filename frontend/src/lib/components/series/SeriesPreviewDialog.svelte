@@ -443,7 +443,7 @@
 					{:else if lines.levelled}
 						<!-- A pairing too short to fit (engine 1.124.0, model.md §2.4i): one factor, the station days' level ÷ the CHIRPS mean annual rain. -->
 						<p data-testid="preview-levelled">
-							{viewArea.name}’s CHIRPS can’t be bias-corrected against {stationNameOf(lines.correctAgainst)}: {lines.levelled.why}. Its CHIRPS is levelled to the MAP instead: × {fmtNum(lines.levelled.factor, 3)} in every
+							{#if lines.levelled.chosen}{viewArea.name}’s CHIRPS is levelled to the MAP, as its rain settings choose (Level CHIRPS to the MAP only), not bias-corrected against {stationNameOf(lines.correctAgainst)}: × {fmtNum(lines.levelled.factor, 3)} in every{:else}{viewArea.name}’s CHIRPS can’t be bias-corrected against {stationNameOf(lines.correctAgainst)}: {lines.levelled.why}. Its CHIRPS is levelled to the MAP instead: × {fmtNum(lines.levelled.factor, 3)} in every{/if}
 							month ({fmtNum(lines.levelled.levelMm, 0)} mm ÷ {fmtNum(lines.levelled.chirpsMeanMm, 0)} mm, the station days’ level ÷ the CHIRPS mean annual rain over {lines.levelled.years.length}
 							complete {lines.levelled.years.length === 1 ? 'year' : 'years'}{lines.levelled.inPeriod ? ' of the MAP period' : ''}{lines.levelled.clamped ? `, held at the bound from ${fmtNum(lines.levelled.ownFactor, 3)}` : ''}), so its gaps keep CHIRPS’s own season.
 						</p>

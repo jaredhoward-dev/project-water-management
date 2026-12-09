@@ -588,7 +588,7 @@ export function areaViewColumns(a: PreviewArea, stationName: (id: string) => str
 		stationScaled: `${station} adjusted to ${to} (× ${fmtNum(f.ratio, 3)})`,
 		chirpsRaw: `${name} CHIRPS raw`,
 		chirpsCorrected: lines.levelled
-			? `${name} CHIRPS levelled to ${a.nodeId === null ? 'the catchment’s' : `${a.name}’s`} MAP (× ${fmtNum(lines.levelled.factor, 3)}, too short to fit against ${against})`
+			? `${name} CHIRPS levelled to ${a.nodeId === null ? 'the catchment’s' : `${a.name}’s`} MAP (× ${fmtNum(lines.levelled.factor, 3)}, ${lines.levelled.chosen ? `chosen over bias correction against ${against}` : `too short to fit against ${against}`})`
 			: `${name} CHIRPS bias-corrected (f(m) against ${against})`,
 		rainUsed: `${name} rain used`,
 		source: `${name} rain used from`

@@ -1348,6 +1348,15 @@ export interface RainStationAssignment {
 	 * the main station.
 	 */
 	patch?: RainPatchSource[] | null;
+	/**
+	 * "Level CHIRPS to the MAP only" (engine ≥ 1.125.0, issue #1006): the
+	 * area's CHIRPS is levelled to the station days' level (one factor every
+	 * month, StationPairingLevel) even when it has STATION_PAIRING_MIN_YEARS
+	 * in common with `correctAgainst`, instead of the monthly bias factors.
+	 * Absent / false = the monthly fit when there are enough years. A level
+	 * that can't be computed falls back to the monthly fit, with a warning.
+	 */
+	levelOnly?: boolean;
 }
 
 /** Complete calendar years a station and the CHIRPS it corrects need in common for a pairing (issue #553; the area's CHIRPS since 1.105.0, issue #612): fewer refuses it. */
@@ -4416,8 +4425,10 @@ export interface StationPairingFit {
 
 /** StationPairingFit.levelled: why the pairing wasn't fitted, and the one factor the area's CHIRPS takes instead. */
 export interface StationPairingLevel {
-	/** Why the monthly factors couldn't be fitted (what refused the pairing before engine 1.124.0). */
+	/** Why the monthly factors couldn't be fitted (what refused the pairing before engine 1.124.0), or LEVEL_CHOSEN_WHY. */
 	why: string;
+	/** Levelled because the area's rain settings chose it (RainStationAssignment.levelOnly, engine ≥ 1.125.0), not for too few years. */
+	chosen?: boolean;
 	/** The level the gaps are brought to: the station's MAP × the ratio (mm/year). */
 	levelMm: number;
 	/** The area's CHIRPS mean annual rain over `years` (mm/year). */

@@ -152,6 +152,17 @@ describe('station helpers', () => {
 		expect(stationNotes(stations({ pairings: [p] }))).toEqual([
 			'Logger: its CHIRPS pairing for Upper couldn’t be fitted (the station and "Upper"’s CHIRPS have 0 complete calendar years in common), so Upper’s CHIRPS is levelled to the MAP instead (× 1.25 every month), not bias-corrected month by month.'
 		]);
+		// Chosen in the area's rain settings (engine ≥ 1.125.0, issue #1006), with years enough to fit.
+		const chosen = { ...p, commonYears: 12, levelled: { ...levelled, why: 'chosen in the area’s rain settings (Level CHIRPS to the MAP only)', chosen: true } };
+		expect(pairingPeriodText(chosen)).toBe('not fitted: levelled to the MAP by choice');
+		expect(stationNotes(stations({ pairings: [chosen] }))).toEqual([
+			'Logger: Upper’s CHIRPS is levelled to the MAP (× 1.25 every month) as its rain settings choose (Level CHIRPS to the MAP only), not bias-corrected month by month.'
+		]);
+		// Ticked but nothing to level to: the monthly fit ran, and the note says why.
+		const fellBack = pairing({ stationName: 'Logger', areaId: 'u1', areaName: 'Upper', notLevelled: 'the station has no MAP to level its CHIRPS to' });
+		expect(stationNotes(stations({ pairings: [fellBack] }))).toEqual([
+			'Logger: Upper is set to level its CHIRPS to the MAP only, but it can’t be levelled (the station has no MAP to level its CHIRPS to), so it is bias-corrected month by month.'
+		]);
 		const refused = pairing({ stationName: 'Logger', areaId: 'u1', areaName: 'Upper', refused: 'too short', notLevelled: 'the station has no MAP to level its CHIRPS to', months: [] });
 		expect(stationNotes(stations({ pairings: [refused] }))).toEqual([
 			'Logger: its CHIRPS pairing for Upper was refused (too short; its CHIRPS can’t be levelled to the MAP instead: the station has no MAP to level its CHIRPS to), so its CHIRPS doesn’t patch that area’s gaps.'

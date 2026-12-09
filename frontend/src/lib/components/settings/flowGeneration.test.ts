@@ -35,6 +35,8 @@ import {
 	withUnitCorrectAgainst,
 	withUnitPatch,
 	withUnitScale,
+	withUnitLevelOnly,
+	type UnitNode,
 	withUnitChirps,
 	withUnitStation,
 	withUnitsDriver,
@@ -364,5 +366,24 @@ describe('the catchment MAP (issue #612 follow-up)', () => {
 		// Without the nodes the mean is unknown, not missing.
 		expect(catchmentMapReadout(rs(), undefined, S)).toMatchObject({ unitsMean: undefined, inUse: undefined, noRatioWhy: null });
 		expect(catchmentMapReadout(rs(), mapped, null).noRatioWhy).toBeNull();
+	});
+});
+
+describe('withUnitLevelOnly (issue #1006)', () => {
+	it('stores the tick as levelOnly on that unit only, unticking stores none, and the row reads it', () => {
+		const rs = { units: { a: { stationId: 's' }, b: { stationId: 's' } } };
+		const on = withUnitLevelOnly(rs, 'a', true);
+		expect(on).toEqual({ units: { a: { stationId: 's', levelOnly: true }, b: { stationId: 's' } } });
+		expect(withUnitLevelOnly(on, 'a', false)).toEqual(rs);
+		expect(withUnitLevelOnly(rs, 'nobody', true)).toBe(rs);
+		const nodes = [
+			{ id: 'a', name: 'A', kind: 'farm', areaKm2: 1, mapMm: 600 },
+			{ id: 'b', name: 'B', kind: 'farm', areaKm2: 1, mapMm: 600 }
+		] as unknown as UnitNode[];
+		const rows = unitStationRows(nodes, on, [{ id: 's', name: 'S', mapMm: 600 } as never]);
+		expect(rows.map((r) => [r.unit.id, r.levelOnly])).toEqual([
+			['a', true],
+			['b', false]
+		]);
 	});
 });

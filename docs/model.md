@@ -3626,7 +3626,29 @@ falls in a year. The station's MAP is a long-term figure (a map grid's, or
 the area's own) that doesn't depend on the station's short record. Test:
 `stationForcing.test.ts` (a unit on a four-year station takes its CHIRPS ×
 k before the record and its year totals sit at its MAP; the catchment the
-same; no station MAP: refused as before; a resumed run pins k to the bit). A pairing is fitted once per run for each (correcting station, area)
+same; no station MAP: refused as before; a resumed run pins k to the bit).
+
+**Level CHIRPS to the MAP only** (engine ≥ 1.125.0; the operator,
+2026-12-09, issue #1006). An area's assignment may tick `levelOnly`
+(`RainStationAssignment.levelOnly`, stored only when ticked): its CHIRPS
+is then levelled by the same k even when the station and the CHIRPS share
+5 or more complete years, and no monthly factors are fitted. `levelled.why`
+is `LEVEL_CHOSEN_WHY` and `levelled.chosen` is true, so every reader says
+it was chosen, not too short. With fewer than 5 years the pairing is
+levelled for that reason, as above, and not marked chosen. A tick that
+can't be honoured (no station MAP, no complete CHIRPS year, a 0 mm mean)
+falls back to the monthly fit, with a warning and `notLevelled` saying why.
+A pinned run (a snapshot, an outlook or ensemble member) reports a chosen
+level as levelled and chosen, its months not fitted. Ticking or unticking
+changes the factors, so a fit made before reads "Forcing changed since fit".
+Test: `stationPairing.test.ts` (six complete years: unticked fits monthly,
+ticked levels; ticked with four years: levelled for the short record, not
+chosen; ticked without a station MAP: the monthly fit and a warning; pinned
+to the chosen level: still levelled and chosen), `stationForcing.test.ts`
+(a ticked unit's gaps read its CHIRPS × k beside an unticked unit's
+monthly factors; a resumed run pins it to the bit).
+
+A pairing is fitted once per run for each (correcting station, area)
 whose patching priority has CHIRPS, so two units on one station get factors
 of their own; its factors are what a snapshot pins. Mass check
 (`stationPairing.test.ts`): on the shared days, Σ CHIRPS_a × f_a(*m*) per
