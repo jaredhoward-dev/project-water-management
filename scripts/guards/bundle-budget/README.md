@@ -1700,4 +1700,9 @@ ceilings still append here.
             worker 147.5 → 157.6 KB (+10.1), shared and CSS unchanged;
             nothing else landed in the map's chunks. Measured 446 → 458 KB
             locally (origin/main 446), headroom ~2 KB.
+2026-12-08  mapKb 460 → 470 KB (Dependabot #992, maplibre-gl 6.19.0 →
+            6.20.0). The package's own files, gzip: maplibre-gl.mjs
+            299.2 → 302.6 KB (+3.4), the worker 157.6 → 159.3 KB (+1.7),
+            shared and CSS unchanged. Measured 464 KB locally (CI 464),
+            headroom ~6 KB.
 ```
