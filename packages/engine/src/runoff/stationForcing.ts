@@ -125,11 +125,14 @@ function resolveAssignment(raw: unknown, where: string, warnings: string[]): Rai
 	}
 	if (a.scaleToMap !== undefined && typeof a.scaleToMap !== 'boolean') warnings.push(`rain stations: ${where}'s scaleToMap isn't true or false; scaling to MAP`);
 	if (a.correctAgainst != null && !isId(a.correctAgainst)) warnings.push(`rain stations: ${where}'s correctAgainst isn't a station id; correcting against its own station`);
+	if (a.levelOnly !== undefined && typeof a.levelOnly !== 'boolean') warnings.push(`rain stations: ${where}'s levelOnly isn't true or false; bias-correcting month by month`);
 	return {
 		stationId: a.stationId,
 		scaleToMap: typeof a.scaleToMap === 'boolean' ? a.scaleToMap : true,
 		correctAgainst: isId(a.correctAgainst) ? a.correctAgainst : a.stationId,
-		patch: resolvePatch(a.patch, a.stationId, where, warnings)
+		patch: resolvePatch(a.patch, a.stationId, where, warnings),
+		// Only when ticked, so an untouched assignment resolves exactly as before.
+		...(a.levelOnly === true ? { levelOnly: true } : {})
 	};
 }
 
@@ -248,7 +251,7 @@ export function stationContext(args: { settings: ProjectSettings; series: ModelI
 				const areaMap = areaId === null ? catchmentMapOf(rs, args.nodes).mapMm : usableMap(node?.mapMm);
 				const ratio = stationRatio(areaMap, map(id).mapMm, a?.scaleToMap !== false).ratio;
 				const chirps = (args.series as Record<string, DailySeries | undefined>)[areaId === null ? 'rain_chirps_mm' : unitRainSeriesKey('rain_chirps_mm', areaId)] ?? null;
-				fits.set(key, fitStationPairing({ settings: args.settings, series: args.series, stations, stationId: id, area: { id: areaId, name: node?.name ?? areaId ?? 'the catchment', chirps, ratio, stationMapMm: map(id).mapMm } }, warnings));
+				fits.set(key, fitStationPairing({ settings: args.settings, series: args.series, stations, stationId: id, area: { id: areaId, name: node?.name ?? areaId ?? 'the catchment', chirps, ratio, stationMapMm: map(id).mapMm, levelOnly: a?.levelOnly === true } }, warnings));
 			}
 			return fits.get(key)!;
 		},

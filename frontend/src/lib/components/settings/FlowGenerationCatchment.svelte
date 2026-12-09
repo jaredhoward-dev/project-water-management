@@ -19,6 +19,8 @@
 	import {
 		catchmentMapFormError,
 		catchmentMapReadout,
+		LEVEL_ONLY_OFF,
+		LEVEL_ONLY_ON,
 		MAP_MM_MAX,
 		MAP_MM_MIN,
 		PE_SOURCE_MAX,
@@ -28,7 +30,7 @@
 		type StationOption,
 		type UnitNode
 	} from './flowGeneration';
-	import { catchmentStationRow, withCatchmentCorrectAgainst, withCatchmentPatch, withCatchmentScale, withCatchmentStation } from './catchmentRainStation';
+	import { catchmentStationRow, withCatchmentCorrectAgainst, withCatchmentLevelOnly, withCatchmentPatch, withCatchmentScale, withCatchmentStation } from './catchmentRainStation';
 
 	let {
 		value = $bindable(),
@@ -144,6 +146,11 @@
 						<option value="">Its station ({row.station.name})</option>
 						{#each list.filter((st) => st.id !== row.station?.id) as st (st.id)}<option value={st.id}>{st.name}</option>{/each}
 					</select>
+					<label class="check">
+						<input type="checkbox" data-testid="flowgen-catchment-level-only" disabled={readonly} checked={row.levelOnly} onchange={(e) => (value = withCatchmentLevelOnly(value, e.currentTarget.checked))} />
+						Level CHIRPS to the MAP only
+					</label>
+					<span class="small muted">{row.levelOnly ? LEVEL_ONLY_ON : LEVEL_ONLY_OFF}</span>
 				</div>
 			{/if}
 		</div>

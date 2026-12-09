@@ -35,6 +35,9 @@
 		unitStationRows,
 		withStationSite,
 		withUnitCorrectAgainst,
+		withUnitLevelOnly,
+		LEVEL_ONLY_OFF,
+		LEVEL_ONLY_ON,
 		withUnitScale,
 		type PatchUsability,
 		type PatchValue,
@@ -316,6 +319,19 @@
 											<option value="">Its station ({r.station.name})</option>
 											{#each list.filter((s) => s.id !== r.station?.id) as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
 										</select>
+										<label class="check small block">
+											<input
+												type="checkbox"
+												data-testid="flowgen-level-only"
+												aria-label="Level CHIRPS to the MAP only: {r.unit.name}"
+												aria-describedby="{uid}-level-{r.unit.id}"
+												disabled={readonly}
+												checked={r.levelOnly}
+												onchange={(e) => (value = withUnitLevelOnly(value, r.unit.id, e.currentTarget.checked))}
+											/>
+											Level CHIRPS to the MAP only
+										</label>
+										<span class="small muted block" id="{uid}-level-{r.unit.id}">{r.levelOnly ? LEVEL_ONLY_ON : LEVEL_ONLY_OFF}</span>
 									{:else}
 										<span class="muted small">–</span>
 									{/if}

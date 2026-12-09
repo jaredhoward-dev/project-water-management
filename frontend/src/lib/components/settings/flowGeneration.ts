@@ -219,6 +219,20 @@ export function withUnitScale(rs: RainStationSettings | null | undefined, unitId
 	return tidyStations({ ...(rs ?? {}), units });
 }
 
+/** What the "Level CHIRPS to the MAP only" tick box does, ticked and not (issue #1006, model.md §2.4i). */
+export const LEVEL_ONLY_ON = 'One factor every month: the station’s level ÷ the CHIRPS mean annual rain, so the gaps keep CHIRPS’s own season.';
+export const LEVEL_ONLY_OFF = 'Monthly bias factors when the station and the CHIRPS share 5 complete years; levelled to the MAP when they share fewer.';
+
+/** The setting with a unit's "Level CHIRPS to the MAP only" set (issue #1006). Unticked is the default, so it stores none. */
+export function withUnitLevelOnly(rs: RainStationSettings | null | undefined, unitId: string, on: boolean): RainStationSettings | null {
+	const units = unitsOf(rs);
+	const a = units[unitId];
+	if (!a) return rs ?? null;
+	const { levelOnly: _l, ...rest } = a;
+	units[unitId] = on ? { ...rest, levelOnly: true } : rest;
+	return tidyStations({ ...(rs ?? {}), units });
+}
+
 /** The setting with the station that corrects a unit's CHIRPS on its station's gaps ('' / null / its own station: the default, stored as none). */
 export function withUnitCorrectAgainst(rs: RainStationSettings | null | undefined, unitId: string, stationId: string | null): RainStationSettings | null {
 	const units = unitsOf(rs);
@@ -347,6 +361,8 @@ export interface UnitStationRow<N extends UnitNode = UnitNode> {
 	scale: boolean;
 	/** The station correcting its CHIRPS: the assignment's, else its own station. */
 	correctAgainst: string | null;
+	/** "Level CHIRPS to the MAP only" (issue #1006): ticked = levelOnly stored. */
+	levelOnly: boolean;
 	ratio: ReturnType<typeof unitRatio>;
 	/** Why the station's rain isn't scaled although scaling is on: no MAP on one side. */
 	noRatioWhy: string | null;
@@ -378,6 +394,7 @@ export function unitStationRows<N extends UnitNode>(
 			missing: !!assignment && !station,
 			scale,
 			correctAgainst: assignment ? (assignment.correctAgainst ?? assignment.stationId) : null,
+			levelOnly: assignment?.levelOnly === true,
 			ratio: unitRatio(unit.mapMm, sMap, scale && !!station),
 			noRatioWhy,
 			patch: assignment ? patchValues(patchOf(assignment)) : []

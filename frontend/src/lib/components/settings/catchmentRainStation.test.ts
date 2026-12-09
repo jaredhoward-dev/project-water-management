@@ -1,7 +1,7 @@
 // catchmentRainStation.ts (issue #612 follow-up): the catchment's station and its patching priority as the form reads
 // and writes them, with the same stored defaults as a unit's. Invented ids only.
 import { describe, expect, it } from 'vitest';
-import { catchmentStationRow, withCatchmentCorrectAgainst, withCatchmentPatch, withCatchmentScale, withCatchmentStation } from './catchmentRainStation';
+import { catchmentStationRow, withCatchmentCorrectAgainst, withCatchmentLevelOnly, withCatchmentPatch, withCatchmentScale, withCatchmentStation } from './catchmentRainStation';
 import type { StationOption } from './flowGeneration';
 
 const S: StationOption = { id: 's', name: 'Station S', station: { mapMm: 600, mapSource: 'x', lat: null, lon: null } };
@@ -9,7 +9,7 @@ const T: StationOption = { id: 't', name: 'Station T', station: null };
 
 describe('catchmentStationRow', () => {
 	it('reads none as the rain series, a station with the default priority, and a deleted station as missing', () => {
-		expect(catchmentStationRow(null, [S, T])).toEqual({ assignment: null, station: null, missing: false, scale: true, correctAgainst: null, patch: [] });
+		expect(catchmentStationRow(null, [S, T])).toEqual({ assignment: null, station: null, missing: false, scale: true, correctAgainst: null, levelOnly: false, patch: [] });
 		expect(catchmentStationRow({ catchment: { stationId: 's' } }, [S, T])).toMatchObject({ station: S, missing: false, scale: true, correctAgainst: 's', patch: ['chirps'] });
 		expect(catchmentStationRow({ catchment: { stationId: 's', scaleToMap: false, patch: [{ source: 'station', stationId: 't' }, { source: 'chirps' }] } }, [S, T])).toMatchObject({
 			scale: false,
@@ -59,5 +59,15 @@ describe('withCatchmentScale and withCatchmentCorrectAgainst', () => {
 		expect(withCatchmentCorrectAgainst(withCatchmentCorrectAgainst(rs, 't'), '')).toEqual(rs);
 		expect(withCatchmentScale(null, false)).toBeNull();
 		expect(withCatchmentCorrectAgainst({ units: {} }, 't')).toEqual({ units: {} });
+	});
+
+	it('withCatchmentLevelOnly stores the tick as levelOnly and unticking stores none (issue #1006); the row reads it', () => {
+		const rs = { catchment: { stationId: 's' } };
+		const on = withCatchmentLevelOnly(rs, true);
+		expect(on).toEqual({ catchment: { stationId: 's', levelOnly: true } });
+		expect(catchmentStationRow(on, [{ id: 's', name: 'S' } as never]).levelOnly).toBe(true);
+		expect(catchmentStationRow(rs, [{ id: 's', name: 'S' } as never]).levelOnly).toBe(false);
+		expect(withCatchmentLevelOnly(on, false)).toEqual(rs);
+		expect(withCatchmentLevelOnly(null, true)).toBeNull();
 	});
 });

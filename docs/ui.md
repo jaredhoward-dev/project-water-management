@@ -8805,7 +8805,8 @@ two.
     named "for the catchment", the CHIRPS entry being the catchment's own
     CHIRPS), **Scale to catchment MAP** (on by default, stored as none) and
     **Gaps: CHIRPS corrected against** (*Its station* by default, stored as
-    none). Changing the station keeps the rest, less the new main station
+    none) with the same **Level CHIRPS to the MAP only** tick box as a
+    unit's (`withCatchmentLevelOnly`). Changing the station keeps the rest, less the new main station
     from the patching priority; *No station* removes the assignment, so a
     project that tries one and takes it away stores what it had. Below them,
     with a station (or a MAP already stored, which then says it isn't used
@@ -8888,7 +8889,15 @@ two.
     `settings/PatchChain.svelte`, shared with the catchment's station
     below. **Gaps: CHIRPS corrected
     against**, the station whose rain, at the unit's MAP, the unit's CHIRPS
-    is corrected against (*Its station* by default, stored as none). A unit
+    is corrected against (*Its station* by default, stored as none), and
+    under it the tick box **Level CHIRPS to the MAP only** (issue #1006,
+    engine ≥ 1.125.0; `levelOnly`, stored only when ticked; helper
+    `withUnitLevelOnly`) with a line saying what each state does (ticked:
+    one factor every month, the station's level ÷ the CHIRPS mean annual
+    rain; unticked: monthly bias factors with 5 complete years in common,
+    levelled to the MAP with fewer; [model.md §2.4i](./model.md)). The
+    preview, the Rain for each unit panel, the run's notes and pairing table
+    and the exports then say the level was chosen. A unit
     whose station was deleted says so in red and keeps its id until another
     is picked. Editors tick rows (or every row) and give the ticked units one
     driver with **Assign to the ticked units**, and, once a station is
