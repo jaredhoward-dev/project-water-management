@@ -147,7 +147,8 @@ export function unitSatellite(settings: Pick<ProjectSettings, 'unitRain'> | null
 	const chirps = all[unitRainSeriesKey('rain_chirps_mm', nodeId)];
 	const imerg = all[unitImergSeriesKey(nodeId)];
 	const imergSpan = span(imerg);
-	const base = { choice, imergFrom: imergSpan.from, imergTo: imergSpan.to };
+	const versions = imerg?.provenance?.version;
+	const base = { choice, imergFrom: imergSpan.from, imergTo: imergSpan.to, ...(typeof versions === 'string' && versions ? { imergVersions: versions } : {}) };
 	if (!imerg || imergSpan.from === null) {
 		return { series: chirps, summary: { ...base, ran: 'chirps', chirpsDays: countReadings(chirps), imergDays: 0, fillFactors: null } };
 	}

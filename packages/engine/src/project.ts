@@ -3378,7 +3378,8 @@ export interface DailySeries {
 	 * The product and version the values come from (time_series.product /
 	 * product_version, 032_series_provenance.sql); null = not recorded, absent
 	 * = not known here. The model never reads it: a run records it in its input
-	 * snapshot, for the run comparison and the fit record's forcing.
+	 * snapshot, for the run comparison and the fit record's forcing (and a unit's
+	 * IMERG's, in its satellite summary, for the run's data credits).
 	 */
 	provenance?: SeriesProvenance | null;
 	/**
@@ -4389,6 +4390,11 @@ export interface UnitSatelliteSummary {
 	fillFactors: number[] | null;
 	/** fillFactors' months that took the whole overlap's factor, or 1 with no overlap to fit (1-based). */
 	fillPooledMonths?: number[];
+	/**
+	 * The IMERG runs and versions the unit's IMERG was read from, as its input series' provenance names them
+	 * (`Final V07, Late V07`; backend runs/unitImergInput.ts), for the run's data credits; absent when not recorded.
+	 */
+	imergVersions?: string;
 }
 
 /** The per-unit output series under settings.unitRain `perUnit` (engine ≥ 1.78.0, docs/model.md §2.4h), one of each per land unit. */

@@ -192,16 +192,17 @@ export function rainCredits(
  * the products' own, never all-or-nothing. AgERA5 and NASA POWER when the
  * run's daily reference ET held their values on a day GR4J read
  * (`et0Products`, backend runs/execute.ts, et0ProductsRead). IMERG Final and
- * IMERG Late (V07) when a land unit read IMERG as its satellite rain
+ * IMERG Late when a land unit read IMERG as its satellite rain
  * (summary.unitRain.units[].satellite, engine ≥ 1.126.0, issue #1007): its
  * IMERG is Final where our copy holds the day, else Late, and the summary
- * keeps its days, not which run gave each, so both are credited.
+ * names the runs and versions its IMERG was read from (imergVersions), so each
+ * is credited; a summary without them credits both at V07.
  */
 export function runRainCredits(
 	run: {
 		summary?: {
 			gapRain?: { products: readonly { product: string; version: string | null; present: boolean }[] } | null;
-			unitRain?: { units?: readonly { satellite?: { ran: string; imergDays: number } | null }[] } | null;
+			unitRain?: { units?: readonly { satellite?: { ran: string; imergDays: number; imergVersions?: string } | null }[] } | null;
 		} | null;
 		forecastRainSource?: unknown;
 		forecastRainEcmwf?: unknown;
@@ -213,12 +214,27 @@ export function runRainCredits(
 	const et0 = et0ProductsOf(run.et0Products);
 	// A stored summary is JSON from whichever engine made the run: read defensively.
 	const units = run.summary?.unitRain?.units;
-	const unitImerg = Array.isArray(units) && units.some((u) => !!u?.satellite && u.satellite.ran !== 'chirps' && u.satellite.imergDays > 0);
+	const read = Array.isArray(units) ? units.flatMap((u) => (u?.satellite && u.satellite.ran !== 'chirps' && u.satellite.imergDays > 0 ? [u.satellite] : [])) : [];
+	// Each unit's IMERG names the runs and versions it read ("Final V07, Late V08"); one that doesn't (not recorded)
+	// credits both runs at V07, the version every day before the V08 transition is.
+	const finals = new Set<string>();
+	const lates = new Set<string>();
+	for (const s of read) {
+		const v = typeof s.imergVersions === 'string' ? s.imergVersions : '';
+		const f = [...v.matchAll(/Final (V\d{2})/g)].map((m) => m[1]!);
+		const l = [...v.matchAll(/Late (V\d{2})/g)].map((m) => m[1]!);
+		if (!f.length && !l.length) {
+			finals.add('V07');
+			lates.add('V07');
+		}
+		f.forEach((x) => finals.add(x));
+		l.forEach((x) => lates.add(x));
+	}
 	return rainCredits(
 		{
 			era5l: products.some((p) => p.product === 'era5l'),
-			...(unitImerg ? { imergFinalVersions: ['V07'] } : {}),
-			imergVersions: [...products.filter((p) => p.product === 'imerg_late' && p.version).map((p) => p.version!), ...(unitImerg ? ['V07'] : [])],
+			...(finals.size ? { imergFinalVersions: [...finals].sort() } : {}),
+			imergVersions: [...products.filter((p) => p.product === 'imerg_late' && p.version).map((p) => p.version!), ...[...lates].sort()],
 			ecmwf: run.forecastRainSource === 'ecmwf_ens' || run.forecastRainEcmwf === true,
 			agera5: et0.includes('agera5_et0'),
 			power: et0.includes('power_et0')

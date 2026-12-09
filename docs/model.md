@@ -3399,7 +3399,9 @@ so in a warning.
 what it `ran` on (`'chirps'` when it fell back), the days of each product it
 read (`chirpsDays`, `imergDays`), IMERG's span (`imergFrom`, `imergTo`), and a
 gap combination's 12 `fillFactors` with the months that took the pooled ratio
-(`fillPooledMonths`). The unit's output gains a `rain_imerg` column (IMERG as
+(`fillPooledMonths`), and `imergVersions`, the runs and versions its IMERG was
+read from as its input series' provenance names them (`Final V07, Late V08`),
+which the run's data credits cite (`liability/rainCredits.ts`). The unit's output gains a `rain_imerg` column (IMERG as
 read, before any correction; a day without IMERG is a gap) when it reads
 IMERG, beside `rain_unit`, the rain GR4J ran on. Every note and output that says the unit's CHIRPS
 means the chosen rain; one warning per unit says so. The fit's per-unit

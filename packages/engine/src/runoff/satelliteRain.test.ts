@@ -290,3 +290,13 @@ describe('a unit’s IMERG in the ensemble’s CHIRPS-only members (engine ≥ 1
 		for (const [month, f] of m) expect(f).toBeCloseTo(c.get(month)!, 9);
 	});
 });
+
+describe('a unit’s IMERG versions in its summary (for the run’s data credits)', () => {
+	it('copies its input series’ provenance version; absent when the input names none', () => {
+		const x = catchment({ satelliteUnits: { A: 'imerg' } });
+		const key = unitImergSeriesKey('A');
+		(x.series as Record<string, DailySeries>)[key] = { ...x.series[key]!, provenance: { product: 'IMERG (Final, else Late)', version: 'Final V07, Late V08' } };
+		expect(unitOf(runModel(x), 'A').satellite?.imergVersions).toBe('Final V07, Late V08');
+		expect(unitOf(runModel(catchment({ satelliteUnits: { A: 'imerg' } })), 'A').satellite).not.toHaveProperty('imergVersions');
+	});
+});

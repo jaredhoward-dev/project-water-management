@@ -144,6 +144,16 @@ describe('IMERG Final, a unit’s satellite rain (issue #1007)', () => {
 		expect(rainCredits({ era5l: true, imergFinalVersions: ['V07'], imergVersions: ['V07'], ecmwf: true }, '2026-12-09').map((x) => x.product)).toEqual(['era5l', 'imerg_final', 'imerg_late', 'ecmwf_ens']);
 	});
 
+	it('credits exactly the runs and versions each unit’s IMERG names (its input’s provenance), Late-only without Final', () => {
+		const named = (imergVersions: string) => ({ unitRain: { units: [{ satellite: { choice: 'imerg', ran: 'imerg', imergDays: 30, imergVersions } }] } });
+		const lateOnly = runRainCredits({ summary: named('Late V07, Late V08') }, '2026-12-09');
+		expect(lateOnly.map((x) => x.product)).toEqual(['imerg_late']);
+		expect(lateOnly[0]!.lines).toHaveLength(2);
+		const finalV08 = runRainCredits({ summary: named('Final V07, Final V08') }, '2026-12-09');
+		expect(finalV08.map((x) => x.product)).toEqual(['imerg_final']);
+		expect(finalV08[0]!.lines).toEqual([imergFinalCitation('2026-12-09', 'V07'), imergFinalCitation('2026-12-09', 'V08')]);
+	});
+
 	it('nothing when the unit fell back to its CHIRPS (no IMERG in the input), read no IMERG day, or the summary has no units', () => {
 		expect(runRainCredits({ summary: sat('chirps') }, '2026-12-09')).toEqual([]);
 		expect(runRainCredits({ summary: sat('imerg', 0) }, '2026-12-09')).toEqual([]);
