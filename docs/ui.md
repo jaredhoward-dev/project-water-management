@@ -10042,8 +10042,9 @@ calibration's line points at *How the shown run fits* for NSE and PBIAS.
   ranks; `fit.ts` `stepWaterYears`), with the form and network as they
   stand, 300 ms after the last edit; until then, or where a step can't
   be set up yet, the test is counted (issues #865, #894). That recompute
-  takes about 63 ms (median of 9) on a V1-sized synthetic project (16 000
-  days, 13 nodes, one step; Node 24 on the dev laptop, 2026-11-26), about
+  takes about 63 ms (median of 9) on a V1-sized synthetic project (a
+  multi-decade daily record, a dozen nodes, one step; Node 24 on the dev laptop,
+  2026-11-26), about
   one `prepareCalibration` per step, so it runs on the main thread. The automated
   calibration's "*n* model runs in all" plans each rule case the same way,
   one step at the headline (`autoFit.ts` `autoRunsTotal`, its years from
