@@ -38,7 +38,19 @@ Its files are one a day, each URL naming its day as GPM's daily granule names
 do (`3IMERG.YYYYMMDD-S000000-E235959.`), each optionally with the IMERG
 collection `version` it came from (`V07`, later `V08`; the minor letter stays
 in the URL), the per-day version the bias correction is fitted by (D16). No
-other product's file carries a `version`.
+other product's file but `imerg_final`'s and `cmip6`'s carries a `version`.
+
+`imerg_final` (imerg_final.py, issue #1007) is IMERG **Final** daily
+(`GPM_3IMERGDF`) on the same 0.1 deg cells, in the finals layout from 1998.
+Its files are one a day like `imerg_late`'s, each URL a Final granule's
+(`3B-DAY.MS.MRG.3IMERG.YYYYMMDD-S000000-E235959.V..`, `imerg_final_file`),
+and **every file carries `version`**, agreeing with the name's tag. Its held
+days are exactly the days a file names, each on its own (a day NASA never
+published is not held, and blocks nothing after it); `finalThrough` is the
+newest of them (never past it) and `prelimThrough` is always null. A day is
+listed once. Which of the two IMERG runs a reader takes for a day: Final
+when `imerg_final` holds that day, else Late when `imerg_late` does
+(docs/architecture.md § Data feeds).
 
 `era5l`'s files are its CDS month requests (era5land.py), each URL naming
 what was asked, exactly `cds://reanalysis-era5-land/total_precipitation/YYYY-MM`,
@@ -112,13 +124,15 @@ ERA5L_FIRST_DAY = dt.date(1950, 1, 1)
 _AGERA5_URL = re.compile(r"^cds://sis-agrometeorological-indicators/reference_evapotranspiration/(\d{4})-(0[1-9]|1[0-2])$")
 #: AgERA5's record starts here.
 AGERA5_FIRST_DAY = dt.date(1979, 1, 1)
+#: An IMERG Final daily granule's name, at the end of its URL: (day, collection version).
+_IMERG_FINAL_NAME = re.compile(r"(?:^|[/:]|%3A)3B-DAY\.MS\.MRG\.3IMERG\.(\d{8})-S000000-E235959\.(V\d{2})[A-Z]?\.nc4$")
 _POWER_URL = re.compile(r"^power://temporal/daily/regional/fao56-et0/(\d{4}-\d{2}-\d{2})$")
 
 FINALS_PRODUCTS = ("rnl", "sat")
 # The step of each product's grid; a forecast issue (`gefs/<issue>`, `ecmwf/<issue>`) by its prefix.
-PRODUCT_STEPS = {"rnl": 0.05, "sat": 0.05, "prelim": 0.05, "era5l": 0.1, "imerg_late": 0.1, "agera5_et0": 0.1, "power_et0": 0.1}
+PRODUCT_STEPS = {"rnl": 0.05, "sat": 0.05, "prelim": 0.05, "era5l": 0.1, "imerg_late": 0.1, "imerg_final": 0.1, "agera5_et0": 0.1, "power_et0": 0.1}
 _FORECAST_STEPS = {"gefs": 0.05, "ecmwf": 0.1}
-_NO_PRELIM = ("rnl", "era5l", "agera5_et0")
+_NO_PRELIM = ("rnl", "era5l", "agera5_et0", "imerg_final")
 
 
 #: C3S's seasonal forecasts and hindcasts (issue #620, c3s_seasonal.py), on the 1 deg grid (grid.C3S).
@@ -183,6 +197,17 @@ def imerg_coverage(files: list[dict]) -> tuple[str, str] | None:
     """(oldest, newest) day the files name; None when none. Days between with no file are not held (imerg_held_days)."""
     days = imerg_held_days(files)
     return (min(days), max(days)) if days else None
+
+
+def imerg_final_file(url: str) -> tuple[str, str] | None:
+    """(ISO day, collection version `V07`/`V08`) an IMERG Final granule URL names, or None (a Late granule, or none)."""
+    m = _IMERG_FINAL_NAME.search(url)
+    if not m:
+        return None
+    try:
+        return dt.datetime.strptime(m[1], "%Y%m%d").date().isoformat(), m[2]
+    except ValueError:
+        return None
 
 
 def file_month(url: str) -> tuple[int, int] | None:
@@ -391,6 +416,19 @@ def validate(m: dict) -> dict:
         days = imerg_coverage(m["files"])
         if m["prelimThrough"] is not None and (days is None or m["prelimThrough"] > days[1]):
             _fail(f"prelimThrough {m['prelimThrough']} runs past the newest day the files hold ({days[1] if days else 'none'})")
+    elif m["product"] == "imerg_final":
+        days = []
+        for i, f in enumerate(m["files"]):
+            named = imerg_final_file(f["url"])
+            if named is None:
+                _fail(f"files[{i}].url is not an IMERG Final daily granule (…3B-DAY.MS.MRG.3IMERG.YYYYMMDD-S000000-E235959.Vnn….nc4), got {f['url']!r}")
+            if f.get("version") != named[1]:
+                _fail(f"files[{i}] of imerg_final must carry its granule's version ({named[1]}), got {f.get('version')!r}")
+            days.append(named[0])
+        if len(set(days)) != len(days):
+            _fail("imerg_final lists a day twice")
+        if m["finalThrough"] is not None and (not days or m["finalThrough"] > max(days)):
+            _fail(f"finalThrough {m['finalThrough']} runs past the newest day the files hold ({max(days) if days else 'none'})")
     elif cmip6:
         _, model, scenario = m["product"].split("/")
         for i, f in enumerate(m["files"]):
@@ -408,7 +446,7 @@ def validate(m: dict) -> dict:
     else:
         for i, f in enumerate(m["files"]):
             if "version" in f:
-                _fail(f"files[{i}] of {m['product']} carries a version: only imerg_late's and cmip6's do")
+                _fail(f"files[{i}] of {m['product']} carries a version: only imerg_late's, imerg_final's and cmip6's do")
     if m["product"] == "era5l":
         for i, f in enumerate(m["files"]):
             if era5l_file_month(f["url"]) is None:

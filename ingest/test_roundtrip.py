@@ -15,7 +15,10 @@ bits, the days held and no others, and imerg_late's per-day versions.
 The reference evaporation products (issue #604 R5-E) are read whole:
 agera5.py (fake CDS) and nasapower.py (fake POWER) write `agera5_et0` and
 `power_et0`, and Node validates each manifest and reads every cell of every
-held day back bit for bit, its hash agreeing with the manifest's.
+held day back bit for bit, its hash agreeing with the manifest's. So is
+IMERG Final (issue #1007): imerg_final.py (fake Earthdata) writes
+`imerg_final` across a month and from V07 into V08, and Node validates its
+manifest (a version a day) and reads each day back the same way.
 
 Needs the pnpm install (backend/node_modules/.bin/tsx). Without it the test
 skips, unless INGEST_REQUIRE_NODE=1 (CI's ingest job sets it), when it fails.
@@ -254,6 +257,22 @@ class RoundTrip(unittest.TestCase):
         days = [newest - dt.timedelta(days=k) for k in (2, 1, 0)]
         files = [(nasapower.day_url(d), d, zarrstore.read_daily_day(root, "power_et0", d)[None]) for d in days]
         self.check_blocks(self.node_blocks(url, "power_et0", files), py)
+
+    def test_imerg_final_python_writes_node_validates_and_reads_it_bit_for_bit(self):
+        url = f"file://{self.dir / 'mirror'}"
+        first, last = dt.date(1998, 1, 30), dt.date(1998, 2, 2)  # across a month, two writes
+        fake = imerg_fixture.FakeEarthdata(latest=dt.date(2026, 12, 8), final_v07=(first, last), final_v08=(dt.date(1998, 2, 1), last))
+        with unittest.mock.patch.dict(os.environ, {"MIRROR_URL": url, "FEED_SOURCE": "fixtures"}):
+            lambda_handler.handler({"product": "imerg_final", "mode": "update"}, opener=fake, metrics=cloudwatch.LocalSink(), today=lambda: dt.date(2026, 12, 9))
+        py = manifest.read(zarrstore.Mirror.from_url(url), "imerg_final")
+        self.assertEqual((py["finalThrough"], [f["version"] for f in py["files"]]), (last.isoformat(), ["V07", "V07", "V08", "V08"]))
+        root = Path(url[len("file://") :])
+        files = []
+        for f in py["files"]:
+            d = dt.date.fromisoformat(manifest.imerg_final_file(f["url"])[0])
+            files.append((f["url"], d, zarrstore.read_finals(root, "imerg_final", d, 1)))
+        self.assertTrue(np.isnan(files[0][2]).any() and not np.isnan(files[0][2]).all(), "sea fill and land both cross")
+        self.check_blocks(self.node_blocks(url, "imerg_final", files), py)
 
     def test_the_s3_staging_path_writes_the_same_objects(self):
         """zarrstore.S3Mirror stages through a temporary directory: its objects, laid out as files, read the same."""

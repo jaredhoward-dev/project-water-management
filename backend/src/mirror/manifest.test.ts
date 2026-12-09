@@ -16,6 +16,7 @@ import {
 	imergCoverage,
 	imergHeldDays,
 	imergFileDay,
+	imergFinalFile,
 	imergVersions,
 	type Manifest,
 	manifestHash,
@@ -283,6 +284,39 @@ describe('manifests per product (issue #604 R4-B; ingest/manifest.py holds the s
 		expect(problem({ ...imerg([], null), years: { first: null, last: null } })).toBeNull();
 		expect(problem({ ...imerg([], '2024-06-01'), years: { first: null, last: null } })).toMatch(/outside years/);
 		expect(problem({ ...imerg([], null), years: { first: 2024, last: null } })).toMatch(/years/);
+	});
+
+	it('imerg_final: a Final granule a day, each with its granule’s version; finalThrough no later than the newest day; no preliminary days', () => {
+		const finalUrl = (day: string, v = 'V07B') =>
+			`https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.${v.slice(1, 3)}%3A3B-DAY.MS.MRG.3IMERG.${day.replaceAll('-', '')}-S000000-E235959.${v}.nc4`;
+		const final = (days: [string, string][], finalThrough: string | null): Manifest => ({
+			...sample(),
+			product: 'imerg_final',
+			grid: tenth,
+			years: { first: 1998, last: 1998 },
+			finalThrough,
+			prelimThrough: null,
+			files: days.map(([d, v]) => ({ ...file, url: finalUrl(d, v), version: v.slice(0, 3) })),
+			changes: []
+		});
+		// A gap is fine: each day stands on its own, and finalThrough is the newest.
+		expect(problem(final([['1998-01-01', 'V07B'], ['1998-01-03', 'V08A']], '1998-01-03'))).toBeNull();
+		expect(imergFinalFile(finalUrl('1998-01-03', 'V08A'))).toEqual({ day: '1998-01-03', version: 'V08' });
+		expect(problem(final([['1998-01-01', 'V07B']], '1998-01-02'))).toMatch(/finalThrough runs past the newest day the files hold \(1998-01-01\)/);
+		expect(problem({ ...final([['1998-01-01', 'V07B']], '1998-01-01'), prelimThrough: '1998-01-01' })).toMatch(/imerg_final has no preliminary days/);
+		expect(problem(final([['1998-01-01', 'V07B'], ['1998-01-01', 'V08A']], '1998-01-01'))).toMatch(/lists a day twice/);
+		// Every file carries its granule's version.
+		const noVersion = final([['1998-01-01', 'V07B']], '1998-01-01');
+		delete noVersion.files[0]!.version;
+		expect(problem(noVersion)).toMatch(/without its granule's version/);
+		const wrong = final([['1998-01-01', 'V07B']], '1998-01-01');
+		wrong.files[0]!.version = 'V08';
+		expect(problem(wrong)).toMatch(/without its granule's version/);
+		// A Late granule is not a Final one, and a Final granule is not Late's.
+		const late = final([['1998-01-01', 'V07B']], '1998-01-01');
+		late.files[0]!.url = imergUrl('1998-01-01');
+		expect(imergFinalFile(imergUrl('1998-01-01'))).toBeNull();
+		expect(problem(late)).toMatch(/not an IMERG Final daily granule/);
 	});
 
 	it('reads each day’s IMERG version, and the days the files hold', () => {

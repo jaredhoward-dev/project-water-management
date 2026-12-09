@@ -184,6 +184,18 @@ describe('the 0.1° products’ layouts (issue #604 R4-B)', () => {
 		await expect(writeDailyDays(d, 0, { y0: 275, x0: 0, h: 1, w: 1 }, Float32Array.of(1))).rejects.toThrow(RangeError);
 	});
 
+	it('makes imerg_final a finals array on the 0.1° grid from 1998, and refuses one that starts in another year (issue #1007)', async () => {
+		const { dir, store } = fresh();
+		const f = await ensureFinals(store, 'imerg_final', 2025);
+		expect(f.firstYear).toBe(1998);
+		expect(f.grid).toEqual({ origin: { lat: -35.45, lon: 10.05 }, step: 0.1 });
+		const fm = JSON.parse(readFileSync(join(dir, 'imerg_final/zarr.json'), 'utf8'));
+		expect(fm.shape).toEqual([28, 366, 275, 310]);
+		expect(fm.chunk_grid.configuration.chunk_shape).toEqual([1, 366, 20, 20]);
+		await store.set('/imerg_final/zarr.json', new TextEncoder().encode(JSON.stringify({ ...fm, attributes: { ...fm.attributes, firstYear: 2000 } })));
+		await expect(openFinals(store, 'imerg_final')).rejects.toThrow(/starts in 2000, not 1998/);
+	});
+
 	it('takes era5l’s Copernicus attribution and its 1950 year axis, and nothing else of the kind', async () => {
 		const { dir, store } = fresh();
 		await ensureFinals(store, 'era5l', 2025);
