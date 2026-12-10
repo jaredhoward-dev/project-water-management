@@ -32,9 +32,10 @@
 # (infra/scripts/smoke-renderer-image.sh) whenever the new version brings a
 # new Chromium build, which the image then lacks. CI runs both on every PR.
 # renderer-deps/package.json's `overrides` lift glob to 14.0.6, minimatch
-# to 11.0.8 and tar to 8.0.5, past their advisories (glob GHSA-3g3m-2fjr-6pw4,
+# to 11.0.10 and tar to 8.0.5, past their advisories (glob GHSA-3g3m-2fjr-6pw4,
 # GHSA-qxr8-q827-836c; minimatch GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4,
-# GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75, read 2026-12-01; tar
+# GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75, read 2026-12-01, and
+# GHSA-3924-r96c-gp9w, fixed in 11.0.10, read 2026-12-10; tar
 # GHSA-25mm-r35j-6hgm and the rest of the 7.x advisories, fixed in 8.0.2,
 # read 2026-12-02): aws-lambda-ric's node-gyp → make-fetch-happen → cacache
 # asks for glob ^10, and node-gyp and cacache for tar ^7, all affected.
