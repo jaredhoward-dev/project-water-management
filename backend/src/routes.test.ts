@@ -233,7 +233,7 @@ describe('route auth inventory', () => {
 
 	// The data feeds (WP-2.10): auth-gated like every project route.
 	it('inventories the feed routes as auth-gated', () => {
-		const feeds = ['GET /projects/:id/feeds', 'GET /projects/:id/feeds/gap-rain', 'POST /projects/:id/feeds', 'PATCH /projects/:id/feeds/:feedId', 'DELETE /projects/:id/feeds/:feedId', 'POST /projects/:id/feeds/:feedId/run-now', 'GET /projects/:id/feeds/chirps/from-boundary', 'POST /projects/:id/feeds/chirps/from-boundary', 'GET /projects/:id/feeds/agera5_et0/from-boundary', 'POST /projects/:id/feeds/agera5_et0/from-boundary', 'GET /projects/:id/feeds/chirps/from-units', 'POST /projects/:id/feeds/chirps/from-units'];
+		const feeds = ['GET /projects/:id/feeds', 'GET /projects/:id/feeds/gap-rain', 'GET /projects/:id/feeds/unit-imerg', 'POST /projects/:id/feeds', 'PATCH /projects/:id/feeds/:feedId', 'DELETE /projects/:id/feeds/:feedId', 'POST /projects/:id/feeds/:feedId/run-now', 'GET /projects/:id/feeds/chirps/from-boundary', 'POST /projects/:id/feeds/chirps/from-boundary', 'GET /projects/:id/feeds/agera5_et0/from-boundary', 'POST /projects/:id/feeds/agera5_et0/from-boundary', 'GET /projects/:id/feeds/chirps/from-units', 'POST /projects/:id/feeds/chirps/from-units'];
 		for (const r of feeds) {
 			expect(routes).toContain(r);
 			expect(PUBLIC.has(r)).toBe(false);

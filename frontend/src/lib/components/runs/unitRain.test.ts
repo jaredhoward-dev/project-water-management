@@ -3,8 +3,24 @@
 import { render } from 'svelte/server';
 import { describe, expect, it, vi } from 'vitest';
 import UnitRainPanel from './UnitRainPanel.svelte';
-import { factorClamped, factorOutsideBand, factorText, periodText, referenceFactorsText, referenceFitText, sortResultUnits, unitRainNotes, unitRainOf, type UnitRainResult, type UnitRainResultUnit } from './unitRain';
+import {
+	factorClamped,
+	factorOutsideBand,
+	factorText,
+	periodText,
+	referenceFactorsText,
+	referenceFitText,
+	satelliteCellText,
+	satelliteOf,
+	satelliteResultText,
+	sortResultUnits,
+	unitRainNotes,
+	unitRainOf,
+	type UnitRainResult,
+	type UnitRainResultUnit
+} from './unitRain';
 import { withoutComments } from '../__fixtures__/withoutComments';
+import { fmtNum } from '#lib/format/number.js';
 
 vi.mock('$app/paths', () => ({ resolve: (p: string) => `/${p}`, asset: (f: string) => `/${f}` }));
 
@@ -257,3 +273,53 @@ describe('the reference gauge (issue #500)', () => {
 		expect(body).toMatch(/<strong class="tag[^"]*">outside 0.5–2<\/strong>/);
 	});
 });
+
+describe('a unit’s satellite rain (issue #1007, engine ≥ 1.126.0)', () => {
+	const imerg = { choice: 'imerg', ran: 'imerg', chirpsDays: 0, imergDays: 9800, imergFrom: '1998-01-01', imergTo: '2024-10-31', fillFactors: null } as const;
+	const combo = {
+		choice: 'imergThenChirps',
+		ran: 'imergThenChirps',
+		chirpsDays: 6200,
+		imergDays: 9800,
+		imergFrom: '1998-01-01',
+		imergTo: '2024-10-31',
+		fillFactors: [1.1, 1.05, 1, 0.95, 0.9, 0.9, 0.9, 0.9, 0.95, 1, 1.05, 1.1],
+		fillPooledMonths: [7]
+	} as const;
+
+	it('reads the summary’s satellite defensively: an unknown choice or a ran that isn’t the choice or CHIRPS is none', () => {
+		expect(satelliteOf(unit({ satellite: { ...imerg } }))).toEqual(imerg);
+		expect(satelliteOf(unit())).toBeNull();
+		expect(satelliteOf(unit({ satellite: { ...imerg, choice: 'gsmap' } as never }))).toBeNull();
+		expect(satelliteOf(unit({ satellite: { ...imerg, ran: 'imergThenChirps' } as never }))).toBeNull();
+	});
+
+	it('says under the rule what it read, or that it ran on CHIRPS with no IMERG', () => {
+		expect(satelliteCellText(unit({ satellite: { ...combo, fillFactors: [...combo.fillFactors], fillPooledMonths: [7] } }))).toBe('Satellite rain: IMERG, gaps from CHIRPS');
+		expect(satelliteCellText(unit({ satellite: { ...imerg, ran: 'chirps', imergDays: 0 } }))).toBe('Satellite rain: IMERG chosen, ran on CHIRPS (no IMERG)');
+		expect(satelliteCellText(unit())).toBeNull();
+	});
+
+	it('gives the days from each product and a gap combination’s factors in words; the no-IMERG fallback is a thing to check', () => {
+		expect(satelliteResultText(unit({ satellite: { ...imerg } }))).toBe(
+			`Upper unit read IMERG in the place of its CHIRPS: ${fmtNum(9800)} days of IMERG (1998-01-01 to 2024-10-31) in its record. Where this panel says its CHIRPS, it is this rain.`
+		);
+		const t = satelliteResultText(unit({ satellite: { ...combo, fillFactors: [...combo.fillFactors], fillPooledMonths: [7] } }))!;
+		expect(t).toMatch(/^Upper unit read IMERG, gaps from CHIRPS in the place of its CHIRPS: 9\s800 days of IMERG \(1998-01-01 to 2024-10-31\) and 6\s200 of CHIRPS in its record; its CHIRPS days × Jan 1\.1, Feb 1\.05, Mar 1, /);
+		expect(t).toContain('Dec 1.1 to the IMERG level (Jul: the whole overlap’s factor, too little shared record in the month).');
+		const fell = unit({ satellite: { ...imerg, ran: 'chirps', imergDays: 0, imergFrom: null, imergTo: null } });
+		expect(satelliteResultText(fell)).toBe('Upper unit: IMERG chosen, but the run had no IMERG for it, so it ran on its CHIRPS.');
+		expect(unitRainNotes(result([fell]))).toContain('Upper unit: its satellite rain is IMERG, but the run had no IMERG for it (not in the cell cache yet, or its CHIRPS isn’t written by a data feed), so it ran on its CHIRPS.');
+		expect(unitRainNotes(result([unit({ satellite: { ...imerg } })])).some((n) => /satellite/.test(n))).toBe(false);
+	});
+
+	it('the panel shows it under the unit’s rule and lists each unit’s satellite rain', () => {
+		const body = withoutComments(render(UnitRainPanel, { props: { result: result([unit({ satellite: { ...imerg } }), unit({ nodeId: 'u2', name: 'Lower unit' })]) } }).body);
+		expect(body.match(/data-testid="run-unit-rain-satellite"/g)).toHaveLength(1);
+		expect(body).toContain('Each unit’s satellite rain');
+		expect(body).toMatch(/data-testid="run-unit-rain-satellites"[\s\S]*Upper unit read IMERG in the place of its CHIRPS/);
+		const none = withoutComments(render(UnitRainPanel, { props: { result: result([unit()]) } }).body);
+		expect(none).not.toContain('Each unit’s satellite rain');
+	});
+});
+

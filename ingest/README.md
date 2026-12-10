@@ -68,9 +68,10 @@ not in the image and never scheduled.
 | `fixtures/ecmwf/make_ecmwf_fixtures.py` | Writes the synthetic ECMWF step files (`fixtures/ecmwf/`: 15 GRIB2 files and their `.index`), and builds the tests' structured ones. |
 | `fixtures/chirps/make_chirps_fixtures.py` | Writes the synthetic `byMonth` directory (`fixtures/chirps/`): two months, their listing, and a rewritten and a changed variant. |
 | `imerg.py` | IMERG Late's recent days into `imerg_late` (§ IMERG Late): the CMR search, the OPeNDAP region subset, the reader that places cells by coordinate, the per-day version, the refusal marker and the Earthdata token. |
+| `imerg_final.py` | IMERG Final's whole record into `imerg_final` (§ IMERG Final): the oldest-first CMR walk that continues after `finalThrough`, a month written at a time, the per-day version, the re-walk cursor. Reads with `imerg.py`'s subset, reader, refusal marker and token. |
 | `earthdata.py` | The Earthdata secret as a bare token or a stored login; with a login, a token from Earthdata Login's user token API (list, create, revoke at the 2-token limit), its days left (`EarthdataTokenDaysLeft`). |
-| `imerg_fixture.py` | Fixtures mode's fake CMR and OPeNDAP: UMM-G search results and NetCDF-4 subsets cut from `fixtures/imerg/`'s synthetic field. Not in the image. |
-| `fixtures/imerg/make_imerg_fixture.py` | The synthetic IMERG Late daily field and file writer, in GPM_3IMERGDL V07's real layout (a global file from the command line). |
+| `imerg_fixture.py` | Fixtures mode's fake CMR and OPeNDAP, for Late (`GPM_3IMERGDL`) and Final (`GPM_3IMERGDF`): UMM-G search results (sorted and paged as CMR does) and NetCDF-4 subsets cut from `fixtures/imerg/`'s synthetic field. Not in the image. |
+| `fixtures/imerg/make_imerg_fixture.py` | The synthetic IMERG daily field and file writer, in GPM_3IMERGDL V07's real layout (Final's granules share it; only the name differs; a global file from the command line). |
 | `tests/roundtrip.ts` | The Node half of the cross-language round trip (`test_roundtrip.py`). |
 | `Dockerfile` | The Lambda image (build context `ingest/`). |
 | `dev.sh` | `pnpm dev:ingest:run`, `pnpm test:ingest`, `ingest/dev.sh verify`, `ingest/dev.sh cmip6` and `ingest/dev.sh swot`. |
@@ -83,6 +84,7 @@ not in the image and never scheduled.
 { "product": "rnl" | "sat", "mode": "backfill", "month": "YYYY-MM", "hold": { "execution": "<execution id>", "pauseSeconds": 60 } }
 { "mode": "release_hold", "hold": { "execution": "<execution id>" } }
 { "product": "imerg_late", "mode": "recent", "days": 10 }
+{ "product": "imerg_final", "mode": "update", "from": "1998-01-01", "maxDays": 31 }
 { "product": "ecmwf", "mode": "daily" }
 { "product": "era5l", "mode": "monthly" }
 { "product": "era5l", "mode": "backfill", "month": "YYYY-MM" }
@@ -98,7 +100,10 @@ asking CHC at a time, below).
 
 A backfill names its month (from 1981-01 for `rnl`, 2000-06 for `sat`); a
 monthly run takes none. Any other key is refused. An `imerg_late` event
-takes an optional `days` (1–30, default 10; § IMERG Late). An `era5l`
+takes an optional `days` (1–30, default 10; § IMERG Late). An
+`imerg_final` event takes an optional `from` (a day from 1998-01-01 through
+yesterday: start a re-walk there) and `maxDays` (1–20000: copy at most that
+many days; without it the Lambda's time is the bound; § IMERG Final). An `era5l`
 backfill names a month from 1950-01 to the newest complete one, an
 `agera5_et0` backfill one from 1979-01 to the newest complete one. A
 `power_et0` event takes an optional `days` (1–60, default 30). A `c3s` backfill names a hindcast init month
@@ -110,7 +115,7 @@ backfill names a month from 1950-01 to the newest complete one, an
 | `FEED_SOURCE` | `fixtures` (the default: the synthetic `byMonth` directory, no network) or `live` (production: CHC). |
 | `INGEST_CONTACT` | The contact address in the User-Agent. Optional. |
 | `INGEST_FIXTURE_VARIANT` | Fixtures mode only: `rewritten` or `changed` serves that variant of the synthetic directory. |
-| `EARTHDATA_TOKEN_SECRET_ARN` | Live mode, `imerg_late` only: the Secrets Manager secret holding the Earthdata token or login (`infra/imerg.tf`, § IMERG Late). Read at run time, never logged or written back; fixtures mode reads nothing. |
+| `EARTHDATA_TOKEN_SECRET_ARN` | Live mode, `imerg_late` and `imerg_final` only: the Secrets Manager secret holding the Earthdata token or login (`infra/imerg.tf`, § IMERG Late). Read at run time, never logged or written back; fixtures mode reads nothing. |
 | `CDS_KEY_SECRET_ARN` | Live `era5l`, `agera5_et0` and `c3s` runs only: the Secrets Manager secret holding the CDS API key (`infra/era5land.tf`; one Copernicus account, one key, for both), read at run time and never logged. Fixtures mode never reads it. `power_et0` needs no key. |
 | `MIRROR_METRIC_NAMESPACE` | Optional: the metric's namespace, default `water-management/Mirror`. |
 
@@ -319,6 +324,81 @@ to yesterday and cuts each subset from `fixtures/imerg`'s synthetic field:
 
 ```sh
 MIRROR_URL=file://$PWD/ingest/.mirror ingest/.venv/bin/python ingest/imerg.py 3
+```
+
+## IMERG Final
+
+`imerg_final.py` (issue #1007) copies NASA's GPM IMERG **Final** daily rain
+(`GPM_3IMERGDF`, gauge-adjusted, about 3.5 months behind) for its whole
+record into `imerg_final/`: V07 from 1998-01-01 to 2025-09-30, where NASA
+ended the V07 record, then V08 days as GES DISC publishes them. Nothing reads
+it yet (later items of #1007). Runbook: docs/deployment.md § IMERG Final;
+source: docs/data-sources.md § imerg-final.
+
+**A run** (`{"product": "imerg_final", "mode": "update"}`; the backfill is
+the same event, repeated):
+
+1. A refusal earlier the same UTC day (`ingest-state/imerg_final/refused.json`,
+   its own, not Late's) ends it with no request.
+2. The product's lease; held by another run, it ends (`stopped: "busy"`).
+3. It starts at a re-walk's cursor (`ingest-state/imerg_final/walk.json`)
+   if there is one, else the day after `finalThrough`, else 1998-01-01.
+4. One CMR search from there through yesterday, `short_name=GPM_3IMERGDF`,
+   versions 07 and 08, `sort_key=start_date` (oldest first),
+   `page_size=64`. Per day the newest version wins. A full page leaves its
+   newest day to the next page (its other version may be there). Days CMR
+   skips between the cursor and the page's last day are counted in the
+   result's `unlisted`: not held, never asked for.
+5. Each listed day not held from the same granule URL is one OPeNDAP DAP4
+   request for region D1 (imerg.py's `subset_url` and `read_region`), at
+   most one a second, while the Lambda has 90 s left and the run is under
+   `maxDays`.
+6. Days are buffered and written a calendar month at a time
+   (`zarrstore.write_finals`: a finals chunk holds a year, so one write a
+   month, not one a day), then the manifest is saved. Whatever stops the
+   run (time, `maxDays`, a refusal, an error), what it fetched is written
+   first.
+7. The next page starts the day after the last listed one; a short page
+   means it is caught up.
+
+**The copy** `imerg_final/`: the finals layout on the 0.1° grid, shape
+(years from 1998, 366, 275, 310), chunk (1, 366, 20, 20), `firstYear` 1998,
+`[0, 0]` centred at −35.45, 10.05 (the same cells as `imerg_late`). The
+manifest's `grid.step` is 0.1, `prelimThrough` is always null and
+`finalThrough` is the newest held day. **Every `files` entry is one day's
+OPeNDAP granule URL with its `version`** (`V07`, `V08`; the minor letter in
+the URL), and the held days are exactly the days a file names, each on its
+own. A new day is an addition; a held day whose granule changed and whose
+values differ bumps the revision once per month written, with one `changes`
+entry over the changed days. `manifest.py` and the backend's
+`manifest.ts` both check it: a Final granule's name (never Late's
+`3B-DAY-L`), the version agreeing with the name, a day listed once,
+`finalThrough` not past the newest day.
+
+**Final or Late for a day** (for the readers to come): Final when
+`imerg_final` holds the day, else Late when `imerg_late` holds it, else
+none; never a mix within a day (docs/architecture.md § Data feeds).
+
+**A re-walk** (`"from": "YYYY-MM-DD"`) takes a reprocessing (a new minor
+letter, or V08's record from 1998): the cursor is written to `walk.json`,
+moved after every page, and deleted when the walk is caught up; days held
+from the same granule cost nothing, so it asks only for what changed.
+
+**Batches.** About 300–450 days a 15-minute run; the ~10,100-day backfill is
+25–35 runs, which `infra/imerg_final.tf`'s backfill schedule
+(`imerg_final_backfill`) runs every 20 minutes in the other jobs' free slots.
+
+**`MirrorLagDays{Product=imerg_final}`** on every exit once the event is
+valid: today minus `finalThrough`, or today minus 1997-12-31 with nothing
+held. Live runs also publish `EarthdataTokenDaysLeft{Product=imerg_final}`;
+the credential is § IMERG Late's.
+
+**Locally**, fixtures mode's fake lists Final V07 for 2025-08-01 to
+2025-09-30 only (`imerg_final.FIXTURE_V07`), so a run walks from 1998 (one
+search, reporting the days before as `unlisted`) to two months of copy:
+
+```sh
+MIRROR_URL=file://$PWD/ingest/.mirror ingest/.venv/bin/python ingest/imerg_final.py [maxDays]
 ```
 
 ## The ERA5-Land job
@@ -895,6 +975,7 @@ runs, and again whenever either file changes.
 pnpm dev:ingest:run          # rnl into ingest/.mirror (gitignored); `pnpm dev:ingest:run sat` for sat
 pnpm dev:ingest:run era5l    # ERA5-Land from the fake CDS: the first run submits, the second collects
 pnpm dev:ingest:run imerg_late  # IMERG Late's last ten days from the fake Earthdata (a recent run)
+pnpm dev:ingest:run imerg_final # IMERG Final from the fake Earthdata (an update run: two synthetic months of V07)
 pnpm dev:ingest:run ecmwf    # the ECMWF forecast from the committed synthetic GRIB2 (a daily run)
 pnpm dev:ingest:run agera5_et0  # AgERA5 reference ET from the fake CDS: the first run submits, the second collects
 pnpm dev:ingest:run power_et0   # NASA POWER ET0 from the fake POWER (a recent run, 30 days)
@@ -925,6 +1006,7 @@ They cover:
 - **The handler:** a fixtures-mode run from start to finish, a re-run that is one 304, the variants through the environment, a retry after a crash between the chunk upload and the manifest, a gap in the months that holds `finalThrough` back, a file whose days aren't its month's, and an image whose COPY line lacks a module.
 - **The finals job** (`test_chirps_final.py`): the listing parser, a new month, a rewrite with the same values (no bump), a rewrite with changed values (a bump and its `changes`), the 304, a 403 that stops with no retry, the time budget, the pacing (within and across runs, on a fake clock), a backfill of a named month, the lease (local and S3), and the metric on every exit.
 - **IMERG Late** (`test_imerg.py`): a known cell of a synthetic *global* file in IMERG's layout lands at its lat/lon (neighbours east and north, the region's four corners, nothing from outside), the whole region cell by cell, an OPeNDAP subset reading the same as the global file, a north-first (lat, lon) file still placed by coordinate, the units (mm/day read as the day's mm; mm/hr, V06's `precipitationCal`, the wrong day, 2500 mm and a login page refused), the CMR search (the newest version wins, a missing OPeNDAP link or a wrong time stops), the last 10 days newest first, held days skipped with no request, a gap (not held, `prelimThrough` still the newest day, and one older than the 10-day search blocking no later day), the time budget, keeping 30 days (manifest and chunks), the per-day version (V08 replacing V07 with and without a change of values), a 403 or 401 from either host stopping with the same-day marker, the lease (local and S3), the metric on every exit, and the token read from Secrets Manager and sent only to OPeNDAP, never on a redirect.
+- **IMERG Final** (`test_imerg_final.py`): the search (`GPM_3IMERGDF`, oldest first, 64 a page; Final and Late granule names told apart, a Late granule in a Final search refused, the newest version winning), the backfill from 1998-01-01 in resumable batches (`maxDays`, then the next run continuing after `finalThrough` with no request for a held day, then a run that is one search), the values in the finals layout (from 1998, chunk (1, 366, 20, 20), each file's hash), one write a month, a full page leaving its newest day to the next (no day asked twice, V08 over V07), the time budget (nothing asked, or what was fetched kept), a gap (not held, counted as `unlisted`, blocking nothing), a record that starts late (one search), V07 ending and V08 days following with their versions, a re-walk (`from`) across two runs that takes V08 over held V07 days (one revision and one change per month, the cursor deleted when done) and one whose values are unchanged (no revision), the manifest rules (a Final granule, its version, a day once, `finalThrough`, no preliminary days), a 403 or 401 stopping with its own marker and keeping what it fetched, the lease, the S3 path, the metric on every exit, the token sent to OPeNDAP only, and the default fixtures run.
 - **ERA5-Land** (`test_era5land.py`): each 00 UTC step as the day before's total, m to mm, the record's first day, the four-corner remap (inland and coastal), packing noise and a real negative, the 2000 mm bound, the phase from `expver`; a known cell and day at its array index and chunk; submit on one run and collect on a later one, one submit per month however often it runs, a held month never requested again, the gap after the newest held month, state lost while queued (adopted, not resubmitted), an intent without an id, state lost after collecting, a failed request's 1/2/4/8-day backoff and the loud stop after 5, the in-flight cap and the queue it drains; a re-check with the same values (no bump), with changed values (a bump with its `changes`), one still preliminary, and one with no `expver` (asked again every 30 days, up to the 180-day cap, and no more once a read says consolidated); a 401 and a 403 that stop the run and the rest of the UTC day; `LiveCds`'s 401/403/404/5xx mapping; the lease; the metric on every exit; the key read by ARN and not at all when no CDS call is needed; and the event through `lambda_handler.py`. The CDS is `fakecds.FakeCds`; nothing touches the network or needs a key.
 - **AgERA5** (`test_agera5.py`): a zip of daily files and one NetCDF, x.x5 cells taken as they are and x.x0 points remapped, cells placed by coordinate (north-first files), the month's own days (a missing day refused), units (another unit refused), the 30 mm bound, packing noise and a real negative; the request's shape and recognising it; the events and the backfill's bounds; submit then collect into the finals (year from 1979, the cell, the credit); a re-check with the same values (no bump) and changed values (a bump with its `changes`), the recheck's cap; a 403/401 silencing the day; the metric on every exit; the manifest's URL and coverage rules. The CDS is `fakecds.FakeAgera5Cds`.
 - **C3S seasonal** (`test_c3s_seasonal.py`): the 1° grid (D1 snapped outward, whole-degree centres) and the manifest's step; a request names its key back, someone else's doesn't; the release days (the 6th for ECMWF, the 10th for the rest, after 12 UTC plus the margin); the GRIB reader (de-accumulation to mm/day against the fixture's days, south-up, any lead count padded with NaN, a missing field leaving the two days it bounds NaN, packing noise clamped, a real drop or a flood refused, another request's file and a field twice refused, a hindcast's years); submit on one run and collect on a later one (four queued, nothing downloaded on the first run, a slow request, done means asked for nothing), the array (systems, members padded to the largest, the credit, the licence and the centres), the manifests and index, a re-collected forecast with other values (one revision), the catch-up bound; a failed request's backoff and the loud stop, a 403 silencing the day, a lost state adopting the queued request; the events; a hindcast backfill for one system and for all; the manifest's URL rules; the handler's routing, the lag on a failure, and the credit matching the engine's. The CDS is `fakecds.FakeC3sCds`.

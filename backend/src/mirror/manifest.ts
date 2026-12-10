@@ -36,7 +36,17 @@
 // final no-data), and a gap doesn't stop the days after it from being read,
 // since this rolling window of recent days is useful for its newest days.
 // `prelimThrough` is the newest held day and may not run past the newest
-// file (imergCoverage). No other product's file carries a version. `era5l`'s files
+// file (imergCoverage). `imerg_final` (IMERG Final daily, issue #1007,
+// ingest/imerg_final.py; finals layout from 1998) has the same one-file-a-day
+// files, each URL a Final granule's (`3B-DAY.MS.MRG.3IMERG.…`, imergFinalFile,
+// never Late's `3B-DAY-L`), and every file carries `version`, agreeing with
+// the name's tag. Its held days are exactly the days a file names, each on
+// its own (a day NASA never published is a gap, not final no-data);
+// `finalThrough` is the newest of them, never past it, and it holds no
+// preliminary days. A day is listed once. A reader takes Final for a day
+// `imerg_final` holds, else Late for a day `imerg_late` holds (never a mix
+// within a day; docs/architecture.md § Data feeds). No other product's file
+// carries a version. `era5l`'s files
 // are its CDS month requests (ingest/era5land.py), each URL exactly
 // `cds://reanalysis-era5-land/total_precipitation/YYYY-MM` with no ETag or
 // Last-Modified (the CDS gives none). Month M's request holds the 00 UTC
@@ -251,6 +261,26 @@ export function imergCoverage(files: readonly { url: string }[]): { from: string
 	return days.length ? { from: days[0]!, through: days.at(-1)! } : null;
 }
 
+const FINAL_NAME = /(?:^|[/:]|%3A)3B-DAY\.MS\.MRG\.3IMERG\.(\d{4})(\d{2})(\d{2})-S000000-E235959\.(V\d{2})[A-Z]?\.nc4$/;
+
+/** imerg_final: the ISO day and collection version (`V07`, `V08`) an IMERG Final granule URL names, or null (a Late granule, or none; ingest/manifest.py imerg_final_file). */
+export function imergFinalFile(url: string): { day: string; version: string } | null {
+	const m = FINAL_NAME.exec(url);
+	if (!m) return null;
+	const day = `${m[1]}-${m[2]}-${m[3]}`;
+	return isIsoDate(day) ? { day, version: m[4]! } : null;
+}
+
+/** imerg_final: each held day's version (`V07`, `V08`), by ISO day, from its Final granule's name (issue #1007; readCells reads these as its held days). */
+export function imergFinalDays(files: readonly { url: string }[]): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const f of files) {
+		const n = imergFinalFile(f.url);
+		if (n) out.set(n.day, n.version);
+	}
+	return out;
+}
+
 /** imerg_late: each held day's IMERG version, by ISO day, from its file. */
 export function imergVersions(m: Pick<Manifest, 'files'>): Map<string, string> {
 	const out = new Map<string, string>();
@@ -312,8 +342,9 @@ export const Manifest = z
 		const chcFinals = m.product === 'rnl' || m.product === 'sat';
 		const imerg = m.product === 'imerg_late';
 		const cmip6 = CMIP6_PRODUCT.exec(m.product);
-		const finals = chcFinals || m.product === 'era5l' || m.product === 'agera5_et0';
-		if ((m.product === 'rnl' || m.product === 'era5l' || m.product === 'agera5_et0') && m.prelimThrough !== null) bad(`${m.product} has no preliminary days`);
+		const imergFinal = m.product === 'imerg_final';
+		const finals = chcFinals || m.product === 'era5l' || m.product === 'agera5_et0' || imergFinal;
+		if ((m.product === 'rnl' || m.product === 'era5l' || m.product === 'agera5_et0' || imergFinal) && m.prelimThrough !== null) bad(`${m.product} has no preliminary days`);
 		for (const [k, d] of [['finalThrough', m.finalThrough], ['prelimThrough', m.prelimThrough]] as const) {
 			if (d !== null && (m.years.first === null || Number(d.slice(0, 4)) < m.years.first || Number(d.slice(0, 4)) > m.years.last!)) bad(`${k} is outside years`);
 		}
@@ -323,6 +354,16 @@ export const Manifest = z
 			const held = imergCoverage(m.files);
 			if (m.prelimThrough !== null && (held === null || m.prelimThrough > held.through)) bad(`prelimThrough runs past the newest day the files hold (${held?.through ?? 'none'})`);
 			if (m.files.some((f) => f.version !== undefined && !IMERG_VERSION.test(f.version))) bad('an imerg_late file whose version is not an IMERG version (V07, V08, …)');
+		} else if (imergFinal) {
+			const named = m.files.map((f) => imergFinalFile(f.url));
+			if (named.some((n) => n === null)) bad('an imerg_final file whose url is not an IMERG Final daily granule (…3B-DAY.MS.MRG.3IMERG.YYYYMMDD-S000000-E235959.Vnn….nc4)');
+			else {
+				if (m.files.some((f, i) => f.version !== named[i]!.version)) bad("an imerg_final file without its granule's version");
+				const days = named.map((n) => n!.day);
+				if (new Set(days).size !== days.length) bad('imerg_final lists a day twice');
+				const newest = days.length ? days.reduce((a, b) => (a > b ? a : b)) : null;
+				if (m.finalThrough !== null && (newest === null || m.finalThrough > newest)) bad(`finalThrough runs past the newest day the files hold (${newest ?? 'none'})`);
+			}
 		} else if (cmip6) {
 			const [, model, scenario] = cmip6;
 			for (const f of m.files) {

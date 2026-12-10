@@ -82,6 +82,10 @@ describe('settingsSummaries', () => {
 		expect(settingsSummaries(base({ rainStations: { units }, unitRain: { mode: 'perUnit', chirpsUnits: { c: { correction: 'raw' }, [Object.keys(units)[0]!]: { correction: 'bias' } } } }))['set-share']).toBe(
 			'Per unit · 2 units on a rainfall station · 1 unit on its own CHIRPS · EWR by each unit’s natural MAR'
 		);
+		// A satellite rain other than CHIRPS (issue #1007), only when set: every choice reads IMERG.
+		expect(settingsSummaries(base({ unitRain: { mode: 'perUnit', satelliteUnits: { a: 'imerg', b: 'chirpsThenImerg' } } }))['set-share']).toBe(
+			'Per unit · no unit on a rainfall station · 2 units on IMERG satellite rain · EWR by each unit’s natural MAR'
+		);
 		expect(settingsSummaries(base({ rainStations: { catchment: { stationId: 's' }, units } }))['set-share']).toBe(
 			'Per unit · catchment rain from a station · 2 units on a rainfall station · EWR by each unit’s natural MAR'
 		);

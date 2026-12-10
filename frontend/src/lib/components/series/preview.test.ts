@@ -802,3 +802,74 @@ describe('a unit’s raw lines outside the run window (station 2009–2024, its 
 		expect(areaColumnCell({ ...col('rainUsed'), seriesId: 'chk' }, r, lines).value).toBeNull();
 	});
 });
+
+// A unit's satellite rain (issue #1007): its CHIRPS lines are the chosen rain's and say so; its CHIRPS as stored keeps
+// the stored series' place, and its IMERG as read is a line of its own, in All and the Full CSV.
+describe('a unit’s satellite rain in its view and in All (issue #1007)', () => {
+	const list = [meta({ id: 'berg', kind: 'rain_catchment_mm', name: 'Bergwater' }), meta({ id: 'chu1', kind: 'rain_chirps_mm', name: 'CHIRPS Upper', siteNodeId: 'u1' })];
+	const satellite = (choice: 'imerg' | 'chirpsThenImerg' | 'imergThenChirps', ran: string = choice) => ({ choice, ran, chirpsDays: 5, imergDays: 9, imergFrom: '2020-01-01', imergTo: '2020-01-02', fillFactors: null }) as AreaRainLines['satellite'];
+	const lines = (over: Partial<AreaRainLines> = {}): AreaRainLines =>
+		({
+			startDate: '2020-01-01',
+			rainUsed: [4, 0.9],
+			source: ['station', 'chirps'],
+			stationRaw: [3.45, null],
+			stationScaled: [4, null],
+			chirpsRaw: [0.8, 0.6],
+			chirpsCorrected: [1.2, 0.9],
+			factors: Array.from({ length: 12 }, () => 1.5),
+			refused: null,
+			levelled: null,
+			correctAgainst: 'berg',
+			forcing: { stationId: 'berg', stationName: 'Bergwater', ratio: 1.2 } as AreaRainLines['forcing'],
+			warnings: [],
+			satellite: satellite('imergThenChirps'),
+			chirpsStored: [1, 0],
+			imerg: [0.8, null],
+			...over
+		}) as AreaRainLines;
+	const view = (l: AreaRainLines) => {
+		const areas = [{ nodeId: 'u1', name: 'Upper unit', lines: l }];
+		return columnsForView('unit:u1', [...buildPreviewColumns(list), ...buildAreaColumns(areas)], { list, areas });
+	};
+
+	it('its view: the station, its CHIRPS as stored (the stored series’ place), its IMERG as read, then the chosen rain raw and corrected, named', () => {
+		const cols = view(lines());
+		expect(cols.map((c) => c.label)).toEqual([
+			'Bergwater raw',
+			'Bergwater adjusted to Upper unit (× 1.200)',
+			'Upper unit CHIRPS as stored',
+			'Upper unit IMERG as read (Final, else Late)',
+			'Upper unit IMERG, gaps from CHIRPS, raw',
+			'Upper unit IMERG, gaps from CHIRPS, bias-corrected (f(m) against Bergwater)',
+			'Upper unit rain used',
+			'Upper unit rain used from'
+		]);
+		// The stored CHIRPS is its own line, bound to the stored series; the chosen rain's raw line isn't.
+		expect(cols.find((c) => c.area?.line === 'chirpsStored')!.seriesId).toBe('chu1');
+		expect(cols.find((c) => c.area?.line === 'chirpsRaw')!.seriesId).toBeUndefined();
+		expect(cols.some((c) => c.group === 'series' && c.seriesId === 'chu1')).toBe(false);
+		for (const c of cols) expect(helpFor(c.helpKey), c.helpKey).toBeTruthy();
+		const l = lines();
+		expect(areaCell(l, 'imerg', '2020-01-01')).toBe(0.8);
+		expect(areaCell(l, 'imerg', '2020-01-02')).toBeNull();
+		expect(areaCell(l, 'chirpsStored', '2020-01-01')).toBe(1);
+		expect(areaCell(l, 'source', '2020-01-02')).toBe('corrected IMERG, gaps from CHIRPS');
+		// The raw satellite line is the line, never the stored CHIRPS cell.
+		const raw = cols.find((c) => c.area?.line === 'chirpsRaw')!;
+		expect(areaColumnCell(raw, { date: '2020-01-01', series: { chu1: { value: 1, flags: [], m3Day: null } } }, l).value).toBe(0.8);
+	});
+
+	it('IMERG alone has no separate raw line (the IMERG line is it); IMERG with no input to read stays CHIRPS’s lines', () => {
+		expect(view(lines({ satellite: satellite('imerg'), chirpsRaw: [0.8, null] })).map((c) => c.area?.line)).toEqual(['stationRaw', 'stationScaled', 'chirpsStored', 'imerg', 'chirpsCorrected', 'rainUsed', 'source']);
+		const fellBack = view(lines({ satellite: satellite('imerg', 'chirps'), chirpsStored: null, imerg: null }));
+		expect(fellBack.map((c) => c.label)).toContain('Upper unit CHIRPS bias-corrected (f(m) against Bergwater)');
+		expect(fellBack.find((c) => c.area?.line === 'chirpsRaw')!.seriesId).toBe('chu1');
+	});
+
+	it('All has its IMERG as read and names the chosen rain on the corrected column; its CHIRPS as stored stays the series’ own column', () => {
+		const cols = buildAreaColumns([{ nodeId: 'u1', name: 'Upper unit', lines: lines() }]);
+		expect(cols.map((c) => c.label)).toEqual(['Upper unit: station × ratio', 'Upper unit: IMERG as read', 'Upper unit: IMERG, gaps from CHIRPS: corrected', 'Upper unit: rain used', 'Upper unit: rain used from']);
+		expect(cols[1]!.helpKey).toBe('preview.areaImerg');
+	});
+});

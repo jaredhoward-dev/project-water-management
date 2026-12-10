@@ -14,6 +14,7 @@ import {
 	copernicusEra5lNotice,
 	et0ProductsOf,
 	et0ProductsRead,
+	imergFinalCitation,
 	NASA_POWER_ET0_CREDIT,
 	rainCredits,
 	runRainCredits
@@ -125,3 +126,39 @@ describe('the reference ET credits (issue #604 R5-E)', () => {
 		});
 	});
 });
+
+describe('IMERG Final, a unit’s satellite rain (issue #1007)', () => {
+	const sat = (ran: string, imergDays = 300) => ({ unitRain: { units: [{ satellite: null }, { satellite: { choice: 'imerg', ran, imergDays } }] } });
+
+	it('quotes docs/data-sources.md § imerg-final word for word', () => {
+		expect(flat(read('docs/data-sources.md'))).toContain(`"${imergFinalCitation('[date]')}"`);
+	});
+
+	it('credits IMERG Final and IMERG Late when a unit read IMERG, Final first, each once with the gap-filling Late', () => {
+		const c = runRainCredits({ summary: sat('imerg') }, '2026-12-09');
+		expect(c.map((x) => x.product)).toEqual(['imerg_final', 'imerg_late']);
+		expect(c[0]!.lines).toEqual([imergFinalCitation('2026-12-09', 'V07')]);
+		expect(c[0]!.lines[0]).toContain('accessed 2026-12-09, doi:10.5067/GPM/IMERGDF/DAY/07.');
+		const both = runRainCredits({ summary: { ...sat('imergThenChirps'), gapRain: { products: [{ product: 'imerg_late', version: 'V07', present: true }] } } }, '2026-12-09');
+		expect(both.find((x) => x.product === 'imerg_late')!.lines).toHaveLength(1);
+		expect(rainCredits({ era5l: true, imergFinalVersions: ['V07'], imergVersions: ['V07'], ecmwf: true }, '2026-12-09').map((x) => x.product)).toEqual(['era5l', 'imerg_final', 'imerg_late', 'ecmwf_ens']);
+	});
+
+	it('credits exactly the runs and versions each unit’s IMERG names (its input’s provenance), Late-only without Final', () => {
+		const named = (imergVersions: string) => ({ unitRain: { units: [{ satellite: { choice: 'imerg', ran: 'imerg', imergDays: 30, imergVersions } }] } });
+		const lateOnly = runRainCredits({ summary: named('Late V07, Late V08') }, '2026-12-09');
+		expect(lateOnly.map((x) => x.product)).toEqual(['imerg_late']);
+		expect(lateOnly[0]!.lines).toHaveLength(2);
+		const finalV08 = runRainCredits({ summary: named('Final V07, Final V08') }, '2026-12-09');
+		expect(finalV08.map((x) => x.product)).toEqual(['imerg_final']);
+		expect(finalV08[0]!.lines).toEqual([imergFinalCitation('2026-12-09', 'V07'), imergFinalCitation('2026-12-09', 'V08')]);
+	});
+
+	it('nothing when the unit fell back to its CHIRPS (no IMERG in the input), read no IMERG day, or the summary has no units', () => {
+		expect(runRainCredits({ summary: sat('chirps') }, '2026-12-09')).toEqual([]);
+		expect(runRainCredits({ summary: sat('imerg', 0) }, '2026-12-09')).toEqual([]);
+		expect(runRainCredits({ summary: { unitRain: { units: 'x' as never } } }, '2026-12-09')).toEqual([]);
+		expect(runRainCredits({ summary: { unitRain: null } }, '2026-12-09')).toEqual([]);
+	});
+});
+

@@ -65,7 +65,7 @@ sides share.
   Global Surface Water after `pnpm dev:tiles:water` ([maps.md § Assisted
   drawing](./maps.md#assisted-drawing)).
   The rain data copy (`src/mirror/`, issue #604, in progress) reads and
-  writes Zarr v3 arrays with `zarrita` 0.7.6 and `@zarrita/storage` 0.2.1
+  writes Zarr v3 arrays with `zarrita` 0.7.7 and `@zarrita/storage` 0.2.1
   (exact pins; a `node:zlib` gzip codec for writing) from `MIRROR_URL`
   (`file://` or `s3://`, the latter through `@aws-sdk/client-s3`); the
   committed synthetic copy is `backend/fixtures/mirror/` (`pnpm
@@ -172,7 +172,7 @@ pnpm dev:feeds:run          # fetch every enabled data feed once (fixtures by de
 pnpm dev:dams:run           # dam observations once: match traced dams, both passes, Waterbodies and WOfS (fixtures by default, no network), load (run-locally.md § Dam observations)
 pnpm dev:et:run             # observed actual ET once: each unit's parcels, the WaPOR pass (fixtures by default, no network), load (run-locally.md § Observed actual ET)
 pnpm dev:ingest:push        # push the synthetic logger CSV to /ingest with the API key in WM_INGEST_KEY (run-locally.md § Ingest)
-pnpm dev:ingest:run [rnl|sat|era5l|imerg_late|ecmwf|agera5_et0|power_et0|c3s]  # the bulk ingest Lambda once in fixtures mode: synthetic files and fake upstreams → local Zarr copy in ingest/.mirror (Python 3.14; makes ingest/.venv on first use; ingest/README.md)
+pnpm dev:ingest:run [rnl|sat|era5l|imerg_late|imerg_final|ecmwf|agera5_et0|power_et0|c3s]  # the bulk ingest Lambda once in fixtures mode: synthetic files and fake upstreams → local Zarr copy in ingest/.mirror (Python 3.14; makes ingest/.venv on first use; ingest/README.md)
 
 pnpm dev:db:up              # Postgres 17 in docker on :5434
 pnpm dev:db:down

@@ -360,9 +360,9 @@ It measured **11.1 s** on the dev laptop on 2026-11-01, and **1.5 s** (1.85,
       **Measured 2026-11-25 (issue #838):** the checks already run **once
       per run**, not per pass: `runModelChecked` → `withVerification` →
       `verifyRun` is their only caller, and it runs once on the finished
-      output. On an invented catchment of the V1 test's shape (12 units on
-      two arms, 9 crops on 23 planted areas, one transfer, 16 000 days, 431
-      series; medians of 7, Node 24, laptop busy with other sessions' tests):
+      output. On an invented catchment the size of the V1 test's (a dozen
+      units on two arms, a few crops on a couple of dozen planted areas, one
+      transfer, a multi-decade daily record; medians of 7, Node 24, laptop busy with other sessions' tests):
       `runModel` 270 ms, `verifyRun` 253 ms, `runModelChecked` 649 ms. Per
       check: `checkWorkings` **143 ms** (over half), `checkTransferLimits`
       26, `checkBalance` 24, `checkEwrAttribution` 18, `checkOperatingRules`

@@ -59,7 +59,7 @@ import { type Db, withUser } from '../../db/tx.js';
 import { feedHttp, LiveFeedRequestRefusedError } from '../../feeds/http.js';
 import { JobError, JobRelease } from '../errors.js';
 import { fetchFromMirror } from '../../feeds/fromMirror.js';
-import { fillGapProducts } from '../../feeds/gapRainFill.js';
+import { fillGapProducts, fillUnitImerg } from '../../feeds/gapRainFill.js';
 import { fetchGefsFromMirror } from '../../feeds/fromMirrorGefs.js';
 import { fetchEcmwfFromMirror } from '../../feeds/fromMirrorEcmwf.js';
 import { fetchEt0FromMirror } from '../../feeds/fromMirrorEt0.js';
@@ -151,6 +151,9 @@ export const feedFetchHandler = defineHandler({
 			// The gap-filling products its project's runs read over this feed's cells (issue #604 R4-B, feeds/gapRainFill.ts):
 			// each product's outcome is recorded on the feed (last_meta, 254), and the fill stops in time for this job's deadline.
 			await fillGapProducts(db, feed, { jobId: job.id, today, deadline: deadline ?? null });
+			// A land unit's IMERG (issue #1007, feeds/gapRainFill.ts fillUnitImerg): when this feed writes the CHIRPS of a
+			// unit whose satellite rain reads IMERG, IMERG Final and Late over its cells, with the same budget and outcome record.
+			await fillUnitImerg(db, feed, { jobId: job.id, today, deadline: deadline ?? null });
 			return;
 		}
 		// CHIRPS-GEFS from the copy too (issue #604 R3-A): the newest issue the daily GEFS pass copied, read in this job.

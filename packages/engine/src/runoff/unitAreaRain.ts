@@ -14,6 +14,7 @@ import { chirpsFactorOn } from '../rain';
 import { checkedUnitGauge } from './unitGaugeChecks';
 import { UNIT_RAIN_SOURCE, unitRainForcing, type UnitRainRecipe } from './unitRain';
 import { unitRainSeriesKey } from '../project';
+import { unitSatelliteSeries } from './satelliteRain';
 
 /** Which link of the §2.4h chain gave a day's rain: own gauge, catchment gauge × MAP ratio, own CHIRPS (levelled), the catchment rain, a forecast, or none (dry). */
 export type UnitRainDaySource = 'unitGauge' | 'gaugeMap' | 'unitChirps' | 'catchment' | 'forecast' | 'none';
@@ -102,7 +103,7 @@ export function unitAreaRain(input: ModelInput, nodeId: string, prep: PreparedRu
 	const c = prep.aligned('rain_catchment_mm');
 	const k2 = r.gaugeMapFactor;
 	const gaugeScaled = k2 !== null ? c.map((v) => (v == null ? null : v * k2)) : null;
-	const chirpsSeries = series[unitRainSeriesKey('rain_chirps_mm', nodeId)];
+	const chirpsSeries = unitSatelliteSeries(prep.settings, series, nodeId);
 	const chirpsRaw = chirpsSeries ? align(chirpsSeries, d0, days) : null;
 	const level: UnitChirpsLevel | null = r.chirps && r.chirps.source !== 'unusable' ? r.chirps : null;
 	let chirpsLevelled: (number | null)[] | null = null;

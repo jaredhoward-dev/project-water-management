@@ -4,7 +4,17 @@
 // reports them in summary.unitRain (engine ≥ 1.78.0). Read defensively: a run
 // from before it has none, and the panel shows only when the summary carries
 // the field.
-import { AREAL_RAIN_FACTOR_MAX, AREAL_RAIN_FACTOR_MIN, AREAL_RAIN_FACTOR_WARN_MAX, AREAL_RAIN_FACTOR_WARN_MIN, type UnitRainSummary, type UnitRainUnit } from '@water-management/engine';
+import {
+	AREAL_RAIN_FACTOR_MAX,
+	AREAL_RAIN_FACTOR_MIN,
+	AREAL_RAIN_FACTOR_WARN_MAX,
+	AREAL_RAIN_FACTOR_WARN_MIN,
+	UNIT_SATELLITE_LABEL,
+	UNIT_SATELLITE_RAINS,
+	type UnitRainSummary,
+	type UnitRainUnit,
+	type UnitSatelliteSummary
+} from '@water-management/engine';
 import { fmtNum } from '#lib/format/number.js';
 
 /** The hard clamp and the soft warning band on a level factor, in words ("0.25–4", "0.5–2"; issue #500 answer 2). */
@@ -177,6 +187,10 @@ export function unitRainNotes(r: Pick<UnitRainResult, 'units'> & Partial<Pick<Un
 			if (k === null) out.push(`${u.name}: its CHIRPS has no complete year yet, so it has the reference gauge’s monthly factors but is not rescaled to its MAP.`);
 		}
 		if (u.rule === 'unitChirps' && u.chirps?.source === 'raw') out.push(`${u.name}: its CHIRPS is used as published, with no MAP and no catchment CHIRPS factors to level it.`);
+		// A satellite rain the run had no IMERG for (issue #1007): the unit ran on its CHIRPS.
+		const sat = satelliteOf(u);
+		if (sat?.ran === 'chirps')
+			out.push(`${u.name}: its satellite rain is ${UNIT_SATELLITE_LABEL[sat.choice]}, but the run had no IMERG for it (not in the cell cache yet, or its CHIRPS isn’t written by a data feed), so it ran on its CHIRPS.`);
 	}
 	return out;
 }
@@ -195,3 +209,42 @@ export function sortResultUnits(units: readonly UnitRainResultUnit[], order: rea
 		.sort((a, b) => rank(a.u) - rank(b.u) || a.i - b.i)
 		.map((x) => x.u);
 }
+
+// --- A unit's satellite rain (summary.unitRain.units[].satellite, engine ≥ 1.126.0, issue #1007) ---
+
+/** A unit's satellite rain as the run read it, checked (a stored summary is JSON); null for CHIRPS or an older run. */
+export function satelliteOf(u: Pick<UnitRainResultUnit, 'satellite'>): UnitSatelliteSummary | null {
+	const s = (u as { satellite?: unknown }).satellite as Partial<UnitSatelliteSummary> | null | undefined;
+	if (!s || typeof s !== 'object' || !(UNIT_SATELLITE_RAINS as readonly unknown[]).includes(s.choice)) return null;
+	if (s.ran !== 'chirps' && s.ran !== s.choice) return null;
+	return s as UnitSatelliteSummary;
+}
+
+/** The words under a unit's rule in the table: "Satellite rain: IMERG, gaps from CHIRPS", or that it ran on CHIRPS without IMERG. */
+export function satelliteCellText(u: Pick<UnitRainResultUnit, 'satellite'>): string | null {
+	const s = satelliteOf(u);
+	if (!s) return null;
+	return s.ran === 'chirps' ? `Satellite rain: ${UNIT_SATELLITE_LABEL[s.choice]} chosen, ran on CHIRPS (no IMERG)` : `Satellite rain: ${UNIT_SATELLITE_LABEL[s.ran]}`;
+}
+
+/**
+ * One unit's satellite rain in a sentence: what the run read in the place of its CHIRPS, its record's days from IMERG
+ * and from CHIRPS (the whole record, not only the run's days) and, for a gap combination, the 12 factors that bring the
+ * filling product to the main one's level (the months that took the whole overlap's said); or that it had no IMERG.
+ */
+export function satelliteResultText(u: Pick<UnitRainResultUnit, 'name' | 'satellite'>): string | null {
+	const s = satelliteOf(u);
+	if (!s) return null;
+	const label = UNIT_SATELLITE_LABEL[s.choice];
+	if (s.ran === 'chirps') return `${u.name}: ${label} chosen, but the run had no IMERG for it, so it ran on its CHIRPS.`;
+	const span = s.imergFrom && s.imergTo ? ` (${s.imergFrom} to ${s.imergTo})` : '';
+	const days = `${fmtNum(s.imergDays)} ${s.imergDays === 1 ? 'day' : 'days'} of IMERG${span}${s.chirpsDays ? ` and ${fmtNum(s.chirpsDays)} of CHIRPS` : ''}`;
+	let fill = '';
+	if (Array.isArray(s.fillFactors) && s.fillFactors.length === 12) {
+		const [filler, main] = s.choice === 'chirpsThenImerg' ? ['IMERG', 'CHIRPS'] : ['CHIRPS', 'IMERG'];
+		const pooled = (s.fillPooledMonths ?? []).map((m) => MONTHS[m - 1]).filter(Boolean);
+		fill = `; its ${filler} days × ${s.fillFactors.map((k, m) => `${MONTHS[m]} ${fmtNum(k, 2, true)}`).join(', ')} to the ${main} level${pooled.length ? ` (${pooled.join(', ')}: the whole overlap’s factor, too little shared record in the month)` : ''}`;
+	}
+	return `${u.name} read ${label} in the place of its CHIRPS: ${days} in its record${fill}. Where this panel says its CHIRPS, it is this rain.`;
+}
+

@@ -109,7 +109,7 @@ describe('a kept Warnings-page problem about a series round-trips with the serie
 // Covered (settings.ts SettingsPatch, engine project.ts ProjectSettings): ewrRules[].siteNodeId; outcomes.siteNodeId;
 // ewrHeadline.siteNodeId; droughtRestriction.damNodeIds, .nodeIds, .ewrTrigger.siteNodeId; unitRain.reference (gauge
 // key `<kind>@<unit>` and unitId) and unitRain.chirpsUnits; apanUnits.units; rainStations (catchment and units'
-// stationId, correctAgainst and patch, units' keys, sites, unreliable); calibrationSiteNodeId; calibrationZones[]
+// stationId, correctAgainst and patch, a unit's levelOnly, units' keys, sites, unreliable); calibrationSiteNodeId; calibrationZones[]
 // (nodeId and its fit record); unitParamsFrom (both sides); flowMissing; checksKept; warningsKept (`problem:data:`);
 // fitRecord (siteNodeId, flowSeriesId, flowMissing, checksKept, zone.nodeId/units/borrowed, and the forcing
 // fingerprints that name nodes and series: forcing.unitRain's units and reference, forcing.apanUnits.units,
@@ -197,7 +197,7 @@ describe('a project with every node- and series-referencing setting round-trips 
 			apanUnits: { dataset: 'Invented A-pan grid', source: 'Invented', units: { [u1]: months(160), [u3]: months(170) } },
 			rainStations: {
 				catchment: { stationId: ids.stA, correctAgainst: ids.stB, patch: [{ source: 'station', stationId: ids.stB }, { source: 'chirps' }] },
-				units: { [u1]: { stationId: ids.stB, correctAgainst: ids.stA, patch: [{ source: 'station', stationId: ids.stA }] } },
+				units: { [u1]: { stationId: ids.stB, correctAgainst: ids.stA, levelOnly: true, patch: [{ source: 'station', stationId: ids.stA }] } },
 				sites: { [ids.stA]: { unitId: u2 } },
 				unreliable: { [ids.stB]: [['2015-01-01', '2015-02-01']], [ids.rain]: [['2014-03-01', '2014-03-05']] }
 			},

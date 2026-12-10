@@ -7,7 +7,7 @@
 import { dayText, fromEpochDay, monthOfEpochDay, toEpochDay } from '../calendar';
 import { withMonthlyRates } from '../network/transferRates';
 import { isSplitTransfer, transferDestinations, withDestinations } from '../network/transferSplits';
-import { DAM_AREA_EXPONENT, DEFAULT_IRRIGATION_SYSTEMS, DEMAND_PARTS, estimatedDamAreaM2, MONTHLY_ROW_OF, replacedByMonth, returnFlowFromLossReturn, stationSeriesKey, upgradeLegacyModel, type Borehole, type DemandFactorWindow, type IrrigationSystemDef, type DailySeries, type LandCoverPatch, type ModelInput, type NetworkNode, type Transfer } from '../project';
+import { DAM_AREA_EXPONENT, DEFAULT_IRRIGATION_SYSTEMS, DEMAND_PARTS, estimatedDamAreaM2, MONTHLY_ROW_OF, parseUnitRainSeriesKey, unitImergSeriesKey, replacedByMonth, returnFlowFromLossReturn, stationSeriesKey, upgradeLegacyModel, type Borehole, type DemandFactorWindow, type IrrigationSystemDef, type DailySeries, type LandCoverPatch, type ModelInput, type NetworkNode, type Transfer } from '../project';
 import {
 	BASELINE_NODE_FIELDS,
 	CROP_SET_FIELDS,
@@ -938,6 +938,25 @@ function applyOne(d: Draft, op: ScenarioOp, see: Visibility = SEE_ALL): string[]
 			}
 			d.series = { ...d.series, [kind]: { startDate: s.startDate, values } satisfies DailySeries };
 			notes.push(`${n} day(s) scaled`);
+			// A land unit's CHIRPS stands for its satellite rain (engine ≥ 1.126.0, model.md §2.4h): its IMERG, which
+			// the unit may read in its CHIRPS's place, moves with it over the same dates, so the scenario moves the rain
+			// the unit reads whatever its choice.
+			const unit = parseUnitRainSeriesKey(kind);
+			const imergKey = unit?.kind === 'rain_chirps_mm' ? unitImergSeriesKey(unit.nodeId) : null;
+			const im = imergKey ? (d.series as Record<string, DailySeries | undefined>)[imergKey] : undefined;
+			if (imergKey && im) {
+				const i0 = toEpochDay(im.startDate);
+				const from = op.from === undefined ? -Infinity : toEpochDay(op.from);
+				const to = op.to === undefined ? Infinity : toEpochDay(op.to);
+				let m = 0;
+				const iv = im.values.map((v, t) => {
+					if (v === null || v === undefined || i0 + t < from || i0 + t > to) return v;
+					m++;
+					return v * op.factor;
+				});
+				d.series = { ...d.series, [imergKey]: { startDate: im.startDate, values: iv } satisfies DailySeries };
+				notes.push(`${m} day(s) of the unit's IMERG scaled with it`);
+			}
 			break;
 		}
 		case 'climate.delta': {

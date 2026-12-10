@@ -8,6 +8,8 @@
 // - CHIRPS as a unit's driver (engine ≥ 1.114.0, §2.4h): each choice picked and saved into settings.unitRain.chirpsUnits,
 //   the unit's MAP, its CHIRPS mean annual rain and the factor beside it, the line when bias-corrected runs raw (no point
 //   record) or a unit has no CHIRPS of its own, Run readiness's note, and the choices back after a reload.
+// - A unit's satellite rain (engine ≥ 1.126.0, issue #1007, §2.4h): IMERG picked for one unit and saved into
+//   settings.unitRain.satelliteUnits, kept after a reload, and CHIRPS again stores none.
 // - A fit made under Fragmentation (an engine before 1.109.0, its forcing recording no per-unit rain) reads
 //   "Parameters not fitted for this method" in the panel, linking to Fit the parameters on Calibration, and in the
 //   fit record there, until it is refitted.
@@ -97,6 +99,12 @@ test('Flow generation is Per unit, with no choice, and assigns each unit a rainf
 	await row(page, 'Upper farm').getByLabel('Station correcting Upper farm’s CHIRPS').selectOption({ label: 'Vlei station' });
 	await row(page, 'Lower farm').getByRole('checkbox', { name: 'Scale to unit MAP: Lower farm' }).uncheck();
 	await expect(row(page, 'Lower farm').getByTestId('flowgen-ratio')).toHaveText('× 1, as recorded');
+	// Upper farm's CHIRPS levelled to the MAP only (issue #1006); its description says what each state does.
+	const levelOnly = row(page, 'Upper farm').getByRole('checkbox', { name: 'Level CHIRPS to the MAP only: Upper farm' });
+	await expect(levelOnly).not.toBeChecked();
+	await expect(levelOnly).toHaveAccessibleDescription(/^Monthly bias factors when the station and the CHIRPS share 5 complete years/);
+	await levelOnly.check();
+	await expect(levelOnly).toHaveAccessibleDescription(/^One factor every month: the station’s level ÷ the CHIRPS mean annual rain/);
 	// The ratio is the checkbox's description, so a screen reader hears it with the box.
 	await expect(row(page, 'Upper farm').getByRole('checkbox', { name: 'Scale to unit MAP: Upper farm' })).toHaveAccessibleDescription('× 1.5');
 	// Each station once, with its MAP: Ridge runs Upper farm, Vlei runs Lower farm and corrects Upper farm.
@@ -110,8 +118,11 @@ test('Flow generation is Per unit, with no choice, and assigns each unit a rainf
 	await saveSettings(page);
 	await expect(page.getByTestId('summary-share')).toHaveText('Per unit · 2 units on a rainfall station · EWR by each unit’s natural MAR');
 	expect(await storedSettings(page.request, id)).toMatchObject({
-		rainStations: { units: { [upper.id]: { stationId: ridge, correctAgainst: vlei }, [lower.id]: { stationId: vlei, scaleToMap: false } }, sites: { [ridge]: { unitId: upper.id } } }
+		rainStations: { units: { [upper.id]: { stationId: ridge, correctAgainst: vlei, levelOnly: true }, [lower.id]: { stationId: vlei, scaleToMap: false } }, sites: { [ridge]: { unitId: upper.id } } }
 	});
+	// Unticked stores none (the default), not levelOnly false.
+	const stored = (await storedSettings(page.request, id)).rainStations as { units: Record<string, object> };
+	expect(stored.units[lower.id]).not.toHaveProperty('levelOnly');
 });
 
 test('saved stations come back after a reload, and stack on a phone', async ({ page, owner }) => {
@@ -119,9 +130,11 @@ test('saved stations come back after a reload, and stack on a phone', async ({ p
 	const { id, upper, lower, ridge, vlei } = await seed(page.request, 'Flow generation saved');
 	await updateSettings(page.request, id, {
 		unitRain: { mode: 'perUnit' },
-		rainStations: { units: { [upper.id]: { stationId: ridge, correctAgainst: vlei }, [lower.id]: { stationId: vlei, scaleToMap: false } } }
+		rainStations: { units: { [upper.id]: { stationId: ridge, correctAgainst: vlei, levelOnly: true }, [lower.id]: { stationId: vlei, scaleToMap: false } } }
 	});
 	await openSettings(page, id);
+	await expect(row(page, 'Upper farm').getByRole('checkbox', { name: 'Level CHIRPS to the MAP only: Upper farm' })).toBeChecked();
+	await expect(row(page, 'Lower farm').getByRole('checkbox', { name: 'Level CHIRPS to the MAP only: Lower farm' })).not.toBeChecked();
 	const upperStation = row(page, 'Upper farm').getByLabel('Driver rainfall for Upper farm');
 	await expect(upperStation).toHaveValue(ridge);
 	await expect(row(page, 'Upper farm').getByLabel('Station correcting Upper farm’s CHIRPS')).toHaveValue(vlei);
@@ -191,6 +204,31 @@ test('CHIRPS as a unit’s driver: raw or bias-corrected, with its MAP, CHIRPS m
 	await lowerDriver.selectOption({ label: 'Not set: as before' });
 	await saveSettings(page);
 	expect(((await storedSettings(page.request, id)) as { unitRain: { chirpsUnits?: unknown } }).unitRain.chirpsUnits).toEqual({ [upper.id]: { correction: 'bias' } });
+});
+
+test('a unit’s satellite rain: IMERG saved and back after a reload, CHIRPS again stored as none', async ({ page, owner }) => {
+	void owner;
+	const { id, upper } = await seed(page.request, 'Flow generation satellite rain');
+	await openSettings(page, id);
+	const upperSat = row(page, 'Upper farm').getByLabel('Satellite rain for Upper farm');
+	const lowerSat = row(page, 'Lower farm').getByLabel('Satellite rain for Lower farm');
+	// CHIRPS by default, with the line saying what the choice stands for.
+	await expect(upperSat).toHaveValue('');
+	await expect(upperSat).toHaveAccessibleDescription(/IMERG starts in 1998 and CHIRPS in 1981/);
+	await upperSat.selectOption({ label: 'IMERG' });
+	await expect(panel(page).getByTestId('flowgen-assigned')).toHaveText('0 of 2 units with land have a rainfall station. 1 unit reads a satellite rain other than CHIRPS.');
+	await expectNoViolations(page, { include: '#set-share' });
+	await saveSettings(page);
+	await expect(page.getByTestId('summary-share')).toHaveText('Per unit · no unit on a rainfall station · 1 unit on IMERG satellite rain · EWR by each unit’s natural MAR');
+	expect(((await storedSettings(page.request, id)) as { unitRain: { satelliteUnits?: unknown } }).unitRain.satelliteUnits).toEqual({ [upper.id]: 'imerg' });
+
+	// Back after a reload; CHIRPS again takes the choice away, stored as none.
+	await openSettings(page, id);
+	await expect(upperSat).toHaveValue('imerg');
+	await expect(lowerSat).toHaveValue('');
+	await upperSat.selectOption({ label: 'CHIRPS' });
+	await saveSettings(page);
+	expect((await storedSettings(page.request, id)).unitRain).not.toHaveProperty('satelliteUnits');
 });
 
 async function fitAndApply(page: Page) {

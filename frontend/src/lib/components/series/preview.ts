@@ -41,6 +41,7 @@ import { firstOutletSeries } from '#lib/series/pick.js';
 import { perValues } from './perValues';
 import type { Daily } from './coverage';
 import type { AreaRainLines, UnitChainLines } from './derivedRain';
+import { satelliteRead, satelliteWord } from './rainSources';
 import { asksStation } from './station';
 
 export type PreviewFlag = 'missing' | 'negative' | 'outlier' | 'flatline';
@@ -455,7 +456,7 @@ export function filterPreviewRows(rows: readonly PreviewRow[], { query, missingO
 // and where each day's rain used came from. The lines are computed by SeriesTab (derivedRain.ts, the engine's
 // stationAreaRain over the model input a run reads) and handed in; nothing here runs the engine.
 
-export type AreaLine = 'stationRaw' | 'stationScaled' | 'chirpsRaw' | 'chirpsCorrected' | 'rainUsed' | 'source' | ChainLine | PatchLine;
+export type AreaLine = 'stationRaw' | 'stationScaled' | 'chirpsStored' | 'imerg' | 'chirpsRaw' | 'chirpsCorrected' | 'rainUsed' | 'source' | ChainLine | PatchLine;
 /** A patch station's line (issue #613 slice 3): its record as stored or × its ratio, by its place in the patching priority (1 first). */
 export type PatchLine = `patchRaw:${number}` | `patchScaled:${number}`;
 const patchLine = (kind: 'patchRaw' | 'patchScaled', place: number): PatchLine => `${kind}:${place}`;
@@ -498,6 +499,10 @@ export const areaTitle = (a: Pick<PreviewArea, 'nodeId' | 'name'>): string => (a
 const AREA_LINES: readonly { line: AreaLine; what: string; unit: string; helpKey: string; inAll: boolean }[] = [
 	{ line: 'stationRaw', what: 'station raw', unit: 'mm', helpKey: 'preview.areaStationRaw', inAll: false },
 	{ line: 'stationScaled', what: 'station × ratio', unit: 'mm', helpKey: 'preview.areaStationScaled', inAll: true },
+	// A unit whose satellite rain stands in its CHIRPS's place (issue #1007): its CHIRPS as stored (a stored series,
+	// so not in All), then its IMERG as read (a run input no series holds, so in All and the Full CSV).
+	{ line: 'chirpsStored', what: 'CHIRPS as stored', unit: 'mm', helpKey: 'preview.areaChirpsStored', inAll: false },
+	{ line: 'imerg', what: 'IMERG as read', unit: 'mm', helpKey: 'preview.areaImerg', inAll: true },
 	{ line: 'chirpsRaw', what: 'CHIRPS raw', unit: 'mm', helpKey: 'preview.areaChirpsRaw', inAll: false },
 	{ line: 'chirpsCorrected', what: 'CHIRPS corrected', unit: 'mm', helpKey: 'preview.areaChirpsCorrected', inAll: true },
 	{ line: 'rainUsed', what: 'rain used', unit: 'mm', helpKey: 'preview.areaRainUsed', inAll: true },
@@ -511,14 +516,24 @@ const AREA_LINES: readonly { line: AreaLine; what: string; unit: string; helpKey
 const CHAIN_LINES: readonly { line: AreaLine; what: string; unit: string; helpKey: string; inAll: boolean }[] = [
 	{ line: 'ownGauge', what: 'own gauge (checked)', unit: 'mm', helpKey: 'preview.areaOwnGauge', inAll: true },
 	{ line: 'gaugeScaled', what: 'catchment gauge × MAP ratio', unit: 'mm', helpKey: 'preview.areaGaugeScaled', inAll: true },
+	{ line: 'chirpsStored', what: 'CHIRPS as stored', unit: 'mm', helpKey: 'preview.areaChirpsStored', inAll: false },
+	{ line: 'imerg', what: 'IMERG as read', unit: 'mm', helpKey: 'preview.areaImerg', inAll: true },
 	{ line: 'chirpsRaw', what: 'CHIRPS raw', unit: 'mm', helpKey: 'preview.areaChirpsRaw', inAll: false },
 	{ line: 'chirpsLevelled', what: 'CHIRPS levelled', unit: 'mm', helpKey: 'preview.areaChirpsLevelled', inAll: true },
 	{ line: 'rainUsed', what: 'rain used', unit: 'mm', helpKey: 'preview.areaRainUsed', inAll: true },
 	{ line: 'source', what: 'rain used from', unit: '', helpKey: 'preview.areaRainFrom', inAll: true }
 ];
 
-/** Whether an area has a line: the CHIRPS lines only with CHIRPS of its own (the corrected one also needs a pairing that isn't refused); a chain's links only where its rule reads them. */
+/**
+ * Whether an area has a line: the CHIRPS lines only with CHIRPS of its own (the corrected one also needs a pairing
+ * that isn't refused); a chain's links only where its rule reads them. A unit's CHIRPS as stored only when its
+ * satellite rain stands in its place, its IMERG only when the input holds it, and its raw satellite rain not when it
+ * is IMERG alone (the IMERG line is it).
+ */
 function hasLine(lines: AreaRainLines | UnitChainLines, line: AreaLine): boolean {
+	if (line === 'chirpsStored') return !!lines.chirpsStored;
+	if (line === 'imerg') return !!lines.imerg;
+	if (line === 'chirpsRaw' && satelliteRead(lines) === 'imerg' && lines.imerg) return false;
 	if (isChainData(lines)) {
 		if (line === 'ownGauge') return !!lines.ownGauge;
 		if (line === 'gaugeScaled') return !!lines.gaugeScaled;
@@ -529,6 +544,13 @@ function hasLine(lines: AreaRainLines | UnitChainLines, line: AreaLine): boolean
 	return line === 'chirpsRaw' ? !!lines.chirpsRaw : line === 'chirpsCorrected' ? !!lines.chirpsCorrected : AREA_LINES.some((l) => l.line === line);
 }
 
+/** The words of a line in the "All" view: a CHIRPS line of a unit with a satellite rain names that rain ("IMERG, gaps from CHIRPS: corrected"). */
+function lineWhat(data: AreaRainLines | UnitChainLines, l: { line: AreaLine; what: string }): string {
+	const sat = satelliteRead(data);
+	if (!sat || !(l.line === 'chirpsRaw' || l.line === 'chirpsCorrected' || l.line === 'chirpsLevelled')) return l.what;
+	return `${satelliteWord(data)}: ${l.what.replace(/^CHIRPS /, '')}`;
+}
+
 /** Each area's columns for the "All" view, in the Full CSV's order and words; an area without lines adds none, and one without CHIRPS no corrected column. */
 export function buildAreaColumns(areas: readonly PreviewArea[]): PreviewColumn[] {
 	const out: PreviewColumn[] = [];
@@ -537,7 +559,7 @@ export function buildAreaColumns(areas: readonly PreviewArea[]): PreviewColumn[]
 		if (!data) continue;
 		for (const l of isChainData(data) ? CHAIN_LINES : AREA_LINES) {
 			if (!l.inAll || !hasLine(data, l.line)) continue;
-			out.push({ id: areaColumnId(a.nodeId, l.line), label: `${areaTitle(a)}: ${l.what}`, unit: l.unit, group: 'area', area: { nodeId: a.nodeId, line: l.line }, helpKey: l.helpKey });
+			out.push({ id: areaColumnId(a.nodeId, l.line), label: `${areaTitle(a)}: ${lineWhat(data, l)}`, unit: l.unit, group: 'area', area: { nodeId: a.nodeId, line: l.line }, helpKey: l.helpKey });
 			// Each patch station × its ratio follows the station's, in the patching priority (the Full CSV's order).
 			if (l.line === 'stationScaled' && !isChainData(data))
 				for (const p of data.patches ?? []) {
@@ -583,13 +605,18 @@ export function areaViewColumns(a: PreviewArea, stationName: (id: string) => str
 	const against = lines.correctAgainst === f.stationId ? station : (stationName(lines.correctAgainst) ?? 'a station no longer in the project');
 	const name = a.nodeId === null ? 'Catchment' : a.name;
 	const to = a.nodeId === null ? 'the catchment' : a.name;
+	// A unit's satellite rain stands where these lines say CHIRPS (issue #1007): they name it ("IMERG, gaps from CHIRPS, bias-corrected").
+	const sat = satelliteRead(lines);
+	const rain = sat ? `${satelliteWord(lines)},` : 'CHIRPS';
 	const label: Partial<Record<AreaLine, string>> = {
 		stationRaw: `${station} raw`,
 		stationScaled: `${station} adjusted to ${to} (× ${fmtNum(f.ratio, 3)})`,
-		chirpsRaw: `${name} CHIRPS raw`,
+		chirpsStored: `${name} CHIRPS as stored`,
+		imerg: `${name} IMERG as read (Final, else Late)`,
+		chirpsRaw: `${name} ${rain} raw`,
 		chirpsCorrected: lines.levelled
-			? `${name} CHIRPS levelled to ${a.nodeId === null ? 'the catchment’s' : `${a.name}’s`} MAP (× ${fmtNum(lines.levelled.factor, 3)}, too short to fit against ${against})`
-			: `${name} CHIRPS bias-corrected (f(m) against ${against})`,
+			? `${name} ${rain} levelled to ${a.nodeId === null ? 'the catchment’s' : `${a.name}’s`} MAP (× ${fmtNum(lines.levelled.factor, 3)}, ${lines.levelled.chosen ? `chosen over bias correction against ${against}` : `too short to fit against ${against}`})`
+			: `${name} ${rain} bias-corrected (f(m) against ${against})`,
 		rainUsed: `${name} rain used`,
 		source: `${name} rain used from`
 	};
@@ -603,13 +630,16 @@ export function areaViewColumns(a: PreviewArea, stationName: (id: string) => str
 			group: 'area' as const,
 			area: { nodeId: a.nodeId, line: l.line },
 			helpKey: l.helpKey,
-			...(l.line === 'stationRaw' ? { seriesId: f.stationId } : l.line === 'chirpsRaw' && chirpsSeriesId ? { seriesId: chirpsSeriesId } : {})
+			...(l.line === 'stationRaw' ? { seriesId: f.stationId } : l.line === storedChirpsLine(lines) && chirpsSeriesId ? { seriesId: chirpsSeriesId } : {})
 		});
 		// Each patch station, raw then adjusted, in the patching priority, between the main station and the CHIRPS (issue #613 slice 3).
 		if (l.line === 'stationScaled') out.push(...patchViewColumns(a.nodeId, to, lines));
 	}
 	return out;
 }
+
+/** The line that is the area's CHIRPS series as stored: its own line when a satellite rain stands in its place (issue #1007), else the CHIRPS raw line. */
+const storedChirpsLine = (lines: AreaRainLines | UnitChainLines): AreaLine => (lines.chirpsStored ? 'chirpsStored' : 'chirpsRaw');
 
 /** An area's patch stations in its own view: "Patch 1: <station> raw", then "Patch 1: <station> adjusted to <area> (× r)", by place. */
 function patchViewColumns(nodeId: string | null, to: string, lines: AreaRainLines): PreviewColumn[] {
@@ -641,11 +671,14 @@ function patchViewColumns(nodeId: string | null, to: string, lines: AreaRainLine
  */
 function chainViewColumns(name: string, nodeId: string, chain: UnitChainLines, chirpsSeriesId?: string): PreviewColumn[] {
 	const k = chain.recipe.gaugeMapFactor;
+	const rain = satelliteRead(chain) ? `${satelliteWord(chain)},` : 'CHIRPS';
 	const label: Partial<Record<AreaLine, string>> = {
 		ownGauge: `${name} own gauge (checked)`,
 		gaugeScaled: `Catchment gauge adjusted to ${name} (× ${k === null ? '' : fmtNum(k, 3)})`,
-		chirpsRaw: `${name} CHIRPS raw`,
-		chirpsLevelled: `${name} CHIRPS levelled (${chirpsLevelText(chain)})`,
+		chirpsStored: `${name} CHIRPS as stored`,
+		imerg: `${name} IMERG as read (Final, else Late)`,
+		chirpsRaw: `${name} ${rain} raw`,
+		chirpsLevelled: `${name} ${rain} levelled (${chirpsLevelText(chain)})`,
 		rainUsed: `${name} rain used`,
 		source: `${name} rain used from`
 	};
@@ -656,7 +689,7 @@ function chainViewColumns(name: string, nodeId: string, chain: UnitChainLines, c
 		group: 'area' as const,
 		area: { nodeId, line: l.line },
 		helpKey: l.helpKey,
-		...(l.line === 'chirpsRaw' && chirpsSeriesId ? { seriesId: chirpsSeriesId } : {})
+		...(l.line === storedChirpsLine(chain) && chirpsSeriesId ? { seriesId: chirpsSeriesId } : {})
 	}));
 }
 
@@ -725,9 +758,9 @@ export function columnsForView(view: PreviewViewId, columns: readonly PreviewCol
 	const stationName = (id: string) => names.get(id) ?? null;
 	const areaView = (nodeId: string | null, stored: readonly SeriesMeta[]) => {
 		const area = ctx.areas.find((a) => a.nodeId === nodeId);
-		// The CHIRPS series a run reads for the area is the CHIRPS raw line already.
+		// The CHIRPS series a run reads for the area is the CHIRPS raw line already (its CHIRPS as stored line, under a satellite rain).
 		const data = area ? areaData(area) : null;
-		const shown = data?.chirpsRaw ? firstByName(stored.filter((s) => s.kind === 'rain_chirps_mm')) : undefined;
+		const shown = data?.chirpsStored || data?.chirpsRaw ? firstByName(stored.filter((s) => s.kind === 'rain_chirps_mm')) : undefined;
 		const lines = area ? areaViewColumns(area, stationName, shown?.id) : [];
 		return [...lines, ...bySeries(stored.filter((s) => s !== shown).map((s) => s.id))];
 	};
@@ -764,8 +797,14 @@ export const CHAIN_FROM_LABEL: Record<UnitRainDaySource, string> = {
 export function areaCell(lines: AreaRainLines | UnitChainLines, line: AreaLine, date: string): number | string | null {
 	const i = toEpochDay(date) - toEpochDay(lines.startDate);
 	if (i < 0 || i >= lines.rainUsed.length) return null;
+	if (line === 'chirpsStored' || line === 'imerg') {
+		const v = (line === 'imerg' ? lines.imerg : lines.chirpsStored)?.[i];
+		return v == null || !Number.isFinite(v) ? null : v;
+	}
+	// A day from the unit's own CHIRPS, under a satellite rain, names that rain (issue #1007).
+	const sat = satelliteRead(lines);
 	if (isChainData(lines)) {
-		if (line === 'source') return CHAIN_FROM_LABEL[lines.source[i]!];
+		if (line === 'source') return sat && lines.source[i] === 'unitChirps' ? `own ${satelliteWord(lines)} (levelled)` : CHAIN_FROM_LABEL[lines.source[i]!];
 		const c = line === 'rainUsed' ? lines.rainUsed : line === 'ownGauge' ? lines.ownGauge : line === 'gaugeScaled' ? lines.gaugeScaled : line === 'chirpsRaw' ? lines.chirpsRaw : line === 'chirpsLevelled' ? lines.chirpsLevelled : null;
 		const v = c?.[i];
 		return v == null || !Number.isFinite(v) ? null : v;
@@ -780,7 +819,8 @@ export function areaCell(lines: AreaRainLines | UnitChainLines, line: AreaLine, 
 	if (line === 'source') {
 		if (lines.source[i] === 'patch' && lines.patchFrom?.[i]) return lines.patchFrom[i];
 		// A pairing too short to fit (engine ≥ 1.124.0): its CHIRPS days are levelled, not bias-corrected.
-		if (lines.source[i] === 'chirps' && 'levelled' in lines && lines.levelled) return 'CHIRPS levelled to MAP';
+		if (lines.source[i] === 'chirps' && 'levelled' in lines && lines.levelled) return `${satelliteWord(lines)} levelled to MAP`;
+		if (lines.source[i] === 'chirps' && sat) return `corrected ${satelliteWord(lines)}`;
 		return RAIN_FROM_LABEL[lines.source[i]!];
 	}
 	const v =
@@ -797,7 +837,7 @@ export function areaCell(lines: AreaRainLines | UnitChainLines, line: AreaLine, 
 }
 
 /** The lines that are a stored series as recorded (an area's station, a patch station, its CHIRPS): the view shows them in that series' place. */
-const isRawLine = (line: AreaLine): boolean => line === 'stationRaw' || line === 'chirpsRaw' || parsePatchLine(line)?.kind === 'patchRaw';
+const isRawLine = (line: AreaLine): boolean => line === 'stationRaw' || line === 'chirpsRaw' || line === 'chirpsStored' || parsePatchLine(line)?.kind === 'patchRaw';
 
 /**
  * One area column's cell on a row of the table: its value (a number, or the source in words) and the check flags

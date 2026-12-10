@@ -1863,6 +1863,22 @@ export const TIPS: HelpTipText[] = [
 		fields: ['preview.areaChirpsRaw']
 	},
 	{
+		id: 'preview-area-chirps-stored',
+		term: 'Unit CHIRPS as stored (daily preview)',
+		short: 'A unit’s CHIRPS as stored, shown when its satellite rain is IMERG or a gap combination, which then stands where its CHIRPS is read.',
+		units: 'mm/day',
+		category: 'data',
+		fields: ['preview.areaChirpsStored']
+	},
+	{
+		id: 'preview-area-imerg',
+		term: 'Unit IMERG as read (daily preview)',
+		short: 'The IMERG a run reads for a unit whose satellite rain reads it: IMERG Final, else Late, before any correction. From 1998; not stored.',
+		units: 'mm/day',
+		category: 'data',
+		fields: ['preview.areaImerg']
+	},
+	{
 		id: 'preview-area-chirps-corrected',
 		term: 'Area CHIRPS corrected (daily preview)',
 		short: 'The area’s own CHIRPS × its month’s factor from the pairing with its correcting station: derived when viewed, not stored.',

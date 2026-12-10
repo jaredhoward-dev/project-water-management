@@ -144,6 +144,9 @@ const PREVIEW_KEYS = [
 	// A unit without a station (issue #613 slice 2): its §2.4h chain, every link present.
 	...buildAreaColumns([{ nodeId: 'u', name: 'U', lines: null, chain: { startDate: '2020-01-01', rule: 'unitGauge', rainUsed: [], source: [], ownGauge: [], gaugeScaled: [], chirpsRaw: [], chirpsLevelled: [], recipe: { gaugeMapFactor: 1, chirps: { source: 'raw' } } } as never }]).map((c) => c.helpKey),
 	'preview.areaChirpsRaw',
+	// A unit's satellite rain (issue #1007): its CHIRPS as stored and its IMERG as read.
+	'preview.areaChirpsStored',
+	'preview.areaImerg',
 	'preview.view'
 ];
 

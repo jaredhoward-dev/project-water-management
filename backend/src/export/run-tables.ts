@@ -1231,7 +1231,7 @@ export function* stationLines(st: RainStationSummary): Generator<string> {
 	for (const a of st.units) yield row(a);
 	if (!st.pairings.length) return;
 	yield csvRow(["Station CHIRPS pairings (monthly factors: the station's rain at the area's MAP ÷ the area's CHIRPS on their shared days; before engine 1.105.0 the station ÷ the CHIRPS at it)"]);
-	yield csvRow(['Station', 'CHIRPS at', 'Refused', 'Fit from', 'Fit to', 'Complete years (accumulations counted)', 'Shared days', 'Pinned', ...MONTHS, 'Levelled to MAP instead (engine ≥ 1.124.0: too short to fit; one factor every month)']);
+	yield csvRow(['Station', 'CHIRPS at', 'Refused', 'Fit from', 'Fit to', 'Complete years (accumulations counted)', 'Shared days', 'Pinned', ...MONTHS, 'Levelled to MAP instead (engine ≥ 1.124.0 when too short to fit; ≥ 1.125.0 when chosen; one factor every month)']);
 	for (const p of st.pairings) {
 		const factors = p.refused === null ? MONTHS.map((_, i) => p.months.find((m) => m.month === i + 1)?.factor ?? null) : MONTHS.map(() => null);
 		const at = 'catchment' in p.chirpsAt ? "the catchment's CHIRPS" : 'unitId' in p.chirpsAt ? `the CHIRPS of ${p.chirpsAt.unitName || p.chirpsAt.unitId}` : "the station's own CHIRPS cell";

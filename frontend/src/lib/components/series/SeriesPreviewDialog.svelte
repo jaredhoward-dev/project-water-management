@@ -68,6 +68,7 @@
 		type PreviewFlag,
 		type RainSource
 	} from './preview';
+	import { satelliteSentence } from './rainSources';
 
 	let {
 		open = $bindable(false),
@@ -202,7 +203,10 @@
 	const credits = $derived.by(() => {
 		const era5l = rows.some((r) => r.derived.rainSource === 'era5l');
 		const versions = rows.filter((r) => r.derived.rainSource === 'imergLate' && r.derived.rainSourceVersion).map((r) => r.derived.rainSourceVersion!);
-		return era5l || versions.length ? rainCredits({ era5l, imergVersions: versions.sort() }, new Date().toISOString().slice(0, 10)) : [];
+		// A unit's IMERG as read (issue #1007): IMERG Final, else Late, so both are credited once an area shows it.
+		const unitImerg = (areas ?? []).some((a) => !!areaData(a)?.imerg);
+		if (unitImerg) versions.push('V07');
+		return era5l || versions.length ? rainCredits({ era5l, ...(unitImerg ? { imergFinalVersions: ['V07'] } : {}), imergVersions: versions.sort() }, new Date().toISOString().slice(0, 10)) : [];
 	});
 	const noValues = $derived(rows.length === 0 && list.length > 0 && missingIds.length === list.length);
 	// Still waiting on at least one series and none has failed; once one fails, the error shows instead.
@@ -410,7 +414,10 @@
 		{#if viewArea && !areasLoading && !areasError}
 			{@const lines = stationLinesOf(viewArea.found?.lines)}
 			{@const chain = chainOf(viewArea.found?.chain)}
+			<!-- A unit's satellite rain (issue #1007): what stands where its CHIRPS is read, or that it has none to read. -->
+			{@const satText = viewArea.found?.error ? null : satelliteSentence(viewArea.name, (lines ?? chain)?.satellite)}
 			<div class="factors" data-testid="preview-factors">
+				{#if satText}<p data-testid="preview-satellite">{satText}</p>{/if}
 				{#if viewArea.found?.error}
 					<p data-testid="preview-area-error">Couldn’t compute {viewArea.name}’s rain: {viewArea.found.error}. Its derived columns are left out; the series stored for it are shown.</p>
 				{:else if chain}
@@ -443,7 +450,7 @@
 					{:else if lines.levelled}
 						<!-- A pairing too short to fit (engine 1.124.0, model.md §2.4i): one factor, the station days' level ÷ the CHIRPS mean annual rain. -->
 						<p data-testid="preview-levelled">
-							{viewArea.name}’s CHIRPS can’t be bias-corrected against {stationNameOf(lines.correctAgainst)}: {lines.levelled.why}. Its CHIRPS is levelled to the MAP instead: × {fmtNum(lines.levelled.factor, 3)} in every
+							{#if lines.levelled.chosen}{viewArea.name}’s CHIRPS is levelled to the MAP, as its rain settings choose (Level CHIRPS to the MAP only), not bias-corrected against {stationNameOf(lines.correctAgainst)}: × {fmtNum(lines.levelled.factor, 3)} in every{:else}{viewArea.name}’s CHIRPS can’t be bias-corrected against {stationNameOf(lines.correctAgainst)}: {lines.levelled.why}. Its CHIRPS is levelled to the MAP instead: × {fmtNum(lines.levelled.factor, 3)} in every{/if}
 							month ({fmtNum(lines.levelled.levelMm, 0)} mm ÷ {fmtNum(lines.levelled.chirpsMeanMm, 0)} mm, the station days’ level ÷ the CHIRPS mean annual rain over {lines.levelled.years.length}
 							complete {lines.levelled.years.length === 1 ? 'year' : 'years'}{lines.levelled.inPeriod ? ' of the MAP period' : ''}{lines.levelled.clamped ? `, held at the bound from ${fmtNum(lines.levelled.ownFactor, 3)}` : ''}), so its gaps keep CHIRPS’s own season.
 						</p>

@@ -57,6 +57,10 @@ describe('settingsRows', () => {
 		expect(
 			Object.fromEntries(settingsRows(effectiveSettings({ runoffModel: 'gr4j', unitRain: { mode: 'perUnit', gaugeMapMm: 640, gaugeMapSource: 'gauge record', mapPeriod: { start: '2001-01-01', end: '2020-12-31' } } }), run))[key]
 		).toBe('on: GR4J ran once per unit with land on its own rain; MAP period 2001–2020; rain gauge’s MAP 640 mm (gauge record)');
+		// Each unit's satellite rain other than CHIRPS (issue #1007), counted by choice.
+		expect(
+			Object.fromEntries(settingsRows(effectiveSettings({ runoffModel: 'gr4j', unitRain: { mode: 'perUnit', satelliteUnits: { a: 'imerg', b: 'imergThenChirps', c: 'imerg' } } }), run))[key]
+		).toBe('on: GR4J ran once per unit with land on its own rain; MAP period 1991–2020; no rain gauge MAP; satellite rain in the place of CHIRPS: IMERG (2 units), IMERG, gaps from CHIRPS (1 unit)');
 	});
 
 	it('lists the rainfall stations only on a run that assigned one (issue #553)', () => {

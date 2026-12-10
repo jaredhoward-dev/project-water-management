@@ -155,6 +155,11 @@ export function settingsSummaries(i: SummaryInput): Partial<Record<SettingsSecti
 				const n = Object.keys(s.unitRain?.chirpsUnits ?? {}).filter((id) => !s.rainStations?.units?.[id]).length;
 				return n ? (n === 1 ? '1 unit on its own CHIRPS' : `${n} units on their own CHIRPS`) : null;
 			})(),
+			// A unit's satellite rain other than CHIRPS (engine ≥ 1.126.0, issue #1007): said only when set.
+			(() => {
+				const n = Object.keys(s.unitRain?.satelliteUnits ?? {}).length;
+				return n ? (n === 1 ? '1 unit on IMERG satellite rain' : `${n} units on IMERG satellite rain`) : null;
+			})(),
 			'EWR by each unit’s natural MAR'
 		]
 			.filter(Boolean)

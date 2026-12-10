@@ -232,6 +232,18 @@ describe('readCells of the 0.1° products (issue #604 R4-B)', () => {
 		expect(got.versions![1]).toBeNull();
 	});
 
+	it('reads imerg_final’s finals days with their versions; a day Final never published is not held, nor any after finalThrough (issue #1007)', async () => {
+		const fi = MIRROR_FIXTURE.imergFinal;
+		const got = await readCells(fixture, 'imerg_final', [NW, SE], { start: '2025-12-24', end: '2026-01-29' });
+		// 2025-12-24 held, the gap day not, then every day through finalThrough (2026-01-28), and not 2026-01-29.
+		expect(got.cells.read).toBe(`f-${'f'.repeat(34)}-`);
+		expect(got.cells.values[0]![0]).toBe(expected(NW, '2025-12-24', 3));
+		expect(got.cells.values[0]![1]).toBeNull();
+		expect(got.cells.values[1]![35]).toBe(expected(SE, fi.finalThrough, 3));
+		expect(got.cells.values[0]![36]).toBeNull();
+		expect(got.versions).toEqual(['V07', null, ...Array<string>(34).fill('V07'), null]);
+	});
+
 	it('refuses a 0.1° cell outside the region, and is not ready while the copy has no such product', async () => {
 		await expect(readCells(fixture, 'era5l', [{ row: 600, col: 1800 }], { start: '2025-01-01', end: '2025-01-01' })).rejects.toThrow(MirrorOutsideRegionError);
 		const dir = mkdtempSync(join(tmpdir(), 'mirror-read-'));

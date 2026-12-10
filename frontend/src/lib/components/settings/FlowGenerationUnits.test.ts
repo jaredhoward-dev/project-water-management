@@ -132,4 +132,29 @@ describe('FlowGenerationUnits', () => {
 		expect(body).not.toContain('Tick every unit');
 		expect(body).toContain('See it in Series details');
 	});
+
+	it('gives each unit a Satellite rain select (issue #1007): CHIRPS by default, its choice selected, and the line saying what it stands for', () => {
+		const def = text(render(FlowGenerationUnits, { props: { value: null, nodes, stations } }).body);
+		const select = def.match(/aria-label="Satellite rain for Upper unit"[\s\S]*?<\/select>/)![0];
+		expect([...select.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1], m[2]])).toEqual([
+			['', 'CHIRPS'],
+			['imerg', 'IMERG'],
+			['chirpsThenImerg', 'CHIRPS, gaps from IMERG'],
+			['imergThenChirps', 'IMERG, gaps from CHIRPS']
+		]);
+		expect(select).toMatch(/<option value="" selected/);
+		expect(def).toContain('data-testid="flowgen-satellite-help"');
+		expect(def).toContain('IMERG starts in 1998 and CHIRPS in 1981');
+		expect(def).toContain('Set their satellite rain');
+		// Beside a station: a unit may have both.
+		const unitRain = { mode: 'perUnit' as const, satelliteUnits: { a: 'imergThenChirps' as const } };
+		const body = text(render(FlowGenerationUnits, { props: { value: { units: { a: { stationId: 's1' } } }, unitRain, nodes, stations } }).body);
+		expect(body).toMatch(/aria-label="Satellite rain for Upper unit"[\s\S]*?<option value="imergThenChirps" selected/);
+		expect(body).toMatch(/aria-label="Satellite rain for Lower unit"[\s\S]*?<option value="" selected/);
+		expect(body).toContain('1 of 2 units with land has a rainfall station. 1 unit reads a satellite rain other than CHIRPS.');
+		// A viewer sees it, disabled.
+		const ro = text(render(FlowGenerationUnits, { props: { value: null, unitRain, nodes, stations, readonly: true } }).body);
+		expect(ro).toMatch(/aria-label="Satellite rain for Upper unit"[^>]*disabled|disabled[^>]*aria-label="Satellite rain for Upper unit"/);
+		expect(ro).not.toContain('Set their satellite rain');
+	});
 });

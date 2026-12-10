@@ -65,6 +65,8 @@ const Assignment = z
 		stationId,
 		scaleToMap: z.boolean().optional(),
 		correctAgainst: stationId.nullable().optional(),
+		// "Level CHIRPS to the MAP only" (engine ≥ 1.125.0, issue #1006): absent = the monthly bias correction when it can be fitted.
+		levelOnly: z.boolean().optional(),
 		patch: z.array(PatchSource).max(RAIN_PATCH_MAX, `rainfall stations: at most ${RAIN_PATCH_MAX} sources to patch a station’s gaps from`).nullable().optional()
 	})
 	.strict()
@@ -266,4 +268,22 @@ export async function checkUnitChirpsDrivers(db: Db, projectId: string, settings
 		const name = byId.get(both[0]!)?.name;
 		throw new ApiError(400, `unit rain: ${name ? `“${name}”` : 'a unit'} has both a rainfall station and CHIRPS as its driver; give it one`);
 	}
+}
+
+/**
+ * Refuse (400) a save whose satellite rain choices (settings.unitRain.satelliteUnits, engine ≥ 1.126.0, issue #1007,
+ * docs/model.md §2.4h) name a unit that isn't a land unit of this project. Only units the stored setting doesn't already
+ * name are checked, as checkUnitChirpsDrivers does. A unit may have a station too: its pairing and patching read the
+ * chosen rain. A unit whose IMERG isn't in the cell cache yet is allowed: the run says so and runs it on its CHIRPS.
+ */
+export async function checkUnitSatelliteRain(db: Db, projectId: string, settings: unknown, stored?: unknown): Promise<void> {
+	const chosen = (s: unknown) => {
+		const c = isObj(s) && isObj(s.unitRain) ? s.unitRain.satelliteUnits : null;
+		return isObj(c) ? Object.keys(c) : [];
+	};
+	const kept = new Set(chosen(stored));
+	const fresh = chosen(settings).filter((id) => !kept.has(id));
+	if (!fresh.length) return;
+	const { rows } = await db.query<{ id: string }>(`SELECT id::text FROM node WHERE project_id = $1 AND id = ANY($2::uuid[]) AND kind = 'farm' AND area_km2 > 0`, [projectId, fresh]);
+	if (rows.length < fresh.length) throw new ApiError(400, 'unit rain: a unit given a satellite rain is not a land unit of this project (a farm with an area)');
 }

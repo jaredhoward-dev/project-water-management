@@ -35,10 +35,17 @@ import {
 	withUnitCorrectAgainst,
 	withUnitPatch,
 	withUnitScale,
+	withUnitLevelOnly,
+	type UnitNode,
 	withUnitChirps,
 	withUnitStation,
 	withUnitsDriver,
 	withUnitsStation,
+	SATELLITE_HELP,
+	SATELLITE_OPTIONS,
+	satelliteOfValue,
+	withUnitSatellite,
+	withUnitsSatellite,
 	type StationOption
 } from './flowGeneration';
 
@@ -366,3 +373,66 @@ describe('the catchment MAP (issue #612 follow-up)', () => {
 		expect(catchmentMapReadout(rs(), mapped, null).noRatioWhy).toBeNull();
 	});
 });
+
+describe('withUnitLevelOnly (issue #1006)', () => {
+	it('stores the tick as levelOnly on that unit only, unticking stores none, and the row reads it', () => {
+		const rs = { units: { a: { stationId: 's' }, b: { stationId: 's' } } };
+		const on = withUnitLevelOnly(rs, 'a', true);
+		expect(on).toEqual({ units: { a: { stationId: 's', levelOnly: true }, b: { stationId: 's' } } });
+		expect(withUnitLevelOnly(on, 'a', false)).toEqual(rs);
+		expect(withUnitLevelOnly(rs, 'nobody', true)).toBe(rs);
+		const nodes = [
+			{ id: 'a', name: 'A', kind: 'farm', areaKm2: 1, mapMm: 600 },
+			{ id: 'b', name: 'B', kind: 'farm', areaKm2: 1, mapMm: 600 }
+		] as unknown as UnitNode[];
+		const rows = unitStationRows(nodes, on, [{ id: 's', name: 'S', mapMm: 600 } as never]);
+		expect(rows.map((r) => [r.unit.id, r.levelOnly])).toEqual([
+			['a', true],
+			['b', false]
+		]);
+	});
+});
+
+describe('a unit’s satellite rain (issue #1007, engine ≥ 1.126.0)', () => {
+	it('offers CHIRPS first (stored as none), then IMERG and the two gap combinations, in the engine’s words', () => {
+		expect(SATELLITE_OPTIONS.map((o) => [o.value, o.label])).toEqual([
+			['', 'CHIRPS'],
+			['imerg', 'IMERG'],
+			['chirpsThenImerg', 'CHIRPS, gaps from IMERG'],
+			['imergThenChirps', 'IMERG, gaps from CHIRPS']
+		]);
+		expect(satelliteOfValue('imerg')).toBe('imerg');
+		for (const v of ['', 'chirps', 'era5l', 'toString']) expect(satelliteOfValue(v)).toBeNull();
+		// Says what it stands for, and why a gap combination: IMERG starts in 1998, CHIRPS in 1981.
+		expect(SATELLITE_HELP).toMatch(/where the unit’s CHIRPS is used: its level to its MAP, a CHIRPS driver, and a station’s gaps/);
+		expect(SATELLITE_HELP).toMatch(/IMERG starts in 1998 and CHIRPS in 1981/);
+	});
+
+	it('stores a choice, keeps the rest of the setting, and CHIRPS again stores none; untouched returns the same object', () => {
+		const ur = { mode: 'perUnit' as const, gaugeMapMm: 600, gaugeMapSource: 'g', chirpsUnits: { b: { correction: 'raw' as const } } };
+		const imerg = withUnitSatellite(ur, 'a', 'imerg');
+		expect(imerg).toEqual({ ...ur, satelliteUnits: { a: 'imerg' } });
+		const both = withUnitSatellite(imerg, 'b', 'imergThenChirps');
+		expect(both?.satelliteUnits).toEqual({ a: 'imerg', b: 'imergThenChirps' });
+		expect(withUnitSatellite(withUnitSatellite(both, 'a', null), 'b', null)).toEqual(ur);
+		// A unit already on CHIRPS, or on the choice it is given, leaves the setting as it was: nothing is migrated.
+		expect(withUnitSatellite(ur, 'a', null)).toBe(ur);
+		expect(withUnitSatellite(null, 'a', null)).toBeNull();
+		expect(withUnitSatellite(undefined, 'a', null)).toBeUndefined();
+		expect(withUnitSatellite(imerg, 'a', 'imerg')).toBe(imerg);
+		// From none, the setting is made per unit; several at once for the select-several action.
+		expect(withUnitsSatellite(undefined, ['a', 'b'], 'chirpsThenImerg')).toEqual({ mode: 'perUnit', satelliteUnits: { a: 'chirpsThenImerg', b: 'chirpsThenImerg' } });
+	});
+
+	it('a row reads its choice beside a station or a CHIRPS driver, and the state line counts the units off CHIRPS', () => {
+		const rows = unitStationRows(nodes, { units: { b: { stationId: 's' } } }, [S], { chirpsUnits: { a: { correction: 'raw' } }, satelliteUnits: { a: 'imerg', b: 'chirpsThenImerg', z: 'imerg' } });
+		expect(rows.map((r) => [r.unit.id, r.driver, r.satellite])).toEqual([
+			['a', 'chirps:raw', 'imerg'],
+			['b', 's', 'chirpsThenImerg'],
+			['c', '', null]
+		]);
+		expect(assignmentLine(rows)).toBe('1 of 3 units with land has a rainfall station, and 1 runs on its own CHIRPS. 2 units read a satellite rain other than CHIRPS.');
+		expect(unitStationRows(nodes, null, [], { satelliteUnits: { a: 'nonsense' as never } })[0]!.satellite).toBeNull();
+	});
+});
+

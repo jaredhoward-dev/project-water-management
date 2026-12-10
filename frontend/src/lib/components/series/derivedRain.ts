@@ -12,6 +12,12 @@
 // (prepareRun's station context), the ratio the run's forcing records. The
 // only arithmetic here is the two products a run makes the same way: station
 // × ratio and CHIRPS × the factor of the day's month. Pure: no Svelte, no DOM.
+//
+// A unit whose satellite rain isn't CHIRPS (settings.unitRain.satelliteUnits,
+// engine ≥ 1.126.0, issue #1007) reads that rain wherever these lines say its
+// CHIRPS (the engine's unitSatelliteSeries): `chirpsRaw` is then the chosen
+// rain before any correction, with the unit's CHIRPS as stored and its IMERG
+// as read (`rain_imerg_mm@<unit>`, IMERG Final, else Late) beside it.
 import {
 	monthOfEpochDay,
 	prepareRun,
@@ -19,17 +25,36 @@ import {
 	stationSeriesKey,
 	toEpochDay,
 	unitAreaRain,
+	unitImergSeriesKey,
 	unitRainSeriesKey,
+	unitSatellite,
 	type DailySeries,
 	type ModelInput,
 	type PreparedRun,
 	type StationAreaForcing,
 	type StationPairingLevel,
 	type StationRainDaySource,
-	type UnitAreaRain
+	type UnitAreaRain,
+	type UnitSatelliteSummary
 } from '@water-management/engine';
 
-export interface AreaRainLines {
+/**
+ * A unit's satellite rain beside its lines (issue #1007): what the engine made of its choice (null when it has none,
+ * or for the catchment), its CHIRPS as stored when the choice stands in its place, and its IMERG as read when the
+ * input holds it.
+ */
+export interface SatelliteLines {
+	// Optional so a line set from before issue #1007 (or a test's) reads as CHIRPS; areaRainLines and unitChainLines always set them.
+	/** The engine's summary of the unit's choice (unitSatellite), or null: CHIRPS. `ran` is `chirps` when the input held no IMERG for it. */
+	satellite?: UnitSatelliteSummary | null;
+	/** The unit's CHIRPS as stored (`rain_chirps_mm@<unit>`), only when its satellite rain stands in its place (else `chirpsRaw` is it); null otherwise. */
+	chirpsStored?: (number | null)[] | null;
+	/** The unit's IMERG as read (`rain_imerg_mm@<unit>`: IMERG Final, else Late), when the input holds it; null otherwise. */
+	imerg?: (number | null)[] | null;
+}
+
+
+export interface AreaRainLines extends SatelliteLines {
 	/** The run window's first day; every line below covers the window, one value a day. */
 	startDate: string;
 	/** The rain the run reads (mm; 0 on a dry day). */
@@ -47,7 +72,10 @@ export interface AreaRainLines {
 	stationRaw: (number | null)[];
 	/** The stored record × the ratio the run applies (null: no reading). */
 	stationScaled: (number | null)[];
-	/** The area's CHIRPS as stored (`rain_chirps_mm` for the catchment, `rain_chirps_mm@<unit>` for a unit); null when it has none. */
+	/**
+	 * The area's CHIRPS as stored (`rain_chirps_mm` for the catchment, `rain_chirps_mm@<unit>` for a unit); null when it
+	 * has none. A unit whose satellite rain stands in its CHIRPS's place: that rain, before any correction (issue #1007).
+	 */
 	chirpsRaw: (number | null)[] | null;
 	/** That CHIRPS × the pairing's factor of the day's month (a levelled pairing's one factor); null when it has none or the pairing is refused. */
 	chirpsCorrected: (number | null)[] | null;
@@ -93,6 +121,20 @@ function align(s: DailySeries | null | undefined, start: number, days: number): 
 	return out;
 }
 
+/** A unit's satellite lines over start … start + days − 1 (issue #1007); all null for the catchment. */
+function satelliteLines(input: ModelInput, nodeId: string | null, start: number, days: number): Required<SatelliteLines> {
+	if (nodeId === null) return { satellite: null, chirpsStored: null, imerg: null };
+	const series = input.series as Record<string, DailySeries | undefined>;
+	const sat = unitSatellite(input.settings, series, nodeId);
+	const imergSeries = series[unitImergSeriesKey(nodeId)];
+	const stored = series[unitRainSeriesKey('rain_chirps_mm', nodeId)];
+	return {
+		satellite: sat?.summary ?? null,
+		chirpsStored: sat && sat.summary.ran !== 'chirps' && stored ? align(stored, start, days) : null,
+		imerg: imergSeries ? align(imergSeries, start, days) : null
+	};
+}
+
 /** The run preparation the pairings are read from: one per input, shared by every area of it (prepareRun is the costly part). */
 export const prepareFor = (input: ModelInput): PreparedRun => prepareRun(input);
 
@@ -111,7 +153,9 @@ export function areaRainLines(input: ModelInput, nodeId: string | null, prep: Pr
 	const series = input.series as Record<string, DailySeries | undefined>;
 	const stationRaw = align(series[stationSeriesKey(r.forcing.stationId)], start, days);
 	const stationScaled = stationRaw.map((v) => (v === null ? null : v * r.forcing.ratio));
-	const chirpsSeries = nodeId === null ? series.rain_chirps_mm : series[unitRainSeriesKey('rain_chirps_mm', nodeId)];
+	// A unit's own CHIRPS is its satellite rain where it chose one (issue #1007): the record the pairing was fitted on.
+	const sat = satelliteLines(input, nodeId, start, days);
+	const chirpsSeries = nodeId === null ? series.rain_chirps_mm : (unitSatellite(input.settings, series, nodeId)?.series ?? series[unitRainSeriesKey('rain_chirps_mm', nodeId)]);
 	const chirpsRaw = chirpsSeries ? align(chirpsSeries, start, days) : null;
 	const rs = input.settings.rainStations;
 	const a = nodeId === null ? rs?.catchment : rs?.units?.[nodeId];
@@ -147,7 +191,8 @@ export function areaRainLines(input: ModelInput, nodeId: string | null, prep: Pr
 		levelled: pairing?.levelled ?? null,
 		correctAgainst,
 		forcing: r.forcing,
-		warnings: r.warnings
+		warnings: r.warnings,
+		...sat
 	};
 }
 
@@ -157,13 +202,14 @@ export function areaRainLines(input: ModelInput, nodeId: string | null, prep: Pr
  * levelled to its MAP), the rain used and the link each day came from: the engine's unitAreaRain, the run's
  * rain_unit to the bit. Null when per-unit rain is off or the unit is on its station (areaRainLines' then).
  */
-export type UnitChainLines = Omit<UnitAreaRain, 'rainMm'> & { /** The rain the run reads (its rain_unit), mm; 0 on a dry day. */ rainUsed: number[] };
+export type UnitChainLines = Omit<UnitAreaRain, 'rainMm'> & SatelliteLines & { /** The rain the run reads (its rain_unit), mm; 0 on a dry day. */ rainUsed: number[] };
 
 export function unitChainLines(input: ModelInput, nodeId: string, prep: PreparedRun = prepareFor(input)): UnitChainLines | null {
 	const r = unitAreaRain(input, nodeId, prep);
 	if (!r) return null;
 	const { rainMm, ...rest } = r;
-	return { ...rest, rainUsed: rainMm };
+	// The engine's chirpsRaw is already the unit's satellite rain where it chose one (issue #1007).
+	return { ...rest, rainUsed: rainMm, ...satelliteLines(input, nodeId, toEpochDay(r.startDate), rainMm.length) };
 }
 
 /** Whether an area's lines are a §2.4h chain's (a unit without a station) rather than a station's. */

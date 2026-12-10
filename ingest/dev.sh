@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The bulk ingest job on this machine (ingest/README.md):
 #
-#   pnpm dev:ingest:run [rnl|sat|era5l|imerg_late|ecmwf|agera5_et0|power_et0|c3s]
+#   pnpm dev:ingest:run [rnl|sat|era5l|imerg_late|imerg_final|ecmwf|agera5_et0|power_et0|c3s]
 #                                   run the Lambda handler once in fixtures mode
 #                                   (synthetic files and fake upstreams, no network) into
 #                                   MIRROR_URL, default file://<repo>/ingest/.mirror (gitignored):
@@ -11,7 +11,9 @@
 #                                   a daily run (the committed synthetic GRIB2); agera5_et0 a
 #                                   monthly run like era5l (the fake CDS's synthetic AgERA5 zip),
 #                                   power_et0 a recent run (the fake POWER's synthetic JSON), c3s
-#                                   a monthly run like era5l (the fake CDS's synthetic seasonal GRIB)
+#                                   a monthly run like era5l (the fake CDS's synthetic seasonal GRIB),
+#                                   imerg_final an update run (the fake Earthdata lists Final V07 for
+#                                   2025-08-01..2025-09-30 only, so the walk from 1998 is two months)
 #   pnpm test:ingest                the package's unittest suite
 #   ingest/dev.sh verify [args]     verify_copy.py: check a backfilled copy at
 #                                   MIRROR_URL against CHC and dynamical.org
@@ -67,9 +69,10 @@ run)
 	case "$product" in
 	rnl | sat | era5l | agera5_et0 | c3s) mode=monthly ;;
 	imerg_late | power_et0) mode=recent ;;
+	imerg_final) mode=update ;;
 	ecmwf) mode=daily ;;
 	*)
-		echo "ingest: dev:ingest:run runs rnl, sat, era5l, imerg_late, ecmwf, agera5_et0, power_et0 or c3s, not $product" >&2
+		echo "ingest: dev:ingest:run runs rnl, sat, era5l, imerg_late, imerg_final, ecmwf, agera5_et0, power_et0 or c3s, not $product" >&2
 		exit 2
 		;;
 	esac
@@ -120,7 +123,7 @@ cmip6)
 	exec "$venv/bin/python" "$here/cmip6_delta.py" "${args[@]}"
 	;;
 *)
-	echo "usage: ingest/dev.sh run [rnl|sat|era5l|imerg_late|ecmwf|agera5_et0|power_et0|c3s] | test | verify [verify_copy.py args] | cmip6 plan|copy [cmip6_delta.py args] | swot [swot_trial.py args]" >&2
+	echo "usage: ingest/dev.sh run [rnl|sat|era5l|imerg_late|imerg_final|ecmwf|agera5_et0|power_et0|c3s] | test | verify [verify_copy.py args] | cmip6 plan|copy [cmip6_delta.py args] | swot [swot_trial.py args]" >&2
 	exit 2
 	;;
 esac

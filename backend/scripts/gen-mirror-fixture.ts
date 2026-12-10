@@ -16,7 +16,9 @@
 // of M−1 through the second-last day of M, so the first file lacks
 // 2023-12-31 and finalThrough is the second-last day of 2025-12) and `imerg_late`
 // (daily layout, 2026-01-25 to 2026-02-08 through prelimThrough, a file a
-// day, each V07 but the last two V08), each over the 0.1° cells holding the fixture grid and its
+// day, each V07 but the last two V08), and `imerg_final` (issue #1007: finals
+// layout, V07 from 2025-11-01 through 2026-01-28 but 2025-12-25, a Final
+// granule a day), each over the 0.1° cells holding the fixture grid and its
 // band, every other chunk unwritten; and one ECMWF ENS issue (scripts/ecmwf-fixture.ts, `ecmwf/<issue>`, `ecmwf/index.json`), and the two reference ET products (scripts/et0-fixture.ts, `agera5_et0`, `power_et0`), and the ONI and AAO climate indices (`indices/`, writeIndicesFixture), and C3S's seasonal forecasts and hindcasts on the 1° grid (scripts/c3s-fixture.ts, `c3s/`, `c3s-hc/`), and NEX-GDDP-CMIP6's monthly aggregates on the 0.25° grid (scripts/cmip6-fixture.ts, `cmip6/`). Only the chunks holding the fixture's 8 × 6 grid and the band
 // of the same size just south of it are written, each with the cells the
 // files cover; every other chunk is unwritten (NaN), which costs nothing. The
@@ -61,7 +63,12 @@ export const MIRROR_FIXTURE = {
 	/** ERA5-Land: finals from 2024 (a leap year) through 2025-12-30, the last day month 2025-12's request holds. */
 	era5l: { years: { first: 2024, last: 2025 }, finalThrough: '2025-12-30' },
 	/** IMERG Late: about 14 hours behind, so through the day before yesterday on MIRROR_FIXTURE.today; V08 from v08From. */
-	imerg: { first: '2026-01-25', through: '2026-02-08', v08From: '2026-02-07' }
+	imerg: { first: '2026-01-25', through: '2026-02-08', v08From: '2026-02-07' },
+	/**
+	 * IMERG Final (issue #1007): its own invented values, V07 from 2025-11-01 through finalThrough, overlapping IMERG
+	 * Late's first four days (a reader takes Final there, Late after), with one day never published (gapDay), held by neither.
+	 */
+	imergFinal: { first: '2025-11-01', finalThrough: '2026-01-28', gapDay: '2025-12-25' }
 } as const;
 
 interface SampleFixture {
@@ -260,7 +267,7 @@ export function inventedRain(y: number, x: number, e: number, salt: number): num
 	return k < 12 ? 0 : Math.fround(((k - 11) * (3 + ((y + x + salt) % 5))) / 5);
 }
 
-/** The 0.1° products: era5l (finals) and imerg_late (daily) over the 0.1° cells holding the fixture grid and its band. */
+/** The 0.1° products: era5l and imerg_final (finals) and imerg_late (daily) over the 0.1° cells holding the fixture grid and its band. */
 async function buildTenthProducts(store: MirrorStore, sample: SampleFixture): Promise<void> {
 	const step = 0.1;
 	const half = sample.grid.scale / 2;
@@ -317,6 +324,26 @@ async function buildTenthProducts(store: MirrorStore, sample: SampleFixture): Pr
 		const url = `https://gpm1.gesdisc.eosdis.nasa.gov/opendap/GPM_L3/GPM_3IMERGDL.${version.slice(1)}/${day.slice(0, 4)}/${day.slice(5, 7)}/3B-DAY-L.MS.MRG.3IMERG.${day.replaceAll('-', '')}-S000000-E235959.${version}B.nc4`;
 		imergFiles.push({ url, etag: etagOf(sha), lastModified: null, size: null, valuesSha256: sha, revision: 1, fetchedAt, version });
 	}
+	// imerg_final (issue #1007): finals layout from 1998, a Final granule a day with its version, but the gap day.
+	const fi = MIRROR_FIXTURE.imergFinal;
+	const finalYears = { first: Number(fi.first.slice(0, 4)), last: Number(fi.finalThrough.slice(0, 4)) };
+	const imergFinal = await ensureFinals(store, 'imerg_final', finalYears.last, { firstYear: PRODUCT_GRIDS.imerg_final.firstYear });
+	const finalFiles: Manifest['files'] = [];
+	for (let year = finalYears.first; year <= finalYears.last; year++) {
+		const values = new Float32Array(366 * n).fill(Number.NaN);
+		for (let doy = 0; doy < (isLeapYear(year) ? 366 : 365); doy++) {
+			const day = dateOfDoy(year, doy)!;
+			if (day < fi.first || day > fi.finalThrough || day === fi.gapDay) continue;
+			const v = dayValues(day, 3);
+			values.set(v, doy * n);
+			const sha = manifestHash([regionDay([{ block, values: v }], step)]);
+			const url = `https://opendap.earthdata.nasa.gov/collections/C2723754864-GES_DISC/granules/GPM_3IMERGDF.07%3A3B-DAY.MS.MRG.3IMERG.${day.replaceAll('-', '')}-S000000-E235959.V07B.nc4`;
+			finalFiles.push({ url, etag: etagOf(sha), lastModified: null, size: null, valuesSha256: sha, revision: 1, fetchedAt, version: 'V07' });
+		}
+		await writeFinalsYear(imergFinal, year, block, values);
+	}
+	await writeManifest(store, { ...base, product: 'imerg_final', years: finalYears, finalThrough: fi.finalThrough, prelimThrough: null, files: finalFiles });
+
 	await writeManifest(store, {
 		...base,
 		product: 'imerg_late',

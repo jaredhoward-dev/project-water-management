@@ -38,6 +38,7 @@ import {
 	resolveArealRain,
 	resolveUnitRain,
 	storedPerUnit,
+	UNIT_SATELLITE_LABEL,
 	DEFAULT_UNIT_MAP_PERIOD,
 	parseUnitRainSeriesKey,
 	resolvePe,
@@ -825,7 +826,10 @@ export function unitRainText(raw: unknown): string {
 	// The units' CHIRPS drivers (engine ≥ 1.114.0), only when set, so a setting without them reads as before.
 	const drivers = Object.entries(u.chirpsUnits ?? {});
 	const chirps = drivers.length ? `; CHIRPS as the driver of ${drivers.map(([id, c]) => `the unit ${id} (${c.correction === 'raw' ? 'raw' : 'bias-corrected'})`).join(', ')}` : '';
-	return `on (${gauge}; MAP period ${dayText(p.start)} to ${dayText(p.end)}${ref}${chirps})`;
+	// The units' satellite rain (engine ≥ 1.126.0, issue #1007), only when set, so a setting without it reads as before.
+	const sat = Object.entries(u.satelliteUnits ?? {});
+	const satellite = sat.length ? `; satellite rain ${sat.map(([id, c]) => `${UNIT_SATELLITE_LABEL[c]} at the unit ${id}`).join(', ')}` : '';
+	return `on (${gauge}; MAP period ${dayText(p.start)} to ${dayText(p.end)}${ref}${chirps}${satellite})`;
 }
 
 /** The change of settings.unitRain between two runs, or null. A run saved without it (engine < 1.78.0) ran on the catchment rain. */

@@ -201,3 +201,26 @@ describe('cells stay harmless', () => {
 		expect(rows(datedCsv([], []))).toEqual(['date']);
 	});
 });
+
+describe('groupedCsv: a unit’s satellite rain (issue #1007)', () => {
+	const groups = groupSeries(LIST, NODES, { unitRain: { mode: 'perUnit' } } as never);
+	const satellite = { choice: 'chirpsThenImerg', ran: 'chirpsThenImerg', chirpsDays: 9000, imergDays: 120, imergFrom: '1998-01-01', imergTo: '2021-01-04', fillFactors: Array(12).fill(1.1) } as const;
+	const sat: ExportArea = { ...AREAS[0]!, lines: { ...lines('2021-01-02'), satellite: { ...satellite, fillFactors: [...satellite.fillFactors] }, chirpsStored: [0.4, 1, 0], imerg: [0.5, null, 0.2] } };
+
+	it('full: its IMERG as read after the station × ratio, the corrected column named after the chosen rain, and a `#` line saying what it reads', () => {
+		const r = rows(groupedCsv('full', groups, VALUES, [sat], META));
+		expect(r.find((l) => l.startsWith('date,'))).toBe(
+			'date,Bergwater (mm),chirps (mm),chirpsA (mm),Unit A: station × ratio (mm),Unit A: IMERG as read (mm),"Unit A: CHIRPS, gaps from IMERG, corrected (mm)",Unit A: rain used (mm),Unit A: rain used from,flow (m³/s),evap (mm)'
+		);
+		expect(r.some((l) => /^# Unit A reads CHIRPS%2C gaps from IMERG in the place of its CHIRPS: 120 days of IMERG \(1998-01-01 to 2021-01-04\)%2C 9\s000 of CHIRPS; its IMERG days × 1\.1%2C/.test(l))).toBe(true);
+		// Compact keeps the rain used alone.
+		expect(rows(groupedCsv('compact', groups, VALUES, [sat], META)).find((l) => l.startsWith('date,'))).toBe('date,Bergwater (mm),Unit A: rain used (mm),flow (m³/s)');
+	});
+
+	it('a choice with no IMERG to read says the run reads its CHIRPS, and the columns stay CHIRPS’s', () => {
+		const fell: ExportArea = { ...AREAS[0]!, lines: { ...lines('2021-01-02'), satellite: { ...satellite, ran: 'chirps', imergDays: 0, fillFactors: null } } };
+		const r = rows(groupedCsv('full', groups, VALUES, [fell], META));
+		expect(r.some((l) => /^# Unit A’s satellite rain is CHIRPS%2C gaps from IMERG%2C but the stored inputs hold no IMERG for it yet/.test(l))).toBe(true);
+		expect(r.find((l) => l.startsWith('date,'))).toContain('Unit A: CHIRPS corrected (mm)');
+	});
+});

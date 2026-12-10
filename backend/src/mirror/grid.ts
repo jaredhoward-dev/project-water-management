@@ -54,6 +54,8 @@ export interface ProductGrid {
  *   prelim       CHIRPS v3 preliminary daily (sat only), 0.05°.
  *   era5l        ERA5-Land daily total precipitation (D15), finals layout, 0.1°, from 1950.
  *   imerg_late   IMERG Late V07 daily (D16), daily layout, 0.1°, from June 2000; a version per day in the manifest's files.
+ *   imerg_final  IMERG Final daily (issue #1007, ingest/imerg_final.py), finals layout, 0.1° (imerg_late's cells), from 1998;
+ *                a version per day in the manifest's files. In the cell cache since 437 (a land unit's IMERG, runs/unitImergInput.ts).
  *   gefs/<issue> the CHIRPS-GEFS forecast, 0.05°; ecmwf/<issue> the ECMWF ensemble forecast, 0.1° (R4-C).
  *   agera5_et0   AgERA5 v2.0 daily FAO-56 reference evapotranspiration (R5-E), finals layout, 0.1°, from 1979, mm/day.
  *   power_et0    FAO-56 reference evapotranspiration we compute from NASA POWER's daily meteorology (R5-E, the
@@ -66,6 +68,7 @@ export const PRODUCT_GRIDS = {
 	prelim: { step: 0.05, kind: 'daily', firstDay: '1998-01-01' },
 	era5l: { step: 0.1, kind: 'finals', firstDay: '1950-01-01', firstYear: 1950 },
 	imerg_late: { step: 0.1, kind: 'daily', firstDay: '2000-06-01' },
+	imerg_final: { step: 0.1, kind: 'finals', firstDay: '1998-01-01', firstYear: 1998 },
 	agera5_et0: { step: 0.1, kind: 'finals', firstDay: '1979-01-01', firstYear: 1979 },
 	power_et0: { step: 0.1, kind: 'daily', firstDay: '1981-01-01' }
 } as const satisfies Record<string, ProductGrid>;

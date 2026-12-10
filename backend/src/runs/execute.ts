@@ -38,6 +38,7 @@ import {
 import { isUnitRainKind } from '../series/site.js';
 import { referenceCellInput } from './referenceCell.js';
 import { gapRainInputs } from './gapRainInput.js';
+import { unitImergInputs } from './unitImergInput.js';
 import { stationInputs } from './stationInput.js';
 import { constantValue, float8ArrayParam } from '../db/float8Array.js';
 import { type Db, withUser } from '../db/tx.js';
@@ -165,6 +166,11 @@ async function loadLiveInput(db: Db, projectId: string): Promise<{ input: ModelI
 	const chirpsRead = s.find((r) => r.site_node_id === null && r.kind === 'rain_chirps_mm');
 	const gapRain = await gapRainInputs(db, projectId, settings, chirpsRead?.id ?? null);
 	if (gapRain) Object.assign(series, gapRain);
+	// Each land unit's IMERG (engine ≥ 1.126.0, issue #1007, runs/unitImergInput.ts): Final, else Late, over its CHIRPS
+	// feed's cells, from the cell cache; only for a unit whose settings.unitRain.satelliteUnits reads IMERG, so other
+	// inputs are as before. Not stored series: the run's input snapshot keeps them.
+	const unitImerg = await unitImergInputs(db, projectId, settings);
+	if (unitImerg) Object.assign(series, unitImerg);
 	// The EWR is assessed and reported in the baseline, never applied (issue #523 B4, projects/ewrRules.ts): the
 	// rules that keep water for it are a scenario's, so whatever the store holds, the baseline runs without them.
 	// A save refuses them and 220 switched the stored ones off, so this normally changes nothing.

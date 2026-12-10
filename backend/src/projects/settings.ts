@@ -48,6 +48,7 @@ import {
 	MAP_MM_MIN,
 	UNIT_RAIN_MODES,
 	UNIT_CHIRPS_CORRECTIONS,
+	UNIT_SATELLITE_RAINS,
 	UNIT_CHIRPS_UNITS_MAX,
 	unitRainError,
 	unitRainFingerprintError,
@@ -119,7 +120,7 @@ import { OutlookPatch } from './outlookSettings.js';
 import { ResponsibleAuthorityPatch } from './authoritySettings.js';
 import { checkEwrHeadline, EwrHeadlinePatch } from './ewrHeadlineSettings.js';
 import { ReferenceGaugePatch } from './referenceGaugeSettings.js';
-import { checkRainStations, checkUnitChirpsDrivers, RainStations, remapRainStations } from './rainStationSettings.js';
+import { checkRainStations, checkUnitChirpsDrivers, checkUnitSatelliteRain, RainStations, remapRainStations } from './rainStationSettings.js';
 import { checkFlowMissing, remapForcingIds } from './flowMissingSettings.js';
 import { localDate } from './timeZone.js';
 
@@ -224,6 +225,10 @@ export function remapSettingNodeIds(stored: unknown, ids: ReadonlyMap<string, st
 	// The units whose driver is their own CHIRPS (engine ≥ 1.114.0): keyed by node id.
 	if (isObj(s.unitRain) && isObj(s.unitRain.chirpsUnits)) {
 		s.unitRain = { ...s.unitRain, chirpsUnits: Object.fromEntries(Object.entries(s.unitRain.chirpsUnits).map(([id, c]) => [ids.get(id) ?? id, c])) };
+	}
+	// Each unit's satellite rain (engine ≥ 1.126.0, issue #1007): keyed by node id.
+	if (isObj(s.unitRain) && isObj(s.unitRain.satelliteUnits)) {
+		s.unitRain = { ...s.unitRain, satelliteUnits: Object.fromEntries(Object.entries(s.unitRain.satelliteUnits).map(([id, c]) => [ids.get(id) ?? id, c])) };
 	}
 	// Each unit's own A-pan (engine ≥ 1.117.0): keyed by node id.
 	if (isObj(s.apanUnits) && isObj(s.apanUnits.units)) {
@@ -843,6 +848,13 @@ export const UnitRain = z
 		chirpsUnits: z
 			.record(z.string().uuid('a land unit is named by its node id'), z.object({ correction: z.enum(UNIT_CHIRPS_CORRECTIONS) }).strict())
 			.refine((r) => Object.keys(r).length <= UNIT_CHIRPS_UNITS_MAX, `at most ${UNIT_CHIRPS_UNITS_MAX} units can have CHIRPS as their driver`)
+			.nullable()
+			.optional(),
+		// Each land unit whose satellite rain isn't CHIRPS (engine ≥ 1.126.0, issue #1007, §2.4h): unit id → IMERG, or a
+		// combination. CHIRPS alone is none. The units are checked against the network by checkUnitSatelliteRain on the save.
+		satelliteUnits: z
+			.record(z.string().uuid('a land unit is named by its node id'), z.enum(UNIT_SATELLITE_RAINS))
+			.refine((r) => Object.keys(r).length <= UNIT_CHIRPS_UNITS_MAX, `at most ${UNIT_CHIRPS_UNITS_MAX} units can have a satellite rain other than CHIRPS`)
 			.nullable()
 			.optional()
 	})
@@ -1641,6 +1653,7 @@ export async function checkedSettingsPatch(
 	if (patch.rainStations) await checkRainStations(db, projectId, patch.rainStations, (stored as { rainStations?: unknown } | null)?.rainStations);
 	// The units whose driver is their own CHIRPS (engine ≥ 1.114.0): each a land unit, and none also given a station.
 	if (patch.unitRain !== undefined || patch.rainStations !== undefined) await checkUnitChirpsDrivers(db, projectId, settings, stored);
+	if (patch.unitRain !== undefined) await checkUnitSatelliteRain(db, projectId, settings, stored);
 	// One flow record's missing periods (engine ≥ 1.102.0, issue #611): each named record a flow record of this project.
 	if (patch.flowMissing) await checkFlowMissing(db, projectId, patch.flowMissing, (stored as { flowMissing?: unknown } | null)?.flowMissing);
 	// The calibration locations (engine 1.110.0, issue #659): each new row's gauge, the rows and the headline pointer against the

@@ -23,7 +23,10 @@
 // and blocks none after it) up to its manifest's `prelimThrough` (IMERG Late is
 // never final, but no final product follows it: the cache keeps each day as
 // final, and a new version of a day reaches it as a revision), with each
-// day's IMERG version (`versions`). The cache holds no preliminary day of either.
+// day's IMERG version (`versions`); and `imerg_final` (issue #1007) from its
+// finals array, a day `f` when a Final granule names it (imergFinalDays, each
+// day on its own as imerg_late's) up to `finalThrough`, with each day's
+// version. The cache holds no preliminary day of any of them.
 import { fromEpochDay, toEpochDay } from '@water-management/engine/calendar';
 import { encodeCellValue, type GridCell } from '../feeds/cellCache.js';
 import type { CacheCells } from '../feeds/cellCacheStore.js';
@@ -31,7 +34,7 @@ import { FeedFormatError, FeedUnavailableError } from '../feeds/errors.js';
 import { DAY_FINAL_ONLY, DAY_SKIP } from '../feeds/sources/chirps.js';
 import { type Block, type DailyArray, dailyChunk, FINALS_CHUNK, type FinalsProduct, openDaily, openFinals, readDailyBlock, readFinalsBlock } from './arrays.js';
 import { cellsByChunk, dayIndex, doyIndex, MIRROR_REGION, mirrorCell, productStep } from './grid.js';
-import { era5lCoverage, finalsCoverage, imergHeldDays, imergVersions, type Manifest, readManifest } from './manifest.js';
+import { era5lCoverage, finalsCoverage, imergFinalDays, imergHeldDays, imergVersions, type Manifest, readManifest } from './manifest.js';
 import type { MirrorStore } from './store.js';
 
 /** The copy doesn't hold the product yet (no manifest or no array): the feed tries again later. */
@@ -45,7 +48,7 @@ export interface MirrorCells {
 	cells: Omit<CacheCells, 'tags'>;
 	/** The manifests' revisions the values came from: the product's, and `prelim`'s for a `sat` read that used it. */
 	revision: { final: number; prelim: number | null };
-	/** imerg_late only: each day's IMERG version (null on a day not read). */
+	/** imerg_late and imerg_final only: each day's IMERG version (null on a day not read). */
 	versions?: (string | null)[];
 }
 
@@ -93,9 +96,10 @@ export async function readCells(
 	// The cache takes imerg_late's days as final (nothing later replaces them but a revision), though its manifest holds
 	// them through prelimThrough: IMERG Late is never final, but there is no final product of it to wait for.
 	const heldThrough = product === 'imerg_late' ? manifest.prelimThrough : manifest.finalThrough;
-	const held = product === 'era5l' ? era5lCoverage(manifest.files) : product === 'imerg_late' ? null : finalsCoverage(manifest.files);
-	// imerg_late: the days its files name, each on its own (a gap is not held and blocks nothing after it).
-	const heldDays = product === 'imerg_late' ? imergHeldDays(manifest.files) : null;
+	const held = product === 'era5l' ? era5lCoverage(manifest.files) : product === 'imerg_late' || product === 'imerg_final' ? null : finalsCoverage(manifest.files);
+	// imerg_late and imerg_final (issue #1007): the days their files name, each on its own (a gap is not held and blocks nothing after it).
+	const finalDays = product === 'imerg_final' ? imergFinalDays(manifest.files) : null;
+	const heldDays = product === 'imerg_late' ? imergHeldDays(manifest.files) : finalDays ? new Set(finalDays.keys()) : null;
 	const { first, last } = manifest.years;
 	const isFinal = (day: string) =>
 		(daily === null || day >= daily.firstDay) &&
@@ -162,8 +166,8 @@ export async function readCells(
 		cells: { product, startDate: window.start, read, cells: cells.map((c) => [c.row, c.col] as [number, number]), values },
 		revision: { final: manifest.revision, prelim: pIdx.length ? prelimManifest!.revision : null }
 	};
-	if (daily) {
-		const v = imergVersions(manifest);
+	if (daily || finalDays) {
+		const v = finalDays ?? imergVersions(manifest);
 		out.versions = days.map((day, i) => (read[i] === 'f' ? (v.get(day) ?? null) : null));
 	}
 	return out;
