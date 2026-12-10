@@ -13,7 +13,6 @@ import type { DailySeries, ModelInput, UnitChirpsLevel, UnitRainRule } from '../
 import { chirpsFactorOn } from '../rain';
 import { checkedUnitGauge } from './unitGaugeChecks';
 import { UNIT_RAIN_SOURCE, unitRainForcing, type UnitRainRecipe } from './unitRain';
-import { unitRainSeriesKey } from '../project';
 import { unitSatelliteSeries } from './satelliteRain';
 
 /** Which link of the §2.4h chain gave a day's rain: own gauge, catchment gauge × MAP ratio, own CHIRPS (levelled), the catchment rain, a forecast, or none (dry). */

@@ -41,7 +41,7 @@
 // factors, as is; default [CHIRPS]) on the others, then its own forecast,
 // then the catchment forcing (× 1). ./stationForcing.ts has
 // the rule; a unit without a station keeps the chain above, bit for bit.
-import { dayText, fromEpochDay, monthOfEpochDay, toEpochDay, waterYearIndex } from '../calendar';
+import { dayText, monthOfEpochDay, toEpochDay, waterYearIndex } from '../calendar';
 import {
 	resolveUnitRain,
 	AREAL_RAIN_FACTOR_MAX,
