@@ -2419,9 +2419,10 @@ Once, by the operator:
    (*Bare token instead:* Profile → Generate Token, saved the same way to
    `$HOME/earthdata-token`; use that file name below.)
 4. **Put it in the secret**, from that file, with the prod profile
-   (`aws sso login` first), and shred the file:
-   `aws secretsmanager put-secret-value --secret-id water-management/ingest/earthdata-token --secret-string file://$HOME/earthdata-login.json && shred -u $HOME/earthdata-login.json`.
-   Check without reading it back: `aws secretsmanager describe-secret --secret-id water-management/ingest/earthdata-token --query VersionIdsToStages`
+   (sign in first; the profile's default region is us-east-1, so name
+   af-south-1), and shred the file:
+   `aws secretsmanager put-secret-value --profile water-management --region af-south-1 --secret-id water-management/ingest/earthdata-token --secret-string file://$HOME/earthdata-login.json && shred -u $HOME/earthdata-login.json`.
+   Check without reading it back: `aws secretsmanager describe-secret --profile water-management --region af-south-1 --secret-id water-management/ingest/earthdata-token --query VersionIdsToStages`
    shows one `AWSCURRENT` version. Switching from a stored token to the login
    (or back) is the same two steps; the next run reads the new value.
 5. **Check one real CMR granule record first.** The job (`imerg.py`
@@ -2442,7 +2443,7 @@ Once, by the operator:
    target and permission, and the `mirror-lag-imerg-late` and
    `earthdata-token-expiring` alarms.
 7. **First run** without waiting for the schedule:
-   `aws lambda invoke --function-name water-management-mirror-ingest --cli-binary-format raw-in-base64-out --payload '{"product":"imerg_late","mode":"recent"}' /tmp/imerg.json && cat /tmp/imerg.json`
+   `aws lambda invoke --profile water-management --region af-south-1 --function-name water-management-mirror-ingest --cli-binary-format raw-in-base64-out --payload '{"product":"imerg_late","mode":"recent"}' /tmp/imerg.json && cat /tmp/imerg.json`
    should list 10 days `copied`, each with `"version": "V07"`. A 401 means
    step 2, the login or the token is wrong (below).
 
@@ -2454,7 +2455,7 @@ or from Earthdata Login refusing the stored login) wrote
 `ingest-state/imerg_late/refused.json` and asks nothing more that UTC day,
 so a wrong password is tried once a day, not four times; after fixing the
 secret the same day, remove it:
-`aws s3 rm s3://<mirror bucket>/ingest-state/imerg_late/refused.json`.
+`aws s3 rm --profile water-management --region af-south-1 s3://<mirror bucket>/ingest-state/imerg_late/refused.json`.
 
 **Watching it.** Each run publishes `MirrorLagDays{Product=imerg_late}`,
 today minus the newest day held (`prelimThrough`): 1 on a healthy copy (2 before
@@ -2498,8 +2499,8 @@ adds a rule sending `{"product":"imerg_final","mode":"update"}`: daily at
 copies what its 15 minutes allow (about 300–450 days), and writes a month at
 a time; a run with nothing new is one CMR search. Off until
 `imerg_final_enabled`, which needs IMERG Late on (`imerg_enabled`, its
-secret filled: § IMERG Late). Nothing reads the copy yet: the feeds and the
-engine take it up in later items of #1007.
+secret filled: § IMERG Late). IMERG data feeds read each unit's series from
+the copy, and a unit's satellite rain can be IMERG (model.md §2.4i).
 
 Once, by the operator (after § IMERG Late's steps 1–4: the account, GES
 DISC's approval and the secret are the same):
@@ -2516,15 +2517,18 @@ DISC's approval and the secret are the same):
    the rule, its target and permission. Leave `imerg_final_lag_alarm_days`
    unset for now (below).
 3. **First run** without waiting, to see it work:
-   `aws lambda invoke --profile water-management --cli-read-timeout 900 --function-name water-management-mirror-ingest --cli-binary-format raw-in-base64-out --payload '{"product":"imerg_final","mode":"update","maxDays":31}' /tmp/imerg-final.json && cat /tmp/imerg-final.json`
+   `aws lambda invoke --profile water-management --region af-south-1 --cli-read-timeout 900 --function-name water-management-mirror-ingest --cli-binary-format raw-in-base64-out --payload '{"product":"imerg_final","mode":"update","maxDays":31}' /tmp/imerg-final.json && cat /tmp/imerg-final.json`
    should show `"copied": 31`, `"first": "1998-01-01"`, `"last": "1998-01-31"`,
    `"versions": ["V07"]` and `"stopped": "max_days"` (a minute or two;
    `--cli-read-timeout` keeps the CLI from giving up and invoking again).
+   Run it straight after the apply: a scheduled run at :00 or :20 that gets
+   in first copies January 1998 itself, and this one then answers `busy` or
+   starts later (harmless either way).
    The schedule then carries on from 1998-02-01 by itself.
 4. **Watch the backfill**: each run's result in the `mirror-ingest` log
    group (`imerg_final: wrote … finalThrough …`), or the manifest's
    `finalThrough`:
-   `aws s3 cp --profile water-management s3://<mirror bucket>/imerg_final/manifest.json - | jq '{finalThrough, revision, files: (.files | length)}'`.
+   `aws s3 cp --profile water-management --region af-south-1 s3://<mirror bucket>/imerg_final/manifest.json - | jq '{finalThrough, revision, files: (.files | length)}'`.
    It is done when `finalThrough` is 2025-09-30 (or later, once V08 days
    are out) and runs end `up_to_date`: about 25–35 runs, one or two days.
    An `unlisted` count in a run's result names days CMR has no granule for;
@@ -2549,7 +2553,10 @@ ships, the newest day is 2025-09-30 and the lag grows past a year. So the
 `imerg_final_lag_alarm_days` (at least 150; 200 suits) and apply. A 401 or
 403 writes `ingest-state/imerg_final/refused.json` (separate from Late's)
 and asks nothing more that UTC day; the token alarm and the credential
-runbook are § IMERG Late's. Each live run also publishes
+runbook are § IMERG Late's. A 429 or 503 is waited out as `Retry-After`
+asks only while the wait fits in the run's time (both IMERG jobs); past
+that the run fails with `RetryLater` after writing what it fetched, its
+event is dead-lettered, and the next run continues. Each live run also publishes
 `EarthdataTokenDaysLeft{Product=imerg_final}`. Both IMERG jobs share the
 stored login: each uses the account's longest-lived token and creates one
 only when none has more than 7 days left, so they rarely both renew.

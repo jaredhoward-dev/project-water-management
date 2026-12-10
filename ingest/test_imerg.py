@@ -462,6 +462,21 @@ class Refusal(Base):
         self.assertEqual(len(self.manifest()["files"]), 2)
 
 
+class Busy(Base):
+    def test_a_429_is_not_waited_out_past_the_lambdas_time(self):
+        # 70 s left: enough to start a request (the 60 s reserve), not to sleep polite's 30 s backoff too.
+        class Context:
+            def get_remaining_time_in_millis(self):
+                return 70_000
+
+        slept: list[float] = []
+        fake = imerg_fixture.FakeEarthdata(latest=TODAY - dt.timedelta(days=1), refuse={"opendap.earthdata.nasa.gov": 429})
+        with self.assertRaises(polite.RetryLater):
+            self.run_job(opener=fake, context=Context(), sleep=slept.append)
+        self.assertEqual(slept, [])  # no wait was started
+        self.assertFalse((self.root / "ingest-state" / "imerg_late" / "refused.json").exists())  # a 429 is not a refusal
+
+
 class Lease(Base):
     def test_a_run_ends_quietly_while_another_holds_the_product(self):
         mirror = zarrstore.LocalMirror(self.root)

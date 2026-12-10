@@ -692,14 +692,17 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
                     import imerg_fixture
 
                     opener = imerg_fixture.FakeEarthdata(latest=day - dt.timedelta(days=1))
+            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
             client = polite.PoliteClient(
                 contact=os.environ.get("INGEST_CONTACT"),
                 min_interval=1.0 if live else 0.0,
+                # A 429 or 503 is waited out only while the wait still leaves the reserve (never a Lambda timeout).
+                may_retry=budget.allows,
                 opener=opener,
                 **({"sleep": sleep} if sleep else {}),
                 **({"clock": clock} if clock else {}),
             )
-            out = run_recent(mirror, client, day, ev["days"], chirps_final.Budget(context, REQUEST_RESERVE_S), stamp)
+            out = run_recent(mirror, client, day, ev["days"], budget, stamp)
         except polite.StopRun as e:  # Refused (GES DISC), or earthdata.LoginRefused (Earthdata Login)
             write_refused(mirror, day, stamp(), e.status, e.url)
             if isinstance(e, earthdata.LoginRefused):
