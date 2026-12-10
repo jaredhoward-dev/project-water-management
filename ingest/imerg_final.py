@@ -6,8 +6,8 @@ IMERG Final is the gauge-adjusted run: GPCC's monthly gauge analysis goes
 in, so it is published a month at a time about 3.5 months after the month
 ends. Late (imerg.py, `imerg_late`) keeps covering the recent days; Final
 replaces Late for each day Final holds. This job only keeps the copy: which
-source a day's rain comes from is the engine's and the feeds' choice, a
-later piece of #1007.
+source a day's rain comes from is the engine's and the feeds' choice
+(backend/src/feeds/fromMirror.ts, docs/model.md §2.4i).
 
 **Source.** GES DISC, collection `GPM_3IMERGDF`: version 07 from 1998-01-01
 to 2025-09-30, where the V07 record stops (its parent products moved to
@@ -478,14 +478,18 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
                     import imerg_fixture
 
                     opener = imerg_fixture.FakeEarthdata(latest=day - dt.timedelta(days=1), final_v07=FIXTURE_V07)
+            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
             client = polite.PoliteClient(
                 contact=os.environ.get("INGEST_CONTACT"),
                 min_interval=1.0 if live else 0.0,
+                # A 429 or 503 is waited out only while the wait still leaves the reserve: past that it raises
+                # RetryLater, the run writes what it fetched, and the next run continues (never a Lambda timeout).
+                may_retry=budget.allows,
                 opener=opener,
                 **({"sleep": sleep} if sleep else {}),
                 **({"clock": clock} if clock else {}),
             )
-            out = run_update(mirror, client, day, ev["from"], max_days, chirps_final.Budget(context, REQUEST_RESERVE_S), stamp)
+            out = run_update(mirror, client, day, ev["from"], max_days, budget, stamp)
         except polite.StopRun as e:  # imerg.Refused (GES DISC), or earthdata.LoginRefused (Earthdata Login)
             imerg.write_refused(mirror, day, stamp(), e.status, e.url, PRODUCT)
             if isinstance(e, earthdata.LoginRefused):

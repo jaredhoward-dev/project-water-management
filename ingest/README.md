@@ -331,8 +331,8 @@ MIRROR_URL=file://$PWD/ingest/.mirror ingest/.venv/bin/python ingest/imerg.py 3
 `imerg_final.py` (issue #1007) copies NASA's GPM IMERG **Final** daily rain
 (`GPM_3IMERGDF`, gauge-adjusted, about 3.5 months behind) for its whole
 record into `imerg_final/`: V07 from 1998-01-01 to 2025-09-30, where NASA
-ended the V07 record, then V08 days as GES DISC publishes them. Nothing reads
-it yet (later items of #1007). Runbook: docs/deployment.md § IMERG Final;
+ended the V07 record, then V08 days as GES DISC publishes them. IMERG data
+feeds read it (backend/src/feeds/fromMirror.ts). Runbook: docs/deployment.md § IMERG Final;
 source: docs/data-sources.md § imerg-final.
 
 **A run** (`{"product": "imerg_final", "mode": "update"}`; the backfill is

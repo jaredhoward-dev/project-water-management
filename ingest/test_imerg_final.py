@@ -214,6 +214,27 @@ class Backfill(Base):
         self.assertGreater(out["copied"], 0)
         self.assertEqual(self.manifest()["finalThrough"], out["last"])
 
+    def test_a_429_is_not_waited_out_past_the_lambdas_time(self):
+        # 100 s left: enough to start a request (the 90 s reserve), not to sleep polite's 30 s backoff and still write.
+        class Context:
+            def get_remaining_time_in_millis(self):
+                return 100_000
+
+        class Busy(imerg_fixture.FakeEarthdata):
+            def _subset(self, url):
+                if sum(1 for u, _ in self.requests if u.startswith(imerg_fixture.OPENDAP)) > 3:
+                    raise urllib.error.HTTPError(url, 429, "Too Many Requests", imerg_fixture._headers({}), None)
+                return super()._subset(url)
+
+        slept: list[float] = []
+        fake = Busy(latest=TODAY - dt.timedelta(days=1), final_v07=(START, D(1998, 1, 10)))
+        with self.assertRaises(polite.RetryLater):
+            self.run_job(fake, context=Context(), sleep=slept.append)
+        self.assertEqual(slept, [])  # no wait was started
+        self.assertEqual(len(self.manifest()["files"]), 3)  # what it fetched is kept
+        self.assertFalse((self.root / "ingest-state" / "imerg_final" / "refused.json").exists())  # a 429 is not a refusal
+        self.assertEqual(self.run_job(self.fake(v07=(START, D(1998, 1, 10))))["first"], "1998-01-04")
+
     def test_a_gap_is_not_held_and_blocks_nothing_after_it(self):
         gap = D(1998, 1, 10)
         out = self.run_job(self.fake(v07=(START, D(1998, 1, 20)), missing={gap}))
