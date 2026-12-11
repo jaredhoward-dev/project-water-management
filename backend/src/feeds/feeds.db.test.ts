@@ -1488,14 +1488,16 @@ describe('the production hand-off (FEED_FETCHER=sqs: fetch-requests → fetcher 
 });
 
 describe('ingest: how a fetch result becomes the series (feeds/ingest.ts → series/merge.ts mergeSeries)', () => {
-	const WIDE = { start: '1850-01-01', end: utcToday() };
+	// Read when a test asks for it, not when the file is collected: a run that starts just before 00:00 UTC
+	// would otherwise keep yesterday as the window's end and refuse an answer that ends today.
+	const wide = () => ({ start: '1850-01-01', end: utcToday() });
 	/** A feed of a fresh project; `ingest` applies a result as the job does, as its acting user. */
 	async function setup(name: string, over: Record<string, unknown> = {}) {
 		const owner = await signUp(name);
 		const pid = await project(owner);
 		const id = (await owner.call('POST', `/projects/${pid}/feeds`, { source: 'chirps', config: { cells: [cell()] }, ...over })).body.feed.id as string;
 		// A window wide enough for every day these tests write; the window check has its own tests.
-		const ingest = (raw: unknown, window = WIDE) => withUser(owner.id, async (db) => ingestResult(db, (await feedForJob(db, pid, id))!, raw, window));
+		const ingest = (raw: unknown, window = wide()) => withUser(owner.id, async (db) => ingestResult(db, (await feedForJob(db, pid, id))!, raw, window));
 		return { owner, pid, id, ingest };
 	}
 	const ok = (startDate: string, values: (number | null)[], meta: Record<string, string | number> = { days: values.length }) => ({ ok: true, startDate, values, meta });
@@ -1568,7 +1570,7 @@ describe('ingest: how a fetch result becomes the series (feeds/ingest.ts → ser
 		const { owner, pid, id, ingest } = await setup('Atomic');
 		await expect(
 			withUser(owner.id, async (db) => {
-				await ingestResult(db, (await feedForJob(db, pid, id))!, ok('2026-01-01', [1, 2]), WIDE);
+				await ingestResult(db, (await feedForJob(db, pid, id))!, ok('2026-01-01', [1, 2]), wide());
 				throw new Error('the job failed after the merge');
 			})
 		).rejects.toThrow('the job failed after the merge');
@@ -1704,7 +1706,7 @@ describe('ingest: how a fetch result becomes the series (feeds/ingest.ts → ser
 		expect(await feedDaysOf(pid, 'rain_chirps_mm')).toEqual({ feed_id: null, feed_days: null });
 		// A new feed on the same series fills after them and keeps them.
 		const next = (await owner.call('POST', `/projects/${pid}/feeds`, { source: 'chirps', config: { cells: [cell()] } })).body.feed.id as string;
-		expect(await withUser(owner.id, async (db) => ingestResult(db, (await feedForJob(db, pid, next))!, ok('2026-01-01', [7, 7, 7]), WIDE))).toEqual({
+		expect(await withUser(owner.id, async (db) => ingestResult(db, (await feedForJob(db, pid, next))!, ok('2026-01-01', [7, 7, 7]), wide()))).toEqual({
 			merged: 1,
 			lastDate: '2026-01-03'
 		});
