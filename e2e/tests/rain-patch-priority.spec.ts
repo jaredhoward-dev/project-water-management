@@ -48,9 +48,10 @@ test('a unit’s gaps are patched from an ordered list of stations, then CHIRPS,
 	const upperRow = row(page, 'Upper farm');
 	await upperRow.getByLabel('Driver rainfall for Upper farm').selectOption(ridge);
 	const chain = upperRow.getByRole('list', { name: 'Then patch gaps from, for Upper farm' });
-	// The default: the corrected CHIRPS alone.
+	// The default: the corrected CHIRPS alone (a unit's satellite entry is its satellite rain, `sat:` + its choice, CHIRPS being '').
 	await expect(chain.getByTestId('flowgen-patch-entry')).toHaveCount(1);
-	await expect(upperRow.getByLabel('Patch source 1 for Upper farm', { exact: true })).toHaveValue('chirps');
+	await expect(upperRow.getByLabel('Patch source 1 for Upper farm', { exact: true })).toHaveValue('sat:');
+	await expect(upperRow.getByLabel('Patch source 1 for Upper farm', { exact: true }).locator('option:checked')).toHaveText('CHIRPS, corrected');
 	// Short has no reading on any of Ridge's gap days: greyed out, with why. Vlei can help.
 	await expect(upperRow.getByLabel('Patch source 1 for Upper farm', { exact: true }).locator('option', { hasText: 'Short station' })).toBeDisabled();
 	await expect(upperRow.getByLabel('Patch source 1 for Upper farm', { exact: true }).locator('option', { hasText: 'Short station' })).toContainText('can’t help: it has no reading on any of the main station’s');
@@ -59,7 +60,7 @@ test('a unit’s gaps are patched from an ordered list of stations, then CHIRPS,
 	await expect(upperRow.getByLabel('Patch source 2 for Upper farm', { exact: true })).toHaveValue(vlei);
 	await upperRow.getByRole('button', { name: 'Move patch source 2 for Upper farm up' }).click();
 	await expect(upperRow.getByLabel('Patch source 1 for Upper farm', { exact: true })).toHaveValue(vlei);
-	await expect(upperRow.getByLabel('Patch source 2 for Upper farm', { exact: true })).toHaveValue('chirps');
+	await expect(upperRow.getByLabel('Patch source 2 for Upper farm', { exact: true })).toHaveValue('sat:');
 	await expect(chain.getByTestId('flowgen-patch-fill')).toHaveText(/^fills 10 of the main station’s 10 gap days \(100 %\); gaps counted 2021-10-01 to 2022-01-28; record 2021-10-01 to /);
 	// Vlei patches Upper farm, so it is a station in use, with its MAP.
 	await expect(panel(page).getByTestId('flowgen-station').filter({ hasText: 'Vlei station' })).toContainText('Patches Upper farm.');

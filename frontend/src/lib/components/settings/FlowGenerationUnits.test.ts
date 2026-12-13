@@ -59,7 +59,7 @@ describe('FlowGenerationUnits', () => {
 		expect(body).toContain('2 of 2 units with land have a rainfall station.');
 		expect(body).toContain('× 1.5');
 		expect(body).toContain('× 1: the unit has no MAP');
-		expect(body).toContain('aria-label="Station correcting Upper unit’s CHIRPS"');
+		expect(body).toContain('aria-label="Station correcting Upper unit’s satellite rain"');
 		expect(body).toContain('Its station (Ridge)');
 		// Ridge is listed once though two units run on it; Vlei corrects one.
 		expect(body.match(/data-testid="flowgen-station"/g)).toHaveLength(2);
@@ -139,8 +139,7 @@ describe('FlowGenerationUnits', () => {
 		expect([...select.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1], m[2]])).toEqual([
 			['', 'CHIRPS'],
 			['imerg', 'IMERG'],
-			['chirpsThenImerg', 'CHIRPS, gaps from IMERG'],
-			['imergThenChirps', 'IMERG, gaps from CHIRPS']
+			['imergThenChirps', 'IMERG, extended back with CHIRPS']
 		]);
 		expect(select).toMatch(/<option value="" selected/);
 		expect(def).toContain('data-testid="flowgen-satellite-help"');
@@ -152,6 +151,22 @@ describe('FlowGenerationUnits', () => {
 		expect(body).toMatch(/aria-label="Satellite rain for Upper unit"[\s\S]*?<option value="imergThenChirps" selected/);
 		expect(body).toMatch(/aria-label="Satellite rain for Lower unit"[\s\S]*?<option value="" selected/);
 		expect(body).toContain('1 of 2 units with land has a rainfall station. 1 unit reads a satellite rain other than CHIRPS.');
+		// The patch list names that rain, offering the three by name, and the gap method says it is that rain bias-corrected.
+		const patch = body.match(/aria-label="Patch source 1 for Upper unit"[\s\S]*?<\/select>/)![0];
+		expect([...patch.matchAll(/<option value="(sat:[^"]*)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1], m[2]])).toEqual([
+			['sat:', 'CHIRPS, corrected'],
+			['sat:imerg', 'IMERG, corrected'],
+			['sat:imergThenChirps', 'IMERG, extended back with CHIRPS, corrected']
+		]);
+		expect(patch).toMatch(/<option value="sat:imergThenChirps" selected/);
+		expect(body).toContain('the unit’s own IMERG, extended back with CHIRPS, corrected month by month against the station’s rain at the unit’s MAP');
+		const method = body.match(/aria-label="How Upper unit’s IMERG, extended back with CHIRPS meets the station"[\s\S]*?<\/select>/)![0];
+		expect(method).toMatch(/<option value="bias" selected[^>]*>Bias-corrected month by month<\/option>/);
+		expect(method).toContain('Levelled to the MAP only');
+		expect(body).toContain('Monthly bias factors when the station and the IMERG, extended back with CHIRPS share 5 complete years');
+		// A stored choice no longer offered still shows, so the form never changes it unasked.
+		const old = text(render(FlowGenerationUnits, { props: { value: null, unitRain: { mode: 'perUnit' as const, satelliteUnits: { a: 'chirpsThenImerg' as const } }, nodes, stations } }).body);
+		expect(old).toMatch(/<option value="chirpsThenImerg" selected[^>]*>CHIRPS, gaps from IMERG \(no longer offered\)<\/option>/);
 		// A viewer sees it, disabled.
 		const ro = text(render(FlowGenerationUnits, { props: { value: null, unitRain, nodes, stations, readonly: true } }).body);
 		expect(ro).toMatch(/aria-label="Satellite rain for Upper unit"[^>]*disabled|disabled[^>]*aria-label="Satellite rain for Upper unit"/);

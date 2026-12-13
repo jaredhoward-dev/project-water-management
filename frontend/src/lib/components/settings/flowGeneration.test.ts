@@ -43,6 +43,14 @@ import {
 	withUnitsStation,
 	SATELLITE_HELP,
 	SATELLITE_OPTIONS,
+	satelliteName,
+	satelliteOptionsFor,
+	patchSatelliteText,
+	GAP_METHOD_OPTIONS,
+	gapMethodText,
+	gapMethodValue,
+	LEVEL_ONLY_ON,
+	LEVEL_ONLY_OFF,
 	satelliteOfValue,
 	withUnitSatellite,
 	withUnitsSatellite,
@@ -394,18 +402,34 @@ describe('withUnitLevelOnly (issue #1006)', () => {
 });
 
 describe('a unit’s satellite rain (issue #1007, engine ≥ 1.126.0)', () => {
-	it('offers CHIRPS first (stored as none), then IMERG and the two gap combinations, in the engine’s words', () => {
+	it('offers three: CHIRPS first (stored as none), IMERG, and IMERG extended back with CHIRPS; a stored choice no longer offered still shows', () => {
 		expect(SATELLITE_OPTIONS.map((o) => [o.value, o.label])).toEqual([
 			['', 'CHIRPS'],
 			['imerg', 'IMERG'],
-			['chirpsThenImerg', 'CHIRPS, gaps from IMERG'],
-			['imergThenChirps', 'IMERG, gaps from CHIRPS']
+			['imergThenChirps', 'IMERG, extended back with CHIRPS']
 		]);
+		expect(satelliteOptionsFor('imerg')).toBe(SATELLITE_OPTIONS);
+		expect(satelliteOptionsFor(null)).toBe(SATELLITE_OPTIONS);
+		expect(satelliteOptionsFor('chirpsThenImerg').at(-1)).toEqual({ value: 'chirpsThenImerg', label: 'CHIRPS, gaps from IMERG (no longer offered)' });
+		expect(satelliteName('imergThenChirps')).toBe('IMERG, extended back with CHIRPS');
+		expect(satelliteName('chirpsThenImerg')).toBe('CHIRPS, gaps from IMERG');
+		expect(satelliteName(null)).toBe('CHIRPS');
 		expect(satelliteOfValue('imerg')).toBe('imerg');
 		for (const v of ['', 'chirps', 'era5l', 'toString']) expect(satelliteOfValue(v)).toBeNull();
 		// Says what it stands for, and why a gap combination: IMERG starts in 1998, CHIRPS in 1981.
 		expect(SATELLITE_HELP).toMatch(/where the unit’s CHIRPS is used: its level to its MAP, a CHIRPS driver, and a station’s gaps/);
 		expect(SATELLITE_HELP).toMatch(/IMERG starts in 1998 and CHIRPS in 1981/);
+	});
+
+	it('names the patch list’s satellite entry and the gap method after the unit’s satellite rain (bias-corrected or levelled)', () => {
+		expect(patchSatelliteText(null, false)).toBe('the unit’s own CHIRPS, corrected month by month against the station’s rain at the unit’s MAP');
+		expect(patchSatelliteText('imerg', false)).toBe('the unit’s own IMERG, corrected month by month against the station’s rain at the unit’s MAP');
+		expect(patchSatelliteText('imergThenChirps', true)).toBe('the unit’s own IMERG, extended back with CHIRPS, levelled to the station’s rain at the unit’s MAP (one factor every month)');
+		expect(GAP_METHOD_OPTIONS.map((o) => o.label)).toEqual(['Bias-corrected month by month', 'Levelled to the MAP only']);
+		expect([gapMethodValue(false), gapMethodValue(true)]).toEqual(['bias', 'level']);
+		expect(gapMethodText(false, 'IMERG')).toBe('Monthly bias factors when the station and the IMERG share 5 complete years; levelled to the MAP when they share fewer.');
+		expect(gapMethodText(true)).toBe(LEVEL_ONLY_ON);
+		expect(gapMethodText(false)).toBe(LEVEL_ONLY_OFF);
 	});
 
 	it('stores a choice, keeps the rest of the setting, and CHIRPS again stores none; untouched returns the same object', () => {

@@ -40,12 +40,15 @@
 		withStationSite,
 		withUnitCorrectAgainst,
 		withUnitLevelOnly,
-		LEVEL_ONLY_OFF,
-		LEVEL_ONLY_ON,
+		GAP_METHOD_OPTIONS,
+		gapMethodText,
+		gapMethodValue,
+		patchSatelliteText,
 		SATELLITE_HELP,
 		SATELLITE_OPTIONS,
+		satelliteName,
 		satelliteOfValue,
-		withUnitSatellite,
+		satelliteOptionsFor,
 		withUnitsSatellite,
 		withUnitScale,
 		type PatchUsability,
@@ -199,7 +202,8 @@
 </script>
 
 <!-- One patching priority (issue #612): PatchChain.svelte, shared with the catchment's station. -->
-{#snippet chain(values: PatchValue[], set: (v: PatchValue[]) => void, mainId: string | null, who: string, use: Record<string, PatchUsability> | null)}
+<!-- A unit's row (`r`) names its satellite rain in the list (issue #1007): picking another there sets it, as the Satellite rain column does. -->
+{#snippet chain(values: PatchValue[], set: (v: PatchValue[]) => void, mainId: string | null, who: string, use: Record<string, PatchUsability> | null, r?: (typeof rows)[number])}
 	<PatchChain
 		{values}
 		{set}
@@ -208,7 +212,15 @@
 		{use}
 		stations={list}
 		{readonly}
-		chirpsText="the unit’s own CHIRPS, corrected month by month against the station’s rain at the unit’s MAP"
+		chirpsText={r ? patchSatelliteText(r.satellite, r.levelOnly) : 'the unit’s own CHIRPS, corrected month by month against the station’s rain at the unit’s MAP'}
+		satellite={r
+			? {
+					options: satelliteOptionsFor(r.satellite),
+					value: r.satellite ?? '',
+					set: (v) => setSatellite([r.unit.id], v),
+					suffix: r.levelOnly ? 'levelled' : 'corrected'
+				}
+			: undefined}
 	/>
 {/snippet}
 
@@ -265,7 +277,7 @@
 							<th scope="col">Satellite rain</th>
 							<th scope="col">Then patch gaps from</th>
 							<th scope="col">Scale to unit MAP</th>
-							<th scope="col">Gaps: CHIRPS corrected against</th>
+							<th scope="col">Gaps: satellite rain against</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -317,17 +329,14 @@
 										data-testid="flowgen-satellite"
 										disabled={readonly}
 										value={r.satellite ?? ''}
-										onchange={(e) => {
-											const next = withUnitSatellite(unitRain, r.unit.id, satelliteOfValue(e.currentTarget.value));
-											if (next !== unitRain) unitRain = next;
-										}}
+										onchange={(e) => setSatellite([r.unit.id], e.currentTarget.value)}
 									>
-										{#each SATELLITE_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+										{#each satelliteOptionsFor(r.satellite) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
 									</select>
 								</td>
 								<td data-label="Then patch gaps from">
 									{#if r.station}
-										{@render chain(r.patch, (v) => (value = withUnitPatch(value, r.unit.id, patchFromValues(v))), r.station.id, r.unit.name, usabilityOf(r))}
+										{@render chain(r.patch, (v) => (value = withUnitPatch(value, r.unit.id, patchFromValues(v))), r.station.id, r.unit.name, usabilityOf(r), r)}
 									{:else}
 										<span class="muted small">–</span>
 									{/if}
@@ -349,10 +358,10 @@
 										<span class="muted small">–</span>
 									{/if}
 								</td>
-								<td data-label="Gaps: CHIRPS corrected against">
+								<td data-label="Gaps: satellite rain against">
 									{#if r.station}
 										<select
-											aria-label="Station correcting {r.unit.name}’s CHIRPS"
+											aria-label="Station correcting {r.unit.name}’s satellite rain"
 											disabled={readonly}
 											value={r.correctAgainst === r.station.id ? '' : (r.correctAgainst ?? '')}
 											onchange={(e) => (value = withUnitCorrectAgainst(value, r.unit.id, e.currentTarget.value || null))}
@@ -360,19 +369,17 @@
 											<option value="">Its station ({r.station.name})</option>
 											{#each list.filter((s) => s.id !== r.station?.id) as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
 										</select>
-										<label class="check small block">
-											<input
-												type="checkbox"
-												data-testid="flowgen-level-only"
-												aria-label="Level CHIRPS to the MAP only: {r.unit.name}"
-												aria-describedby="{uid}-level-{r.unit.id}"
-												disabled={readonly}
-												checked={r.levelOnly}
-												onchange={(e) => (value = withUnitLevelOnly(value, r.unit.id, e.currentTarget.checked))}
-											/>
-											Level CHIRPS to the MAP only
-										</label>
-										<span class="small muted block" id="{uid}-level-{r.unit.id}">{r.levelOnly ? LEVEL_ONLY_ON : LEVEL_ONLY_OFF}</span>
+										<select
+											data-testid="flowgen-gap-method"
+											aria-label="How {r.unit.name}’s {satelliteName(r.satellite)} meets the station"
+											aria-describedby="{uid}-level-{r.unit.id}"
+											disabled={readonly}
+											value={gapMethodValue(r.levelOnly)}
+											onchange={(e) => (value = withUnitLevelOnly(value, r.unit.id, e.currentTarget.value === 'level'))}
+										>
+											{#each GAP_METHOD_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+										</select>
+										<span class="small muted block" id="{uid}-level-{r.unit.id}">{gapMethodText(r.levelOnly, satelliteName(r.satellite))}</span>
 									{:else}
 										<span class="muted small">–</span>
 									{/if}

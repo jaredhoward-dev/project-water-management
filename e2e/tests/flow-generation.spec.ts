@@ -96,15 +96,15 @@ test('Flow generation is Per unit, with no choice, and assigns each unit a rainf
 	await expect(panel(page).getByTestId('flowgen-assigned')).toHaveText('2 of 2 units with land have a rainfall station.');
 	// Back to Ridge for Upper farm, corrected against Vlei; Lower farm on Vlei as recorded.
 	await upperStation.selectOption({ label: 'Ridge station' });
-	await row(page, 'Upper farm').getByLabel('Station correcting Upper farm’s CHIRPS').selectOption({ label: 'Vlei station' });
+	await row(page, 'Upper farm').getByLabel('Station correcting Upper farm’s satellite rain').selectOption({ label: 'Vlei station' });
 	await row(page, 'Lower farm').getByRole('checkbox', { name: 'Scale to unit MAP: Lower farm' }).uncheck();
 	await expect(row(page, 'Lower farm').getByTestId('flowgen-ratio')).toHaveText('× 1, as recorded');
-	// Upper farm's CHIRPS levelled to the MAP only (issue #1006); its description says what each state does.
-	const levelOnly = row(page, 'Upper farm').getByRole('checkbox', { name: 'Level CHIRPS to the MAP only: Upper farm' });
-	await expect(levelOnly).not.toBeChecked();
-	await expect(levelOnly).toHaveAccessibleDescription(/^Monthly bias factors when the station and the CHIRPS share 5 complete years/);
-	await levelOnly.check();
-	await expect(levelOnly).toHaveAccessibleDescription(/^One factor every month: the station’s level ÷ the CHIRPS mean annual rain/);
+	// Upper farm's CHIRPS levelled to the MAP only (issue #1006): a select naming both ways, its description saying what each does.
+	const method = row(page, 'Upper farm').getByLabel('How Upper farm’s CHIRPS meets the station');
+	await expect(method).toHaveValue('bias');
+	await expect(method).toHaveAccessibleDescription(/^Monthly bias factors when the station and the CHIRPS share 5 complete years/);
+	await method.selectOption({ label: 'Levelled to the MAP only' });
+	await expect(method).toHaveAccessibleDescription(/^One factor every month: the station’s level ÷ the CHIRPS mean annual rain/);
 	// The ratio is the checkbox's description, so a screen reader hears it with the box.
 	await expect(row(page, 'Upper farm').getByRole('checkbox', { name: 'Scale to unit MAP: Upper farm' })).toHaveAccessibleDescription('× 1.5');
 	// Each station once, with its MAP: Ridge runs Upper farm, Vlei runs Lower farm and corrects Upper farm.
@@ -133,11 +133,11 @@ test('saved stations come back after a reload, and stack on a phone', async ({ p
 		rainStations: { units: { [upper.id]: { stationId: ridge, correctAgainst: vlei, levelOnly: true }, [lower.id]: { stationId: vlei, scaleToMap: false } } }
 	});
 	await openSettings(page, id);
-	await expect(row(page, 'Upper farm').getByRole('checkbox', { name: 'Level CHIRPS to the MAP only: Upper farm' })).toBeChecked();
-	await expect(row(page, 'Lower farm').getByRole('checkbox', { name: 'Level CHIRPS to the MAP only: Lower farm' })).not.toBeChecked();
+	await expect(row(page, 'Upper farm').getByLabel('How Upper farm’s CHIRPS meets the station')).toHaveValue('level');
+	await expect(row(page, 'Lower farm').getByLabel('How Lower farm’s CHIRPS meets the station')).toHaveValue('bias');
 	const upperStation = row(page, 'Upper farm').getByLabel('Driver rainfall for Upper farm');
 	await expect(upperStation).toHaveValue(ridge);
-	await expect(row(page, 'Upper farm').getByLabel('Station correcting Upper farm’s CHIRPS')).toHaveValue(vlei);
+	await expect(row(page, 'Upper farm').getByLabel('Station correcting Upper farm’s satellite rain')).toHaveValue(vlei);
 	await expect(row(page, 'Lower farm').getByRole('checkbox', { name: 'Scale to unit MAP: Lower farm' })).not.toBeChecked();
 
 	// On a phone the rows stack: nothing scrolls sideways.
@@ -229,6 +229,27 @@ test('a unit’s satellite rain: IMERG saved and back after a reload, CHIRPS aga
 	await upperSat.selectOption({ label: 'CHIRPS' });
 	await saveSettings(page);
 	expect((await storedSettings(page.request, id)).unitRain).not.toHaveProperty('satelliteUnits');
+});
+
+test('a station’s gaps name the unit’s satellite rain: IMERG picked in the patch list sets it, and the gap method says it', async ({ page, owner }) => {
+	void owner;
+	const { id, upper, ridge } = await seed(page.request, 'Flow generation patch satellite');
+	await updateSettings(page.request, id, { unitRain: { mode: 'perUnit' }, rainStations: { units: { [upper.id]: { stationId: ridge } } } });
+	await openSettings(page, id);
+	const upperRow = row(page, 'Upper farm');
+	const patch = upperRow.getByLabel('Patch source 1 for Upper farm', { exact: true });
+	await expect(patch).toHaveValue('sat:');
+	await patch.selectOption({ label: 'IMERG, extended back with CHIRPS, corrected' });
+	await expect(upperRow.getByLabel('Satellite rain for Upper farm')).toHaveValue('imergThenChirps');
+	const method = upperRow.getByLabel('How Upper farm’s IMERG, extended back with CHIRPS meets the station');
+	await expect(method).toHaveAccessibleDescription(/^Monthly bias factors when the station and the IMERG, extended back with CHIRPS share 5 complete years/);
+	await method.selectOption({ label: 'Levelled to the MAP only' });
+	await expect(patch.locator('option:checked')).toHaveText('IMERG, extended back with CHIRPS, levelled');
+	await expectNoViolations(page, { include: '#set-share' });
+	await saveSettings(page);
+	const stored = (await storedSettings(page.request, id)) as { unitRain: { satelliteUnits?: unknown }; rainStations: { units: Record<string, unknown> } };
+	expect(stored.unitRain.satelliteUnits).toEqual({ [upper.id]: 'imergThenChirps' });
+	expect(stored.rainStations.units[upper.id]).toEqual({ stationId: ridge, levelOnly: true });
 });
 
 async function fitAndApply(page: Page) {

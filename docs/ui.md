@@ -8826,7 +8826,7 @@ two.
     named "for the catchment", the CHIRPS entry being the catchment's own
     CHIRPS), **Scale to catchment MAP** (on by default, stored as none) and
     **Gaps: CHIRPS corrected against** (*Its station* by default, stored as
-    none) with the same **Level CHIRPS to the MAP only** tick box as a
+    none) with the same bias-corrected / levelled select as a
     unit's (`withCatchmentLevelOnly`). Changing the station keeps the rest, less the new main station
     from the patching priority; *No station* removes the assignment, so a
     project that tries one and takes it away stores what it had. Below them,
@@ -8908,29 +8908,40 @@ two.
     loaded when a unit has a station, fetched once per visit); without rain
     to run on, a note says they show later. The pull-downs are
     `settings/PatchChain.svelte`, shared with the catchment's station
-    below. **Gaps: CHIRPS corrected
-    against**, the station whose rain, at the unit's MAP, the unit's CHIRPS
-    is corrected against (*Its station* by default, stored as none), and
-    under it the tick box **Level CHIRPS to the MAP only** (issue #1006,
-    engine ≥ 1.125.0; `levelOnly`, stored only when ticked; helper
-    `withUnitLevelOnly`) with a line saying what each state does (ticked:
-    one factor every month, the station's level ÷ the CHIRPS mean annual
-    rain; unticked: monthly bias factors with 5 complete years in common,
-    levelled to the MAP with fewer; [model.md §2.4i](./model.md)). The
+    below. **Gaps: satellite rain
+    against**, the station whose rain, at the unit's MAP, the unit's
+    satellite rain is corrected against (*Its station* by default, stored
+    as none), and under it a select naming both ways (issue #1006, engine ≥
+    1.125.0; `GAP_METHOD_OPTIONS`): *Bias-corrected month by month* (the
+    default, stored as none) or *Levelled to the MAP only* (`levelOnly`;
+    helper `withUnitLevelOnly`), with a line saying what each does, in the
+    unit's satellite rain's name (levelled: one factor every month, the
+    station's level ÷ that rain's mean annual rain; bias-corrected: monthly
+    bias factors with 5 complete years in common, levelled to the MAP with
+    fewer; `gapMethodText`; [model.md §2.4i](./model.md)). The catchment's
+    station has the same select, for its CHIRPS. The
     preview, the Rain for each unit panel, the run's notes and pairing table
     and the exports then say the level was chosen. **Satellite rain**
     (issue #1007, engine ≥ 1.126.0; `settings.unitRain.satelliteUnits`,
     helpers `withUnitSatellite`, `SATELLITE_OPTIONS`,
     [model.md §2.4h *A unit's satellite rain*](./model.md)), a select per
-    unit, beside a station or a CHIRPS driver alike: *CHIRPS* (the default,
-    stored as none, so an untouched project's settings never change; the
-    last choice taken away stores the map as none), *IMERG*, *CHIRPS, gaps
-    from IMERG* and *IMERG, gaps from CHIRPS* (the engine's
-    `UNIT_SATELLITE_LABEL`). The chosen rain stands where the unit's CHIRPS
-    is read: its level to its MAP, a CHIRPS driver and a station's gaps
-    (*CHIRPS, corrected*). A line under the table says so, and that IMERG
-    starts in 1998 and CHIRPS in 1981, so a gap combination covers the
-    earlier years; the select is described by it. The state line adds "1
+    unit, beside a station or a CHIRPS driver alike, with three choices:
+    *CHIRPS* (the default, stored as none, so an untouched project's
+    settings never change; the last choice taken away stores the map as
+    none), *IMERG* and *IMERG, extended back with CHIRPS* (`imergThenChirps`:
+    CHIRPS before IMERG's 1998 start and on any day IMERG lacks; elsewhere
+    the engine's `UNIT_SATELLITE_LABEL` words, *IMERG, gaps from CHIRPS*).
+    The engine's *CHIRPS, gaps from IMERG* is no longer offered; a unit that
+    has it stored shows it, marked *(no longer offered)*
+    (`satelliteOptionsFor`), so the form never changes it unasked. The
+    chosen rain stands where the unit's CHIRPS is read: its level to its
+    MAP, a CHIRPS driver and a station's gaps. A unit's patch list names it:
+    its satellite entry offers the three by name (*IMERG, corrected*, or
+    *…, levelled* under the levelled method), and picking one there sets the
+    unit's Satellite rain, as the column does (`PatchChain.svelte`'s
+    `satellite`); the line under it names that rain (`patchSatelliteText`).
+    A line under the table says what the choice stands for, and that IMERG
+    starts in 1998 and CHIRPS in 1981; the select is described by it. The state line adds "1
     unit reads a satellite rain other than CHIRPS.", and the panel's
     summary "1 unit on IMERG satellite rain". A unit whose IMERG isn't in
     the cell cache yet isn't flagged here: the run warns and runs it on its
