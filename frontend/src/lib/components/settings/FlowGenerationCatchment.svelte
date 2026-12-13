@@ -19,8 +19,9 @@
 	import {
 		catchmentMapFormError,
 		catchmentMapReadout,
-		LEVEL_ONLY_OFF,
-		LEVEL_ONLY_ON,
+		GAP_METHOD_OPTIONS,
+		gapMethodText,
+		gapMethodValue,
 		MAP_MM_MAX,
 		MAP_MM_MIN,
 		PE_SOURCE_MAX,
@@ -146,11 +147,18 @@
 						<option value="">Its station ({row.station.name})</option>
 						{#each list.filter((st) => st.id !== row.station?.id) as st (st.id)}<option value={st.id}>{st.name}</option>{/each}
 					</select>
-					<label class="check">
-						<input type="checkbox" data-testid="flowgen-catchment-level-only" disabled={readonly} checked={row.levelOnly} onchange={(e) => (value = withCatchmentLevelOnly(value, e.currentTarget.checked))} />
-						Level CHIRPS to the MAP only
-					</label>
-					<span class="small muted">{row.levelOnly ? LEVEL_ONLY_ON : LEVEL_ONLY_OFF}</span>
+					<label for="{uid}-method" class="visually-hidden">How the catchment’s CHIRPS meets the station</label>
+					<select
+						id="{uid}-method"
+						data-testid="flowgen-catchment-gap-method"
+						aria-describedby="{uid}-method-h"
+						disabled={readonly}
+						value={gapMethodValue(row.levelOnly)}
+						onchange={(e) => (value = withCatchmentLevelOnly(value, e.currentTarget.value === 'level'))}
+					>
+						{#each GAP_METHOD_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+					</select>
+					<span class="small muted" id="{uid}-method-h">{gapMethodText(row.levelOnly)}</span>
 				</div>
 			{/if}
 		</div>

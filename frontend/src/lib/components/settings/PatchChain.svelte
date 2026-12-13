@@ -4,6 +4,9 @@
 	many of the main station's gap days it fills over the run's history, or why it can't help (`use`, from
 	patchChoices.ts; a station that can't help is greyed out in the pull-downs). Three callers: a unit's row and the
 	select-several action (FlowGenerationUnits.svelte), and the catchment's station (FlowGenerationCatchment.svelte).
+	With `satellite` (a unit's row, issue #1007) the one satellite entry offers the unit's satellite rains by name (CHIRPS,
+	IMERG, IMERG extended back with CHIRPS): picking one keeps the entry where it is and sets the unit's satellite rain,
+	so the list never says CHIRPS for a unit that reads IMERG.
 -->
 <script lang="ts">
 	import { CHIRPS_PATCH, patchAdd, patchMove, patchRemove, patchSet, patchUsabilityText, type PatchUsability, type PatchValue, type StationOption } from './flowGeneration';
@@ -16,7 +19,8 @@
 		use,
 		stations,
 		readonly = false,
-		chirpsText
+		chirpsText,
+		satellite
 	}: {
 		values: PatchValue[];
 		set: (v: PatchValue[]) => void;
@@ -30,7 +34,18 @@
 		readonly?: boolean;
 		/** What CHIRPS, corrected, is for this area. */
 		chirpsText: string;
+		/** A unit's satellite rain choices (value '' is CHIRPS), the one chosen, and how to set it; without it the entry is CHIRPS. */
+		satellite?: { options: readonly { value: string; label: string }[]; value: string; set: (v: string) => void; suffix: string };
 	} = $props();
+
+	/** The satellite entry's pull-down values: `sat:` + the unit's choice, so they never meet a station id. */
+	const SAT = 'sat:';
+	const pick = (i: number, v: string) => {
+		if (satellite && v.startsWith(SAT)) {
+			if (values[i] !== CHIRPS_PATCH) set(patchSet(values, i, CHIRPS_PATCH));
+			satellite.set(v.slice(SAT.length));
+		} else set(patchSet(values, i, v));
+	};
 
 	const next = $derived(patchAdd(values, stations, mainId, use ? (id) => use[id]?.usable === true : undefined));
 </script>
@@ -41,12 +56,16 @@
 			{@const u = v === CHIRPS_PATCH ? null : (use?.[v] ?? null)}
 			<li data-testid="flowgen-patch-entry" data-source={v}>
 				<span class="chain-row">
-					<select aria-label="Patch source {i + 1} for {who}" disabled={readonly} value={v} onchange={(e) => set(patchSet(values, i, e.currentTarget.value))}>
+					<select aria-label="Patch source {i + 1} for {who}" disabled={readonly} value={v === CHIRPS_PATCH && satellite ? SAT + satellite.value : v} onchange={(e) => pick(i, e.currentTarget.value)}>
 						{#each stations.filter((st) => st.id !== mainId) as st (st.id)}
 							{@const su = use?.[st.id]}
 							<option value={st.id} disabled={!!su && !su.usable && st.id !== v}>{st.name}{su && !su.usable ? ` (can’t help: ${su.reason})` : ''}</option>
 						{/each}
-						<option value={CHIRPS_PATCH}>CHIRPS, corrected</option>
+						{#if satellite}
+							{#each satellite.options as o (o.value)}<option value={SAT + o.value}>{o.label}, {satellite.suffix}</option>{/each}
+						{:else}
+							<option value={CHIRPS_PATCH}>CHIRPS, corrected</option>
+						{/if}
 						{#if v !== CHIRPS_PATCH && !stations.some((st) => st.id === v)}<option value={v}>A station the project no longer has</option>{/if}
 					</select>
 					{#if !readonly}

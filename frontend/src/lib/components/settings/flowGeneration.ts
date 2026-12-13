@@ -222,9 +222,23 @@ export function withUnitScale(rs: RainStationSettings | null | undefined, unitId
 	return tidyStations({ ...(rs ?? {}), units });
 }
 
-/** What the "Level CHIRPS to the MAP only" tick box does, ticked and not (issue #1006, model.md §2.4i). */
-export const LEVEL_ONLY_ON = 'One factor every month: the station’s level ÷ the CHIRPS mean annual rain, so the gaps keep CHIRPS’s own season.';
-export const LEVEL_ONLY_OFF = 'Monthly bias factors when the station and the CHIRPS share 5 complete years; levelled to the MAP when they share fewer.';
+/**
+ * How a station's gaps take the satellite rain (issue #1006, model.md §2.4i): bias-corrected month by month (the default,
+ * stored as none) or levelled to the MAP only (levelOnly). A select, so both ways are named; `product` is what fills
+ * the gaps ("CHIRPS", or the unit's satellite rain, issue #1007).
+ */
+export const GAP_METHOD_OPTIONS = [
+	{ value: 'bias', label: 'Bias-corrected month by month' },
+	{ value: 'level', label: 'Levelled to the MAP only' }
+] as const;
+export const gapMethodValue = (levelOnly: boolean): 'bias' | 'level' => (levelOnly ? 'level' : 'bias');
+/** What each way does, for `product`. */
+export const gapMethodText = (levelOnly: boolean, product = 'CHIRPS'): string =>
+	levelOnly
+		? `One factor every month: the station’s level ÷ the ${product} mean annual rain, so the gaps keep ${product}’s own season.`
+		: `Monthly bias factors when the station and the ${product} share 5 complete years; levelled to the MAP when they share fewer.`;
+export const LEVEL_ONLY_ON = gapMethodText(true);
+export const LEVEL_ONLY_OFF = gapMethodText(false);
 
 /** The setting with a unit's "Level CHIRPS to the MAP only" set (issue #1006). Unticked is the default, so it stores none. */
 export function withUnitLevelOnly(rs: RainStationSettings | null | undefined, unitId: string, on: boolean): RainStationSettings | null {
@@ -320,18 +334,41 @@ export function withUnitsDriver(
 // CHIRPS is read, so it sits beside the driver: a unit may have a station and a satellite rain both.
 // ---------------------------------------------------------------------------
 
-/** The Satellite rain select's options: CHIRPS ('', stored as none) first, then the engine's choices, in its words. */
+/**
+ * The Satellite rain select's three choices: CHIRPS ('', stored as none), IMERG, and IMERG extended back with CHIRPS
+ * (imergThenChirps: CHIRPS before IMERG's 1998 start and on any day IMERG lacks). The engine's chirpsThenImerg is no
+ * longer offered; a unit that has it stored still shows it (satelliteOptionsFor), so the form never changes it unasked.
+ */
 export const SATELLITE_OPTIONS: readonly { value: '' | UnitSatelliteRain; label: string }[] = [
 	{ value: '', label: UNIT_SATELLITE_LABEL.chirps },
-	...UNIT_SATELLITE_RAINS.map((v) => ({ value: v, label: UNIT_SATELLITE_LABEL[v] }))
+	{ value: 'imerg', label: UNIT_SATELLITE_LABEL.imerg },
+	{ value: 'imergThenChirps', label: 'IMERG, extended back with CHIRPS' }
 ];
+
+/** The options for a unit whose stored choice is `current`: the three, plus a stored choice no longer offered. */
+export function satelliteOptionsFor(current: UnitSatelliteRain | null | undefined): readonly { value: '' | UnitSatelliteRain; label: string }[] {
+	if (!current || SATELLITE_OPTIONS.some((o) => o.value === current)) return SATELLITE_OPTIONS;
+	return [...SATELLITE_OPTIONS, { value: current, label: `${UNIT_SATELLITE_LABEL[current]} (no longer offered)` }];
+}
+
+/** A unit's satellite rain by the select's name ("IMERG, extended back with CHIRPS"), CHIRPS for none. */
+export const satelliteName = (choice: UnitSatelliteRain | null | undefined): string =>
+	satelliteOptionsFor(choice).find((o) => o.value === (choice ?? ''))?.label.replace(/ \(no longer offered\)$/, '') ?? UNIT_SATELLITE_LABEL.chirps;
+
+/** What the patch list's satellite entry is for a unit: its satellite rain, corrected or levelled against the station. */
+export function patchSatelliteText(choice: UnitSatelliteRain | null | undefined, levelOnly: boolean): string {
+	const name = satelliteName(choice);
+	return levelOnly
+		? `the unit’s own ${name}, levelled to the station’s rain at the unit’s MAP (one factor every month)`
+		: `the unit’s own ${name}, corrected month by month against the station’s rain at the unit’s MAP`;
+}
 
 /** The select's value as a stored choice: one the engine knows, else null (CHIRPS). */
 export const satelliteOfValue = (v: string): UnitSatelliteRain | null => ((UNIT_SATELLITE_RAINS as readonly string[]).includes(v) ? (v as UnitSatelliteRain) : null);
 
 /** What the Satellite rain column means, under the table. */
 export const SATELLITE_HELP =
-	'Satellite rain: the rain that stands where the unit’s CHIRPS is used: its level to its MAP, a CHIRPS driver, and a station’s gaps (CHIRPS, corrected). IMERG is IMERG Final, else IMERG Late for the newest days. IMERG starts in 1998 and CHIRPS in 1981, so a gap combination covers the earlier years; its filling product is first brought to the main one’s level, month by month.';
+	'Satellite rain: the rain that stands where the unit’s CHIRPS is used: its level to its MAP, a CHIRPS driver, and a station’s gaps (the patch list names it). IMERG is IMERG Final, else IMERG Late for the newest days. IMERG starts in 1998 and CHIRPS in 1981: IMERG, extended back with CHIRPS takes CHIRPS before 1998 and on any day IMERG lacks, first brought to IMERG’s level, month by month. Whether a station’s gaps take it bias-corrected or levelled to the MAP is set beside the station.';
 
 /**
  * The unit-rain setting with a unit's satellite rain set; null (or CHIRPS) takes it away. An emptied map is stored as
