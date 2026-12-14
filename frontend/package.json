@@ -16,12 +16,12 @@
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "4.0.1",
-		"@sveltejs/kit": "3.4.1",
+		"@sveltejs/kit": "3.5.0",
 		"@sveltejs/vite-plugin-svelte": "7.3.2",
 		"@types/node": "24.19.4",
 		"@vitest/coverage-v8": "^5.1.2",
 		"@xmldom/xmldom": "0.9.12",
-		"svelte": "5.60.1",
+		"svelte": "5.60.2",
 		"svelte-check": "4.7.9",
 		"typescript": "6.0.3",
 		"vite": "8.4.1",
@@ -32,7 +32,7 @@
 	"dependencies": {
 		"@tmcw/togeojson": "7.1.4",
 		"@water-management/engine": "workspace:*",
-		"maplibre-gl": "6.20.0",
+		"maplibre-gl": "6.21.0",
 		"parsedbf": "2.0.0",
 		"pmtiles": "4.5.0",
 		"proj4": "2.23.0",
