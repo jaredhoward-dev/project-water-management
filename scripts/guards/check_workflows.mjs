@@ -86,8 +86,8 @@
 //   pnpm-version  when the root package.json pins `packageManager: pnpm@…`, no
 //              `pnpm/action-setup` step names a `version:`. The action reads
 //              packageManager itself and fails the step on two versions
-//              (ERR_PNPM_BAD_PM_VERSION), which broke the weekly audit and
-//              the Dependabot lockfile sync until 2026-10-05.
+//              (ERR_PNPM_BAD_PM_VERSION), which broke the weekly audit (and
+//              a since-removed Dependabot workflow) until 2026-10-05.
 //
 // Line-based on purpose (no YAML dependency at the root): the workflows are
 // ours and 2-space indented, and the tests pin the shapes it reads.

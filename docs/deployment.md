@@ -846,8 +846,8 @@ weekly runs of `security.yml` and `scorecard.yml`.
 Also present: `claude.yml` (Claude Code on issue and PR comments, for the
 operator only; the model may edit files and read git and GitHub, but runs no
 `pnpm` command, so it can't execute code it wrote, and its checkout keeps no
-token) and the Dependabot helpers (`dependabot-auto-merge.yml`,
-`dependabot-lockfile.yml` to re-sync the pnpm lockfile).
+token) and `dependabot-auto-merge.yml`. Dependabot updates
+`pnpm-lock.yaml` in its own commit, so no workflow re-syncs the lockfile.
 
 **Dependency updates wait a week and actions wait for a human.**
 `.github/dependabot.yml` gives every ecosystem a 7-day `cooldown`
@@ -889,8 +889,7 @@ database and sends no package list anywhere. The zizmor baseline (30
 findings when the scan was added, #734) is fixed: checkouts keep no token
 (`persist-credentials: false`), expressions reach `run:` scripts through
 `env:`, version comments name the exact tag of their SHA, the deploys keep
-no cache (above), `dependabot-lockfile.yml` gates on the PR's author rather
-than `github.actor`, and `pr-title-lint.yml` runs on `pull_request`. Six
+no cache (above), and `pr-title-lint.yml` runs on `pull_request`. Six
 findings are suppressed inline (`# zizmor: ignore[…]`), each with its reason
 beside it: `dangerous-triggers` on `claude.yml` (operator-only, the model
 runs no repo code), `pr-mergeable.yml` (`pull_request` fires no run for a

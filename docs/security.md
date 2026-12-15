@@ -5058,8 +5058,7 @@ key there would let any read-only principal forge any user's session.
   `environment: production` (one allowlisted exception, Scorecard's signing
   job) and any `pull_request_target` workflow that checks out the PR's head.
 - **CI's dependency cache is not trusted by release builds.** Every job in
-  `ci.yml` (and `dependabot-lockfile.yml`'s credential-free job) restores
-  pnpm's store through `actions/setup-node`'s `cache: pnpm`; both deploy
+  `ci.yml` restores pnpm's store through `actions/setup-node`'s `cache: pnpm`; both deploy
   workflows, `load-reference.yml` and `billing-admin.yml` restore no cache at all, setup-node's
   implicit `packageManager` cache included (`package-manager-cache: false`;
   `check_workflows.mjs` rule `no-cache`, [deployment.md § What each deploy
