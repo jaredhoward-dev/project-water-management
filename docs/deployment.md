@@ -1919,10 +1919,13 @@ today minus the newest issue held, as an embedded metric. The alarm
 `mirror-lag-gefs` (essential tier) fires at **2 days** (neither today's nor
 yesterday's issue held, so the forecast feeds reading the copy wait, keeping
 the forecast they have) on two days running, or when no datapoint arrives
-for two days. Runbook: the run's log line; a `refused` stopped on purpose
+for two days. It reads each 24 hours' lowest lag, so one run that catches up
+clears it. Runbook: the run's log line; a `refused` stopped on purpose
 (as above); `partial` or `not_published` on several runs means CHC is publishing late
 (a file can also reach its web server hours after its `Last-Modified`: on
-2026-12-14 neither the 13th's nor the 14th's issue was there at 11:39 UTC); a
+2026-12-14 neither the 13th's nor the 14th's issue was there at 11:39 UTC),
+which CHC expects while it processes a month of CHIRPS final
+([data-sources.md § chirps-gefs](./data-sources.md#chirps-gefs)); a
 `throttled` (HTTP 429) is logged only once the pass's retries (up to 3,
 `Retry-After` else 60 s doubling, while its time allows) are spent; each
 429 shows as a `mirror_ingest_throttled` line with its attempt and
@@ -2141,8 +2144,8 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
   `refused_today`), `working`, `stepsDone`, `newest` and `lagDays`, and
   publishes `MirrorLagDays{Product=ecmwf}` (today minus the newest issue
   held; nothing while the copy holds none). The alarm `mirror-lag-ecmwf`
-  (essential tier) fires at **2 days** on two days running, or when no
-  datapoint arrives for two days. Feeds keep the forecast they have
+  (essential tier) fires at **2 days** on two days running (by each 24
+  hours' lowest lag), or when no datapoint arrives for two days. Feeds keep the forecast they have
   meanwhile.
 - **Turning it on.** Build an ingest image whose `requirements.txt` includes
   eccodes (`ingest/requirements.txt`: eccodes and eccodeslib, binary

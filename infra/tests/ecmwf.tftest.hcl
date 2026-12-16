@@ -834,10 +834,11 @@ run "ecmwf_on" {
       aws_cloudwatch_metric_alarm.mirror_lag_ecmwf[0].dimensions["Product"] == "ecmwf" &&
       aws_cloudwatch_metric_alarm.mirror_lag_ecmwf[0].comparison_operator == "GreaterThanOrEqualToThreshold" &&
       aws_cloudwatch_metric_alarm.mirror_lag_ecmwf[0].threshold == 2 &&
+      aws_cloudwatch_metric_alarm.mirror_lag_ecmwf[0].statistic == "Minimum" &&
       aws_cloudwatch_metric_alarm.mirror_lag_ecmwf[0].treat_missing_data == "breaching" &&
       toset(aws_cloudwatch_metric_alarm.mirror_lag_ecmwf[0].alarm_actions) == toset([aws_sns_topic.alerts.arn])
     )
-    error_message = "The freshness alarm: MirrorLagDays{Product=ecmwf} at 2 days or more, or no datapoint, alarms to the alerts topic."
+    error_message = "The freshness alarm: MirrorLagDays{Product=ecmwf} at 2 days or more on the best reading of each of two days, or no datapoint, alarms to the alerts topic."
   }
 }
 

@@ -1253,9 +1253,11 @@ run "daily_ingest_on" {
       aws_cloudwatch_metric_alarm.mirror_lag_gefs[0].threshold == 2 &&
       aws_cloudwatch_metric_alarm.mirror_lag_gefs[0].comparison_operator == "GreaterThanOrEqualToThreshold" &&
       aws_cloudwatch_metric_alarm.mirror_lag_gefs[0].period == 86400 &&
+      aws_cloudwatch_metric_alarm.mirror_lag_gefs[0].statistic == "Minimum" &&
+      aws_cloudwatch_metric_alarm.mirror_lag_gefs[0].datapoints_to_alarm == 2 &&
       aws_cloudwatch_metric_alarm.mirror_lag_gefs[0].alarm_actions == toset([aws_sns_topic.alerts.arn])
     )
-    error_message = "The forecast copy's freshness alarm reads MirrorLagDays{Product=gefs}, fires at 2 days (neither today's nor yesterday's issue held), pages through the alerts topic, and treats missing data as breaching."
+    error_message = "The forecast copy's freshness alarm reads MirrorLagDays{Product=gefs}, fires at 2 days (neither today's nor yesterday's issue held) on the best reading of each of two days, so one run that catches up clears it, pages through the alerts topic, and treats missing data as breaching."
   }
   assert {
     condition     = length(aws_lambda_function.ingest) == 0 && length(aws_cloudwatch_metric_alarm.mirror_lag) == 0
