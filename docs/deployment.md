@@ -1900,7 +1900,9 @@ run that finds the day's issue held asks CHC nothing. It runs apart from the
 03:00 preliminary pass because CHC issues later in the morning: around 08:30
 UTC until October 2026, around 09:20 since, and some days much later
 (2026-12-15's was written at 17:50 UTC), which is what the afternoon and
-evening runs are for. A 403
+evening runs are for. The forecast feeds fall due at 12:00 UTC
+(`438_feed_slot_gefs_noon.sql`), after the 11:38 run; an issue copied later
+is read the next day, if that day's isn't held by then. A 403
 stops the run, not retried, and leaves `gefs/refused.json` in the mirror
 (the time CHC refused): each hourly run is a fresh invocation, so without it
 the next would ask CHC again within the hour. A later run that finds the

@@ -1229,7 +1229,7 @@ row names a source, where to read it and the series it merges into:
 | Source | Reads | Writes | Format (checked against the live sources, 2026-09) |
 | --- | --- | --- | --- |
 | `chirps` | CHIRPS v3 daily rainfall, 0.05° grid: the weighted mean of 1–100 listed cells in at most 25 rows (the catchment boundary's, area weighted, from Data → Data feeds → Attach a feed → Area: the catchment boundary: [maps.md § Rain from the boundary](./maps.md#rain-from-the-boundary)), or the area-weighted mean of every cell a bounding box overlaps (`config.bbox`, at most 100 cells in 25 rows), from one of v3's two daily products (`config.product`): `sat` (the default for a catchment feed, from 1998) or `rnl` (from 1981; the feeds a project sets up for its hydrological units read `rnl`, so each unit's record covers the whole 1991–2020 MAP period its rain level is computed over, issue #500 item 3, [maps.md § Rain for each unit](./maps.md#rain-for-each-unit), [model.md §2.4h](./model.md#24h-runoff-from-each-units-own-rain-engine--1780-issue-482)) | `rain_chirps_mm` (or `rain_catchment_mm`, which makes CHIRPS the catchment rain itself, used raw: [model.md §2.4b](./model.md#24b-chirps-fallback-bias-correction), issue #51), mm, labelled `CHIRPS sat` / `CHIRPS rnl` v3.0 | A GeoTIFF per day on data.chc.ucsb.edu. `sat`: `daily/final/sat/` once the month is final (about three weeks after it ends), else `daily/prelim/sat/` (two days after each pentad). `rnl`: `daily/final/rnl/` only, no preliminary product, published a month at a time with the `sat` finals (11–26 days after the month ends in 2026), so its newest day is 2–8 weeks old (on 2026-10-09 `daily/final/rnl/` ended at 2026-08-31 and `daily/prelim/sat/` at 2026-10-05). Float32, LZW, one row per strip, the image directory at the end, -9999 over the sea |
-| `chirps_gefs` | The CHIRPS-GEFS v3 16-day forecast, same grid and cells (or box) | `rain_forecast_mm`, mm | One directory per issue date (~08:30 UTC) holding 16 GeoTIFFs, written one after another over about a minute; today's issue, else yesterday's, and only a complete one |
+| `chirps_gefs` | The CHIRPS-GEFS v3 16-day forecast, same grid and cells (or box) | `rain_forecast_mm`, mm | One directory per issue date (around 09:20 UTC, some days hours later) holding 16 GeoTIFFs, written one after another over about a minute; today's issue, else yesterday's, and only a complete one |
 | `ecmwf_ens` | The ECMWF ENS ensemble mean, 15 days from each 00 UTC run, from **our copy only** (`ecmwf/<issue>`, 0.1°): each feed cell's centre falls in a 0.1° cell, weighted as listed (same cells or box as CHIRPS) | `rain_forecast_mm`, mm, quantile-mapped to our rain once the operator's fit is in the copy, else labelled not yet calibrated | Zarr written by the Python ingest job from ECMWF's open data GRIB2 (`ingest/ecmwf_forecast.py`, below); no feed ever asks ECMWF |
 | `agera5_et0` | Daily FAO-56 reference evapotranspiration from **our copy only** (issue #604 R5-E): AgERA5 v2.0 (`agera5_et0`, 0.1°) on the days its copy holds, else the ET₀ the ingest computes from NASA POWER's daily weather (`power_et0`, 0.1°) on the newest days; each feed cell's centre falls in a 0.1° cell, weighted as listed, cells with no value left out (same cells or box as CHIRPS, or the catchment boundary's own 0.1° cells, area weighted, from Data → Data feeds → Attach a feed → Area: the catchment boundary, `…/feeds/agera5_et0/from-boundary`: [maps.md § Rain from the boundary](./maps.md#rain-from-the-boundary)) | `evap_et0_mm`, mm/day, read by GR4J only under a monthly PE row (model.md §2.4a *Daily reference ET*) | Zarr written by the Python ingest job (`ingest/agera5.py`, `ingest/nasapower.py`); the feed re-reads the last 75 days, so a day POWER filled becomes AgERA5's once its month lands; a start date after yesterday reads nothing until it has passed, never a day before it |
 | `dws` | A DWS gauge's verified daily mean flow | `flow_observed_m3s` (or reference / logger), m³/s | `HyData.aspx?Station=<code>100.00&DataType=Daily&…`: a `<pre>` holding a fixed-width `DATE     D AVG F/R  QUAL` table (date, flow in m³/s, quality code; a gap row leaves the flow blank and keeps the code); the site allows 20 years per request, the feed asks for two (`DWS_WINDOW_DAYS`, the window below). A start date after today asks for nothing until it comes. Only river gauges (third letter `H`, sent as `SiteType=RIV`): DWS's station catalogue lists only H codes as River and only R codes as Reservoir, archived pages ask for R stations with `SiteType=RES` and E with `MET`, and a reservoir's daily table (variable 100.00) is its spillway discharge derived from the dam level, not the river's flow, so `R`, `E` and every other letter are refused by the config schema (`DWS_RIVER_GAUGE`). Our network gets HTTP 403 from the site, so the request follows two open-source clients and the layout an archived page (web.archive.org, 2024) (see [followups.md](./followups.md)) |
@@ -1884,9 +1884,11 @@ row names a source, where to read it and the series it merges into:
   lists only that project's due feeds, filtered in SQL before the limit
   (its `p_projects`, 322), so no other spec's new feed gets a fetch queued
   that nothing runs; production's tick lists every project's.
-  A CHIRPS-GEFS feed is instead due once the latest 08:45 UTC has
-  passed since it was last scheduled, since CHC publishes each issue around
-  08:26–08:30 UTC and an earlier fetch reads yesterday's. For each feed the
+  A CHIRPS-GEFS feed is instead due once the latest 12:00 UTC has
+  passed since it was last scheduled (438_feed_slot_gefs_noon.sql; 08:45 in
+  027, when CHC published around 08:30 UTC): CHC now publishes around 09:20
+  UTC and the copy holds the issue after the GEFS pass's 09:38–11:38 runs, so
+  an earlier fetch reads yesterday's. For each feed the
   tick opens one transaction **as the feed's acting user** (the owner who
   last saved it), claims it (`app_claim_feed`, stamping `last_scheduled_at`,
   under a `FOR NO KEY UPDATE` row lock since 322: the `FOR UPDATE` it took
@@ -2241,8 +2243,8 @@ EventBridge, daily
   `gefs/<issue>` (the daily layout, `firstDay` the issue date) with its
   manifest, and only once all 16 are written is it listed in
   `gefs/index.json`, newest first; the newest 7 are kept and older arrays
-  deleted. It runs at 08:38 UTC, before the forecast feeds fall due at
-  08:45, then hourly to 11:38 and at 14:38, 17:38 and 20:38 for a late issue
+  deleted. It runs hourly from 08:38 to 11:38 UTC, before the forecast
+  feeds fall due at 12:00, then at 14:38, 17:38 and 20:38 for a late issue
   (CHC has issued around 09:20 UTC since November 2026, some days hours
   later); a run that finds the day's issue held asks CHC nothing, and
   after a 403 (`gefs/refused.json`, the time CHC refused) neither does any

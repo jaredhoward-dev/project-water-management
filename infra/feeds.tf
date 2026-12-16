@@ -578,15 +578,15 @@ resource "aws_lambda_permission" "fetcher_daily_ingest" {
 # The GEFS pass (issue #604 R3-A, backend/src/ingest/gefs.ts): the newest
 # complete CHIRPS-GEFS issue into the mirror, on its own rule with
 # {"mode":"daily-ingest","pass":"gefs"}. Not after the preliminary pass at
-# 03:00: CHC issues each forecast around 08:26-08:30 UTC, so a 03:00 run would
-# always copy yesterday's, and the two passes would share one invocation's
-# time. 08:38, before the CHIRPS-GEFS feeds fall due at 08:45
-# (111_feed_daily_only), then hourly to 11:38, then 14:38, 17:38 and 20:38 for
+# 03:00: CHC issues each forecast around 09:20 UTC (08:30 until October 2026), so
+# a 03:00 run would always copy yesterday's, and the two passes would share one
+# invocation's time. Hourly from 08:38 to 11:38, before the CHIRPS-GEFS feeds
+# fall due at 12:00 (438_feed_slot_gefs_noon), then 14:38, 17:38 and 20:38 for
 # a late issue (CHC wrote 2026-12-15's at 17:50 UTC, and throttled every run of
-# the 16th; a later run carries on where a cut-short one stopped); a run that finds the day's issue held asks CHC nothing, and
-# after a 403 the run leaves gefs/refused.json, so the later runs that UTC day
-# ask nothing either (each run is a fresh invocation; a pause in a warm
-# container wouldn't hold).
+# the 16th; a later run carries on where a cut-short one stopped); a run that
+# finds the day's issue held asks CHC nothing, and after a 403 the run leaves
+# gefs/refused.json, so the later runs that UTC day ask nothing either (each run
+# is a fresh invocation; a pause in a warm container wouldn't hold).
 resource "aws_cloudwatch_event_rule" "gefs_ingest" {
   name                = "${local.project}-gefs-ingest"
   description         = "The fetcher's GEFS pass: the newest complete CHIRPS-GEFS issue into the data mirror ({\"mode\":\"daily-ingest\",\"pass\":\"gefs\"}). Disabled until daily_ingest_enabled is set."

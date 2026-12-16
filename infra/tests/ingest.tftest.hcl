@@ -1242,7 +1242,7 @@ run "daily_ingest_on" {
       aws_lambda_permission.fetcher_gefs_ingest[0].source_arn == aws_cloudwatch_event_rule.gefs_ingest.arn &&
       aws_lambda_permission.fetcher_gefs_ingest[0].function_name == aws_lambda_function.fetcher.function_name
     )
-    error_message = "With daily_ingest_enabled the GEFS rule sends {\"mode\":\"daily-ingest\",\"pass\":\"gefs\"} to the fetcher at 08:38 UTC (before the 08:45 forecast feeds) and hourly to 11:38, then 14:38, 17:38 and 20:38, never retried, and only it may invoke for that."
+    error_message = "With daily_ingest_enabled the GEFS rule sends {\"mode\":\"daily-ingest\",\"pass\":\"gefs\"} to the fetcher hourly from 08:38 to 11:38 UTC (before the 12:00 forecast feeds), then 14:38, 17:38 and 20:38, never retried, and only it may invoke for that."
   }
   assert {
     condition = (
