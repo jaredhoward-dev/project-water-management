@@ -19,9 +19,6 @@
 -- REPLACE keeps 243's grants (water_app EXECUTE, PUBLIC revoked);
 -- search_path stays pinned. No table, policy, RLS or grant changes.
 
-CREATE OR REPLACE keeps 243's grants (water_app EXECUTE, PUBLIC revoked);
--- search_path stays pinned. No table, policy, RLS or grant changes.
-
 CREATE OR REPLACE FUNCTION app_feed_next_attempt(p_source text, p_schedule text, p_failures integer, p_last timestamptz, p_last_error text)
 	RETURNS timestamptz
 	LANGUAGE sql STABLE SET search_path = public
