@@ -728,7 +728,10 @@ test('the panel works from the keyboard: focus follows the form, a bad field is 
 	await expect(run).toBeFocused();
 
 	// Removing takes the feed's buttons away: focus lands on the section heading, not the page body.
-	await feed.getByRole('button', { name: 'Remove feed: Rainfall — CHIRPS' }).focus();
+	// "Fetch queued" shows before the panel has re-read its list; until then every button is aria-disabled and ignores a press.
+	const remove = feed.getByRole('button', { name: 'Remove feed: Rainfall — CHIRPS' });
+	await expect(remove).toHaveAttribute('aria-disabled', 'false');
+	await remove.focus();
 	await page.keyboard.press('Enter');
 	await answerConfirm(page, true, 'Remove this feed?');
 	await expect(panel.getByText('No feeds yet.')).toBeVisible();
