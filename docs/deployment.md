@@ -2032,7 +2032,8 @@ addresses.
   (review the plan it shows: only the instance is replaced).
   The address stays (the Elastic IP moves to the new instance); outbound calls stop for the minute or two the
   new instance takes to boot, so do it outside 02:00–03:30 and 08:30–12:00
-  UTC (the daily ingest and GEFS windows).
+  UTC (the daily ingest and GEFS windows), and clear of the late GEFS runs at
+  14:38, 17:38 and 20:38.
 - **Turning it off.** `fixed_egress_enabled = false` moves both Lambdas back
   outside any VPC and deletes the egress VPC. AWS releases a Lambda's ENIs
   some minutes after it leaves a subnet, so deleting the subnets can stall

@@ -4,11 +4,11 @@
 // `{"mode":"daily-ingest","pass":"gefs"}`, infra/feeds.tf), not after the
 // preliminary pass at 03:00: CHC issues each forecast later in the morning
 // (around 08:30 UTC until October 2026, 09:20 since), so a 03:00 run would
-// always copy yesterday's, and the two would share one invocation's time. The rule runs hourly
-// from 08:38 to 11:38 UTC, before the CHIRPS-GEFS feeds fall due (12:00 UTC,
-// 438_feed_slot_gefs_noon), then at 14:38, 17:38 and 20:38 for a late issue (CHC wrote
-// 2026-12-15's at 17:50 UTC); a run that finds the day's issue held asks CHC
-// nothing.
+// always copy yesterday's, and the two would share one invocation's time. The
+// rule runs hourly from 08:38 to 11:38 UTC, before the CHIRPS-GEFS feeds fall
+// due (12:00 UTC, 438_feed_slot_gefs_noon), then at 14:38, 17:38 and 20:38 for
+// a late issue (CHC wrote 2026-12-15's at 17:50 UTC); a run that finds the
+// day's issue held asks CHC nothing.
 //
 // What a run does:
 //   1. Reads the index (`gefs/index.json`: the issues held, newest first).
