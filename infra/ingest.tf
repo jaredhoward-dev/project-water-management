@@ -555,8 +555,11 @@ resource "aws_cloudwatch_metric_alarm" "mirror_lag_prelim" {
 # with Product = gefs, today minus the newest CHIRPS-GEFS issue the copy
 # holds. A healthy copy reads 0 after the morning's run, 1 before it; at 2
 # neither today's nor yesterday's issue is held, so every CHIRPS-GEFS feed
-# reading the copy waits (backend/src/feeds/fromMirrorGefs.ts). Gated on
-# daily_ingest_enabled like the prelim alarm, and breaching on missing data.
+# reading the copy waits (backend/src/feeds/fromMirrorGefs.ts). Minimum: the
+# pass runs several times a day, and one run that catches up clears that day.
+# With Maximum, the readings from before it kept counting, so the alarm fired
+# the morning after a recovery (2026-12-15). Gated on daily_ingest_enabled like
+# the prelim alarm, and breaching on missing data.
 resource "aws_cloudwatch_metric_alarm" "mirror_lag_gefs" {
   count = var.daily_ingest_enabled && local.alarms_essential ? 1 : 0
 
@@ -567,7 +570,7 @@ resource "aws_cloudwatch_metric_alarm" "mirror_lag_gefs" {
   metric_name         = local.mirror_lag_metric
   namespace           = local.mirror_metric_namespace
   period              = 86400
-  statistic           = "Maximum"
+  statistic           = "Minimum"
   threshold           = local.gefs_lag_alarm_days
   alarm_description   = "The data mirror's newest CHIRPS-GEFS issue is ${local.gefs_lag_alarm_days} or more days old (forecast feeds reading the copy wait), or the fetcher's GEFS pass published no lag for two days (it stopped running, or fails before it measures). Logs Insights on the fetcher log group: filter message.event = \"mirror_daily_ingest\" and message.product = \"gefs\" | fields message.stopped, message.partial, message.reason, message.detail, message.newest. reason refused = CHC answered HTTP 403 (the run stopped on purpose; docs/deployment.md § The data mirror); reason throttled = HTTP 429 still, after the pass waited and retried up to 3 times (message.event = \"mirror_ingest_throttled\" shows each 429 and its Retry-After); if it persists, tell CHC (docs/deployment.md § The data mirror). Feeds keep the forecast they have meanwhile."
   alarm_actions       = [aws_sns_topic.alerts.arn]

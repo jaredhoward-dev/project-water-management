@@ -238,7 +238,10 @@ in `infra/feeds.tf`):
 
 - **Source:** CHIRPS-GEFS v3, the 00 UTC GEFSv12 ensemble mean
   quantile-matched to CHIRPS at 0.05°, 16 daily files per issue, around
-  08:30 UTC until October 2026 and around 09:20 since, some days hours later. DOI 10.15780/G2PH2M.
+  08:30 UTC until October 2026 and around 09:20 since, some days hours later:
+  while CHC processes a month of CHIRPS final it pauses other jobs, this one
+  included, and its server slows and answers more 429s; not caused by our
+  requests (its reply of 2026-12-16). DOI 10.15780/G2PH2M.
 - **Host:** `data.chc.ucsb.edu`, the same server as CHIRPS, so the same
   exposure.
 - **Licence and attribution:** as [chirps](#chirps); cite Harrison et al.
