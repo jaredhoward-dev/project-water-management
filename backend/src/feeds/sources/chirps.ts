@@ -9,7 +9,7 @@
 //   CHIRPS prelim:  CHIRPS/v3.0/daily/prelim/sat/YYYY/chirps-v3.0.prelim.YYYY.MM.DD.tif
 //                   (two days after each pentad ends)
 //   GEFS forecast:  CHIRPS-GEFS/v3/daily/global/YYYY/MM/DD/c3g_YYYY.MM.DD.tif
-//                   (the directory is the issue date, ~08:30 UTC; 16 files,
+//                   (the directory is the issue date, ~09:20 UTC; 16 files,
 //                   one per forecast day from the issue date)
 //   CHIRPS rnl:     CHIRPS/v3.0/daily/final/rnl/YYYY/chirps-v3.0.rnl.YYYY.MM.DD.tif
 //                   (from 1981; final only)
@@ -487,7 +487,7 @@ export interface Forecast {
 
 /**
  * The newest **complete** CHIRPS-GEFS forecast issued on `today` or the day
- * before (the day's issue appears around 08:30 UTC), or null when neither is
+ * before (the day's issue appears around 09:20 UTC), or null when neither is
  * out at all.
  *
  * An issue is used whole or not at all. CHC writes its 16 files one after

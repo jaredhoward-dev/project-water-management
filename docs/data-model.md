@@ -5338,8 +5338,8 @@ One scheduled feed per row ([architecture.md § Data feeds](./architecture.md#da
     from the enqueues.
   - Due (`app_feed_is_due`, 027, a plain function only the two above call):
     never scheduled; or not scheduled within a day, with a minute's slack;
-    or, for a **`chirps_gefs`** feed, scheduled before the latest 08:45 UTC
-    (after CHC publishes the day's issue, #33), and for an **`ecmwf_ens`**
+    or, for a **`chirps_gefs`** feed, scheduled before the latest 12:00 UTC
+    (after the copy's morning GEFS runs, #33; 438, 08:45 in 027), and for an **`ecmwf_ens`**
     feed before the latest 15:30 UTC (after the copy's ECMWF runs; 436, 14:00 in 253); or, while failing, after
     15 min × 2^(failures − 1), capped at the day. UTC whatever the session
     time zone. 111 dropped the hourly interval; the `schedule` argument

@@ -623,8 +623,8 @@ describe('the scheduler', () => {
 			// A Retry-After past the day, or a huge one: capped at the day (the schedule's own instant).
 			expect(await next('dws', 1, feedErrorMessage(new FeedThrottledError(503, 3 * 86_400)))).toBe('2026-03-02T08:59:00.000Z');
 			expect(await next('dws', 1, feedErrorMessage(new FeedThrottledError(503, 999_999_999)))).toBe('2026-03-02T08:59:00.000Z');
-			// A slot that comes first still wins: GEFS's 08:45 UTC the next day before a 1 d Retry-After.
-			expect(await next('chirps_gefs', 1, feedErrorMessage(new FeedThrottledError(429, 86_400)))).toBe('2026-03-02T08:45:00.000Z');
+			// A slot that comes first still wins: GEFS's 12:00 UTC before a 1 d Retry-After.
+			expect(await next('chirps_gefs', 1, feedErrorMessage(new FeedThrottledError(429, 86_400)))).toBe('2026-03-01T12:00:00.000Z');
 			// A message stored before 377 reads as a throttle too.
 			expect(await next('dws', 1, 'the source is unreachable: HTTP 429: the source asked us to slow down, so the feed tries again later')).toBe('2026-03-01T09:59:00.000Z');
 			// "Retry-After" in any other message is no throttle: an outage's wording can't stretch its backoff.
@@ -649,7 +649,7 @@ describe('the scheduler', () => {
 		const client = new pg.Client({ connectionString: process.env.TEST_MIGRATION_DATABASE_URL });
 		await client.connect();
 		try {
-			// A session far from UTC: the GEFS slot is 08:45 UTC whatever the session's zone.
+			// A session far from UTC: the GEFS slot is 12:00 UTC whatever the session's zone.
 			await client.query(`SET TimeZone = 'Pacific/Kiritimati'`);
 			const refused = feedErrorMessage(new FeedRefusedError());
 			const outage = feedErrorMessage(new FeedServerError(DWS_SERVER_ERROR, DWS_SERVER_ERROR_LABEL));
@@ -662,10 +662,11 @@ describe('the scheduler', () => {
 			// The day's rule, a minute's slack for the tick.
 			expect(await next('chirps', 0, '2026-03-01T06:00:00Z')).toBe('2026-03-02T05:59:00.000Z');
 			expect(await next('dws', 0, '2026-03-01T06:00:00Z')).toBe('2026-03-02T05:59:00.000Z');
-			// GEFS: the first 08:45 UTC after it was scheduled, today's or tomorrow's.
-			expect(await next('chirps_gefs', 0, '2026-03-01T06:00:00Z')).toBe('2026-03-01T08:45:00.000Z');
-			expect(await next('chirps_gefs', 0, '2026-03-01T08:45:00Z')).toBe('2026-03-02T08:45:00.000Z');
-			expect(await next('chirps_gefs', 0, '2026-03-01T23:30:00Z')).toBe('2026-03-02T08:45:00.000Z');
+			// GEFS (438, 08:45 in 027): the first 12:00 UTC after it was scheduled, today's or tomorrow's.
+			expect(await next('chirps_gefs', 0, '2026-03-01T06:00:00Z')).toBe('2026-03-01T12:00:00.000Z');
+			expect(await next('chirps_gefs', 0, '2026-03-01T08:45:00Z')).toBe('2026-03-01T12:00:00.000Z');
+			expect(await next('chirps_gefs', 0, '2026-03-01T12:00:00Z')).toBe('2026-03-02T12:00:00.000Z');
+			expect(await next('chirps_gefs', 0, '2026-03-01T23:30:00Z')).toBe('2026-03-02T12:00:00.000Z');
 			// Failing: 15 min × 2^(failures − 1), less the minute's slack, whatever the error but a refusal.
 			expect(await next('dws', 1, '2026-03-01T09:00:00Z', outage)).toBe('2026-03-01T09:14:00.000Z');
 			expect(await next('dws', 3, '2026-03-01T09:00:00Z', outage)).toBe('2026-03-01T09:59:00.000Z');
@@ -675,7 +676,7 @@ describe('the scheduler', () => {
 			// Capped at the day: the schedule's own instant.
 			expect(await next('dws', 5, '2026-03-01T09:00:00Z', refused)).toBe('2026-03-02T08:59:00.000Z');
 			// A failing GEFS feed whose slot comes before its backoff ends: the slot.
-			expect(await next('chirps_gefs', 1, '2026-03-01T08:40:00Z', outage)).toBe('2026-03-01T08:45:00.000Z');
+			expect(await next('chirps_gefs', 1, '2026-03-01T11:50:00Z', outage)).toBe('2026-03-01T12:00:00.000Z');
 			// ECMWF ENS (436, 14:00 in 253): the first 15:30 UTC after it was scheduled, strictly after.
 			expect(await next('ecmwf_ens', 0, '2026-03-01T10:00:00Z')).toBe('2026-03-01T15:30:00.000Z');
 			expect(await next('ecmwf_ens', 0, '2026-03-01T14:00:00Z')).toBe('2026-03-01T15:30:00.000Z');
@@ -689,14 +690,14 @@ describe('the scheduler', () => {
 			expect(await next('agera5_et0', 0, '2026-03-01T06:00:00Z')).toBe('2026-03-02T05:59:00.000Z');
 			expect(await next('agera5_et0', 1, '2026-03-01T09:00:00Z', outage)).toBe('2026-03-01T09:14:00.000Z');
 
-			// 242's app_feed_is_due, frozen: the rewrite must agree with it everywhere, not only with itself.
+			// 242's app_feed_is_due, frozen but for GEFS's slot (438: 12:00, 08:45 then): the rewrite must agree with it everywhere, not only with itself.
 			await client.query(`CREATE FUNCTION pg_temp.feed_is_due_242(p_source text, p_schedule text, p_failures integer, p_last timestamptz, p_now timestamptz, p_last_error text)
 				RETURNS boolean LANGUAGE sql AS $$
 					SELECT p_last IS NULL
 						OR CASE WHEN p_source = 'chirps_gefs' THEN
 							p_last < (
 								SELECT CASE WHEN s <= p_now THEN s ELSE s - interval '1 day' END
-								FROM (SELECT (date_trunc('day', p_now AT TIME ZONE 'UTC') + interval '8 hours 45 minutes') AT TIME ZONE 'UTC' AS s) slot
+								FROM (SELECT (date_trunc('day', p_now AT TIME ZONE 'UTC') + interval '12 hours') AT TIME ZONE 'UTC' AS s) slot
 							)
 						ELSE
 							p_last <= p_now + interval '1 minute' - interval '1 day'
@@ -709,7 +710,7 @@ describe('the scheduler', () => {
 				$$`);
 
 			// app_feed_is_due turns true exactly at each instant, and agrees with 242's on either side of it, on a grid of feeds.
-			const lasts = ['2026-03-01T06:00:00Z', '2026-03-01T08:44:59Z', '2026-03-01T08:45:00Z', '2026-03-01T23:30:00Z'];
+			const lasts = ['2026-03-01T06:00:00Z', '2026-03-01T11:59:59Z', '2026-03-01T12:00:00Z', '2026-03-01T23:30:00Z'];
 			for (const source of ['chirps', 'chirps_gefs', 'dws'])
 				for (const failures of [0, 1, 2, 4, 7, 12])
 					for (const error of [null, outage, refused])
@@ -756,48 +757,48 @@ describe('the scheduler', () => {
 		expect(await nextAt()).toBeNull();
 	});
 
-	it('a daily CHIRPS-GEFS feed is due once the day’s 08:45 UTC has passed since it was last scheduled, in UTC whatever the session time zone (#33)', async () => {
+	it('a daily CHIRPS-GEFS feed is due once the day’s 12:00 UTC has passed since it was last scheduled, in UTC whatever the session time zone (#33)', async () => {
 		// The pure timing function, at fixed instants, in a session far from UTC
-		// (UTC+14: its calendar day already differs from UTC's at 08:45 UTC).
+		// (UTC+14: its calendar day already differs from UTC's at 12:00 UTC).
 		const client = new pg.Client({ connectionString: process.env.TEST_MIGRATION_DATABASE_URL });
 		await client.connect();
 		try {
 			await client.query(`SET TimeZone = 'Pacific/Kiritimati'`);
 			const due = async (source: string, schedule: string, failures: number, last: string | null, now: string) =>
 				(await client.query<{ due: boolean }>('SELECT app_feed_is_due($1, $2, $3, $4, $5, NULL) AS due', [source, schedule, failures, last, now])).rows[0]!.due;
-			// Fetched at 06:00 UTC (yesterday's issue): not due at 08:40, due at 08:45.
-			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T06:00:00Z', '2026-03-01T08:40:00Z')).toBe(false);
-			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T06:00:00Z', '2026-03-01T08:45:00Z')).toBe(true);
-			// Fetched after today's issue: not due again until tomorrow's 08:45, however late today it is.
-			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T08:46:00Z', '2026-03-01T23:59:00Z')).toBe(false);
-			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T08:46:00Z', '2026-03-02T08:44:00Z')).toBe(false);
-			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T08:46:00Z', '2026-03-02T08:45:00Z')).toBe(true);
+			// Fetched at 06:00 UTC (yesterday's issue): not due at 11:55, due at 12:00.
+			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T06:00:00Z', '2026-03-01T11:55:00Z')).toBe(false);
+			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T06:00:00Z', '2026-03-01T12:00:00Z')).toBe(true);
+			// Fetched after today's issue: not due again until tomorrow's 12:00, however late today it is.
+			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T12:01:00Z', '2026-03-01T23:59:00Z')).toBe(false);
+			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T12:01:00Z', '2026-03-02T11:59:00Z')).toBe(false);
+			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T12:01:00Z', '2026-03-02T12:00:00Z')).toBe(true);
 			// Just after midnight UTC, the latest slot is yesterday's.
-			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T08:50:00Z', '2026-03-02T00:10:00Z')).toBe(false);
-			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T08:40:00Z', '2026-03-02T00:10:00Z')).toBe(true);
+			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T12:05:00Z', '2026-03-02T00:10:00Z')).toBe(false);
+			expect(await due('chirps_gefs', 'daily', 0, '2026-03-01T11:55:00Z', '2026-03-02T00:10:00Z')).toBe(true);
 			// Never scheduled: due at once.
 			expect(await due('chirps_gefs', 'daily', 0, null, '2026-03-01T03:00:00Z')).toBe(true);
 			// Failing: the backoff still applies (one failure, 15 min).
 			expect(await due('chirps_gefs', 'daily', 1, '2026-03-01T09:00:00Z', '2026-03-01T09:13:00Z')).toBe(false);
 			expect(await due('chirps_gefs', 'daily', 1, '2026-03-01T09:00:00Z', '2026-03-01T09:14:00Z')).toBe(true);
 			// Positive controls: other feeds keep the day-after rule.
-			expect(await due('chirps', 'daily', 0, '2026-03-01T06:00:00Z', '2026-03-01T08:45:00Z')).toBe(false);
+			expect(await due('chirps', 'daily', 0, '2026-03-01T06:00:00Z', '2026-03-01T12:00:00Z')).toBe(false);
 			expect(await due('chirps', 'daily', 0, '2026-03-01T06:00:00Z', '2026-03-02T05:59:00Z')).toBe(true);
 			// No hourly interval any more (111): whatever p_schedule says, the day's rule holds.
 			expect(await due('chirps', 'hourly', 0, '2026-03-01T06:00:00Z', '2026-03-01T07:30:00Z')).toBe(false);
-			expect(await due('chirps_gefs', 'hourly', 0, '2026-03-01T06:00:00Z', '2026-03-01T08:40:00Z')).toBe(false);
-			expect(await due('chirps_gefs', 'hourly', 0, '2026-03-01T06:00:00Z', '2026-03-01T08:45:00Z')).toBe(true);
+			expect(await due('chirps_gefs', 'hourly', 0, '2026-03-01T06:00:00Z', '2026-03-01T11:55:00Z')).toBe(false);
+			expect(await due('chirps_gefs', 'hourly', 0, '2026-03-01T06:00:00Z', '2026-03-01T12:00:00Z')).toBe(true);
 		} finally {
 			await client.end();
 		}
 
 		// And the scheduler uses it: a GEFS feed last scheduled just before the
-		// latest 08:45 UTC is due; one scheduled since is not.
+		// latest 12:00 UTC is due; one scheduled since is not.
 		const owner = await signUp('Gefs');
 		const pid = await project(owner);
 		const id = (await owner.call('POST', `/projects/${pid}/feeds`, gefs())).body.feed.id;
 		const latestSlot = `(SELECT CASE WHEN s <= now() THEN s ELSE s - interval '1 day' END
-			FROM (SELECT (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '8 hours 45 minutes') AT TIME ZONE 'UTC' AS s) x)`;
+			FROM (SELECT (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '12 hours') AT TIME ZONE 'UTC' AS s) x)`;
 		await asOwner(`UPDATE data_feed SET last_scheduled_at = ${latestSlot} - interval '1 minute' WHERE id = $1`, [id]);
 		expect((await claimDue()).map((f) => f.id)).toEqual([id]);
 		expect(await claimDue()).toEqual([]);
