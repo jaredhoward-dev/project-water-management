@@ -343,6 +343,20 @@ describe('readRows (the daily ingest’s band of rows)', () => {
 		expect(r.reads - before).toBe(4);
 	});
 
+	// A GEFS day's region band: 550 rows of 7200 float32, which LZW barely shrinks (~15 MB). At 2 MiB a read the pass
+	// asked CHC about 166 times an issue, not the ~48 it was planned at, each one a chance of a 429 (2026-12-16).
+	it('reads a GEFS-sized band in four ranges, none over the live client’s 4 MiB', async () => {
+		const bytes = writeGrid({ width: 7200, height: 550, originLon: -180, originLat: 5, scale: 0.05, compression: 1, values: new Float32Array(7200 * 550).fill(1.5) });
+		const r = reader(bytes);
+		const grid = (await openGrid(r.read))!;
+		const sizes: number[] = [];
+		const counted: RangeRead = async (start, end) => (sizes.push(end - start + 1), r.read(start, end));
+		const band = await readRows(counted, grid, 0, 549);
+		expect(band.length).toBe(7200 * 550);
+		expect(sizes).toHaveLength(4);
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(4 * 1024 * 1024);
+	});
+
 	it('reads several rows per strip, keeping only the rows asked for', async () => {
 		const r = reader(writeGrid(spec({ rowsPerStrip: 4 })));
 		const grid = (await openGrid(r.read))!;

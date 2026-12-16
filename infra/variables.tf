@@ -840,7 +840,7 @@ variable "ingest_lag_alarm_days" {
 }
 
 variable "daily_ingest_enabled" {
-  description = "Turn on the fetcher's daily ingest (feeds.tf, issue #604 R2-B): the daily EventBridge rule that copies CHIRPS preliminary days into the data mirror and the GEFS rule that copies the day's forecast issue (R3-A, 08:38–11:38 UTC), the fetcher role's write to the mirror bucket, and the preliminary and GEFS copies' freshness alarms (ingest.tf, breaching on missing data). Off (the default) until a backend release with the daily mode is deployed, or the alarm would fire for a job that doesn't exist yet. Runbook: docs/deployment.md § The data mirror."
+  description = "Turn on the fetcher's daily ingest (feeds.tf, issue #604 R2-B): the daily EventBridge rule that copies CHIRPS preliminary days into the data mirror and the GEFS rule that copies the day's forecast issue (R3-A, 08:38–20:38 UTC), the fetcher role's write to the mirror bucket, and the preliminary and GEFS copies' freshness alarms (ingest.tf, breaching on missing data). Off (the default) until a backend release with the daily mode is deployed, or the alarm would fire for a job that doesn't exist yet. Runbook: docs/deployment.md § The data mirror."
   type        = bool
   default     = false
 }
