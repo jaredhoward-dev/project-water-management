@@ -1881,20 +1881,26 @@ finals the daily ingest starts 30 days back.
 
 ### The GEFS pass (the forecast)
 
-A second rule (`water-management-gefs-ingest`, 08:38 UTC and hourly to
-11:38) invokes the fetcher with `{"mode":"daily-ingest","pass":"gefs"}`, and
+A second rule (`water-management-gefs-ingest`, 08:38 UTC, hourly to 11:38,
+then 14:38, 17:38 and 20:38) invokes the fetcher with `{"mode":"daily-ingest","pass":"gefs"}`, and
 it copies the newest complete CHIRPS-GEFS issue into `gefs/<issue>/`
 (`backend/src/ingest/gefs.ts`): today's, else yesterday's, the 16th day's
 file read first so a partly published issue costs one request and is never
 copied. Per file, the header and strip table and one range over the region's
-rows (about 3 requests, at most one a second: about 48 an issue, under a
-minute). The issue's manifest, then `gefs/index.json` (the issues held,
+rows, about 15 MB read in ranges of at most 4 MiB (about 6 requests, at most
+one a second: about 96 an issue, a few minutes). A run cut short (a 429 that
+outlasts its retries, the deadline) publishes nothing but keeps the files it
+copied, recorded in `gefs/<issue>/progress.json`, and the next run of that
+issue reads only the rest (its log line's `resumed`: how many files it did not
+read again), after one request that checks CHC hasn't written the issue again
+since. The issue's manifest, then `gefs/index.json` (the issues held,
 newest first), are written only once all 16 days are in; the newest 7 issues
 are kept and older arrays deleted, with any array a cut-short run left. A
 run that finds the day's issue held asks CHC nothing. It runs apart from the
-03:00 preliminary pass because CHC issues at about 08:30 UTC, and the two
-passes together could need more than the fetcher's 120 s. The first run is
-at 08:38 so the forecast feeds, due at 08:45, read the day's issue. A 403
+03:00 preliminary pass because CHC issues later in the morning: around 08:30
+UTC until October 2026, around 09:20 since, and some days much later
+(2026-12-15's was written at 17:50 UTC), which is what the afternoon and
+evening runs are for. A 403
 stops the run, not retried, and leaves `gefs/refused.json` in the mirror
 (the time CHC refused): each hourly run is a fresh invocation, so without it
 the next would ask CHC again within the hour. A later run that finds the
@@ -1912,7 +1918,9 @@ today minus the newest issue held, as an embedded metric. The alarm
 yesterday's issue held, so the forecast feeds reading the copy wait, keeping
 the forecast they have) on two days running, or when no datapoint arrives
 for two days. Runbook: the run's log line; a `refused` stopped on purpose
-(as above); `partial` on several runs means CHC is publishing late; a
+(as above); `partial` or `not_published` on several runs means CHC is publishing late
+(a file can also reach its web server hours after its `Last-Modified`: on
+2026-12-14 neither the 13th's nor the 14th's issue was there at 11:39 UTC); a
 `throttled` (HTTP 429) is logged only once the pass's retries (up to 3,
 `Retry-After` else 60 s doubling, while its time allows) are spent; each
 429 shows as a `mirror_ingest_throttled` line with its attempt and

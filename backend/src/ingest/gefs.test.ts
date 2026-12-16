@@ -15,7 +15,7 @@ import { mirrorCell } from '../mirror/grid.js';
 import { readManifest } from '../mirror/manifest.js';
 import { openStore, type MirrorStore } from '../mirror/store.js';
 import { MIRROR_LAG_METRIC, MIRROR_METRIC_NAMESPACE, type ThrottledAttempt } from './daily.js';
-import { GEFS_KEEP_ISSUES, GEFS_REFUSED_KEY, gefsLagMetricLine, gefsProduct, readGefsIndex, readGefsRefused, runGefsIngest, writeGefsIndex } from './gefs.js';
+import { GEFS_KEEP_ISSUES, GEFS_REFUSED_KEY, gefsLagMetricLine, gefsProduct, readGefsIndex, readGefsProgress, readGefsRefused, runGefsIngest, writeGefsIndex } from './gefs.js';
 
 const tmp: string[] = [];
 afterAll(() => tmp.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -173,7 +173,7 @@ describe('the daily GEFS pass', () => {
 		expect(await readManifest(store, gefsProduct(TODAY))).toBeNull();
 	});
 
-	// The rule runs hourly 08:38–11:38 UTC, each run a fresh invocation: a 403 must not be asked again within the hour.
+	// The rule runs 08:38–20:38 UTC, each run a fresh invocation: a 403 must not be asked again within the hour.
 	it('after an HTTP 403, writes the refusal marker; later runs that UTC day ask CHC nothing, and the next day tries again', async () => {
 		const { store } = freshStore();
 		const refusedAt = Date.parse(`${TODAY}T08:38:05Z`);
@@ -305,6 +305,83 @@ describe('the daily GEFS pass', () => {
 		expect(r.requests).toBe(4);
 		expect(await readGefsIndex(store)).toBeNull();
 		expect(await readGefsRefused(store)).toBeNull();
+	});
+
+	/** `inner`, throttled from its `n`th request on, with no room to retry. */
+	const throttledAfter = (inner: FeedHttp, n: number): FeedHttp => {
+		let asked = 0;
+		return { ...inner, rangeTagged: async (u, s, e) => (asked++ < n ? inner.rangeTagged!(u, s, e) : Promise.reject(new FeedThrottledError(429))) };
+	};
+	const noRetry = { sleep: async () => {}, onThrottled: () => {} };
+
+	it('a throttled run keeps the files it copied, and the next run reads only the rest (2026-12-16)', async () => {
+		const { dir, store } = freshStore();
+		const files = issues(TODAY);
+		// The 16th day and days 0–4 copied, then CHC throttles the rest of the run.
+		const first = await run(store, throttledAfter(filesHttp(files).http, 6 * 3), TODAY, noRetry);
+		expect(first).toMatchObject({ stopped: 'error', copied: null, resumed: 0 });
+		// Nothing published: no reader sees a part of an issue.
+		expect(await readGefsIndex(store)).toBeNull();
+		expect(await readManifest(store, gefsProduct(TODAY))).toBeNull();
+		expect((await readGefsProgress(store, TODAY))!.flatMap((f, d) => (f ? [d] : []))).toEqual([0, 1, 2, 3, 4, 15]);
+
+		const { http, log } = filesHttp(files);
+		const second = await run(store, http, TODAY);
+		expect(second).toMatchObject({ stopped: 'copied', copied: TODAY, resumed: 6, held: [TODAY] });
+		// One request to see the 16th day's file is the same, then the ten files left.
+		expect(second.requests).toBe(1 + 10 * 3);
+		expect(log.slice(1).some((u) => [0, 1, 2, 3, 4, 15].some((d) => u === gefsUrl(TODAY, add(TODAY, d))))).toBe(false);
+		// The issue is the one an uninterrupted run copies, every day of it.
+		const whole = freshStore().store;
+		await run(whole, filesHttp(files).http, TODAY);
+		const hashes = async (s: MirrorStore) => (await readManifest(s, gefsProduct(TODAY)))!.files.map((f) => [f.url, f.etag, f.valuesSha256]);
+		expect(await hashes(store)).toEqual(await hashes(whole));
+		for (let d = 0; d < GEFS_DAYS; d++) expect(await copied(store, TODAY, d, -20.025, 25.025)).toBe(valueOf(TODAY, d, 0, 0));
+		// The record goes once the issue is listed.
+		expect(existsSync(join(dir, 'gefs', TODAY, 'progress.json'))).toBe(false);
+	});
+
+	it('finishes an issue over several throttled runs, none of which could copy it alone', async () => {
+		const { store } = freshStore();
+		const { http } = filesHttp(issues(TODAY));
+		const stopped: string[] = [];
+		for (let i = 0; i < 4; i++) stopped.push((await run(store, throttledAfter(http, 5 * 3 + 1), TODAY, noRetry)).stopped);
+		expect(stopped).toEqual(['error', 'error', 'error', 'copied']);
+		expect(await readGefsIndex(store)).toEqual([TODAY]);
+	});
+
+	it('reads every file again when CHC wrote the issue again between the runs, never mixing the two', async () => {
+		const { store } = freshStore();
+		const old = filesHttp(issues(TODAY)).http;
+		await run(store, throttledAfter(old, 6 * 3), TODAY, noRetry);
+		// The same day's issue, every file with new values and a new tag.
+		const served = new Map(Array.from({ length: GEFS_DAYS }, (_, d): [string, Served] => [`${TODAY}/${d}`, fileOf(add(TODAY, 5), d)]));
+		const again = filesHttp(served).http;
+		const http: FeedHttp = {
+			...again,
+			rangeTagged: async (u, s, e) => {
+				const got = await again.rangeTagged!(u, s, e);
+				return got && { ...got, tag: `"new-${u.slice(-14, -4)}"` };
+			}
+		};
+		const r = await run(store, http, TODAY);
+		expect(r).toMatchObject({ stopped: 'copied', copied: TODAY, resumed: 0 });
+		expect((await readManifest(store, gefsProduct(TODAY)))!.files.every((f) => f.etag!.startsWith('"new-'))).toBe(true);
+		for (const d of [0, 4, 15]) expect(await copied(store, TODAY, d, -20.025, 25.025)).toBe(valueOf(add(TODAY, 5), d, 0, 0));
+	});
+
+	it('a broken progress record, or another issue’s, costs a fresh read and nothing else', async () => {
+		const { store } = freshStore();
+		const key = `/gefs/${TODAY}/progress.json` as never;
+		await run(store, throttledAfter(filesHttp(issues(TODAY)).http, 6 * 3), TODAY, noRetry);
+		const good = new TextDecoder().decode(await store.get(key));
+		expect(await readGefsProgress(store, TODAY)).not.toBeNull();
+		const yesterday = add(TODAY, -1);
+		for (const bad of ['not json', '{"v":1,"files":[]}', good.replaceAll(`/${TODAY.replaceAll('-', '/')}/`, `/${yesterday.replaceAll('-', '/')}/`)]) {
+			await store.set(key, new TextEncoder().encode(bad));
+			expect(await readGefsProgress(store, TODAY)).toBeNull();
+		}
+		expect(await run(store, filesHttp(issues(TODAY)).http, TODAY)).toMatchObject({ stopped: 'copied', resumed: 0, requests: GEFS_DAYS * 3 });
 	});
 
 	it('does not retry a 429 when the deadline leaves no room for the wait', async () => {

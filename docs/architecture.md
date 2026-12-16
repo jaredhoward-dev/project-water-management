@@ -2193,7 +2193,7 @@ EventBridge, daily
   │     or rewritten month downloaded whole, subset to the region, hashed (D8)
   ├─► daily ingest (the fetcher Lambda's new mode, Node, outside the VPC)
   │     preliminary sat: only new daily TIFFs, the region's rows; drops days whose finals landed
-  ├─► GEFS pass (the same mode, "pass":"gefs", 08:38 UTC and hourly to 11:38)
+  ├─► GEFS pass (the same mode, "pass":"gefs", 08:38–11:38 UTC hourly, then 14:38, 17:38, 20:38)
   │     the newest complete CHIRPS-GEFS issue, its 16 TIFFs' region rows; keeps 7 issues
   └─► indices pass (the same mode, "pass":"indices", 05:50 UTC; issue #620)
         NOAA CPC's ONI and AAO files whole, two requests; a new revision only on a change
@@ -2234,13 +2234,17 @@ EventBridge, daily
   complete CHIRPS-GEFS issue, today's else yesterday's, the rule the
   per-feed fetch kept: the 16th day's file first (CHC writes the days in
   order, so without it the issue isn't complete), then the other 15, each
-  file's region rows in about 3 requests at one a second. The issue becomes
+  file's region rows in about 6 requests at one a second. A run cut short
+  (throttled, or out of time) leaves `gefs/<issue>/progress.json`, the files
+  it finished, and the next run of that issue reads only the others, unless
+  the 16th day's file has changed since. The issue becomes
   `gefs/<issue>` (the daily layout, `firstDay` the issue date) with its
   manifest, and only once all 16 are written is it listed in
   `gefs/index.json`, newest first; the newest 7 are kept and older arrays
-  deleted. It runs at 08:38 UTC, just after CHC issues (08:26–08:30) and
-  before the forecast feeds fall due at 08:45, then hourly to 11:38 for a
-  late issue; a run that finds the day's issue held asks CHC nothing, and
+  deleted. It runs at 08:38 UTC, before the forecast feeds fall due at
+  08:45, then hourly to 11:38 and at 14:38, 17:38 and 20:38 for a late issue
+  (CHC has issued around 09:20 UTC since November 2026, some days hours
+  later); a run that finds the day's issue held asks CHC nothing, and
   after a 403 (`gefs/refused.json`, the time CHC refused) neither does any
   later run that UTC day. With
   `CHIRPS_SOURCE=mirror` a `chirps_gefs` feed_fetch reads that issue at its
