@@ -2462,7 +2462,7 @@ Once, by the operator:
 
 **Rotating.** With the login stored, nothing: each run renews the token
 before its last 7 days. With a bare token, every 60 days: repeat steps 3
-and 4 with a new token (the `earthdata-token-expiring` alarm warns 10 days
+and 4 with a new token (the `earthdata-token-expiring` alarm warns 7 days
 ahead), or switch to the login. A run that met a 401 or 403 (from GES DISC,
 or from Earthdata Login refusing the stored login) wrote
 `ingest-state/imerg_late/refused.json` and asks nothing more that UTC day,
@@ -2485,7 +2485,8 @@ to them, as for CHC).
 Each live run also publishes `EarthdataTokenDaysLeft{Product=imerg_late}`,
 the days left on the token it used (0 when the login was refused). The
 `earthdata-token-expiring` alarm (essential tier) fires when the day's lowest
-reading is under 10: with the login stored that means renewal is broken or
+reading is under 7, the point at which a stored login renews its token
+(`REFRESH_DAYS`): with the login stored that means renewal is broken or
 the login was refused (read the log); with a bare token, it's time to put in
 a new one. A run that publishes nothing doesn't trip it (missing data isn't
 breaching); the lag alarm catches those. An

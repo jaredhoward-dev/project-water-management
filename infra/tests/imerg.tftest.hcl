@@ -878,12 +878,12 @@ run "imerg_on" {
       aws_cloudwatch_metric_alarm.earthdata_token[0].dimensions["Product"] == "imerg_late" &&
       aws_cloudwatch_metric_alarm.earthdata_token[0].comparison_operator == "LessThanThreshold" &&
       aws_cloudwatch_metric_alarm.earthdata_token[0].statistic == "Minimum" &&
-      aws_cloudwatch_metric_alarm.earthdata_token[0].threshold == 10 &&
+      aws_cloudwatch_metric_alarm.earthdata_token[0].threshold == 7 &&
       aws_cloudwatch_metric_alarm.earthdata_token[0].treat_missing_data == "notBreaching" &&
       aws_cloudwatch_metric_alarm.earthdata_token[0].alarm_actions == toset([aws_sns_topic.alerts.arn]) &&
       strcontains(aws_cloudwatch_metric_alarm.earthdata_token[0].alarm_description, "docs/deployment.md § IMERG Late")
     )
-    error_message = "The token alarm fires when EarthdataTokenDaysLeft{Product=imerg_late} (the day's lowest) drops under 10 (a refused login publishes 0), pages through the alerts topic and names the runbook; missing data is the lag alarm's to catch."
+    error_message = "The token alarm fires when EarthdataTokenDaysLeft{Product=imerg_late} (the day's lowest) drops under 7, the job's renewal point (a refused login publishes 0), pages through the alerts topic and names the runbook; missing data is the lag alarm's to catch."
   }
 }
 
