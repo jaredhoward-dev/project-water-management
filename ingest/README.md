@@ -300,7 +300,8 @@ the token, the password, the Authorization header (an unredirected header)
 or the revoke URL. Each live run publishes
 **`EarthdataTokenDaysLeft{Product=imerg_late}`**, the whole days left on
 the token in use (none for a token with no readable end), which
-`infra/imerg.tf`'s `earthdata-token-expiring` alarm watches (under 10).
+`infra/imerg.tf`'s `earthdata-token-expiring` alarm watches (under 7, the same
+`REFRESH_DAYS`, so a login that renews on time never trips it).
 
 **Refusals.** A 403 from either host, or a 401 (a token that expired or was
 never approved for GES DISC), stops the run, never retried, writes

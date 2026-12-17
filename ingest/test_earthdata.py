@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import traceback
@@ -158,6 +159,20 @@ class Login(unittest.TestCase):
         self.assertEqual(edl.created, [cred.token])
         self.assertEqual(edl.revoked, [])  # under the limit: the old one is left to run out
         self.assertEqual(earthdata.days_left(cred.expires, NOW), 60)
+
+    def test_a_renewing_login_never_reads_under_the_alarm(self):
+        # infra/imerg.tf's earthdata-token-expiring alarm fires under its threshold. Higher than
+        # REFRESH_DAYS it fires before every renewal; lower, a broken renewal is told late.
+        tf = (HERE.parent / "infra" / "imerg.tf").read_text()
+        found = re.findall(r"^\s*earthdata_token_alarm_days\s*=\s*(\d+)\s*$", tf, re.M)
+        self.assertEqual(found, [str(earthdata.REFRESH_DAYS)])
+        login = earthdata.Login(USER, PASSWORD)
+        second = 1 / 86400
+        for left, created in ((earthdata.REFRESH_DAYS + second, 0), (earthdata.REFRESH_DAYS, 1)):
+            edl = FakeEdl([jwt(left)])
+            cred = earthdata.obtain(login, earthdata.EdlClient(login, opener=edl, sleep=lambda s: None), NOW)
+            self.assertEqual(len(edl.created), created)
+            self.assertGreaterEqual(earthdata.days_left(cred.expires, NOW), earthdata.REFRESH_DAYS)
 
     def test_no_token_at_all_creates_one(self):
         edl = FakeEdl([])
