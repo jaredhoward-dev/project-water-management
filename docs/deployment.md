@@ -3979,14 +3979,15 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
   API).
 - **Renderer Lambda** (`backend/src/lambda-renderer.ts`, handler
   `lambda-renderer.handler`): a **container image** built from
-  `backend/renderer.Dockerfile` (Playwright's image `v1.65.2-noble`, the
+  `backend/renderer.Dockerfile` (Playwright's image `v1.66.0-noble`, the
   Chromium e2e uses, pinned by digest, plus the Lambda runtime interface
   client and playwright-core, installed with `npm ci` from the lockfile in
   `backend/renderer-deps/`, whose `overrides` lift the runtime client's
   build-time glob, minimatch and tar past advisories no upstream range
   reaches yet (the Dockerfile's header says when to drop them; tar 8 can't
   unpack node-gyp's header download, so node-gyp builds against the base
-  image's own Node headers, `npm_package_config_node_gyp_nodedir=/usr`). The image's final
+  image's own Node headers: `npm_package_config_node_gyp_nodedir` is the prefix of the
+  image's `node`, `/usr/local` since the 1.66.0 base). The image's final
   stage copies only the three runtime packages (the runtime client, its invoke store and
   playwright-core), so none of that build tree ships, and
   `pnpm check:renderer-image` fails if anything else does; moving Playwright means the tag and digest there,

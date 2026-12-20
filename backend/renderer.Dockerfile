@@ -43,9 +43,9 @@
 # node-gyp loads tar only to unpack nodejs.org's headers, and tar 8's
 # extract() refuses node-gyp's streaming call ("extract needs input or
 # file", tar 8 dropped the writable-stream form). So the deps stage gives
-# node-gyp the base image's own headers instead (nodedir /usr:
-# the nodejs package's /usr/include/node, the same build as the node that
-# runs the image), and node-gyp downloads and unpacks nothing. Were that
+# node-gyp the base image's own headers instead (nodedir: the prefix
+# of the image's `node`, whose include/node holds the headers of the very
+# build that runs the image), and node-gyp downloads and unpacks nothing. Were that
 # ever lost, the build fails on that error rather than reaching tar 7.
 # Drop the overrides once node-gyp's and cacache's own ranges reach fixed
 # releases (node-gyp 13.1.0 still asks for tar ^7.5.7, 2026-12-02); on a
@@ -53,7 +53,7 @@
 # stage below copies only the packages the renderer runs, so none of node-gyp,
 # cacache, tar, glob or minimatch ships in the image either.
 
-FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5 AS deps
+FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS deps
 # aws-lambda-ric compiles a native addon at install (its preinstall and
 # install scripts: the ones renderer-deps/package.json's allowScripts lets
 # run, since npm 11.16+ skips every other package's); its preinstall unpacks
@@ -101,7 +101,7 @@ RUN sed -i 's/^Components: .*/Components: main/' /etc/apt/sources.list.d/ubuntu.
 	&& rm -f /etc/apt/sources.list.d/nodesource.list \
 	&& printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu/' 'Suites: noble noble-updates noble-security' 'Components: main' 'Snapshot: disable' 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/ubuntu-live.sources \
 	&& printf '%s\n' 'Package: *' 'Pin: origin "archive.ubuntu.com"' 'Pin-Priority: 100' > /etc/apt/preferences.d/80-live-archive-fallback
-ARG APT_SNAPSHOT=20261208T000000Z
+ARG APT_SNAPSHOT=20261214T000000Z
 RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 	&& apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
 		g++=4:13.2.0-7ubuntu1 \
@@ -117,13 +117,16 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 	&& rm -rf /var/lib/apt/lists/*
 WORKDIR /deps
 COPY renderer-deps/package.json renderer-deps/package-lock.json ./
-# node-gyp builds against the base image's Node headers (/usr/include/node,
-# from its nodejs package), never a download: see the header on tar 8. The
+# node-gyp builds against the base image's own Node headers, never a
+# download: see the header on tar 8. The prefix is read from where `node` is,
+# because the base image has moved it: /usr/bin (the NodeSource package) up to
+# 1.65, /usr/local/bin (nodejs.org's tarball) from 1.66. The
 # npm_package_config_node_gyp_ prefix is the one node-gyp reads since npm 11
 # deprecated arbitrary npm_config_ keys (npm warns on npm_config_nodedir).
-RUN npm_package_config_node_gyp_nodedir=/usr npm ci --omit=dev --no-audit --no-fund
+RUN npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")" \
+	npm ci --omit=dev --no-audit --no-fund
 
-FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
 WORKDIR /var/task
 # Only what runs: the runtime client (its index.mjs and the addon it built),
 # its one runtime dependency, and Playwright. node-gyp and its tree (tar,
