@@ -30,7 +30,7 @@
 // FORECAST_DAYS) is one whole issue, keyed by its issue date: its days
 // start on that date and number at most the source's FORECAST_DAYS. The newest issue merged
 // wins: an older one (the ingest-results queue does not keep order, and a
-// fetch before ~08:30 UTC reads yesterday's issue) is dropped without
+// fetch before the day's is out reads yesterday's) is dropped without
 // touching the series, so it never overwrites a newer forecast's days; the
 // feed records only that it was checked (last_attempt_at).
 //

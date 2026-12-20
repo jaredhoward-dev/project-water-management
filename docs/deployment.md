@@ -846,8 +846,8 @@ weekly runs of `security.yml` and `scorecard.yml`.
 Also present: `claude.yml` (Claude Code on issue and PR comments, for the
 operator only; the model may edit files and read git and GitHub, but runs no
 `pnpm` command, so it can't execute code it wrote, and its checkout keeps no
-token) and the Dependabot helpers (`dependabot-auto-merge.yml`,
-`dependabot-lockfile.yml` to re-sync the pnpm lockfile).
+token) and `dependabot-auto-merge.yml`. Dependabot updates
+`pnpm-lock.yaml` in its own commit, so no workflow re-syncs the lockfile.
 
 **Dependency updates wait a week and actions wait for a human.**
 `.github/dependabot.yml` gives every ecosystem a 7-day `cooldown`
@@ -889,8 +889,7 @@ database and sends no package list anywhere. The zizmor baseline (30
 findings when the scan was added, #734) is fixed: checkouts keep no token
 (`persist-credentials: false`), expressions reach `run:` scripts through
 `env:`, version comments name the exact tag of their SHA, the deploys keep
-no cache (above), `dependabot-lockfile.yml` gates on the PR's author rather
-than `github.actor`, and `pr-title-lint.yml` runs on `pull_request`. Six
+no cache (above), and `pr-title-lint.yml` runs on `pull_request`. Six
 findings are suppressed inline (`# zizmor: ignore[…]`), each with its reason
 beside it: `dangerous-triggers` on `claude.yml` (operator-only, the model
 runs no repo code), `pr-mergeable.yml` (`pull_request` fires no run for a
@@ -1882,20 +1881,28 @@ finals the daily ingest starts 30 days back.
 
 ### The GEFS pass (the forecast)
 
-A second rule (`water-management-gefs-ingest`, 08:38 UTC and hourly to
-11:38) invokes the fetcher with `{"mode":"daily-ingest","pass":"gefs"}`, and
+A second rule (`water-management-gefs-ingest`, 08:38 UTC, hourly to 11:38,
+then 14:38, 17:38 and 20:38) invokes the fetcher with `{"mode":"daily-ingest","pass":"gefs"}`, and
 it copies the newest complete CHIRPS-GEFS issue into `gefs/<issue>/`
 (`backend/src/ingest/gefs.ts`): today's, else yesterday's, the 16th day's
 file read first so a partly published issue costs one request and is never
 copied. Per file, the header and strip table and one range over the region's
-rows (about 3 requests, at most one a second: about 48 an issue, under a
-minute). The issue's manifest, then `gefs/index.json` (the issues held,
+rows, about 15 MB read in ranges of at most 4 MiB (about 6 requests, at most
+one a second: about 96 an issue, a few minutes). A run cut short (a 429 that
+outlasts its retries, the deadline) publishes nothing but keeps the files it
+copied, recorded in `gefs/<issue>/progress.json`, and the next run of that
+issue reads only the rest (its log line's `resumed`: how many files it did not
+read again), after one request that checks CHC hasn't written the issue again
+since. The issue's manifest, then `gefs/index.json` (the issues held,
 newest first), are written only once all 16 days are in; the newest 7 issues
 are kept and older arrays deleted, with any array a cut-short run left. A
 run that finds the day's issue held asks CHC nothing. It runs apart from the
-03:00 preliminary pass because CHC issues at about 08:30 UTC, and the two
-passes together could need more than the fetcher's 120 s. The first run is
-at 08:38 so the forecast feeds, due at 08:45, read the day's issue. A 403
+03:00 preliminary pass because CHC issues later in the morning: around 08:30
+UTC until October 2026, around 09:20 since, and some days much later
+(2026-12-15's was written at 17:50 UTC), which is what the afternoon and
+evening runs are for. The forecast feeds fall due at 12:00 UTC
+(`438_feed_slot_gefs_noon.sql`), after the 11:38 run; an issue copied later
+is read the next day, if that day's isn't held by then. A 403
 stops the run, not retried, and leaves `gefs/refused.json` in the mirror
 (the time CHC refused): each hourly run is a fresh invocation, so without it
 the next would ask CHC again within the hour. A later run that finds the
@@ -1912,8 +1919,13 @@ today minus the newest issue held, as an embedded metric. The alarm
 `mirror-lag-gefs` (essential tier) fires at **2 days** (neither today's nor
 yesterday's issue held, so the forecast feeds reading the copy wait, keeping
 the forecast they have) on two days running, or when no datapoint arrives
-for two days. Runbook: the run's log line; a `refused` stopped on purpose
-(as above); `partial` on several runs means CHC is publishing late; a
+for two days. It reads each 24 hours' lowest lag, so one run that catches up
+clears it. Runbook: the run's log line; a `refused` stopped on purpose
+(as above); `partial` or `not_published` on several runs means CHC is publishing late
+(a file can also reach its web server hours after its `Last-Modified`: on
+2026-12-14 neither the 13th's nor the 14th's issue was there at 11:39 UTC),
+which CHC expects while it processes a month of CHIRPS final
+([data-sources.md § chirps-gefs](./data-sources.md#chirps-gefs)); a
 `throttled` (HTTP 429) is logged only once the pass's retries (up to 3,
 `Retry-After` else 60 s doubling, while its time allows) are spent; each
 429 shows as a `mirror_ingest_throttled` line with its attempt and
@@ -2023,7 +2035,8 @@ addresses.
   (review the plan it shows: only the instance is replaced).
   The address stays (the Elastic IP moves to the new instance); outbound calls stop for the minute or two the
   new instance takes to boot, so do it outside 02:00–03:30 and 08:30–12:00
-  UTC (the daily ingest and GEFS windows).
+  UTC (the daily ingest and GEFS windows), and clear of the late GEFS runs at
+  14:38, 17:38 and 20:38.
 - **Turning it off.** `fixed_egress_enabled = false` moves both Lambdas back
   outside any VPC and deletes the egress VPC. AWS releases a Lambda's ENIs
   some minutes after it leaves a subnet, so deleting the subnets can stall
@@ -2131,8 +2144,8 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
   `refused_today`), `working`, `stepsDone`, `newest` and `lagDays`, and
   publishes `MirrorLagDays{Product=ecmwf}` (today minus the newest issue
   held; nothing while the copy holds none). The alarm `mirror-lag-ecmwf`
-  (essential tier) fires at **2 days** on two days running, or when no
-  datapoint arrives for two days. Feeds keep the forecast they have
+  (essential tier) fires at **2 days** on two days running (by each 24
+  hours' lowest lag), or when no datapoint arrives for two days. Feeds keep the forecast they have
   meanwhile.
 - **Turning it on.** Build an ingest image whose `requirements.txt` includes
   eccodes (`ingest/requirements.txt`: eccodes and eccodeslib, binary
@@ -2449,7 +2462,7 @@ Once, by the operator:
 
 **Rotating.** With the login stored, nothing: each run renews the token
 before its last 7 days. With a bare token, every 60 days: repeat steps 3
-and 4 with a new token (the `earthdata-token-expiring` alarm warns 10 days
+and 4 with a new token (the `earthdata-token-expiring` alarm warns 7 days
 ahead), or switch to the login. A run that met a 401 or 403 (from GES DISC,
 or from Earthdata Login refusing the stored login) wrote
 `ingest-state/imerg_late/refused.json` and asks nothing more that UTC day,
@@ -2472,7 +2485,8 @@ to them, as for CHC).
 Each live run also publishes `EarthdataTokenDaysLeft{Product=imerg_late}`,
 the days left on the token it used (0 when the login was refused). The
 `earthdata-token-expiring` alarm (essential tier) fires when the day's lowest
-reading is under 10: with the login stored that means renewal is broken or
+reading is under 7, the point at which a stored login renews its token
+(`REFRESH_DAYS`): with the login stored that means renewal is broken or
 the login was refused (read the log); with a bare token, it's time to put in
 a new one. A run that publishes nothing doesn't trip it (missing data isn't
 breaching); the lag alarm catches those. An

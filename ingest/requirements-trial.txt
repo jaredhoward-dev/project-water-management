@@ -15,6 +15,6 @@
 #   uv pip compile <that file> --generate-hashes --python-version 3.14 \
 #     --python-platform linux --exclude-newer <a date a week ago> \
 #     --no-header --no-annotate
-pyshp==3.1.10 \
-    --hash=sha256:9c769d7db75ef2115778b0313c7c13002794ff7bc22791301ed0ebb264f7830a \
-    --hash=sha256:a324900894c06310c6af9b67591ab1b24a809459dc2d507637a42d8338c26781
+pyshp==3.1.11 \
+    --hash=sha256:0271689ce4921d076ba01973b9a2838bcdbeafb8cb329049cc394d7207bae636 \
+    --hash=sha256:0af49e3eb51479567b9ca47bcf65a914cda6bf2883807f9e38c4e73af974c164

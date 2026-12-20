@@ -37,8 +37,9 @@ dependency has something watching it.
    `/backend/renderer-deps`, pip, github-actions, docker-compose, terraform.
    Flag any manifest or lockfile with no entry, and cooldowns that disagree
    with `minimumReleaseAge`.
-5. **Lockfile sync.** `.github/workflows/dependabot-lockfile.yml` exists and
-   uses a token that can retrigger CI.
+5. **Lockfile updates.** Recent Dependabot npm PRs change `pnpm-lock.yaml`
+   in Dependabot's own commit (no separate sync workflow is needed; flag one
+   whose lockfile is stale or whose `pnpm install --frozen-lockfile` fails).
 6. **Action pinning.** `pnpm check:workflows` passes (SHA pins, OIDC only,
    production gating).
 7. **Overrides.** Each entry under `overrides` in `pnpm-workspace.yaml` has a

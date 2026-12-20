@@ -238,7 +238,10 @@ in `infra/feeds.tf`):
 
 - **Source:** CHIRPS-GEFS v3, the 00 UTC GEFSv12 ensemble mean
   quantile-matched to CHIRPS at 0.05°, 16 daily files per issue, around
-  08:30 UTC. DOI 10.15780/G2PH2M.
+  08:30 UTC until October 2026 and around 09:20 since, some days hours later:
+  while CHC processes a month of CHIRPS final it pauses other jobs, this one
+  included, and its server slows and answers more 429s; not caused by our
+  requests (its reply of 2026-12-16). DOI 10.15780/G2PH2M.
 - **Host:** `data.chc.ucsb.edu`, the same server as CHIRPS, so the same
   exposure.
 - **Licence and attribution:** as [chirps](#chirps); cite Harrison et al.
@@ -252,8 +255,9 @@ in `infra/feeds.tf`):
   (`CHIRPS_SOURCE=mirror`), never CHC. Until the cutover production keeps
   the old pattern: each feed reads today's issue (else yesterday's) for its
   cells.
-- **Limits we keep to:** 16 files a day, about 48 requests, at about 1
-  request a second; a run that finds the day's issue held sends none; a 403
+- **Limits we keep to:** 16 files a day, about 96 requests, at about 1
+  request a second; a run that finds the day's issue held sends none; one
+  that follows a cut-short run reads only the files still missing; a 403
   stops the run and alerts.
 - **Fallback:** ECMWF ENS (R4-C), then a day-old issue, labelled as such.
 - **Owner:** the operator; code `backend/src/ingest/gefs.ts` and

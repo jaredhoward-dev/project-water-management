@@ -2,12 +2,13 @@
 // copy (issue #604 R3-A; docs/deployment.md § The data mirror). The fetcher
 // Lambda runs it on its own EventBridge rule (lambda-fetcher.ts,
 // `{"mode":"daily-ingest","pass":"gefs"}`, infra/feeds.tf), not after the
-// preliminary pass at 03:00: CHC issues each forecast around 08:26–08:30 UTC,
-// so a 03:00 run would always copy yesterday's, and the two passes together
-// (up to ~80 + ~64 requests at one a second) don't fit the fetcher's 120 s.
-// The rule runs a few minutes before the CHIRPS-GEFS feeds fall due (08:45
-// UTC, 111_feed_daily_only) and hourly after, for a late issue; a run that
-// finds the day's issue held asks CHC nothing.
+// preliminary pass at 03:00: CHC issues each forecast later in the morning
+// (around 08:30 UTC until October 2026, 09:20 since), so a 03:00 run would
+// always copy yesterday's, and the two would share one invocation's time. The
+// rule runs hourly from 08:38 to 11:38 UTC, before the CHIRPS-GEFS feeds fall
+// due (12:00 UTC, 438_feed_slot_gefs_noon), then at 14:38, 17:38 and 20:38 for
+// a late issue (CHC wrote 2026-12-15's at 17:50 UTC); a run that finds the
+// day's issue held asks CHC nothing.
 //
 // What a run does:
 //   1. Reads the index (`gefs/index.json`: the issues held, newest first).
@@ -19,9 +20,10 @@
 //      first: when it is missing the issue isn't complete (or not out), and
 //      the run moves to yesterday's. Then the other 15. Each file is opened
 //      (header and strip table) and the region's rows read across the whole
-//      width (sources/tiff.ts readRows), about 3–4 requests, every request
-//      paced at least REQUEST_INTERVAL_MS after the one before (daily.ts
-//      pacedHttp): about 50–64 requests an issue.
+//      width (sources/tiff.ts readRows), about 6 requests (two for the header
+//      and strip table, four for the ~15 MB band), every request paced at
+//      least REQUEST_INTERVAL_MS after the one before (daily.ts pacedHttp):
+//      about 96 requests an issue.
 //   3. Each day is checked (0–2000 mm, daily.ts readRegionDay), hashed
 //      (manifestHash, D8), and written into the Zarr array `gefs/<issue>` in
 //      the daily layout (D2: (day, lat, lon), chunk (1, 110, 124), attribute
@@ -29,8 +31,17 @@
 //   4. Only once all 16 are written: the issue's manifest
 //      (`gefs/<issue>/manifest.json`, its 16 files in day order), then the
 //      index. A reader goes by the index and the manifest, so a run cut short
-//      (a deadline, a missing file, a 403) publishes nothing: its chunks are
-//      overwritten by the next run of that issue, or swept (5.).
+//      (a deadline, a missing file, a 403, a throttling) publishes nothing.
+//      It does keep what it copied: each file done is recorded in
+//      `gefs/<issue>/progress.json` after its chunks are written, and the
+//      next run of that issue reads only the files not in it. Otherwise
+//      every run of a throttled day starts again and none finishes
+//      (2026-12-16: four runs read ~18 files between them, of the 16 an
+//      issue has, and copied none). The resuming run first asks the 16th
+//      day's header again: a different tag (or none) means CHC wrote the
+//      issue again, so the progress is dropped and every file read afresh,
+//      never two writings of an issue mixed. The record goes once the issue
+//      is listed, or with the array when it is swept (5.).
 //   5. Keeps the newest GEFS_KEEP_ISSUES (7) issues: the index first, then
 //      the dropped issues' arrays deleted (chunks, zarr.json, manifest), and
 //      any array of an unlisted issue in the fortnight before the newest
@@ -44,7 +55,7 @@
 // at once, never retried; the run reports the error rather than throwing, so
 // the caller still publishes the lag metric (days since the newest issue
 // held) and logs the outcome. A refusal also leaves a marker in the copy
-// (`gefs/refused.json`, the time CHC refused): the rule runs hourly to 11:38
+// (`gefs/refused.json`, the time CHC refused): the rule runs until 20:38
 // UTC, each run a fresh invocation, so without it the next run would ask CHC
 // again within the hour. A run that finds the marker dated today asks CHC
 // nothing (`refused_today`, logged) and the next UTC day's first run tries
@@ -59,7 +70,7 @@ import type { FeedHttp } from '../feeds/http.js';
 import { GEFS_DAYS, gefsUrl } from '../feeds/sources/chirps.js';
 import { DAILY_CHUNK, type DailyProduct, ensureDaily, writeDailyDays } from '../mirror/arrays.js';
 import { gridOf, MIRROR_REGION, type Region, regionSize } from '../mirror/grid.js';
-import { type Manifest, manifestHash, MirrorManifestError, writeManifest } from '../mirror/manifest.js';
+import { type Manifest, ManifestFile, manifestHash, MirrorManifestError, writeManifest } from '../mirror/manifest.js';
 import type { MirrorStore } from '../mirror/store.js';
 import { logThrottled, MIRROR_LAG_METRIC, MIRROR_METRIC_NAMESPACE, pacedHttp, readRegionDay, REQUEST_INTERVAL_MS, type ThrottledAttempt } from './daily.js';
 
@@ -125,6 +136,8 @@ export interface GefsIngestOptions {
 export interface GefsIngestResult {
 	/** The issue copied this run, or null. */
 	copied: string | null;
+	/** Files of the issue worked on that an earlier, cut-short run had copied and this one didn't read again. */
+	resumed: number;
 	/** An issue found partly published (its 16th day missing, or a day before it), or null. */
 	partial: string | null;
 	/** The issues held after the run, newest first. */
@@ -171,10 +184,43 @@ export async function deleteGefsIssue(store: MirrorStore, issue: string, region:
 	// The metadata last: an array whose zarr.json is gone is gone, whatever chunks a failure left.
 	await one(`/gefs/${issue}/zarr.json`);
 	await one(`/gefs/${issue}/manifest.json`);
+	await one(progressKey(issue));
 	return true;
 }
 
 const addDays = (iso: string, n: number) => fromEpochDay(toEpochDay(iso) + n);
+
+type IssueFile = Manifest['files'][number];
+
+/** The files of an issue a cut-short run copied (see the header, 4.). */
+const progressKey = (issue: string) => `/gefs/${issue}/progress.json` as AbsolutePath;
+const Progress = z.object({ v: z.literal(1), files: z.array(ManifestFile.nullable()).length(GEFS_DAYS) }).strict();
+
+/**
+ * What earlier runs copied of `issue`, by forecast day, or null: no record,
+ * one that isn't valid, or one whose files aren't this issue's. A broken
+ * record costs reading the files again, never a wrong issue.
+ */
+export async function readGefsProgress(store: MirrorStore, issue: string): Promise<(IssueFile | null)[] | null> {
+	const bytes = await store.get(progressKey(issue));
+	if (bytes === undefined) return null;
+	try {
+		const r = Progress.safeParse(JSON.parse(new TextDecoder().decode(bytes)));
+		if (!r.success || r.data.files.some((f, d) => f !== null && f.url !== gefsUrl(issue, addDays(issue, d)))) return null;
+		return r.data.files;
+	} catch {
+		return null;
+	}
+}
+
+const writeGefsProgress = (store: MirrorStore, issue: string, files: readonly (IssueFile | null)[]) =>
+	store.set(progressKey(issue), new TextEncoder().encode(`${JSON.stringify({ v: 1, files })}\n`));
+
+/** A file tag (feeds/http.ts fileTag) as the manifest records it. */
+const tagFields = (tag: string | null) => {
+	const lastModified = tag?.startsWith('lm:') ? tag.slice(3) : null;
+	return { etag: tag !== null && lastModified === null ? tag : null, lastModified };
+};
 
 const RefusedMarker = z.object({ v: z.literal(1), at: z.string().datetime({ offset: true }) }).strict();
 
@@ -211,11 +257,12 @@ export async function runGefsIngest(opts: GefsIngestOptions): Promise<GefsIngest
 	// CHC refused a run earlier this UTC day: ask it nothing until tomorrow (see the header).
 	let refusedAt = await readGefsRefused(store);
 	if (refusedAt !== null && new Date(refusedAt).toISOString().slice(0, 10) === today) {
-		return { copied: null, partial: null, held, deleted: [], lagDays: lagDays(), stopped: 'refused_today', refusedAt, requests: 0, error: null, markerError: null };
+		return { copied: null, resumed: 0, partial: null, held, deleted: [], lagDays: lagDays(), stopped: 'refused_today', refusedAt, requests: 0, error: null, markerError: null };
 	}
 	refusedAt = null;
 	const deleted: string[] = [];
 	let copied: string | null = null;
+	let resumed = 0;
 	let partial: string | null = null;
 	let stopped: GefsIngestResult['stopped'] = 'not_published';
 	let error: unknown = null;
@@ -224,10 +271,24 @@ export async function runGefsIngest(opts: GefsIngestOptions): Promise<GefsIngest
 	/** One issue whole: 'copied', or why not. */
 	const copyIssue = async (issue: string): Promise<'copied' | 'not_published' | 'deadline'> => {
 		const product = gefsProduct(issue);
-		const files: (Manifest['files'][number] | null)[] = new Array(GEFS_DAYS).fill(null);
+		const files: (IssueFile | null)[] = new Array(GEFS_DAYS).fill(null);
+		const before = await readGefsProgress(store, issue);
+		const last = before?.[GEFS_DAYS - 1];
+		resumed = 0;
+		if (before && last) {
+			if (opts.deadline !== undefined && now() >= opts.deadline) return 'deadline';
+			// One small request: is the 16th day's file (CHC writes it last) still the one the earlier run read?
+			const probe = http.rangeTagged ? await http.rangeTagged(last.url, 0, 15) : null;
+			const tag = tagFields(probe?.tag ?? null);
+			if ((tag.etag !== null || tag.lastModified !== null) && tag.etag === last.etag && tag.lastModified === last.lastModified) {
+				before.forEach((f, d) => (files[d] = f));
+				resumed = files.filter((f) => f !== null).length;
+			}
+		}
 		// The 16th day first: CHC writes the days in order, so without it the issue isn't complete.
 		const order = [GEFS_DAYS - 1, ...Array.from({ length: GEFS_DAYS - 1 }, (_, i) => i)];
 		for (const d of order) {
+			if (files[d] !== null) continue;
 			if (opts.deadline !== undefined && now() >= opts.deadline) return 'deadline';
 			const url = gefsUrl(issue, addDays(issue, d));
 			const got = await readRegionDay(http, url, region);
@@ -237,16 +298,16 @@ export async function runGefsIngest(opts: GefsIngestOptions): Promise<GefsIngest
 			}
 			const arr = await ensureDaily(store, product, issue, GEFS_DAYS, { region });
 			await writeDailyDays(arr, d, block, got.values);
-			const lm = got.tag?.startsWith('lm:') ? got.tag.slice(3) : null;
 			files[d] = {
 				url,
-				etag: got.tag !== null && lm === null ? got.tag : null,
-				lastModified: lm,
+				...tagFields(got.tag),
 				size: null,
 				valuesSha256: manifestHash([got.values]),
 				revision: 1,
 				fetchedAt: new Date(now()).toISOString()
 			};
+			// After the chunks, so a recorded file is always a whole one.
+			await writeGefsProgress(store, issue, files);
 		}
 		await writeManifest(store, {
 			product,
@@ -285,6 +346,7 @@ export async function runGefsIngest(opts: GefsIngestOptions): Promise<GefsIngest
 			// The index first, so a reader never finds a listed issue whose chunks are being deleted.
 			await writeGefsIndex(store, kept);
 			held = kept;
+			await (store as Deletable).delete?.(progressKey(copied));
 			for (const issue of dropped) if (await deleteGefsIssue(store, issue, region)) deleted.push(issue);
 			// Arrays a cut-short run left: an unlisted issue in the fortnight before the newest.
 			const oldest = kept.at(-1)!;
@@ -311,6 +373,7 @@ export async function runGefsIngest(opts: GefsIngestOptions): Promise<GefsIngest
 
 	return {
 		copied,
+		resumed,
 		partial,
 		held,
 		deleted,

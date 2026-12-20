@@ -348,10 +348,10 @@ export function isDailyIngestEvent(event: unknown): event is DailyIngestEvent {
 }
 
 // --- The GEFS pass (issue #604 R3-A) ------------------------------------------------------
-// `{"mode":"daily-ingest","pass":"gefs"}` (infra/feeds.tf, its own rule, ~08:38 UTC and hourly
-// after): the newest complete CHIRPS-GEFS issue into the copy (ingest/gefs.ts). Its own
-// invocation, not after the preliminary pass: CHC issues at ~08:30 UTC, and the two passes'
-// requests at one a second don't fit one 120 s run.
+// `{"mode":"daily-ingest","pass":"gefs"}` (infra/feeds.tf, its own rule, 08:38–11:38 UTC hourly, then
+// 14:38, 17:38 and 20:38): the newest complete CHIRPS-GEFS issue into the copy (ingest/gefs.ts). Its own
+// invocation, not after the preliminary pass: CHC issues at ~09:20 UTC, hours
+// after it.
 export const GEFS_INGEST_EVENT = { mode: 'daily-ingest', pass: 'gefs' } as const;
 const isGefsPass = (event: DailyIngestEvent) => (event as { pass?: unknown }).pass === GEFS_INGEST_EVENT.pass;
 
@@ -420,6 +420,7 @@ async function gefsIngest(context?: Pick<Context, 'getRemainingTimeInMillis'>): 
 	logEvent(message !== null ? 'error' : r.stopped === 'refused_today' ? 'warn' : 'info', {
 		event: 'mirror_daily_ingest',
 		product: 'gefs',
+		resumed: r.resumed,
 		...(r.refusedAt !== null ? { refusedAt: r.refusedAt } : {}),
 		...(r.markerError !== null ? { markerFailed: safeError(r.markerError).error } : {}),
 		copied: r.copied,

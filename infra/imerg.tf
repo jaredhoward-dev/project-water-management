@@ -64,8 +64,9 @@ locals {
   imerg_schedule = "cron(40 4,10,16,22 * * ? *)"
   # Days left on the Earthdata token below which its alarm fires. A stored
   # login's token is renewed at 7 days left (ingest/earthdata.py REFRESH_DAYS),
-  # so a healthy login never reads under 7; a bare token gets 10 days' notice.
-  earthdata_token_alarm_days = 10
+  # so a healthy login never reads under 7 and the alarm must not sit higher:
+  # at 10 it fired before every renewal. test_earthdata.py keeps the two equal.
+  earthdata_token_alarm_days = 7
 }
 
 # --- The Earthdata token (no value here, ever) ----------------------------------------

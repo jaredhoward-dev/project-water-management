@@ -99,7 +99,7 @@ export const IMERG_VERSION = /^V\d{2}$/;
 /** A NEX-GDDP-CMIP6 file's release: `v1.0` (a name with no suffix), `v1.1`, `v2.0`, … */
 export const CMIP6_VERSION = /^v\d+\.\d+$/;
 
-const ManifestFile = z
+export const ManifestFile = z
 	.object({
 		url: z.string().min(1).max(2048),
 		etag: z.string().max(256).nullable(),

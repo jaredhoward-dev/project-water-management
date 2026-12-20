@@ -100,6 +100,8 @@ resource "aws_lambda_permission" "ecmwf_ingest" {
   source_arn    = aws_cloudwatch_event_rule.ecmwf_ingest.arn
 }
 
+# Minimum, as for GEFS (ingest.tf mirror_lag_gefs): of the window's runs, the
+# one that catches up clears the day; the runs before it don't count against it.
 resource "aws_cloudwatch_metric_alarm" "mirror_lag_ecmwf" {
   count = local.ecmwf_enabled && local.alarms_essential ? 1 : 0
 
@@ -110,7 +112,7 @@ resource "aws_cloudwatch_metric_alarm" "mirror_lag_ecmwf" {
   metric_name         = local.mirror_lag_metric
   namespace           = local.mirror_metric_namespace
   period              = 86400
-  statistic           = "Maximum"
+  statistic           = "Minimum"
   threshold           = local.ecmwf_lag_alarm_days
   alarm_description   = "The data mirror's newest ECMWF ENS issue is ${local.ecmwf_lag_alarm_days} or more days old (ECMWF forecast feeds wait), or the mirror-ingest job published no ECMWF lag for two days (it stopped running, fails before it measures, or holds no issue yet). Logs Insights on the mirror-ingest log group: filter event = \"mirror_ingest\" and product = \"ecmwf\" | fields stopped, working, stepsDone, refusedAt, newest. stopped refused = ECMWF answered HTTP 403 (the run stopped on purpose; docs/deployment.md § The data mirror → ECMWF). Feeds keep the forecast they have meanwhile."
   alarm_actions       = [aws_sns_topic.alerts.arn]

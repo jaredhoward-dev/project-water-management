@@ -345,10 +345,10 @@ function decodeStrip(grid: GridInfo, s: number, raw: Uint8Array): DataView {
 }
 
 /** The longest single range readRows asks for: the live client refuses a response over 4 MiB (feeds/http.ts). */
-export const ROWS_READ_MAX_BYTES = 2 * 1024 * 1024;
+export const ROWS_READ_MAX_BYTES = 4 * 1024 * 1024;
 /** Strips this close together in the file are read in one range, the bytes between them thrown away. */
 const ROWS_READ_GAP_BYTES = 64 * 1024;
-/** The most stored bytes one readRows call may read: a band of the CHC grid is a few MB. */
+/** The most stored bytes one readRows call may read: the D1 region's band is ~15 MB of a GEFS day, a few MB of a CHIRPS one. */
 const ROWS_READ_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
 
 /**
@@ -358,8 +358,8 @@ const ROWS_READ_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
  * the grid, not a few points, so instead of a read per strip it reads the
  * strips' bytes as few ranges as the file's layout allows. CHC writes its
  * strips in row order, back to back, so a band is one span of the file,
- * read in pieces of at most ROWS_READ_MAX_BYTES (about 2 for the D1 region's
- * 550 rows); strips stored apart are read as separate spans. Repeated strip
+ * read in pieces of at most ROWS_READ_MAX_BYTES (about 4 for the D1 region's
+ * 550 rows of a GEFS day, which LZW barely shrinks: ~27 KB a row); strips stored apart are read as separate spans. Repeated strip
  * offsets (TIFF allows them) are read once.
  */
 export async function readRows(read: RangeRead, grid: GridInfo, row0: number, row1: number, maxRead = ROWS_READ_MAX_BYTES): Promise<Float32Array> {
