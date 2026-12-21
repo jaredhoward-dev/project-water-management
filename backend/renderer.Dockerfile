@@ -53,7 +53,7 @@
 # stage below copies only the packages the renderer runs, so none of node-gyp,
 # cacache, tar, glob or minimatch ships in the image either.
 
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS deps
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS deps
 # aws-lambda-ric compiles a native addon at install (its preinstall and
 # install scripts: the ones renderer-deps/package.json's allowScripts lets
 # run, since npm 11.16+ skips every other package's); its preinstall unpacks
@@ -126,7 +126,7 @@ COPY renderer-deps/package.json renderer-deps/package-lock.json ./
 RUN npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")" \
 	npm ci --omit=dev --no-audit --no-fund
 
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 WORKDIR /var/task
 # Only what runs: the runtime client (its index.mjs and the addon it built),
 # its one runtime dependency, and Playwright. node-gyp and its tree (tar,
