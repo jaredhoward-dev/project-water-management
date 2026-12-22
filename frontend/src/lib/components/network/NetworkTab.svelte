@@ -1234,8 +1234,7 @@
 	/* A control showing less than 24 px beside a sticky part (coveredInputs.ts marks it `data-covered`, issue #980)
 	   isn't a target: it goes under its own cell, which is see-through, so it looks the same and a press gets the cell.
 	   Each row is a stacking context, so "under" stops at the row's background; the cells are positioned to paint
-	   over it. It keeps its Tab stop, and the scroll-margin brings a focused one clear of the sticky parts (their
-	   sizes, plus room for the focus ring). */
+	   over it. It keeps its Tab stop, and coveredInputs.ts scrolls a focused one clear of the sticky parts. */
 	.net tbody tr {
 		isolation: isolate;
 	}
@@ -1247,13 +1246,6 @@
 		position: relative;
 		z-index: -1;
 		pointer-events: none;
-	}
-	.net tbody :global(:is(input, select, button, a)) {
-		scroll-margin-top: calc(var(--cover-top, 0px) + 4px);
-	}
-	.net tbody td:not(.rm) :global(:is(input, select, a)) {
-		scroll-margin-left: calc(var(--cover-left, 0px) + 4px);
-		scroll-margin-right: calc(var(--cover-right, 0px) + 4px);
 	}
 	.net td:nth-child(2) {
 		min-width: 90px;
