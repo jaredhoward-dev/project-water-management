@@ -254,7 +254,7 @@ export function lockfileTarballProblems(lock, where, base) {
 			const problem = `${where}:${t.line}: ${t.url} has no integrity hash`;
 			const integrity = known.get(t.url);
 			if (integrity) {
-				return `${problem}. Replace line ${t.line} with this one (the hash is ${base.rev}'s for the same URL), then run pnpm install --frozen-lockfile:\n    resolution: {integrity: ${integrity}, ${t.fields}}`;
+				return `${problem}. Replace its resolution: line with this one (the hash is ${base.rev}'s for the same URL), then run pnpm install --frozen-lockfile:\n    resolution: {integrity: ${integrity}, ${t.fields}}`;
 			}
 			const why = !base ? '' : base.lock === null ? ` (can't read ${base.rev}'s ${where}; run git fetch origin and try again)` : ` (${base.rev}'s ${where} has none for this URL either)`;
 			return `${problem}${why}. Restore it from a commit whose lockfile has this exact URL (git log -S'${t.url}' -- ${where}); for a new URL, don't copy the hash of whatever the URL serves without comparing it with one from another source`;
