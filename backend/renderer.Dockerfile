@@ -53,7 +53,7 @@
 # stage below copies only the packages the renderer runs, so none of node-gyp,
 # cacache, tar, glob or minimatch ships in the image either.
 
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS deps
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS deps
 # aws-lambda-ric compiles a native addon at install (its preinstall and
 # install scripts: the ones renderer-deps/package.json's allowScripts lets
 # run, since npm 11.16+ skips every other package's); its preinstall unpacks
@@ -101,7 +101,7 @@ RUN sed -i 's/^Components: .*/Components: main/' /etc/apt/sources.list.d/ubuntu.
 	&& rm -f /etc/apt/sources.list.d/nodesource.list \
 	&& printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu/' 'Suites: noble noble-updates noble-security' 'Components: main' 'Snapshot: disable' 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/ubuntu-live.sources \
 	&& printf '%s\n' 'Package: *' 'Pin: origin "archive.ubuntu.com"' 'Pin-Priority: 100' > /etc/apt/preferences.d/80-live-archive-fallback
-ARG APT_SNAPSHOT=20261214T000000Z
+ARG APT_SNAPSHOT=20261222T000000Z
 RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 	&& apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
 		g++=4:13.2.0-7ubuntu1 \
@@ -113,7 +113,7 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 		python3=3.12.3-0ubuntu2.1 \
 		unzip=6.0-28ubuntu4.1 \
 		xz-utils=5.6.1+really5.4.5-1ubuntu0.4 \
-		libcurl4-openssl-dev=8.5.0-2ubuntu10.16 \
+		libcurl4-openssl-dev=8.5.0-2ubuntu10.17 \
 	&& rm -rf /var/lib/apt/lists/*
 WORKDIR /deps
 COPY renderer-deps/package.json renderer-deps/package-lock.json ./
@@ -126,7 +126,7 @@ COPY renderer-deps/package.json renderer-deps/package-lock.json ./
 RUN npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")" \
 	npm ci --omit=dev --no-audit --no-fund
 
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 WORKDIR /var/task
 # Only what runs: the runtime client (its index.mjs and the addon it built),
 # its one runtime dependency, and Playwright. node-gyp and its tree (tar,
