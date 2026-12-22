@@ -18,6 +18,7 @@
 	import { damColouring, supplyColouring, zoneColouring, type ColourMode, type Colouring } from './farmColour';
 	import { zoneGroups } from '#lib/calibration/zoneGroups.js';
 	import FlowUnitSelect from './FlowUnitSelect.svelte';
+	import { coveredInputs } from './coveredInputs';
 	import NumberInput from '#lib/components/common/NumberInput.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import MoveControls from '#lib/components/model/MoveControls.svelte';
@@ -728,7 +729,7 @@
 					{#if outletCount === 1}<span class="muted small">New hydrological units drain into the outlet; change "Drains into" (or drag on the schematic) to nest them. Row order is for display only.</span>{/if}
 				</div>
 			{/if}
-			<div class="table-wrap net-wrap">
+			<div class="table-wrap net-wrap" {@attach coveredInputs}>
 				<table class="data compact net">
 					<thead>
 						<tr class="groups">
@@ -1230,6 +1231,30 @@
 		background: var(--surface-2);
 		z-index: 3;
 	}
+	/* A control showing less than 24 px beside a sticky part (coveredInputs.ts marks it `data-covered`, issue #980)
+	   isn't a target: it goes under its own cell, which is see-through, so it looks the same and a press gets the cell.
+	   Each row is a stacking context, so "under" stops at the row's background; the cells are positioned to paint
+	   over it. It keeps its Tab stop, and the scroll-margin brings a focused one clear of the sticky parts (their
+	   sizes, plus room for the focus ring). */
+	.net tbody tr {
+		isolation: isolate;
+	}
+	.net tbody td:not(.rm),
+	.namecell {
+		position: relative;
+	}
+	.net tbody :global([data-covered]) {
+		position: relative;
+		z-index: -1;
+		pointer-events: none;
+	}
+	.net tbody :global(:is(input, select, button, a)) {
+		scroll-margin-top: calc(var(--cover-top, 0px) + 4px);
+	}
+	.net tbody td:not(.rm) :global(:is(input, select, a)) {
+		scroll-margin-left: calc(var(--cover-left, 0px) + 4px);
+		scroll-margin-right: calc(var(--cover-right, 0px) + 4px);
+	}
 	.net td:nth-child(2) {
 		min-width: 90px;
 	}
@@ -1252,6 +1277,12 @@
 		white-space: nowrap;
 		font-variant-numeric: tabular-nums;
 		padding-right: calc(0.35rem + 1px + 0.35rem);
+	}
+	/* A 24 px target, as the inputs beside it. */
+	.net td.by-month a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
 	}
 	.net tr.sel {
 		background: var(--accent-soft);
