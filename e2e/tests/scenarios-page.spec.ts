@@ -356,37 +356,70 @@ test('override mode: a node table control showing under 24 px beside the sticky 
 	await scrollToSliver(wrap, { left: 40 });
 	await expect.poll(async () => (await partlyCovered(wrap)).some((c) => c.w >= 39 && c.w <= 41 && c.hit)).toBe(true);
 
-	// Tab (or Shift+Tab) to a covered control scrolls the whole of it clear of the sticky parts.
+	// Tab (or Shift+Tab) to a covered control scrolls the whole of it clear of the sticky parts (top: 60 is a row wholly below the header).
 	for (const [edges, key] of [
-		[{ left: 4 }, 'Shift+Tab'],
-		[{ right: 4 }, 'Tab'],
+		[{ left: 4, top: 60 }, 'Shift+Tab'],
+		[{ right: 4, top: 60 }, 'Tab'],
 		[{ left: 4, top: 6 }, 'Shift+Tab'],
 		[{ right: 4, top: 6 }, 'Tab']
 	] as const) {
 		await test.step(`${key} to a control at ${JSON.stringify(edges)}`, async () => {
 			await scrollToSliver(wrap, edges);
-			// Focus the control one stop away from the covered one, without scrolling to it.
+			// Focus the control one stop away from the covered one, then scroll back: focus scrolls the box itself.
 			const target = await wrap.evaluate((el, forward) => {
 				const fields = [...el.querySelectorAll('tbody tr')[8]!.querySelectorAll<HTMLElement>('td:not(.rm) :is(input, select)')];
 				const removeLeft = el.querySelector('thead th.rm')!.getBoundingClientRect().left;
 				const i = forward ? fields.findIndex((f) => f.getBoundingClientRect().right > removeLeft) : 0;
-				fields[forward ? i - 1 : i + 1]!.focus({ preventScroll: true });
+				fields[forward ? i - 1 : i + 1]!.focus();
 				return fields[i]!.getAttribute('aria-label')!;
 			}, key === 'Tab');
+			await scrollToSliver(wrap, edges);
+			await expect.poll(async () => (await partlyCovered(wrap)).some((c) => c.label === target && c.w < 5)).toBe(true);
 			await page.keyboard.press(key);
 			await expect(wrap.getByLabel(target, { exact: true }).and(page.locator(':focus'))).toHaveCount(1);
+			// How far the focused control reaches past each edge, in px; none when the whole of it is clear.
 			await expect
 				.poll(() =>
 					wrap.evaluate((el) => {
 						const r = document.activeElement!.getBoundingClientRect();
 						const edge = (s: string) => el.querySelector(s)!.getBoundingClientRect();
-						return r.top >= edge('thead').bottom && r.left >= edge('thead th.sticky').right && r.right <= edge('thead th.rm').left && r.bottom <= el.getBoundingClientRect().bottom;
+						const past = {
+							header: edge('thead').bottom - r.top,
+							name: edge('thead th.sticky').right - r.left,
+							remove: r.right - edge('thead th.rm').left,
+							foot: r.bottom - (el.getBoundingClientRect().top + el.clientTop + el.clientHeight)
+						};
+						return Object.entries(past).filter(([, px]) => px > 0);
 					})
 				)
-				.toBe(true);
+				.toEqual([]);
 			await expect.poll(() => page.evaluate(() => document.activeElement!.hasAttribute('data-covered'))).toBe(false);
 		});
 	}
+});
+
+test('override mode on a phone: after an edit made far down the node cards, the controls of an earlier card still take a press', async ({ page, owner }) => {
+	void owner;
+	await page.setViewportSize({ width: 390, height: 844 });
+	const project = await seedManyScenarios(page.request, 'Scenarios page phone cards', 1);
+	await openScenarios(page, project.id);
+	await page.getByRole('button', { name: 'Edit in the model tables' }).click();
+	const add = page.getByRole('button', { name: '+ Add hydrological unit' });
+	for (let i = 0; i < 6; i++) await add.click();
+	const wrap = page.locator('.tables .table-wrap.net-wrap');
+	const rows = wrap.locator('tbody tr');
+	// A new Kind swaps the card's fields, with the table's top far above the window.
+	const kind = rows.last().getByLabel(/^Kind of /);
+	await kind.scrollIntoViewIfNeeded();
+	await expect.poll(() => wrap.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(-844);
+	await expect(rows.last().getByLabel(/^Dam capacity of /)).toHaveCount(1);
+	await kind.selectOption({ label: 'Gauge' });
+	await expect(rows.last().getByLabel(/^Dam capacity of /)).toHaveCount(0);
+
+	const earlier = rows.first().locator('td:not(.rm) input').first();
+	await earlier.click();
+	await expect(earlier).toBeFocused();
+	await expect(wrap.locator('[data-covered]')).toHaveCount(0);
 });
 
 test('override mode with the catchment’s save bar showing: Edits to record sits above the save bar, and the node table above both', async ({ page, owner }) => {

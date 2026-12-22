@@ -1,7 +1,7 @@
 // The node table's controls under its sticky header, name and Remove columns (coveredInputs.ts, issue #980), with fake
 // observers and boxes: no layout here. The browser side (what a pointer hits, Tab, axe) is e2e/tests/scenarios-page.spec.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COVERED, coverInsets, coveredInputs, markCovered, rootMargins } from './coveredInputs';
+import { COVERED, coverInsets, coveredInputs, markCovered, rootMargins, scrollClear } from './coveredInputs';
 
 const box = { left: 100, top: 50, width: 800 };
 
@@ -30,8 +30,13 @@ describe('rootMargins', () => {
 
 class FakeControl {
 	attrs = new Set<string>();
-	constructor(readonly pinned = false) {}
-	closest() {
+	/** `overlay`: the dialog the control is in, inside the table or round the whole of it. */
+	constructor(
+		readonly pinned = false,
+		readonly overlay: 'in the table' | 'round the table' | null = null
+	) {}
+	closest(selector: string) {
+		if (selector.includes('dialog')) return this.overlay;
 		return this.pinned ? {} : null;
 	}
 	toggleAttribute(name: string, on: boolean) {
@@ -53,13 +58,39 @@ describe('markCovered', () => {
 	});
 });
 
+describe('scrollClear', () => {
+	// The open part: x 271 to 867, y 121 to 451.
+	const insets = { top: 70, left: 170, right: 34 };
+	const scrolled = (rect: { left: number; top: number; right: number; bottom: number }, inside = '') => {
+		const wrap = { clientLeft: 1, clientTop: 1, clientWidth: 800, clientHeight: 400, scrollLeft: 100, scrollTop: 100, getBoundingClientRect: () => ({ left: 100, top: 50 }) };
+		const el = { getBoundingClientRect: () => rect, closest: (s: string) => (inside && s.includes(inside) ? {} : null) };
+		scrollClear(wrap as unknown as HTMLElement, el as unknown as Element, insets);
+		return [wrap.scrollLeft - 100, wrap.scrollTop - 100];
+	};
+	it('leaves a control that is already clear where it is', () => {
+		expect(scrolled({ left: 300, top: 200, right: 380, bottom: 224 })).toEqual([0, 0]);
+	});
+	it('brings one out from under the name column, the Remove column and the header, with 4 px for the focus ring', () => {
+		expect(scrolled({ left: 195, top: 200, right: 275, bottom: 224 })).toEqual([-80, 0]);
+		expect(scrolled({ left: 863, top: 200, right: 943, bottom: 224 })).toEqual([80, 0]);
+		expect(scrolled({ left: 300, top: 103, right: 380, bottom: 127 })).toEqual([0, -22]);
+		expect(scrolled({ left: 195, top: 103, right: 275, bottom: 127 })).toEqual([-80, -22]);
+	});
+	it('never scrolls sideways for a control in a sticky column, nor down for one in the header', () => {
+		expect(scrolled({ left: 120, top: 103, right: 200, bottom: 127 }, 'th.sticky')).toEqual([0, -22]);
+		expect(scrolled({ left: 195, top: 90, right: 219, bottom: 114 }, 'thead')).toEqual([-80, 0]);
+	});
+});
+
 describe('coveredInputs', () => {
+	const doc = new EventTarget();
 	const inters: { margin: string; seen: Set<unknown>; live: boolean }[] = [];
 	const resizes: (() => void)[] = [];
 	const mutations: (() => void)[] = [];
 	const live = () => inters.filter((o) => o.live);
 
 	beforeEach(() => {
+		vi.stubGlobal('document', doc);
 		inters.length = resizes.length = mutations.length = 0;
 		vi.stubGlobal(
 			'IntersectionObserver',
@@ -105,36 +136,37 @@ describe('coveredInputs', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
 	function table(controls: FakeControl[]) {
-		const part = (position: string, rect: object) => ({ position, getBoundingClientRect: () => rect });
+		const part = (position: string, rect: object) => ({ position, getBoundingClientRect: () => rect, getClientRects: () => ({ length: 1 }) });
 		const parts = {
 			thead: part('sticky', { bottom: 121 }),
 			'thead th.sticky': part('sticky', { right: 271 }),
 			'thead th.rm': part('sticky', { left: 867 })
 		};
-		const vars = new Map<string, string>();
-		const wrap = {
+		const wrap = Object.assign(new EventTarget(), {
 			clientLeft: 1,
 			clientTop: 1,
 			clientWidth: 800,
-			style: { setProperty: (k: string, v: string) => vars.set(k, v) },
+			clientHeight: 400,
+			scrollLeft: 100,
+			scrollTop: 0,
 			getBoundingClientRect: () => ({ left: 100, top: 50 }),
+			contains: (el: unknown) => el === 'in the table',
 			querySelector: (s: keyof typeof parts) => parts[s],
 			querySelectorAll: () => controls
-		};
-		return { wrap: wrap as unknown as HTMLElement, parts, vars };
+		});
+		return { wrap: wrap as unknown as HTMLElement, parts };
 	}
 
-	it('watches each control against its own open part and gives the CSS the sticky sizes', () => {
+	it('watches each control against its own open part', () => {
 		const field = new FakeControl();
 		const name = new FakeControl(true);
-		const { wrap, vars } = table([field, name]);
+		const { wrap } = table([field, name]);
 		coveredInputs(wrap);
 		resizes[0]!();
 		expect(live().map((o) => [o.margin, [...o.seen]])).toEqual([
 			['-94px -58px 0px -194px', [field]],
 			['-94px 0px 0px 0px', [name]]
 		]);
-		expect(Object.fromEntries(vars)).toEqual({ '--cover-top': '70px', '--cover-left': '170px', '--cover-right': '34px' });
 	});
 
 	it('picks up controls added later and lets removed ones go', () => {
@@ -156,10 +188,52 @@ describe('coveredInputs', () => {
 		resizes[0]!();
 		expect(inters).toHaveLength(2);
 		c.attrs.add(COVERED);
-		for (const p of Object.values(parts)) p.position = 'static';
+		// As a phone has it: the header isn't drawn, so its parts have no boxes and a rect of zeros, yet still compute as
+		// sticky, and the page is scrolled down past the box's top.
+		for (const p of Object.values(parts)) p.getClientRects = () => ({ length: 0 });
+		for (const p of Object.values(parts)) p.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0 });
+		wrap.getBoundingClientRect = () => ({ left: 10, top: -2000 }) as DOMRect;
 		resizes[0]!();
 		expect(live()).toHaveLength(0);
 		expect(c.attrs.has(COVERED)).toBe(false);
+	});
+
+	it('leaves alone the controls of a dialog opened from a row (the notes), but not a table that is itself in a dialog (the grid modal)', () => {
+		const note = new FakeControl(true, 'in the table');
+		const field = new FakeControl(false, 'round the table');
+		const { wrap } = table([note, field]);
+		coveredInputs(wrap);
+		resizes[0]!();
+		expect(live().map((o) => [...o.seen])).toEqual([[field], []]);
+		const e = new Event('focusin');
+		Object.defineProperty(e, 'target', { value: Object.assign(note, { getBoundingClientRect: () => ({ left: 0, top: 0, right: 80, bottom: 24 }) }) });
+		wrap.scrollTop = 100;
+		wrap.dispatchEvent(e);
+		expect(wrap.scrollTop).toBe(100);
+	});
+
+	it('scrolls a control focused by the keyboard or a script clear, but not one being pressed', () => {
+		const { wrap } = table([]);
+		const stop = coveredInputs(wrap);
+		resizes[0]!();
+		const focus = () => {
+			wrap.scrollLeft = 100;
+			const e = new Event('focusin');
+			Object.defineProperty(e, 'target', { value: { closest: () => null, getBoundingClientRect: () => ({ left: 195, top: 200, right: 275, bottom: 224 }) } });
+			wrap.dispatchEvent(e);
+			return wrap.scrollLeft;
+		};
+		expect(focus()).toBe(20);
+		doc.dispatchEvent(new Event('pointerdown'));
+		expect(focus()).toBe(100);
+		doc.dispatchEvent(new Event('click'));
+		expect(focus()).toBe(20);
+		// A press dragged off its control has no click: the next key ends it.
+		doc.dispatchEvent(new Event('pointerdown'));
+		doc.dispatchEvent(new Event('keydown'));
+		expect(focus()).toBe(20);
+		stop();
+		expect(focus()).toBe(100);
 	});
 
 	it('stops watching when the table goes', () => {
