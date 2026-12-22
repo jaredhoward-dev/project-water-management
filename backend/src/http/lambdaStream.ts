@@ -4,7 +4,7 @@
 // CSV exports, export/download.ts) is written as the client reads it, the way
 // the Node server writes it locally.
 //
-// Hono ships one (`streamHandle` from hono/aws-lambda), and this follows it:
+// Hono ships one (`streamHandle` from @hono/aws-lambda), and this follows it:
 // the same Request from a Function URL event (payload format 2.0) and the same
 // prelude (status, headers, and Set-Cookie as its `cookies` list). It differs
 // where a download's integrity is at stake. When the body fails partway,
@@ -81,7 +81,7 @@ export function streamingHandler(app: FetchApp, runtime: StreamingRuntime | unde
 		try {
 			req = functionUrlRequest(event);
 		} catch (error) {
-			// As hono/aws-lambda's buffered `handle`: an event that makes no Request is the caller's fault.
+			// As @hono/aws-lambda's buffered `handle`: an event that makes no Request is the caller's fault.
 			console.error('Error processing request:', error);
 			const out = runtime.HttpResponseStream.from(responseStream, { statusCode: 400, headers: { 'content-type': 'text/plain; charset=UTF-8' }, cookies: [] });
 			out.end('Invalid request');
