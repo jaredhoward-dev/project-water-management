@@ -20,7 +20,7 @@
 //   - a raw `.` or `..` segment, or a raw `\`, in the path the server received.
 //
 // The raw path is read from what the runtime received before a Request was
-// built: the Lambda event's `rawPath` (hono/aws-lambda puts the event in
+// built: the Lambda event's `rawPath` (@hono/aws-lambda puts the event in
 // c.env), or the Node server's `incoming.url` (@hono/node-server). Building a
 // Request resolves dot segments, `%2e%2e` included, so `c.req.url` alone can
 // no longer show them; it is checked as well, for the other escapes.

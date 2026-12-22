@@ -64,7 +64,7 @@ describe('the handler and the Function URL stream together', () => {
 		// Either alone breaks every request (docs/deployment.md § Response streaming).
 		const entry = readFileSync(new URL('../lambda.ts', import.meta.url), 'utf8');
 		expect(entry).toMatch(/^export const handler = streamingHandler\(createApp\(\)\);$/m);
-		expect(entry).not.toMatch(/from 'hono\/aws-lambda'/);
+		expect(entry).not.toMatch(/from '@?hono\/aws-lambda'/);
 		const tf = readFileSync(new URL('../../../infra/lambda.tf', import.meta.url), 'utf8');
 		const url = /resource "aws_lambda_function_url" "backend" \{[\s\S]*?\n\}/.exec(tf)?.[0] ?? '';
 		expect(url).toMatch(/^\s*invoke_mode\s*=\s*"RESPONSE_STREAM"$/m);
