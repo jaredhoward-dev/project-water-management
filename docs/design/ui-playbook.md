@@ -1433,6 +1433,21 @@ Interaction details that bit:
   places sticky and absolute elements correctly, a slice whose 24 px circle
   reaches a header control fails target size (the node table, PR #971;
   `scenarios-page.spec.ts` checks the gap).
+- **A control with under 24 px showing beside a sticky row or column is not a
+  target, but stays a Tab stop** (the node table, issue #980). Mark it with an
+  IntersectionObserver on the scroll box whose `rootMargin` leaves out each
+  sticky part plus 24 px (`network/coveredInputs.ts`): it calls back only when
+  a control crosses that line, not on every scroll. The mark puts the control
+  under its own see-through cell (`z-index: -1` in a row with
+  `isolation: isolate`, the cell `position: relative`) with
+  `pointer-events: none`, so the table looks the same and a press gets the
+  cell. `pointer-events` alone isn't enough: axe's target size reads only what
+  lies over a control. Not `inert` or `visibility: hidden`, which take it
+  from Tab and a screen reader. Give the controls a `scroll-margin` of the
+  sticky sizes, so focus scrolls a covered one clear; not `scroll-padding` on
+  the box, which would also scroll the table when a control in the sticky
+  column takes focus. Clipping the rows beside the sticky parts still leaves
+  slices, and 24 px of space there widens a table that is already too wide.
 - **A box that scrolls must fit above a bar pinned at the window's foot.**
   Scenario override mode's sticky "Edits to record" (up to 50vh) sat over the
   node table's 70vh `.table-wrap`, so no scroll position showed the box's foot,

@@ -3912,7 +3912,10 @@ the node table does (`removeQuestions.ts` `nodeRemovedFocus`).
   right-aligned in even-width digits with no spin buttons, and each total
   lines up with the digits above it. Narrower screens scroll the table sideways inside its own
   box, with the **Name** column pinned on the left and the **✕** remove
-  column pinned on the right, so every row stays named and removable.
+  column pinned on the right, so every row stays named and removable. A
+  control showing less than 24 px beside the header or a pinned column takes
+  no press until more of it is scrolled out; Tab still reaches it and scrolls
+  it clear (`network/coveredInputs.ts`, issue #980).
   On a phone (≤ 640 px) each row is a card instead, the same markup
   restyled like the crop grids: a first line with the row's controls
   (drag handle, ↑/↓, notes, and ✕ at the top right), the name across the

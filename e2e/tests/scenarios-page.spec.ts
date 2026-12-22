@@ -7,11 +7,12 @@
 // status moves and Delete sit in the scenario's head row; override mode
 // brings its banner into view clear of the record bar, and its tables' boxes fit
 // the window above that bar (and the save bar), so a wide node table's sideways
-// scrollbar can be reached. Thirty scenarios at
+// scrollbar can be reached, and a control showing under 24 px beside its sticky
+// parts is no target but is still a Tab stop (issue #980). Thirty scenarios at
 // 1440 × 960, 1280 × 800 and on a phone; a viewer; axe in both themes and on
 // a phone. The Applicant view with thirty applications: New application is
 // its section header's action, on the first screen. Synthetic data only.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expectNoViolations } from '../support/a11y.ts';
 import { pinClockToProject } from '../support/clock.ts';
 import { addMember, createRun, seedRunnableProject } from '../support/api.ts';
@@ -263,6 +264,129 @@ test('override mode at 1280 × 800: a node table past its box fits above Edits t
 	expect(gaps.length).toBeGreaterThan(0);
 	expect(Math.min(...gaps)).toBeGreaterThanOrEqual(12);
 	await expectNoViolations(page);
+});
+
+/** What of a node table's control shows past the sticky header, name and Remove columns, in px, and whether a pointer reaches it there. */
+interface Shown {
+	label: string;
+	w: number;
+	h: number;
+	hit: boolean;
+}
+
+/**
+ * Every input and select of the node table's rows that a sticky part covers in part, as it is now. `hit`: the control is
+ * what a pointer finds in the middle of the part that shows. Controls below the box's foot, or outside the window, are
+ * left out: nothing sticky covers those.
+ */
+const partlyCovered = (wrap: Locator) =>
+	wrap.evaluate((el): Shown[] => {
+		const top = el.querySelector('thead')!.getBoundingClientRect().bottom;
+		const left = el.querySelector('thead th.sticky')!.getBoundingClientRect().right;
+		const right = el.querySelector('thead th.rm')!.getBoundingClientRect().left;
+		const foot = Math.min(el.getBoundingClientRect().top + el.clientTop + el.clientHeight, document.querySelector('[data-testid="override-record"]')!.getBoundingClientRect().top);
+		return [...el.querySelectorAll<HTMLElement>('tbody :is(input, select)')].flatMap((c) => {
+			const r = c.getBoundingClientRect();
+			// The name column stays put sideways, so only the header covers its input.
+			const pinned = !!c.closest('th.sticky');
+			const [x0, x1] = pinned ? [r.left, r.right] : [Math.max(r.left, left), Math.min(r.right, right)];
+			const y0 = Math.max(r.top, top);
+			const [w, h] = [x1 - x0, r.bottom - y0];
+			const cut = w < r.width - 0.1 || h < r.height - 0.1;
+			if (!cut || w <= 0 || h <= 0 || r.bottom > foot) return [];
+			const at = document.elementFromPoint((x0 + x1) / 2, (y0 + r.bottom) / 2);
+			return [{ label: c.getAttribute('aria-label') ?? c.id, w, h, hit: at === c }];
+		});
+	});
+
+/** Scrolls the box so that a control of one row (its Kind for `left` and `top`) shows that many px past each named sticky edge, with the box's top just below the app header. */
+const scrollToSliver = (wrap: Locator, edges: { left?: number; right?: number; top?: number }) =>
+	wrap.evaluate((el, { left, right, top }) => {
+		const row = el.querySelectorAll('tbody tr')[8]!;
+		const fields = [...row.querySelectorAll('td:not(.rm) :is(input, select)')];
+		const edge = (s: string) => el.querySelector(s)!.getBoundingClientRect();
+		el.scrollIntoView({ block: 'start', behavior: 'instant' });
+		el.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+		if (left !== undefined) el.scrollLeft += fields[0]!.getBoundingClientRect().right - left - edge('thead th.sticky').right;
+		if (right !== undefined) {
+			// The first field that starts under or past the Remove column.
+			const next = fields.find((f) => f.getBoundingClientRect().left + right > edge('thead th.rm').left)!;
+			el.scrollLeft += next.getBoundingClientRect().left + right - edge('thead th.rm').left;
+		}
+		if (top !== undefined) el.scrollTop += fields[0]!.getBoundingClientRect().bottom - top - edge('thead').bottom;
+	}, edges);
+
+test('override mode: a node table control showing under 24 px beside the sticky header, name or Remove column is not a target at any scroll position, and Tab still reaches it', async ({ page, owner }) => {
+	void owner;
+	await page.setViewportSize({ width: 1280, height: 800 });
+	const project = await seedManyScenarios(page.request, 'Scenarios page covered inputs', 1);
+	await openScenarios(page, project.id);
+	await page.getByRole('button', { name: 'Edit in the model tables' }).click();
+	const add = page.getByRole('button', { name: '+ Add hydrological unit' });
+	for (let i = 0; i < 14; i++) await add.click();
+	await expect(page.getByTestId('override-record').getByRole('button', { name: /^Record \d+ changes$/ })).toBeEnabled();
+	const wrap = page.locator('.tables .table-wrap.net-wrap');
+
+	for (const edges of [
+		{ left: 4 },
+		{ left: 20 },
+		{ right: 4 },
+		{ right: 20 },
+		{ top: 6 },
+		{ top: 18 },
+		{ left: 4, top: 6 },
+		{ left: 20, top: 18 },
+		{ right: 4, top: 6 },
+		{ right: 20, top: 18 }
+	]) {
+		await test.step(`scrolled to ${JSON.stringify(edges)}`, async () => {
+			const small = (c: Shown) => c.w < 23.9 || c.h < 23.9;
+			// The scroll left the thin slices it was meant to (else the check below proves nothing); redone while the page settles.
+			await expect
+				.poll(async () => {
+					await scrollToSliver(wrap, edges);
+					return (await partlyCovered(wrap)).filter(small).length;
+				})
+				.toBeGreaterThan(0);
+			await expect.poll(async () => (await partlyCovered(wrap)).filter((c) => small(c) && c.hit)).toEqual([]);
+			await expectNoViolations(page, { rules: ['target-size'], include: '.tables .table-wrap.net-wrap' });
+		});
+	}
+	// The control: covered in part but showing 24 px or more, it still takes a press.
+	await scrollToSliver(wrap, { left: 40 });
+	await expect.poll(async () => (await partlyCovered(wrap)).some((c) => c.w >= 39 && c.w <= 41 && c.hit)).toBe(true);
+
+	// Tab (or Shift+Tab) to a covered control scrolls the whole of it clear of the sticky parts.
+	for (const [edges, key] of [
+		[{ left: 4 }, 'Shift+Tab'],
+		[{ right: 4 }, 'Tab'],
+		[{ left: 4, top: 6 }, 'Shift+Tab'],
+		[{ right: 4, top: 6 }, 'Tab']
+	] as const) {
+		await test.step(`${key} to a control at ${JSON.stringify(edges)}`, async () => {
+			await scrollToSliver(wrap, edges);
+			// Focus the control one stop away from the covered one, without scrolling to it.
+			const target = await wrap.evaluate((el, forward) => {
+				const fields = [...el.querySelectorAll('tbody tr')[8]!.querySelectorAll<HTMLElement>('td:not(.rm) :is(input, select)')];
+				const removeLeft = el.querySelector('thead th.rm')!.getBoundingClientRect().left;
+				const i = forward ? fields.findIndex((f) => f.getBoundingClientRect().right > removeLeft) : 0;
+				fields[forward ? i - 1 : i + 1]!.focus({ preventScroll: true });
+				return fields[i]!.getAttribute('aria-label')!;
+			}, key === 'Tab');
+			await page.keyboard.press(key);
+			await expect(wrap.getByLabel(target, { exact: true }).and(page.locator(':focus'))).toHaveCount(1);
+			await expect
+				.poll(() =>
+					wrap.evaluate((el) => {
+						const r = document.activeElement!.getBoundingClientRect();
+						const edge = (s: string) => el.querySelector(s)!.getBoundingClientRect();
+						return r.top >= edge('thead').bottom && r.left >= edge('thead th.sticky').right && r.right <= edge('thead th.rm').left && r.bottom <= el.getBoundingClientRect().bottom;
+					})
+				)
+				.toBe(true);
+			await expect.poll(() => page.evaluate(() => document.activeElement!.hasAttribute('data-covered'))).toBe(false);
+		});
+	}
 });
 
 test('override mode with the catchment’s save bar showing: Edits to record sits above the save bar, and the node table above both', async ({ page, owner }) => {
