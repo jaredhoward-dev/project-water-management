@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { routePath } from 'hono/route';
 import { ZodError } from 'zod';
 import { freeLiveCatchments } from '@water-management/engine/plans';
 import { safeError, stackFrames } from '../logging/safeError.js';
@@ -395,7 +396,7 @@ export function handleError(err: unknown, c: Context) {
 	logEvent('error', {
 		event: 'unhandled_error',
 		method: c.req.method,
-		route: c.req.routePath,
+		route: routePath(c),
 		...safeError(err),
 		at: stackFrames(err)
 	});
