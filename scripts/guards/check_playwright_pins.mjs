@@ -17,7 +17,9 @@
 // would let the lockfile drift from the image.
 //
 // And every URL tarball in pnpm-lock.yaml (lockfileTarballProblems) keeps its
-// `integrity:` hash, its only pin.
+// `integrity:` hash, its only pin. Dependabot's npm PRs drop it; the failure
+// prints the line to put back, read from the base's lockfile through git
+// (HEAD^1 in CI, origin/main locally), never from the network.
 //
 // And CI's service containers (serviceImageProblems): no workflow starts one
 // through a job's `services:`. GitHub always pulls a `services:` image from
@@ -64,6 +66,7 @@
 // CI:    ci.yml, job `workflow-lint` (Playwright pins step).
 // Tests: node --test scripts/guards/check_playwright_pins.test.mjs
 
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -222,18 +225,49 @@ export function composeImageProblems(compose, where) {
 
 const LOCK_TARBALL = /^\s*resolution:\s*\{([^}]*\btarball:\s*https?:[^}]*)\}/gm;
 
+/** The URL tarball entries of a lockfile: [{ url, integrity, fields, line }]. */
+function lockTarballs(lock) {
+	return [...lock.matchAll(LOCK_TARBALL)].map((m) => ({
+		url: m[1].match(/tarball:\s*(\S+)/)[1].replace(/,$/, ''),
+		integrity: m[1].match(/\bintegrity:\s*(sha512-[^\s,]+)/)?.[1],
+		fields: m[1],
+		line: lock.slice(0, m.index + m[0].indexOf('resolution:')).split('\n').length
+	}));
+}
+
 /**
  * The pnpm-lock.yaml entries resolved from a URL tarball (SheetJS's CDN
- * tarball, docs/STACK.md) that carry no `integrity:` hash: one line each. A
+ * tarball, docs/STACK.md) that carry no `integrity:` hash, each with its fix. A
  * registry package's integrity comes from the registry, but a URL tarball's
  * only pin is the hash in the lockfile, and a regenerated lockfile can drop it
  * silently (Dependabot's did, PR #433), after which pnpm installs whatever the
  * URL serves.
+ *
+ * `base` is the lockfile this change merges into, `{ rev, lock }` (`lock` null
+ * when it can't be read). Its hash for the same URL is the one to restore.
  */
-export function lockfileTarballProblems(lock, where) {
-	return [...lock.matchAll(LOCK_TARBALL)]
-		.filter((m) => !/\bintegrity:\s*sha512-/.test(m[1]))
-		.map((m) => `${where}: ${m[1].match(/tarball:\s*(\S+)/)[1].replace(/,$/, '')} has no integrity hash; restore it (pnpm install from a lockfile that has it) rather than trust the URL`);
+export function lockfileTarballProblems(lock, where, base) {
+	const known = new Map(lockTarballs(base?.lock ?? '').map((t) => [t.url, t.integrity]));
+	return lockTarballs(lock)
+		.filter((t) => !t.integrity)
+		.map((t) => {
+			const problem = `${where}:${t.line}: ${t.url} has no integrity hash`;
+			const integrity = known.get(t.url);
+			if (integrity) {
+				return `${problem}. Replace its resolution: line with this one (the hash is ${base.rev}'s for the same URL), then run pnpm install --frozen-lockfile:\n    resolution: {integrity: ${integrity}, ${t.fields}}`;
+			}
+			const why = !base ? '' : base.lock === null ? ` (can't read ${base.rev}'s ${where}; run git fetch origin and try again)` : ` (${base.rev}'s ${where} has none for this URL either)`;
+			return `${problem}${why}. Restore it from a commit whose lockfile has this exact URL (git log -S'${t.url}' -- ${where}); for a new URL, don't copy the hash of whatever the URL serves without comparing it with one from another source`;
+		});
+}
+
+/** pnpm-lock.yaml at a git revision of the repo at `root`, or null when git can't read it. */
+export function lockfileAt(root, rev) {
+	try {
+		return execFileSync('git', ['show', `${rev}:pnpm-lock.yaml`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+	} catch {
+		return null;
+	}
 }
 
 /** What is wrong with the pins: one line each, empty when they agree. */
@@ -316,7 +350,9 @@ function main() {
 	if (scripts.length) console.error(`::error::Operator script images:\n${scripts.join('\n')}`);
 	const compose = composeImageProblems(readFileSync(join(root, 'docker-compose.yml'), 'utf8'), 'docker-compose.yml');
 	if (compose.length) console.error(`::error::Local-dev service images:\n${compose.join('\n')}`);
-	const tarballs = lockfileTarballProblems(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'), 'pnpm-lock.yaml');
+	// The same base as check_migration_order.mjs: in CI, the merge ref's first parent.
+	const baseRev = process.env.GITHUB_ACTIONS === 'true' ? 'HEAD^1' : 'origin/main';
+	const tarballs = lockfileTarballProblems(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'), 'pnpm-lock.yaml', { rev: baseRev === 'HEAD^1' ? 'the base branch (HEAD^1)' : baseRev, lock: lockfileAt(root, baseRev) });
 	if (tarballs.length) console.error(`::error::Lockfile tarball pins:\n${tarballs.join('\n')}`);
 	if (problems.length || image.length || ingest.length || scripts.length || compose.length || tarballs.length) process.exit(1);
 	console.log(

@@ -1,0 +1,4 @@
+{
+	"addKb": 2,
+	"why": "Issue #980: the node table's controls under its sticky header, name and Remove columns stop being pointer targets below 24 px (network/coveredInputs.ts). Measured 2608 KB locally merged with main @ 22c364f36, main alone 2606 (+1243 bytes, rounded up)."
+}

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { composeImageProblems, imageProblems, ingestImageProblems, lockfileTarballProblems, pinProblems, readPins, scriptImageProblems } from './check_playwright_pins.mjs';
+import { composeImageProblems, imageProblems, ingestImageProblems, lockfileAt, lockfileTarballProblems, pinProblems, readPins, scriptImageProblems } from './check_playwright_pins.mjs';
 
 const DIGEST = '@sha256:' + 'a'.repeat(64);
 
@@ -169,14 +171,61 @@ test("the repo's Mailpit answers SMTP without a reverse DNS lookup (issue #731)"
 	assert.match(mailpit, /^\s+MP_SMTP_DISABLE_RDNS: "true"$/m);
 });
 
+const TARBALL = 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz';
+const lockWith = (resolution, url = TARBALL) => `packages:\n  xlsx@${url}:\n    resolution: {${resolution}}\n    version: 0.20.3\n`;
+const PINNED = lockWith(`integrity: sha512-oLDq3jw7AcLq==, tarball: ${TARBALL}`);
+const STRIPPED = lockWith(`tarball: ${TARBALL}`);
+
 test('a URL tarball in pnpm-lock.yaml must keep its integrity hash', () => {
-	const url = 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz';
-	const pinned = `packages:\n  xlsx@${url}:\n    resolution: {integrity: sha512-oLDq3jw7AcLq==, tarball: ${url}}\n    version: 0.20.3\n`;
-	const stripped = `packages:\n  xlsx@${url}:\n    resolution: {tarball: ${url}}\n    version: 0.20.3\n`;
 	// Positive control: the pinned form passes, and so does a registry package (no tarball).
-	assert.deepEqual(lockfileTarballProblems(pinned, 'pnpm-lock.yaml'), []);
+	assert.deepEqual(lockfileTarballProblems(PINNED, 'pnpm-lock.yaml'), []);
 	assert.deepEqual(lockfileTarballProblems('  nodemailer@10.0.11:\n    resolution: {integrity: sha512-abc==}\n', 'pnpm-lock.yaml'), []);
-	assert.deepEqual(lockfileTarballProblems(stripped, 'pnpm-lock.yaml'), [`pnpm-lock.yaml: ${url} has no integrity hash; restore it (pnpm install from a lockfile that has it) rather than trust the URL`]);
+	assert.equal(lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml').length, 1);
+});
+
+test("a dropped tarball hash: the message names the entry and gives the base's line, which fixes it", () => {
+	const [problem, ...rest] = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', { rev: 'origin/main', lock: PINNED });
+	assert.deepEqual(rest, []);
+	assert.ok(problem.startsWith(`pnpm-lock.yaml:3: ${TARBALL} has no integrity hash`), problem);
+	assert.match(problem, /origin\/main/);
+	assert.match(problem, /pnpm install --frozen-lockfile/);
+	const line = problem.split('\n').find((l) => l.startsWith('    resolution:'));
+	const lines = STRIPPED.split('\n');
+	lines[2] = line;
+	assert.equal(lines.join('\n'), PINNED);
+});
+
+test('a dropped tarball hash the base cannot supply still fails, and no hash is offered', () => {
+	const other = 'https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz';
+	const bases = [
+		undefined,
+		{ rev: 'origin/main', lock: null }, // the rev can't be read
+		{ rev: 'origin/main', lock: STRIPPED }, // the base lost it too
+		{ rev: 'origin/main', lock: lockWith(`integrity: sha512-oLDq3jw7AcLq==, tarball: ${other}`, other) } // another version's hash
+	];
+	for (const base of bases) {
+		const problems = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', base);
+		assert.equal(problems.length, 1);
+		assert.doesNotMatch(problems[0], /sha512-/);
+		assert.match(problems[0], /don't copy the hash of whatever the URL serves/);
+	}
+	assert.match(lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', bases[1])[0], /git fetch origin/);
+});
+
+test("lockfileAt reads a revision's lockfile, not the working tree's, and null when it can't", () => {
+	const dir = mkdtempSync(join(tmpdir(), 'lockfile-at-'));
+	try {
+		const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: dir });
+		git('init', '-q');
+		writeFileSync(join(dir, 'pnpm-lock.yaml'), PINNED);
+		git('add', 'pnpm-lock.yaml');
+		git('commit', '-q', '-m', 'base');
+		writeFileSync(join(dir, 'pnpm-lock.yaml'), STRIPPED);
+		assert.equal(lockfileAt(dir, 'HEAD'), PINNED);
+		assert.equal(lockfileAt(dir, 'origin/main'), null);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("the repo's pnpm-lock.yaml keeps every URL tarball's integrity (real positive control)", () => {

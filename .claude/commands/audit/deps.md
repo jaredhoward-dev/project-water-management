@@ -40,6 +40,13 @@ dependency has something watching it.
 5. **Lockfile updates.** Recent Dependabot npm PRs change `pnpm-lock.yaml`
    in Dependabot's own commit (no separate sync workflow is needed; flag one
    whose lockfile is stale or whose `pnpm install --frozen-lockfile` fails).
+   Known failure: Dependabot's rewrite drops the `integrity:` hash of the
+   SheetJS tarball entry, so `pnpm check:pins` fails with "Lockfile tarball
+   pins" (in CI, "Workflow lint + guards"). Fix by hand: put back the
+   `resolution:` line the failure prints (`main`'s hash for the same URL),
+   change nothing else in the lockfile, then run
+   `pnpm install --frozen-lockfile` and `pnpm check:pins`. Never take the hash
+   from what the CDN serves without comparing it with a known one.
 6. **Action pinning.** `pnpm check:workflows` passes (SHA pins, OIDC only,
    production gating).
 7. **Overrides.** Each entry under `overrides` in `pnpm-workspace.yaml` has a
