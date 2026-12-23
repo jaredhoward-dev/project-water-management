@@ -101,7 +101,7 @@ RUN sed -i 's/^Components: .*/Components: main/' /etc/apt/sources.list.d/ubuntu.
 	&& rm -f /etc/apt/sources.list.d/nodesource.list \
 	&& printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu/' 'Suites: noble noble-updates noble-security' 'Components: main' 'Snapshot: disable' 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/ubuntu-live.sources \
 	&& printf '%s\n' 'Package: *' 'Pin: origin "archive.ubuntu.com"' 'Pin-Priority: 100' > /etc/apt/preferences.d/80-live-archive-fallback
-ARG APT_SNAPSHOT=20261214T000000Z
+ARG APT_SNAPSHOT=20261222T000000Z
 RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 	&& apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
 		g++=4:13.2.0-7ubuntu1 \
@@ -113,7 +113,7 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 		python3=3.12.3-0ubuntu2.1 \
 		unzip=6.0-28ubuntu4.1 \
 		xz-utils=5.6.1+really5.4.5-1ubuntu0.4 \
-		libcurl4-openssl-dev=8.5.0-2ubuntu10.16 \
+		libcurl4-openssl-dev=8.5.0-2ubuntu10.17 \
 	&& rm -rf /var/lib/apt/lists/*
 WORKDIR /deps
 COPY renderer-deps/package.json renderer-deps/package-lock.json ./
