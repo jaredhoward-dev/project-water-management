@@ -142,6 +142,29 @@ describe('handleError: an unhandled error (issue #126)', () => {
 		}
 	});
 
+	it('names the full pattern of a route mounted under a prefix, behind middleware, never the path with its ids', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		// As createApp mounts them: onError and '*' middleware on the app, the route two routers down.
+		const runs = new Hono();
+		runs.get('/:id/runs/:runId', async () => {
+			throw pgLikeError();
+		});
+		const projects = new Hono();
+		projects.use('*', (_c, next) => next());
+		projects.route('/', runs);
+		const app = new Hono();
+		app.use('*', (_c, next) => next());
+		app.route('/projects', projects);
+		app.onError(handleError);
+
+		const res = await app.request('/projects/11111111-2222-3333-4444-555555555555/runs/99999999-8888');
+		expect(res.status).toBe(500);
+		expect(error).toHaveBeenCalledTimes(1);
+		const raw = error.mock.calls[0]![0] as string;
+		expect(JSON.parse(raw)).toMatchObject({ event: 'unhandled_error', method: 'GET', route: '/projects/:id/runs/:runId' });
+		for (const id of ['11111111-2222', '99999999-8888']) expect(raw).not.toContain(id);
+	});
+
 	it('keeps a name or code that isn’t a short token out of the line, and still answers the generic 500', async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const err = Object.assign(new Error('boom'), { name: 'Failed for farmer@example.com', code: 'user text: Secret Farm' });
