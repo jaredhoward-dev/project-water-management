@@ -2,12 +2,12 @@
 // formulas on the Audit sheet and where they point (Parameters, the row
 // above, the Model sheet), their last values, and Excel told to recompute
 // on open. Read back with the import side's own zip reader.
-import { evaluateAudit, isFormula } from '@water-management/engine';
+import { evaluateAudit, farmAuditPlan, isFormula, runModel } from '@water-management/engine';
 import { describe, expect, it } from 'vitest';
 import { XlsxWorkbook } from '../export/writer';
 import { ZipArchive } from '../import/zip';
 import { auditFilename, auditLayout, buildAuditWorkbook, columnHeader, differenceFormula, formulaColumns, SHEETS } from './auditWorkbook';
-import { auditFixture } from './fixture';
+import { auditFixture, auditRunOf } from './fixture';
 
 const fx = auditFixture();
 const text = async (bytes: Uint8Array<ArrayBuffer>, part: string) => new TextDecoder().decode(await (await ZipArchive.open(bytes)).read(part));
@@ -85,6 +85,41 @@ describe('buildAuditWorkbook', async () => {
 		expect(header).toContain('From the run: Inflow from upstream [H] (m³/day)');
 		expect(header).toContain('Irrigation supplied [G] (m³/day)');
 		expect(header.at(-1)).toMatch(/Largest \|Excel − model\|/);
+	});
+});
+
+describe('a dam with a release rule', async () => {
+	// The fixture's farm with a fixed release and an outlet: the workbook carries the rule, not a refusal.
+	const input = structuredClone(fx.input);
+	Object.assign(input.model.nodes.find((n) => n.id === fx.nodeId)!, { damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(40), damOutletCapacityM3Day: 25 });
+	const out = runModel(input);
+	const planned = farmAuditPlan(auditRunOf(input, out, fx.nodeId), fx.nodeId);
+	if (!('plan' in planned)) throw new Error(`unsupported: ${planned.unsupported.join(', ')}`);
+	const plan = planned.plan;
+	const bytes = await buildAuditWorkbook({ plan, run: { label: 'Baseline', engineVersion: '9.9.9' } });
+	const [about, audit] = await Promise.all([2, 4].map((i) => text(bytes, `xl/worksheets/sheet${i}.xml`)));
+	const { letter } = auditLayout(plan);
+	const L = (key: string) => letter.get(key)!;
+	const paramCell = (id: string) => `${SHEETS.params}!$B$${plan.params.findIndex((p) => p.id === id) + 2}`;
+
+	it('writes the release as a live formula from the month’s amount, the outlet and the storage above dead storage', () => {
+		const f = formulaOf(audit, `${L('dam_release')}5`)!;
+		expect(f.startsWith(`MAX(0,MIN(${L('release_amount')}5,${paramCell('outlet')},MAX(${L('dam_storage')}4+`)).toBe(true);
+		expect(f.endsWith(`,0)-${paramCell('dead')}))`)).toBe(true);
+		// Irrigation, the interim storage and the outflow read it.
+		for (const key of ['supplied', 'interim_storage', 'outflow']) expect(formulaOf(audit, `${L(key)}5`), key).toContain(`${L('dam_release')}5`);
+		const { values, largestDifference } = evaluateAudit(plan);
+		expect(valueOf(audit, `${L('dam_release')}5`)).toBe(values.get('dam_release')![3]);
+		expect(Math.max(...values.get('dam_release')!)).toBe(25);
+		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
+	});
+
+	it('heads the amount as an input and says so on the About sheet', () => {
+		const header = [...audit.matchAll(/<c r="[A-Z]+1"[^>]*><v>(.*?)<\/v><\/c>/g)].map((m) => unescape(m[1]!));
+		expect(header).toContain('From the run: Release amount this month (the release rule’s) (m³/day)');
+		expect(header).toContain('Released below the dam (before irrigation; joins the outflow) [X] (m³/day)');
+		expect(about).toContain('the dam release rule’s amount for the month');
+		expect(about).toContain('the dam’s release rule and its outlet');
 	});
 });
 

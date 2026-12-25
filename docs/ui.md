@@ -7590,8 +7590,10 @@ running. The workbook code loads only then, in a worker, never with the page.
 F through AA, as live Excel formulas over its inputs, so Excel, LibreOffice or
 Google Sheets recomputes the model itself, beside the model's own numbers and
 a column with each day's largest difference ([api.md § Export](./api.md#export)).
-It runs in the same worker, with the same progress line and Cancel. A unit
-whose rules the formulas don't carry yet (boreholes, a release rule, a river
+It runs in the same worker, with the same progress line and Cancel. A dam's
+release rule is in the formulas (2026-12-25): the release is its own column,
+before irrigation, and the storage, spill and outflow follow from it. A unit
+whose rules the formulas don't carry yet (boreholes, a river
 pump, off-takes, demand objects, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
