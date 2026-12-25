@@ -3186,7 +3186,11 @@ In short:
   `--ignore-scripts`. The root `postinstall`
   (`scripts/guards/tarball_pins.mjs`) hashes the installed files on every
   `pnpm install`, local and CI, and fails the install when they differ or
-  the URL has no pin. Do not use the stale npm `xlsx` 0.18.5,
+  the URL has no pin. It looks in each workspace's link and in pnpm's
+  virtual store, so a transitive URL tarball is covered, and every copy it
+  finds is hashed. Only a package with no copy on disk and no record of
+  being installed (a `--prod` or filtered install) passes unchecked, and the
+  install says so; a copy that should be there and can't be read fails. Do not use the stale npm `xlsx` 0.18.5,
   which has known advisories. Dependabot and `pnpm audit` don't track a URL
   dependency, so check the SheetJS release notes and bump it by hand.
 - **Outbound fetches and their answers are untrusted (data feeds, WP-2.10).**
