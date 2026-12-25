@@ -10,13 +10,14 @@ import { modelProblems } from '../../src/model/validate.js';
 import { ProjectFile } from '../../src/projects/document.js';
 import { buildRiverExample, inputOf, type ExampleProject } from './catchments.js';
 import { oranjeMap } from './oranjeMap.js';
+import { COVERAGE_SLOWDOWN } from '../../src/__tests__/coverageSlowdown.js';
 
 let ex: ExampleProject;
 let out: ModelOutput;
 beforeAll(() => {
 	ex = buildRiverExample({ fit: false });
 	out = runModelChecked(inputOf(ex));
-}, 60_000);
+}, 60_000 * COVERAGE_SLOWDOWN);
 
 const farm = (name: string) => out.summary.farms.find((f) => f.name === name)!;
 const object = (unit: string, name: string) => farm(unit).demandObjects!.find((o) => o.name === name)!;

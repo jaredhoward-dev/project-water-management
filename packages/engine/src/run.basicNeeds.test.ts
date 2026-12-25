@@ -13,6 +13,7 @@ import { checkAll } from './testing/invariants';
 import { verifyRun } from './verify/verify';
 import { ENGINE_VERSION } from './version';
 import { curtailmentSeriesKeys, prepareCurtailment, type CurtailmentRun } from './views/farmProjection';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const flat = (v: number) => new Array(12).fill(v);
 
@@ -321,5 +322,5 @@ describe('the basic-needs floor on random networks', () => {
 			}
 		}
 		expect(withFloor).toBeGreaterThan(3);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

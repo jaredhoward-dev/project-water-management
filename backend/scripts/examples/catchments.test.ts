@@ -17,6 +17,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { modelProblems } from '../../src/model/validate.js';
 import { ProjectFile } from '../../src/projects/document.js';
 import { buildExamples, inputOf, type ExampleProject } from './catchments.js';
+import { COVERAGE_SLOWDOWN } from '../../src/__tests__/coverageSlowdown.js';
 
 /**
  * Every run warning an example is built to produce, by name. A warning not
@@ -207,5 +208,5 @@ describe('example catchments: showcase the current features', () => {
 			expect(forecastSplit(input).forecastFrom, ex.name).not.toBeNull();
 			expect(checkForecastPrefix(input), ex.name).toBeNull();
 		}
-	}, 120_000);
+	}, 120_000 * COVERAGE_SLOWDOWN);
 });

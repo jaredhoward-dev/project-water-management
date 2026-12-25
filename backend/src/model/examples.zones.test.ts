@@ -26,6 +26,7 @@ import { describe, expect, it } from 'vitest';
 import { buildExamples, inputOf } from '../../scripts/examples/catchments.js';
 import { buildShowcase } from '../../scripts/examples/showcase.js';
 import { locatedSettings } from '../projects/calibrationSite.js';
+import { COVERAGE_SLOWDOWN } from '../__tests__/coverageSlowdown.js';
 
 const examples = buildExamples({ fit: false });
 
@@ -65,7 +66,7 @@ describe('calibration zones on the example catchments', () => {
 					expect(stepwise.steps.map((s) => s.report)).toEqual([one]);
 				}
 			}
-		}, 180_000);
+		}, 180_000 * COVERAGE_SLOWDOWN);
 	}
 
 	it('a ticked zone with its own parameters keeps every invariant (Per unit)', () => {
@@ -83,7 +84,7 @@ describe('calibration zones on the example catchments', () => {
 			zoned++;
 		}
 		expect(zoned).toBeGreaterThan(0);
-	}, 180_000);
+	}, 180_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('calibration locations on the example catchments and the Showcase: the migration guard (issue #659)', () => {
@@ -124,7 +125,7 @@ describe('calibration locations on the example catchments and the Showcase: the 
 				expect(b.steps.map((x) => x.zoneNodeId), `${ex.name} ${what}: steps`).toEqual(a.steps.map((x) => x.zoneNodeId));
 				expect(b.steps.map((x) => x.report), `${ex.name} ${what}: reports`).toEqual(a.steps.map((x) => x.report));
 			}
-		}, 300_000);
+		}, 300_000 * COVERAGE_SLOWDOWN);
 	}
 
 	it('positive control: the guard compared an inner site and fits', () => {

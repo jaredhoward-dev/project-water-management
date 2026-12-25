@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { renderLimitationsModule } from './generate';
 import { isOpenDecision, parseAuditLimitations, plainMarkdown } from './limitations';
 import { KNOWN_LIMITATIONS } from './limitations.generated';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const AUDIT = fileURLToPath(new URL('../../../../docs/engine-audit.md', import.meta.url));
 const GENERATED = fileURLToPath(new URL('./limitations.generated.ts', import.meta.url));
@@ -90,7 +91,7 @@ describe('plainMarkdown', () => {
 describe('plainMarkdown on a run of brackets', () => {
 	// Link text could contain "[", so each "[" of a long run rescanned the rest (CodeQL js/polynomial-redos).
 	// The timeout is a hang guard, not a budget: the engine's default is 120 s, which the old pattern fit inside.
-	it('returns it unchanged, and still unwraps a link after it', { timeout: 5_000 }, () => {
+	it('returns it unchanged, and still unwraps a link after it', { timeout: 5_000 * COVERAGE_SLOWDOWN }, () => {
 		const run = '['.repeat(200_000);
 		expect(plainMarkdown(run)).toBe(run);
 		expect(plainMarkdown(`[[[ [text](./x.md)`)).toBe('[[[ text');
@@ -103,5 +104,5 @@ describe('plainMarkdown on a run of brackets', () => {
 	it('handles a long run of "[(](" with no ")" (a link target excludes "(")', () => {
 		const links = `[Z](${'[(]('.repeat(100_000)}`;
 		expect(plainMarkdown(links)).toBe(`Z(${'(('.repeat(100_000)}`);
-	}, 5_000);
+	}, 5_000 * COVERAGE_SLOWDOWN);
 });

@@ -20,6 +20,7 @@ import {
 	withSite
 } from './disclaimer';
 import { SIGNOFF_STATEMENT_VERSION, signoffStatement } from './signoff';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const PACK = readFileSync(new URL('../../../../docs/legal/disclaimer-review.md', import.meta.url), 'utf8');
 
@@ -42,7 +43,7 @@ describe('the cover, footer and export lines', () => {
 		expect(withSite('{site}/terms', '///')).toBe('/terms');
 		const hostile = `${'/'.repeat(200_000)}x`;
 		expect(withSite('{site}', hostile)).toBe(hostile);
-	}, 5_000);
+	}, 5_000 * COVERAGE_SLOWDOWN);
 
 	it('names the Disclaimer section, and every signer on the cover (a body code by its short name, an older free-text body as typed)', () => {
 		expect(REPORT_READ_FIRST(12)).toContain('(see the Disclaimer, section 12)');

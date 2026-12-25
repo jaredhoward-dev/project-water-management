@@ -19,6 +19,7 @@ import { randomInput } from '../testing/fuzz';
 import { sameOutput } from '../testing/invariants';
 import { applyScenario } from './overrides';
 import type { ScenarioOp } from './ops';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const CASES = Number(env.SCENARIO_FUZZ_CASES ?? 60);
@@ -110,7 +111,7 @@ describe('dated demand.scale windows on random networks', () => {
 		}
 		expect(failures.join('\n')).toBe('');
 		expect(compared).toBeGreaterThan(CASES / 3);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`a window of factor 1 is the base run to the bit, and one outside the run is refused (${CASES} cases)`, () => {
 		let compared = 0;
@@ -146,5 +147,5 @@ describe('dated demand.scale windows on random networks', () => {
 		expect(compared).toBeGreaterThan(CASES / 3);
 		// The blank-tail case is met at the default seeds (seed 29), so the accepted no-op is exercised.
 		if (SEED0 === 1 && CASES >= 30) expect(tails).toBeGreaterThan(0);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

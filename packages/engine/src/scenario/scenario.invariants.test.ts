@@ -23,6 +23,7 @@ import { runModel } from '../run';
 import { applyScenario } from './overrides';
 import { structureIssues } from './structure';
 import type { ScenarioOp } from './ops';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const CASES = Number(env.SCENARIO_FUZZ_CASES ?? 250);
@@ -107,7 +108,7 @@ describe('scenarios on random networks', () => {
 		}
 		expect(failures.join('\n\n')).toBe('');
 		expect(objectOps).toBeGreaterThan(0);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`${Math.max(20, Math.floor(CASES / 5))} random scenarios under a cap or full allocation keep every engine invariant (allocation.set / .remove reach the run)`, () => {
 		const failures: string[] = [];
@@ -124,7 +125,7 @@ describe('scenarios on random networks', () => {
 		}
 		expect(failures.join('\n\n')).toBe('');
 		expect(volumeOps).toBeGreaterThan(0);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`no silent change over ${CASES * 4} random scenarios: every op that changes the input is an InputChange`, () => {
 		const failures: string[] = [];
@@ -156,7 +157,7 @@ describe('scenarios on random networks', () => {
 		expect(changed).toBeGreaterThan(CASES * 4);
 		expect(objectChanges).toBeGreaterThan(0);
 		expect(ruleChanges).toBeGreaterThan(0);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	/** The 0-based ops a problem names: `op 3 (…)`, `ops 3–5 (…)` or `ops 3, 5 (…)` (1-based). */
 	const opsNamed = (p: string): number[] => {
@@ -239,7 +240,7 @@ describe('demand.scale on random networks (issue #53 R1)', () => {
 			expect(checkAll(r.input, seed), `seed ${seed}`).toBeNull();
 		}
 		expect(targeted).toBeGreaterThan(N);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`a scaled node's demand is the base's × the month's factor, and is never met beyond it, on ${N} networks`, () => {
 		for (let seed = SEED0; seed < SEED0 + N; seed++) {
@@ -264,7 +265,7 @@ describe('demand.scale on random networks (issue #53 R1)', () => {
 				}
 			}
 		}
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('node.move and node.insert on random networks (engine ≥ 1.35.0)', () => {
@@ -357,5 +358,5 @@ describe('node.move and node.insert on random networks (engine ≥ 1.35.0)', () 
 			checked++;
 		}
 		expect(checked).toBeGreaterThan(N / 2);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

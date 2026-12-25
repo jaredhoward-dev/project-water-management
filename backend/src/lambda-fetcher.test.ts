@@ -1079,7 +1079,7 @@ describe('the fetcher’s et-dekadal mode (issue #623)', () => {
 		expect(lines.map((l) => JSON.parse(l)).find((l) => l.event === 'et_pass')).toMatchObject({ source: 'wapor', written: 1, stopped: 'done' });
 		expect(lines.join('\n')).not.toContain(UNIT);
 		expect(sent).toHaveLength(0);
-	}, 60_000);
+	});
 
 	it('fails the invocation on an HTTP 403, after its heartbeat and a log line saying refused, then pauses with no heartbeat', async () => {
 		await bucket();

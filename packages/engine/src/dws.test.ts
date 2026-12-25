@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DWS_GAP_CODES, DWS_HEADER, DWS_ROW, dwsColumns, dwsTableText, parseDwsRow, stripHtmlComments } from './dws';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 // Synthetic (invented station and values), shared with the feed's and the manual import's tests.
 const fixture = readFileSync(new URL('../fixtures/dws-daily-export.txt', import.meta.url), 'utf8');
@@ -79,7 +80,7 @@ describe('stripHtmlComments', () => {
 	// The regex it replaced retried from every unclosed "<!--" (CodeQL js/polynomial-redos): a page of
 	// them hung the parser. The scan returns at once.
 	// The timeout is a hang guard, not a budget: the engine's default is 120 s, which the old pattern fit inside.
-	it('returns a page of unclosed comment openers unchanged', { timeout: 5_000 }, () => {
+	it('returns a page of unclosed comment openers unchanged', { timeout: 5_000 * COVERAGE_SLOWDOWN }, () => {
 		const hostile = '<!--'.repeat(200_000);
 		expect(stripHtmlComments(hostile)).toBe(hostile);
 	});
@@ -94,7 +95,7 @@ describe('dwsTableText on hostile pages', () => {
 	});
 	// The regexes these replaced retried from every open "<pre" and every blank line (CodeQL
 	// js/polynomial-redos). The timeout is a hang guard, not a budget: the engine's default is 120 s.
-	it('returns at once on runs of open <pre tags and of blank lines', { timeout: 5_000 }, () => {
+	it('returns at once on runs of open <pre tags and of blank lines', { timeout: 5_000 * COVERAGE_SLOWDOWN }, () => {
 		expect(dwsTableText('<pre'.repeat(200_000))).toBeNull();
 		expect(dwsTableText('<pre>a'.repeat(200_000))).toBeNull();
 		expect(dwsTableText(`${'\n'.repeat(200_000)}x`)).toBeNull();

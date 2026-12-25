@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultCases, intOption, loadModelInput, meanAnnualMm3, panSensitivityRefusal, quantile, runCase, toMarkdown, type CaseResult } from './pan-sensitivity';
+import { COVERAGE_SLOWDOWN } from '../src/__tests__/coverageSlowdown.js';
 
 describe('quantile', () => {
 	it('is the ascending value at the given fraction, clamped to the array', () => {
@@ -119,7 +120,7 @@ describe.skipIf(!dataDir)('runCase (needs data/client-catchment, local only)', (
 		// Reading against the logger, as asked: some scored days, and metric type is a plausible R²-like scale.
 		if (r.fixed.nse !== null) expect(r.fixed.nse).toBeLessThanOrEqual(1);
 		if (r.fixed.kge !== null) expect(r.fixed.kge).toBeLessThanOrEqual(1);
-	}, 120_000);
+	}, 120_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('intOption (the --seed, --starts and --budget of pan-sensitivity and fit-sweep)', () => {

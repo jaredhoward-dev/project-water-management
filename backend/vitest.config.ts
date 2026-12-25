@@ -1,5 +1,6 @@
 import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
+import { coverageSlowdown as coverageFactor } from '../scripts/coverage-slowdown.mjs';
 import { testTimeZone } from '../scripts/test-tz.mjs';
 
 // Four projects:
@@ -19,8 +20,11 @@ import { testTimeZone } from '../scripts/test-tz.mjs';
 // v8 coverage slows CPU-bound code several times over (the examples' GR4J fit
 // took ~100 s of its 120 s hang guard in CI's Coverage job, then over it on a
 // slower runner). The unit timeouts only catch a hang, so a coverage run scales
-// them, and tests with their own guard read COVERAGE_SLOWDOWN the same way.
-const coverageSlowdown = process.argv.includes('--coverage') ? 4 : 1;
+// them, and tests with their own guard read COVERAGE_SLOWDOWN the same way
+// (src/__tests__/coverageSlowdown.ts; scripts/guards/coverage_timeouts.mjs
+// refuses a test's or hook's timeout that isn't multiplied by it). The factor
+// and what it was measured from: scripts/coverage-slowdown.mjs.
+const coverageSlowdown = coverageFactor();
 
 export default defineConfig({
 	test: {
@@ -60,6 +64,9 @@ export default defineConfig({
 					// engine-backed ones (examples.invariants, ~2 s alone) pass the
 					// default 5 s with every file in parallel on a loaded machine.
 					testTimeout: 60_000 * coverageSlowdown,
+					// Hooks keep vitest's 10 s, scaled the same way: a beforeAll that runs
+					// the engine pays coverage's cost like a test does.
+					hookTimeout: 10_000 * coverageSlowdown,
 					// At most four workers, leaving a core for vitest (the engine's fuzz rule).
 					// On CI's 4-core runners that is 3, vitest's own default, so CI is unchanged;
 					// on a many-core laptop the default (a worker a core) ran past `heavy`'s

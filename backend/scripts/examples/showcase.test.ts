@@ -10,6 +10,7 @@ import { inputOf, type ExampleProject } from './catchments.js';
 import { buildShowcase, OWN_SYSTEM_ID, SHOWCASE_NAME, showcaseNodeId, UNITS } from './showcase.js';
 import { showcaseMap } from './showcaseMap.js';
 import { SHOWCASE_DWS_FEED_TARGET, showcaseAllocations, showcaseApplication, showcaseScenarios } from './showcaseSeed.js';
+import { COVERAGE_SLOWDOWN } from '../../src/__tests__/coverageSlowdown.js';
 
 let ex: ExampleProject;
 let out: ModelOutput;
@@ -196,5 +197,5 @@ describe('the showcase seed', () => {
 		expect(statuses(UNITS.middle)).toEqual({ area: 'over', use: 'over', storage: 'over' });
 		expect(statuses(UNITS.lower)).toEqual({ area: 'under', use: 'under', storage: 'under' });
 		expect(statuses(UNITS.town)).toEqual({ area: 'none', use: 'unregistered', storage: 'none' });
-	}, 180_000);
+	}, 180_000 * COVERAGE_SLOWDOWN);
 });

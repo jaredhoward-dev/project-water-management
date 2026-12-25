@@ -13,6 +13,7 @@ import { runModel } from './run';
 import { applyScenario } from './scenario/overrides';
 import { randomInput, withUnitRain } from './testing/fuzz';
 import { checkAll } from './testing/invariants';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const CASES = Number(process.env.APAN_UNITS_CASES ?? 24);
 
@@ -72,7 +73,7 @@ describe('A-pan per hydro unit: the one catchment row, to the bit', () => {
 			compared++;
 		}
 		expect(compared).toBeGreaterThan(CASES / 3);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it('the catchment basis (absent, null or catchment) runs on the typed row to the bit, whatever rows are stored', () => {
 		for (let seed = 1; seed <= 6; seed++) {
@@ -94,7 +95,7 @@ describe('A-pan per hydro unit: the one catchment row, to the bit', () => {
 				expect(got.summary.apanUnits).toBeUndefined();
 			}
 		}
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it('the units basis with no rows stored runs on the typed row, saying why', () => {
 		const input = base(3);
@@ -142,7 +143,7 @@ describe('A-pan per hydro unit on random networks', () => {
 		}
 		expect(fails.slice(0, 10)).toEqual([]);
 		expect(ran).toBeGreaterThan(CASES / 3);
-	}, 600_000);
+	}, 600_000 * COVERAGE_SLOWDOWN);
 });
 
 // ---------------------------------------------------------------------------

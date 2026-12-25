@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { runForecastChecked } from './forecast';
 import { randomInput } from './testing/fuzz';
 import { checkForecastPrefix, withForecastTail } from './testing/forecastInvariants';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const CASES = Number(env.FORECAST_FUZZ_CASES ?? 40);
@@ -40,5 +41,5 @@ describe('forecast mode on random networks', () => {
 
 	it('the random inputs without a tail are unchanged by forecast mode', () => {
 		for (let seed = 1; seed <= 20; seed++) expect(checkForecastPrefix(randomInput(seed)), `seed ${seed}`).toBeNull();
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 });

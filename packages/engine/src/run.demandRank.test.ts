@@ -10,6 +10,7 @@ import { cloneInput, randomInput } from './testing/fuzz';
 import { checkAll, sameOutput } from './testing/invariants';
 import { verifyRun } from './verify/verify';
 import { ENGINE_VERSION } from './version';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const flat = (v: number) => new Array(12).fill(v);
 
@@ -163,5 +164,5 @@ describe('ranked demand objects (engine 1.64.0, issue #343)', () => {
 			expect(sameOutput(strip(a), strip(b)), `seed ${seed}`).toBe(true);
 		}
 		expect(ranked).toBeGreaterThan(3);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

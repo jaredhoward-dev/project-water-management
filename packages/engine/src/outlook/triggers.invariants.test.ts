@@ -18,6 +18,7 @@ import { randomInput } from '../testing/fuzz';
 import { outlookAnalogues, outlookMember, outlookMemberInput } from './outlook';
 import type { OutlookSeason } from './season';
 import { bandStartStorage, storageBands } from './triggers';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const CASES = Number(env.TRIGGER_FUZZ_CASES ?? 40);
@@ -89,9 +90,9 @@ function check(strip: boolean): number {
 describe('review triggers on random networks', () => {
 	it(`where demand only takes water out, a fuller band never adds a day below the EWR, nor picks a lower level (${CASES} networks)`, () => {
 		expect(check(true)).toBeGreaterThan(CASES);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`the same with return flows and groundwater (${CASES} networks)`, () => {
 		expect(check(false)).toBeGreaterThan(CASES);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

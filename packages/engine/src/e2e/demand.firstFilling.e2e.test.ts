@@ -23,6 +23,7 @@ import { checkDroughtRestriction, checkInvariants } from '../verify/checks';
 import { testCatchment } from '../outlook/testCatchment';
 import { checkResume } from '../testing/warmstartInvariants';
 import { randomInput, Rng } from '../testing/fuzz';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const flat = (v: number) => new Array(12).fill(v);
 const START = '2021-10-01';
@@ -475,5 +476,5 @@ describe('property: with dams filling, a review is never deeper than with them c
 			}
 		}
 		expect(checked).toBeGreaterThan(10);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

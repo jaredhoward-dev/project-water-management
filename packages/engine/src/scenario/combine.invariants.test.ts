@@ -16,6 +16,7 @@ import { randomOps } from '../testing/scenarioFuzz';
 import { combineScenarios, scenarioConflicts, type CombineScenario } from './combine';
 import { applyScenario } from './overrides';
 import type { ScenarioOp } from './ops';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const CASES = Number(env.SCENARIO_FUZZ_CASES ?? 150);
@@ -81,7 +82,7 @@ describe('combineScenarios on random networks', () => {
 		expect(failures.join('\n\n')).toBe('');
 		// The property is only as good as the pairs it compared.
 		expect(compared).toBeGreaterThan(CASES / 3);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`one scenario combined is that scenario alone (${Math.floor(CASES / 3)} scenarios)`, () => {
 		let n = 0;
@@ -103,7 +104,7 @@ describe('combineScenarios on random networks', () => {
 			n++;
 		}
 		expect(n).toBeGreaterThan(CASES / 6);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`a scenario combined with a copy of itself always conflicts, and the conflicts don't depend on order (${CASES} cases)`, () => {
 		for (let seed = SEED0; seed < SEED0 + CASES; seed++) {
@@ -116,5 +117,5 @@ describe('combineScenarios on random networks', () => {
 			const s: CombineScenario[] = [{ id: 'x', ops }, { id: 'z', ops: other }];
 			expect(key([...s].reverse(), base)).toEqual(key(s, base));
 		}
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });
