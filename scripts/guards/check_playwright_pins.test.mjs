@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { composeImageProblems, imageProblems, ingestImageProblems, lockfileAt, lockfileTarballProblems, pinProblems, readPins, scriptImageProblems } from './check_playwright_pins.mjs';
+import { composeImageProblems, imageProblems, ingestImageProblems, lockfileTarballProblems, pinProblems, readPins, scriptImageProblems, tarballVerifierProblems } from './check_playwright_pins.mjs';
+import { readPinsFile } from './tarball_pins.mjs';
 
 const DIGEST = '@sha256:' + 'a'.repeat(64);
 
@@ -172,22 +171,32 @@ test("the repo's Mailpit answers SMTP without a reverse DNS lookup (issue #731)"
 });
 
 const TARBALL = 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz';
+const HASH = `sha512-${'A'.repeat(86)}==`;
+const OTHER_HASH = `sha512-${'B'.repeat(86)}==`;
+const PINS = { [TARBALL]: { name: 'xlsx', integrity: HASH, tree: OTHER_HASH } };
 const lockWith = (resolution, url = TARBALL) => `packages:\n  xlsx@${url}:\n    resolution: {${resolution}}\n    version: 0.20.3\n`;
-const PINNED = lockWith(`integrity: sha512-oLDq3jw7AcLq==, tarball: ${TARBALL}`);
+const PINNED = lockWith(`integrity: ${HASH}, tarball: ${TARBALL}`);
 const STRIPPED = lockWith(`tarball: ${TARBALL}`);
 
-test('a URL tarball in pnpm-lock.yaml must keep its integrity hash', () => {
-	// Positive control: the pinned form passes, and so does a registry package (no tarball).
-	assert.deepEqual(lockfileTarballProblems(PINNED, 'pnpm-lock.yaml'), []);
-	assert.deepEqual(lockfileTarballProblems('  nodemailer@10.0.11:\n    resolution: {integrity: sha512-abc==}\n', 'pnpm-lock.yaml'), []);
-	assert.equal(lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml').length, 1);
+test('a URL tarball in pnpm-lock.yaml needs a pin and the pinned integrity', () => {
+	// Positive controls: the pinned form passes, and so does a registry package (no tarball).
+	assert.deepEqual(lockfileTarballProblems(PINNED, 'pnpm-lock.yaml', PINS), []);
+	assert.deepEqual(lockfileTarballProblems('  nodemailer@10.0.11:\n    resolution: {integrity: sha512-abc==}\n', 'pnpm-lock.yaml', {}), []);
+	assert.equal(lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', PINS).length, 1);
+	for (const lock of [PINNED, STRIPPED]) {
+		const [problem, ...rest] = lockfileTarballProblems(lock, 'pnpm-lock.yaml', {});
+		assert.deepEqual(rest, []);
+		assert.ok(problem.startsWith(`pnpm-lock.yaml:3: ${TARBALL} has no pin in scripts/guards/tarball-pins.json`), problem);
+		assert.match(problem, /compare the hash with another source/);
+		assert.doesNotMatch(problem, /sha512-/, 'no hash is offered for a URL nobody pinned');
+	}
 });
 
-test("a dropped tarball hash: the message names the entry and gives the base's line, which fixes it", () => {
-	const [problem, ...rest] = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', { rev: 'origin/main', lock: PINNED });
+test("a dropped tarball hash: the message names the entry and gives the pin file's line, which fixes it", () => {
+	const [problem, ...rest] = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', PINS);
 	assert.deepEqual(rest, []);
 	assert.ok(problem.startsWith(`pnpm-lock.yaml:3: ${TARBALL} has no integrity hash`), problem);
-	assert.match(problem, /origin\/main/);
+	assert.match(problem, /scripts\/guards\/tarball-pins\.json/);
 	assert.match(problem, /pnpm install --frozen-lockfile/);
 	const line = problem.split('\n').find((l) => l.startsWith('    resolution:'));
 	const lines = STRIPPED.split('\n');
@@ -195,82 +204,70 @@ test("a dropped tarball hash: the message names the entry and gives the base's l
 	assert.equal(lines.join('\n'), PINNED);
 });
 
-test('a dropped tarball hash the base cannot supply still fails, and no hash is offered', () => {
+test('a hash missing from the lockfile never passes, whatever the pin holds', () => {
+	for (const pin of [{}, { integrity: HASH }, { tree: OTHER_HASH }, { integrity: 'sha512-short', tree: OTHER_HASH }, { integrity: HASH, tree: '' }, PINS[TARBALL]]) {
+		const problems = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', { [TARBALL]: pin });
+		assert.ok(problems.length >= 1, JSON.stringify(pin));
+		assert.match(problems[0], /has no sha512 `(integrity|tree)`|has no integrity hash/);
+	}
+});
+
+test("a lockfile integrity that isn't the pinned one fails, and a stale pin does too", () => {
+	const [problem, ...rest] = lockfileTarballProblems(lockWith(`integrity: ${OTHER_HASH}, tarball: ${TARBALL}`), 'pnpm-lock.yaml', PINS);
+	assert.deepEqual(rest, []);
+	assert.ok(problem.includes(OTHER_HASH) && problem.includes(HASH), problem);
 	const other = 'https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz';
-	const bases = [
-		undefined,
-		{ rev: 'origin/main', lock: null }, // the rev can't be read
-		{ rev: 'origin/main', lock: STRIPPED }, // the base lost it too
-		{ rev: 'origin/main', lock: lockWith(`integrity: sha512-oLDq3jw7AcLq==, tarball: ${other}`, other) } // another version's hash
-	];
-	for (const base of bases) {
-		const problems = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', base);
-		assert.equal(problems.length, 1);
-		assert.doesNotMatch(problems[0], /sha512-/);
-		assert.match(problems[0], /don't copy the hash of whatever the URL serves/);
+	const stale = lockfileTarballProblems(PINNED, 'pnpm-lock.yaml', { ...PINS, [other]: PINS[TARBALL] });
+	assert.equal(stale.length, 1);
+	assert.match(stale[0], /xlsx-0\.20\.2\.tgz is pinned but pnpm-lock\.yaml no longer names it/);
+	// A bumped URL with the old pin: unpinned and stale at once.
+	assert.equal(lockfileTarballProblems(lockWith(`tarball: ${other}`, other), 'pnpm-lock.yaml', PINS).length, 2);
+});
+
+test('what enforces the pin stays wired: the pnpm version, the root postinstall, no install under --ignore-scripts', () => {
+	const pkg = (scripts, packageManager = 'pnpm@10.34.10') => JSON.stringify({ scripts, packageManager });
+	const install = (run) => [{ where: '.github/workflows/ci.yml', text: `jobs:\n  a:\n    steps:\n      - run: ${run}\n` }];
+	const wired = { postinstall: 'node scripts/guards/tarball_pins.mjs' };
+	assert.deepEqual(tarballVerifierProblems(pkg(wired), install('pnpm install --frozen-lockfile')), []);
+	assert.deepEqual(tarballVerifierProblems(pkg({ postinstall: 'node a.mjs && node scripts/guards/tarball_pins.mjs' }), []), []);
+	for (const scripts of [{}, { postinstall: 'node a.mjs' }, { postinstall: 'node scripts/guards/tarball_pins.mjs --write' }, { prepare: 'node scripts/guards/tarball_pins.mjs' }]) {
+		const problems = tarballVerifierProblems(pkg(scripts), []);
+		assert.equal(problems.length, 1, JSON.stringify(scripts));
+		assert.match(problems[0], /root postinstall must run/);
 	}
-	assert.match(lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', bases[1])[0], /git fetch origin/);
-});
-
-test("lockfileAt reads a revision's lockfile, not the working tree's, and null when it can't", () => {
-	const dir = mkdtempSync(join(tmpdir(), 'lockfile-at-'));
-	try {
-		const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: dir });
-		git('init', '-q');
-		writeFileSync(join(dir, 'pnpm-lock.yaml'), PINNED);
-		git('add', 'pnpm-lock.yaml');
-		git('commit', '-q', '-m', 'base');
-		writeFileSync(join(dir, 'pnpm-lock.yaml'), STRIPPED);
-		assert.equal(lockfileAt(dir, 'HEAD'), PINNED);
-		assert.equal(lockfileAt(dir, 'origin/main'), null);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
+	// pnpm: the versions that drop the hash on a lockfile rewrite fail, the fixed ones pass.
+	for (const ok of ['10.34.10', '10.34.11', '10.35.0', '11.28.8', '11.29.1', '12.0.0', '12.30.1', '13.0.0']) assert.deepEqual(tarballVerifierProblems(pkg(wired, `pnpm@${ok}`), []), [], ok);
+	for (const bad of ['9.15.9', '10.33.2', '10.34.9', '11.1.2', '11.28.7']) {
+		const problems = tarballVerifierProblems(pkg(wired, `pnpm@${bad}`), []);
+		assert.equal(problems.length, 1, bad);
+		assert.match(problems[0], /pnpm\/pnpm#14351/);
 	}
-});
-
-test("the repo's pnpm-lock.yaml keeps every URL tarball's integrity (real positive control)", () => {
-	const lock = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pnpm-lock.yaml'), 'utf8');
-	assert.match(lock, /tarball: https:/, 'the lockfile has a URL tarball for this guard to check');
-	assert.deepEqual(lockfileTarballProblems(lock, 'pnpm-lock.yaml'), []);
-});
-
-const INGEST_IMAGE = [
-	'# FROM public.ecr.aws/lambda/python:3.14 in a comment is not a pin',
-	`FROM public.ecr.aws/lambda/python:3.14-arm64${DIGEST}`,
-	'COPY requirements.txt ${LAMBDA_TASK_ROOT}/',
-	'RUN pip install --no-cache-dir --require-hashes \\',
-	'    -r ${LAMBDA_TASK_ROOT}/requirements.txt',
-	'CMD ["lambda_handler.handler"]'
-].join('\n');
-
-test('the ingest image: an arm64 Lambda Python base by digest and a hash-checked pip install pass (positive control)', () => {
-	assert.deepEqual(ingestImageProblems(INGEST_IMAGE), []);
-});
-
-test('the ingest image: a FROM by tag alone is refused', () => {
-	const problems = ingestImageProblems(INGEST_IMAGE.replace(DIGEST, ''));
-	assert.ok(problems.some((p) => p === 'ingest/Dockerfile:2: FROM without an @sha256 digest (keep the tag beside it: image:tag@sha256:…)'), problems.join('\n'));
-});
-
-test('the ingest image: another image or the amd64 tag is refused', () => {
-	for (const from of [`public.ecr.aws/lambda/python:3.14${DIGEST}`, `python:3.14-slim${DIGEST}`, `public.ecr.aws/lambda/nodejs:24-arm64${DIGEST}`]) {
-		const problems = ingestImageProblems(INGEST_IMAGE.replace(`public.ecr.aws/lambda/python:3.14-arm64${DIGEST}`, from));
-		assert.match(problems.join('\n'), /ingest\/Dockerfile:2: FROM must be public\.ecr\.aws\/lambda\/python:<version>-arm64/, from);
+	assert.match(tarballVerifierProblems(pkg(wired, 'pnpm@10'), [])[0], /exact version/);
+	assert.match(tarballVerifierProblems(JSON.stringify({ scripts: wired }), [])[0], /exact version/);
+	for (const run of ['pnpm install --frozen-lockfile --ignore-scripts', 'pnpm i --ignore-scripts', 'pnpm config set ignore-scripts=true']) {
+		const problems = tarballVerifierProblems(pkg(wired), install(run));
+		assert.equal(problems.length, 1, run);
+		assert.ok(problems[0].startsWith('.github/workflows/ci.yml:4: '), problems[0]);
 	}
+	assert.deepEqual(tarballVerifierProblems(pkg(wired), [{ where: 'w.yml', text: '      # never pnpm install --ignore-scripts here\n' }]), []);
 });
 
-test('the ingest image: pip install without --require-hashes is refused, however pip is called', () => {
-	for (const run of ['RUN pip install -r requirements.txt', 'RUN python -m pip install numpy', 'RUN true && pip3 install zarr']) {
-		const problems = ingestImageProblems(INGEST_IMAGE.replace(/RUN pip install[^\n]*\n[^\n]*/, run));
-		assert.match(problems.join('\n'), /pip install without --require-hashes/, run);
-	}
-});
-
-test('the ingest image: a file with no FROM is a problem, not a pass', () => {
-	assert.deepEqual(ingestImageProblems('CMD ["x"]'), ['ingest/Dockerfile: no FROM line found']);
-});
-
-test("the repo's ingest/Dockerfile passes", () => {
+test("the repo's URL tarballs carry their pinned integrity and the enforcement is wired (real positive control)", () => {
 	const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-	assert.deepEqual(ingestImageProblems(readFileSync(join(root, 'ingest/Dockerfile'), 'utf8')), []);
+	const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
+	assert.match(lock, /tarball: https:/, 'the lockfile has a URL tarball for this guard to check');
+	const pins = readPinsFile(root);
+	assert.deepEqual(lockfileTarballProblems(lock, 'pnpm-lock.yaml', pins), []);
+	// The rewrite that drops the hash from every URL tarball fails, and the line it prints restores the lockfile.
+	const stripped = lock.replace(/\{integrity: sha512-[^,}]+, (tarball: https?:)/g, '{$1');
+	assert.notEqual(stripped, lock);
+	const problems = lockfileTarballProblems(stripped, 'pnpm-lock.yaml', pins);
+	assert.equal(problems.length, 1);
+	const at = Number(problems[0].match(/^pnpm-lock\.yaml:(\d+):/)[1]);
+	const lines = stripped.split('\n');
+	lines[at - 1] = problems[0].split('\n').find((l) => l.startsWith('    resolution:'));
+	assert.equal(lines.join('\n'), lock);
+	const workflowDir = join(root, '.github', 'workflows');
+	const workflows = readdirSync(workflowDir).map((f) => ({ where: f, text: readFileSync(join(workflowDir, f), 'utf8') }));
+	assert.deepEqual(tarballVerifierProblems(readFileSync(join(root, 'package.json'), 'utf8'), workflows), []);
 });

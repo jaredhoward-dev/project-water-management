@@ -6,7 +6,7 @@ packages:
 
 # Supply-chain delay: pnpm refuses to resolve a registry version published
 # less than 7 days ago (10080 minutes; pnpm >= 10.16, packageManager pins
-# 10.33.2). Most malicious releases are caught and unpublished within days.
+# 10.34.10). Most malicious releases are caught and unpublished within days.
 # Matches the 7-day Dependabot cooldown (.github/dependabot.yml). It applies
 # when pnpm resolves (a new dependency, `pnpm update`, a lockfile refresh);
 # `--frozen-lockfile` installs only what the lockfile already names. If a

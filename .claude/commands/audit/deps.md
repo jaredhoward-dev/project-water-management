@@ -15,8 +15,9 @@ dependency has something watching it.
   `playwright-core` must match the other pins, `pnpm check:pins`).
 - **Python**: `scripts/wbt-import/` and `brand/` (pip).
 - **Hand pins Dependabot can't see**: SheetJS `xlsx` as a CDN tarball URL in
-  `frontend/package.json`, with its advisories recorded in `osv-scanner.toml`
-  (`docs/STACK.md` § Stack, frontend).
+  `frontend/package.json` and `e2e/package.json`, pinned by hash in
+  `scripts/guards/tarball-pins.json`, with its advisories recorded in
+  `osv-scanner.toml` (`docs/STACK.md` § Stack, frontend).
 - **GitHub Actions**, SHA-pinned (`pnpm check:workflows` enforces it).
 - **Terraform providers** (`infra/`) and the docker-compose images.
 - The scheduled `audit.yml` runs `pnpm audit` weekly and files an issue; this
@@ -40,13 +41,18 @@ dependency has something watching it.
 5. **Lockfile updates.** Recent Dependabot npm PRs change `pnpm-lock.yaml`
    in Dependabot's own commit (no separate sync workflow is needed; flag one
    whose lockfile is stale or whose `pnpm install --frozen-lockfile` fails).
-   Known failure: Dependabot's rewrite drops the `integrity:` hash of the
-   SheetJS tarball entry, so `pnpm check:pins` fails with "Lockfile tarball
-   pins" (in CI, "Workflow lint + guards"). Fix by hand: put back the
-   `resolution:` line the failure prints (`main`'s hash for the same URL),
-   change nothing else in the lockfile, then run
-   `pnpm install --frozen-lockfile` and `pnpm check:pins`. Never take the hash
-   from what the CDN serves without comparing it with a known one.
+   The SheetJS tarball entry must keep its `integrity:` hash through
+   Dependabot's rewrite. It was dropped on every npm PR until `packageManager`
+   moved to pnpm 10.34.10 (pnpm/pnpm#14351, issue #1026); if one drops it
+   again, `pnpm check:pins` fails with "Lockfile tarball pins" (in CI,
+   "Workflow lint + guards") and prints the `resolution:` line to put back,
+   read from `scripts/guards/tarball-pins.json`: restore that line, change
+   nothing else in the lockfile, run `pnpm install --frozen-lockfile` and
+   `pnpm check:pins`, and report which pnpm Dependabot ran. Check too that
+   the pin file names exactly the URL in `frontend/package.json` and
+   `e2e/package.json`. A failing postinstall ("the installed files … are not
+   the pinned ones") is a finding, never something to fix by rewriting the
+   pin: the URL served another tarball or the store holds a changed copy.
 6. **Action pinning.** `pnpm check:workflows` passes (SHA pins, OIDC only,
    production gating).
 7. **Overrides.** Each entry under `overrides` in `pnpm-workspace.yaml` has a
