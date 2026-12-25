@@ -4094,11 +4094,11 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
     `pnpm gen:renderer-apt`, a `renderer-deps` lockfile change) builds the
     stage from source in CI, which is the one time that has to work against
     the snapshot. After it merges, `renderer-deps.yml` publishes the image
-    for the new inputs and its run summary prints the command; run it on a
-    branch and open a PR:
+    for the new inputs and opens the `renderer-deps-pin` issue (below) with
+    the command; run it on a branch and open a PR:
 
     ```bash
-    node scripts/guards/renderer_deps_image.mjs pin sha256:<digest from the run summary>
+    node scripts/guards/renderer_deps_image.mjs pin sha256:<digest from the issue>
     pnpm check:pins
     ```
 
@@ -4107,6 +4107,52 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
     it builds the stage from source, as every release did before. If the
     publishing run failed because the snapshot was down, run it again from
     `main` (**Run workflow**); nothing waits on it.
+  - **What prompts for the pin: one `renderer-deps-pin` issue.** Until that
+    second PR lands, builds fall back to the snapshot with only a build
+    warning, so the workflow's `pin-issue` job
+    (`scripts/ci/renderer_deps_pin_issue.mjs`) runs after every publish job
+    on `main`, whatever its result, and compares the pin with the current
+    inputs hash and with the digest the package serves for `in-<hash>`,
+    read without a login as a build reads it. While they differ it keeps
+    one issue with that label: opened, or its title and text replaced and a
+    comment added, never a second one. It says which case holds:
+    - *the pin is behind the inputs*: the old and new hash, the published
+      digest and the two commands above;
+    - *the image was pushed but can't be read without a login* (the package
+      is private): the owner's visibility step, and no command, since a
+      pinned digest that builds can't read fails them;
+    - *nothing is published* (the publish job failed or was cancelled):
+      run the workflow again;
+    - *the tag serves another digest than the pin for the same inputs*:
+      builds are unaffected (they read the pinned digest), but only this
+      workflow should write that tag and it builds nothing while the pin
+      matches, so find the run that pushed it; the issue does not offer the
+      new digest as a command;
+    - *the pin matches but the image can't be read without a login*: builds
+      on the pin fail until it can.
+
+    Once the pin names the current inputs and the package serves its
+    digest, the job closes the issue with a comment (closed, not commented
+    as resolved: an open issue is the one sign that a pin is owed, and the
+    next stale pin opens a fresh one with its own digest). The pin's own
+    PR landing triggers the run that closes it. A failure of the check
+    itself (a malformed pin, `gh` refused) is written to the same issue and
+    fails the job. The job holds `issues: write` and nothing else; the
+    publish job's `packages: write` token never writes issues (the workflow
+    guard's `packages` rule refuses any other write scope beside it). The
+    workflow creates the label on first use. The issue helper
+    (`scripts/ci/tracking_issue.mjs`) is shared with the disposable-domain
+    refresh.
+  - **The first time (the pin is unset).** The issue is titled *Pin the
+    renderer deps image (first time)* and carries three steps, ticked as
+    the runs find them done: (1) the workflow's first run on `main`
+    publishes the image; (2) the owner makes the GHCR package public, once
+    (a new package starts private: the repository's Packages →
+    renderer-deps → Package settings → Change visibility → Public), then
+    runs the workflow again from `main`; (3) a PR pins the digest, with the
+    command shown once step 2 is done. The first run's publish job is red
+    until step 2 (its last step reads the image without a login); the
+    issue, not that failure, says what to do.
   - **Who can write it.** Only `renderer-deps.yml`, only from `main`: the
     workflow guard's `packages` rule refuses `packages: write` in any other
     workflow, any trigger there but `push` and `workflow_dispatch`, and a

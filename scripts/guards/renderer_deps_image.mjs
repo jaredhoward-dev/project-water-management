@@ -18,7 +18,8 @@
 //               (stderr says which; a `::warning::` under GitHub Actions).
 //   pin <sha256:…>  write the pin for the current inputs. Run it on a branch
 //               after renderer-deps.yml published that digest for this hash
-//               (its run summary prints the exact command).
+//               (the `renderer-deps-pin` issue it opens gives the exact
+//               command; scripts/ci/renderer_deps_pin_issue.mjs).
 //
 // check:pins (check_playwright_pins.mjs) calls pinFileProblems and
 // exportStageProblems; the tests are renderer_deps_image.test.mjs.

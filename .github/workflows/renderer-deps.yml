@@ -9,8 +9,15 @@ name: Renderer deps image
 # Dockerfile's `deps-export` target: those three packages on an empty image)
 # to this repo's GHCR package as `in-<inputs hash>`. A pull request then pins
 # the digest in backend/renderer-deps/image.json, and from there every build
-# reads the image by digest and skips the stage (the run summary gives the
-# command; docs/deployment.md § Reports).
+# reads the image by digest and skips the stage (docs/deployment.md § Reports).
+#
+# What prompts for that pull request: the `pin-issue` job, after every run on
+# `main`, compares the pin with the current inputs and with what the package
+# serves for them, and keeps one `renderer-deps-pin` issue (opened or
+# rewritten, never a second one) while they differ: what is behind, the
+# published digest and the exact pin command, or on the first run the owner's
+# steps. It closes the issue once the pin matches
+# (scripts/ci/renderer_deps_pin_issue.mjs; tests beside it).
 #
 # Who may push the package, of the workflows on `main`: this one only. (A
 # branch pushed to this repository can still run its own changed workflow
@@ -33,6 +40,8 @@ on:
       - 'backend/renderer-deps/package-lock.json'
       - 'backend/renderer-deps/image.json'
       - 'scripts/guards/renderer_deps_image.mjs'
+      - 'scripts/ci/renderer_deps_pin_issue.mjs'
+      - 'scripts/ci/tracking_issue.mjs'
       - '.github/workflows/renderer-deps.yml'
   # After a failed run (snapshot.ubuntu.com was down): run it again from main.
   workflow_dispatch:
@@ -53,6 +62,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # Set by the push step, so present when the read-without-a-login check
+    # after it fails: the pin-issue job then knows the image exists.
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,3 +147,35 @@ jobs:
             echo "::error::The image was pushed but can't be read without a login. Owner step, once: make the package public (the repository's Packages → renderer-deps → Package settings → Change visibility → Public), then re-run this job. Don't pin the digest before this passes."
             exit 1
           fi
+
+  # The prompt for the pin's pull request. It runs whatever the publish job
+  # did (built, skipped the build, failed, was cancelled), on main only, with
+  # no `packages` scope: it reads the image as a build does, without a login.
+  # A separate job, so `issues: write` and `packages: write` never share a token.
+  pin-issue:
+    name: Track the pin in one issue
+    needs: publish
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          PUBLISH_DIGEST: ${{ needs.publish.outputs.digest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/ci/renderer_deps_pin_issue.mjs

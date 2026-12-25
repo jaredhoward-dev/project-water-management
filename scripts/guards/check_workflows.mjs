@@ -47,7 +47,9 @@
 //   packages   `packages: write` (pushing to GHCR) is granted only by
 //              renderer-deps.yml, on a job whose `if:` is exactly
 //              `github.ref == 'refs/heads/main'`, in a workflow triggered by
-//              push and workflow_dispatch only. That workflow publishes the
+//              push and workflow_dispatch only, and that grants no other
+//              write scope (the pin's tracking issue is written by a second
+//              job, with `issues: write` alone). That workflow publishes the
 //              renderer image's deps stage, which release builds then read
 //              by the digest pinned in backend/renderer-deps/image.json
 //              (issue #987): nothing but main may write it.
@@ -399,7 +401,8 @@ const MAIN_ONLY_IF = /^ {4}if:\s*github\.ref == 'refs\/heads\/main'\s*$/;
  * package must only ever be written from main: the grant is allowed in
  * PACKAGES_WORKFLOW alone, on a job (never the top level) whose `if:` is
  * exactly `github.ref == 'refs/heads/main'`, in a workflow triggered by push
- * and workflow_dispatch and nothing else. (`write-all`, which includes it,
+ * and workflow_dispatch and nothing else, and the job grants no other write
+ * scope. (`write-all`, which includes it,
  * is the perms and oidc-gate rules' to refuse.)
  * @param {string} file
  * @param {string} text
@@ -417,6 +420,8 @@ export function packagesWriteProblems(file, text) {
 	if (top) problems.push('top-level permissions grant packages: write; grant it on the publish job only');
 	for (const job of jobs) {
 		if (!job.lines.some((l) => MAIN_ONLY_IF.test(l))) problems.push(`job ${job.id} grants packages: write without \`if: github.ref == 'refs/heads/main'\`; a run from any other ref could push the image`);
+		const also = job.lines.flatMap((l) => (/^\s*#/.test(l) ? [] : [...l.matchAll(/\b([a-z-]+):\s*['"]?write\b/g)].map((m) => m[1]))).filter((scope) => scope !== 'packages');
+		if (also.length) problems.push(`job ${job.id} grants packages: write together with ${[...new Set(also)].join(', ')}: write; the token that can push the image does nothing else (the pin's issue is another job's)`);
 	}
 	const lines = text.split('\n');
 	const at = lines.findIndex((l) => /^['"]?on['"]?:/.test(l));
