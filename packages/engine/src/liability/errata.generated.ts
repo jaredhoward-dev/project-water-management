@@ -462,5 +462,15 @@ export const ENGINE_ERRATA: readonly Erratum[] = [
 		"appliesWhen": "An evidence report whose runs' daily outlet EWR came from the Desktop Reserve Model (settings.ewrDailySource a TAB file or percentile tables, engine ≥ 1.77.0); or, on engine ≥ 1.116.0, the daily EWR's months met (ewrDailyMonths) of a forecast run whose tail completes a calendar month after the one it starts inside (a forecast series longer than a month, as an upload can be; the 16-day feed's can't), with months not met on both sides of that month. A day whose EWR or simulated outflow isn't a finite number is now unassessed too (never met), but no known input produces one, since the pragmatic EWR and the DRM tables are read as finite numbers, so that part changes no run",
 		"summary": "The report's days below the EWR, shortfall, first-site-below-the-works and served-while-failing rows, and page 1's combined row, named the pragmatic EWR as their basis though the runs were judged against the DRM table: the figures were right, the requirement they were said to be judged by was not. And the longest run of months not met counted across the month the tail starts inside, which isn't assessed, so two separate runs of months not met read as one longer run. What to do: rebuild the evidence report on the current engine, which names the DRM table, and re-issue (supersede) any pack made from it; re-run a forecast run to recount its longest run. The days not met, the shortfall and the months met are unaffected",
 		"source": "design/evidence-report.md (each measure's basis, basisDaily); model.md §2.9h (longestNotMetRun, unassessedMonths), §2.4 (the outlet test, outletEwrDays)"
+	},
+	{
+		"id": "ER-47",
+		"keyedOn": "run",
+		"firstAffected": "1.116.0",
+		"fixedIn": "1.126.1",
+		"severity": "Medium",
+		"appliesWhen": "Rarely (the rarity is here, not in the severity: when it hits, the volumes are another unit's), under memory-management timing in the JavaScript engine that has been reproduced only under a memory stress setting (four one-off failures on busy test machines are thought to be the same fault, though none named the figure), on a run with two or more farms or water users",
+		"summary": "A fault in the JavaScript engine, whose mechanism is not established, could give a farm or water user another one's EWR required, met and outflow volumes in the per-unit EWR met figures (the EWR page's map card) under its own name; its count of days not met, its daily series and every other summary were right, and the run's self-checks didn't look at those figures. Re-running the run gives the right figures",
+		"source": "engine-audit.md V2; model.md §2.11c"
 	}
 ];

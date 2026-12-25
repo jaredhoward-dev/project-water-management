@@ -10,6 +10,7 @@ import { cloneInput, randomInput } from './testing/fuzz';
 import { checkAll, sameOutput } from './testing/invariants';
 import { verifyRun } from './verify/verify';
 import { ENGINE_VERSION } from './version';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const flat = (v: number) => new Array(12).fill(v);
 
@@ -250,5 +251,5 @@ describe('demand objects on random networks', () => {
 		let scheduled = 0;
 		for (let seed = 1; seed <= 60; seed++) scheduled += (randomInput(seed, { maxDays: 400 }).model.demandObjects ?? []).filter((o) => o.schedule?.length).length;
 		expect(scheduled).toBeGreaterThan(5);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

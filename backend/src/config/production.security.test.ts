@@ -28,6 +28,7 @@ import { billingProviderName } from '../billing/provider.js';
 import { generateFeedCredentialKeys } from '../feeds/credential.js';
 import { assertLambdaEnv, assertProductionEnv, COMMITTED_FEED_CREDENTIAL_PUBLIC_KEYS, productionEnvProblems, ROLES, type Role, SETTINGS } from './production.js';
 import { RUNTIME_SECRETS } from './runtimeSecrets.js';
+import { COVERAGE_SLOWDOWN } from '../__tests__/coverageSlowdown.js';
 
 const SRC = fileURLToPath(new URL('..', import.meta.url));
 const BACKEND = fileURLToPath(new URL('../..', import.meta.url));
@@ -328,7 +329,7 @@ beforeAll(async () => {
 		reachable[role] = names;
 		modules[role] = new Set(files);
 	}
-}, 60_000);
+}, 60_000 * COVERAGE_SLOWDOWN);
 afterAll(() => {
 	if (outDir) rmSync(outDir, { recursive: true, force: true });
 });
@@ -1003,7 +1004,7 @@ describe('each entry point runs the check at init', () => {
 		stubProcessEnv(prod(role, { [name]: undefined, ...Object.fromEntries(RUNTIME_SECRETS[role].map((k) => [k, undefined])) }));
 		stubSecretsManager(role, PROD_SECRETS[role]);
 		await expect(load[role]()).rejects.toThrow(new RegExp(`refusing to start the ${role} Lambda: .*${name}`));
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('api: refuses to load when its download signing key is not the private half of CLOUDFRONT_PUBLIC_KEY', async () => {
 		stubProcessEnv({ ...PROD.api, CLOUDFRONT_PUBLIC_KEY: pemPair().publicKey, AWS_LAMBDA_FUNCTION_NAME: 'water-management-api' });
@@ -1014,7 +1015,7 @@ describe('each entry point runs the check at init', () => {
 		);
 		expect(err?.message).toMatch(/CLOUDFRONT_PRIVATE_KEY is not the private half of CLOUDFRONT_PUBLIC_KEY/);
 		expect(err?.message).not.toContain('PRIVATE KEY-----');
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('api: with BILLING_PROVIDER=manual (Terraform’s default) it loads from a secret without the Stripe pair, and refuses one that holds it', async () => {
 		const { STRIPE_SECRET_KEY: _k, BILLING_WEBHOOK_SECRET: _w, ...manual } = PROD_SECRETS.api;
@@ -1024,12 +1025,12 @@ describe('each entry point runs the check at init', () => {
 		stubProcessEnv({ ...PROD.api, BILLING_PROVIDER: 'manual', AWS_LAMBDA_FUNCTION_NAME: 'water-management-api' });
 		stubSecretsManager('api', PROD_SECRETS.api);
 		await expect(load.api()).rejects.toThrow(/must not have: STRIPE_SECRET_KEY, BILLING_WEBHOOK_SECRET/);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it.each(ROLES.filter((r) => RUNTIME_SECRETS[r].length))('%s: refuses to load when its secret lacks a key, naming the key', async (role) => {
 		const [key, ...rest] = RUNTIME_SECRETS[role];
 		stubProcessEnv({ ...PROD[role], AWS_LAMBDA_FUNCTION_NAME: `water-management-${role}` });
 		stubSecretsManager(role, Object.fromEntries(rest.map((k) => [k, PROD_SECRETS[role][k]!])));
 		await expect(load[role]()).rejects.toThrow(new RegExp(`refusing to start the ${role} Lambda: its runtime secret is missing keys: ${key}`));
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 });

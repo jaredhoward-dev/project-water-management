@@ -70,5 +70,5 @@ describe('run calibration statistics on random networks match the textbook formu
 			}
 		}
 		expect(checked).toBeGreaterThan(100);
-	}, 120_000);
+	});
 });

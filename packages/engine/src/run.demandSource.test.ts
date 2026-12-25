@@ -118,5 +118,5 @@ describe('demand object source (engine 1.56.0)', () => {
 			for (const s of a.summary.farms.flatMap((f) => f.demandObjects ?? [])) expect(s.source, `seed ${seed} ${s.id}`).toBe(bySrc.get(s.id));
 		}
 		expect(withObjects).toBeGreaterThan(3);
-	}, 120_000);
+	});
 });

@@ -94,6 +94,9 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 	const end = new Date(Date.parse(`${plan.startDate}T00:00:00Z`) + (plan.days - 1) * 86_400_000).toISOString().slice(0, 10);
 	const inputs = plan.columns.filter((c) => !isFormula(c));
 	const firstFormula = plan.columns.findIndex(isFormula);
+	// A dam with a release rule: the release is a formula; the month's amount it reads is an input, when the rule has amounts.
+	const release = plan.columns.some((c) => c.key === 'dam_release');
+	const releaseAmount = plan.columns.some((c) => c.key === 'release_amount');
 	const s = (v: string): XlsxCell => ({ t: 's', v });
 	return [
 		[s(defuse(`Audit workbook: ${plan.name}`))],
@@ -107,7 +110,7 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 		],
 		[],
 		[s('What this is'), s(`The ${SHEETS.audit} sheet recomputes this unit's daily water balance with live formulas, so this spreadsheet checks the model's arithmetic on its own.`)],
-		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z). The model checks those in its own verification.`)],
+		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z)${releaseAmount ? ', and the dam release rule’s amount for the month, as the model has it' : ''}. The model checks those in its own verification.`)],
 		[
 			s('Formulas'),
 			s(`Columns ${colName(firstFormula + 1)} to ${colName(plan.columns.length)} are formulas over the inputs, the ${SHEETS.params} sheet and the row above (the dam's storage carries from day to day; day one starts from the storage parameter).`)
@@ -117,7 +120,7 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 		[
 			s('Editing'),
 			s(
-				'Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap), so a structural change is a new export.'
+				`Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap${release ? ', the dam’s release rule and its outlet' : ''}), so a structural change is a new export.`
 			)
 		]
 	];

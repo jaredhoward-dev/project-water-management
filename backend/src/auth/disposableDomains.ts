@@ -12,7 +12,7 @@
 // Never fetched at runtime (local-first). Generated: `pnpm
 // gen:disposable-domains` (scripts/guards/disposable_domains.mjs) rewrites
 // it, refusing a size change beyond ±20 %; the monthly workflow
-// .github/workflows/disposable-domains.yml opens the pull request. One
+// .github/workflows/disposable-domains.yml pushes the branch. One
 // lower-case domain a line, as upstream ships it. Read only by disposable.ts.
 export const DISPOSABLE_DOMAINS_TEXT = `
 0-mail.com

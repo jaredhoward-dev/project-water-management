@@ -235,6 +235,47 @@ class Backfill(Base):
         self.assertFalse((self.root / "ingest-state" / "imerg_final" / "refused.json").exists())  # a 429 is not a refusal
         self.assertEqual(self.run_job(self.fake(v07=(START, D(1998, 1, 10))))["first"], "1998-01-04")
 
+    def test_a_reset_on_connect_is_retried_and_the_run_carries_on(self):
+        # 2026-12-10: one "[Errno 104] Connection reset by peer" while opening a request ended a backfill run unhandled.
+        class Flaky(imerg_fixture.FakeEarthdata):
+            resets = 1
+
+            def _subset(self, url):
+                if self.resets and sum(1 for u, _ in self.requests if u.startswith(imerg_fixture.OPENDAP)) > 3:
+                    self.resets -= 1
+                    raise urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+                return super()._subset(url)
+
+        slept: list[float] = []
+        fake = Flaky(latest=TODAY - dt.timedelta(days=1), final_v07=(START, D(1998, 1, 10)))
+        with self.assertLogs("ingest", level="WARNING") as logs:
+            out = self.run_job(fake, sleep=slept.append)
+        self.assertEqual((out["stopped"], out["copied"], out["last"]), ("copied", 10, "1998-01-10"))
+        self.assertEqual(slept, [30.0])
+        self.assertEqual(sum("could not be reached (attempt 1 of 4): ConnectionResetError" in m for m in logs.output), 1)
+
+    def test_resets_that_persist_end_the_run_as_retry_later_and_keep_what_it_fetched(self):
+        # 100 s left: a request may start (the 90 s reserve), the 30 s backoff may not, so the run ends at the first reset.
+        class Context:
+            def get_remaining_time_in_millis(self):
+                return 100_000
+
+        class Down(imerg_fixture.FakeEarthdata):
+            def _subset(self, url):
+                if sum(1 for u, _ in self.requests if u.startswith(imerg_fixture.OPENDAP)) > 3:
+                    raise urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+                return super()._subset(url)
+
+        slept: list[float] = []
+        fake = Down(latest=TODAY - dt.timedelta(days=1), final_v07=(START, D(1998, 1, 10)))
+        with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater) as cm:
+            self.run_job(fake, context=Context(), sleep=slept.append)
+        self.assertIn("Connection reset by peer", str(cm.exception))
+        self.assertEqual(slept, [])  # no wait was started
+        self.assertEqual(len(self.manifest()["files"]), 3)  # what it fetched is kept
+        self.assertFalse((self.root / "ingest-state" / "imerg_final" / "refused.json").exists())  # not a refusal
+        self.assertEqual(self.run_job(self.fake(v07=(START, D(1998, 1, 10))))["first"], "1998-01-04")  # the next run continues
+
     def test_a_gap_is_not_held_and_blocks_nothing_after_it(self):
         gap = D(1998, 1, 10)
         out = self.run_job(self.fake(v07=(START, D(1998, 1, 20)), missing={gap}))

@@ -5,20 +5,24 @@ name: Disposable domains refresh
 # with a size-change guard (issue #641 § Free tier and abuse). This job runs
 # scripts/guards/disposable_domains.mjs refresh: upstream's newest commit (or
 # the `ref` given), its list at that exact commit, refused past ±20 % (or
-# `max_change`). When the list moved it opens one pull request on
-# chore/disposable-domains-<sha7>, and starts CI on it by dispatch: a pull
-# request opened with GITHUB_TOKEN starts no pull_request run, and ci.yml's
-# workflow_dispatch runs every job on the branch's head (the CI gate check
-# lands on the commit the PR shows). A refusal fails the run, red in Actions,
-# for the operator to read upstream's history and rerun with `max_change`.
+# `max_change`).
 #
-# Owner step (repo settings, not this file): Settings → Actions → General →
-# "Allow GitHub Actions to create and approve pull requests" must be on, or
-# `gh pr create` is refused.
+# It never opens a pull request: GITHUB_TOKEN may not in this repository (the
+# setting "Allow GitHub Actions to create and approve pull requests" is off,
+# and the job doesn't depend on it), and one it opened would start no CI.
+# When the list moved it pushes chore/disposable-domains-<sha7> and opens one
+# `disposable-domains` issue, or updates the open one (never a second), with
+# what changed and the link that opens the pull request, title and text filled
+# in; a person's pull request gets CI like any other, and merging it closes
+# the issue. A branch already on origin with the same list is reported, not
+# pushed again; nothing is ever force-pushed. Nothing moved: no branch, no
+# issue, and an open issue is closed (not by a run pinned to another `ref`). A refusal, an unreachable upstream or a
+# refused push fails the run AND is written to the issue.
 #
-# The logic and the pull request's text: scripts/guards/disposable_domains.mjs
-# (tests: disposable_domains.test.mjs, run by `pnpm test:guards` and CI's
-# workflow-lint job). By hand: `pnpm gen:disposable-domains`.
+# The refresh and the pull request's text: scripts/guards/disposable_domains.mjs.
+# The branch and the issue: scripts/ci/disposable_domains_publish.mjs. Tests
+# beside each, run by `pnpm test:guards` and CI's workflow-lint job. By hand:
+# `pnpm gen:disposable-domains`.
 
 on:
   schedule:
@@ -48,9 +52,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
-      actions: write
+      contents: write # pushes the refresh branch
+      issues: write # the one tracking issue
+      pull-requests: read # is a pull request already open on the branch?
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,32 +69,25 @@ jobs:
         env:
           REF: ${{ inputs.ref || 'main' }}
           MAX_CHANGE: ${{ inputs.max_change || '0.2' }}
-        run: node scripts/guards/disposable_domains.mjs refresh --ref "$REF" --max-change "$MAX_CHANGE" --body-file "$RUNNER_TEMP/body.md"
+        run: |
+          set -euo pipefail
+          node scripts/guards/disposable_domains.mjs refresh --ref "$REF" --max-change "$MAX_CHANGE" --body-file "$RUNNER_TEMP/body.md" 2>&1 | tee "$RUNNER_TEMP/refresh.log"
 
-      - name: Open the pull request
-        if: steps.refresh.outputs.changed == 'true'
+      # Runs after a failed refresh too: the failure goes into the issue, and
+      # the script exits 1 for any outcome but success.
+      - name: Push the branch and write the issue
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
+          # The upstream ref the refresh read: only its default says main is up to date.
+          REF: ${{ inputs.ref || 'main' }}
+          CHANGED: ${{ steps.refresh.outputs.changed }}
           COMMIT: ${{ steps.refresh.outputs.commit }}
           OLD_COUNT: ${{ steps.refresh.outputs.old_count }}
           NEW_COUNT: ${{ steps.refresh.outputs.new_count }}
-        run: |
-          set -euo pipefail
-          branch="chore/disposable-domains-${COMMIT:0:7}"
-          if gh pr list --repo "$REPO" --state open --head "$branch" --json number --jq '.[0].number // empty' | grep -q .; then
-            echo "A pull request for $branch is already open; nothing to do."
-            exit 0
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch -c "$branch"
-          git commit -m "chore(auth): refresh the disposable-domain list to ${COMMIT:0:7}" -- backend/src/auth/disposableDomains.ts
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          # No force: a branch left from a closed pull request fails the run for a human to read.
-          git -c http.extraheader="AUTHORIZATION: basic $auth" push origin "HEAD:refs/heads/$branch"
-          gh pr create --repo "$REPO" --base main --head "$branch" \
-            --title "chore(auth): refresh the disposable-domain list ($OLD_COUNT → $NEW_COUNT domains)" \
-            --body-file "$RUNNER_TEMP/body.md"
-          gh workflow run ci.yml --repo "$REPO" --ref "$branch"
+          BODY_FILE: ${{ runner.temp }}/body.md
+          REFRESH_LOG: ${{ runner.temp }}/refresh.log
+        run: node scripts/ci/disposable_domains_publish.mjs

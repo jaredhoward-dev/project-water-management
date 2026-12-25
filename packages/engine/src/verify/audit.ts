@@ -15,17 +15,20 @@
 // outside the farm or from the demand model: the catchment's rain, the
 // open-water evaporation depth, gross demand, the effective rain used, the
 // demand factor, upstream inflow H, runoff I, the net transfer J and the
-// cumulative EWR Z. A farm with a feature whose rules the formulas don't
-// carry yet (boreholes, a release rule, a river pump, off-takes, demand
+// cumulative EWR Z. A dam's release rule (docs/model.md §2.7a item 3) is
+// carried: the release X as a formula before irrigation, from the month's
+// amount (an input column), the outlet and what the dam holds, and G, P and
+// U with it. A farm with a feature whose rules the formulas don't
+// carry yet (boreholes, a river pump, off-takes, demand
 // objects, priority users downstream, an allocation cap, a storage reset, a
 // survey curve, a hands-off flow, River to dam by month, a daily A-pan
 // series on a dam, a dam capacity that changes over the run, a drought restriction rule) gets `unsupported` instead, naming each, rather than a
 // workbook whose numbers would disagree.
 import { cropSharesOf, REMOTE_SERIES } from '../network/cropSupply';
 import { upgradeLegacyInput } from '../demand';
-import { toEpochDay } from '../calendar';
+import { monthOfEpochDay, toEpochDay } from '../calendar';
 import { ALLOCATION_SERIES } from '../allocations/mode';
-import { resolveDamCurve } from '../network/dam';
+import { resolveDamCurve, resolveRelease } from '../network/dam';
 import { demandObjectsByNode } from '../network/demandObjects';
 import { riverSourcesOf } from '../network/riverSource';
 import { BASEFLOW_GAIN_SERIES, BASEFLOW_LOSS_SERIES } from '../network/baseflow';
@@ -178,7 +181,6 @@ export interface AuditRun {
 /** Series whose presence on the farm means a feature the formulas don't carry yet, and what to call it. */
 export const AUDIT_UNSUPPORTED_SERIES: [key: string, feature: string][] = [
 	['groundwater_used', 'boreholes'],
-	['dam_release', 'a dam release rule'],
 	['river_abstraction', 'a supply rule that pumps from the river'],
 	['offtake_in', 'river off-takes into it'],
 	['offtake_out', 'river off-takes from it'],
@@ -223,6 +225,7 @@ const LETTER: Record<string, string> = {
 	diverted_to_dam: 'O',
 	interim_storage: 'P',
 	dam_storage: 'Q',
+	dam_release: 'X',
 	spill: 'R',
 	below_dam_not_diverted: 'S',
 	return_flow: 'T',
@@ -261,6 +264,10 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 	if (cap > 0 && (run.apanDailyDays ?? 0) > 0) why.add("a daily A-pan series (the dam's evaporation)");
 	for (const k of AUDIT_REQUIRED_SERIES) if (!run.farm.has(k)) why.add(`no ${k} column (a run saved by an older engine)`);
 	if (damWorkings(n).seepReturn < 1 && !run.farm.has('dam_seepage_lost')) why.add('no dam_seepage_lost column (a run saved by an older engine)');
+	// A release rule (docs/model.md §2.7a item 3) is carried; the run stores its release exactly when the model has one.
+	const rel = resolveRelease(n, []);
+	if (rel && !run.farm.has('dam_release')) why.add('no dam_release column (a run saved by an older engine)');
+	if (!rel && run.farm.has('dam_release')) why.add('a dam_release column without a release rule in the run’s model');
 	if (!run.catchment.has('rain_final')) why.add('no catchment rain column (a run saved by an older engine)');
 	if (why.size) return { unsupported: [...why] };
 
@@ -288,6 +295,7 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		{ id: 'b', label: 'Area exponent b (A = A_full × (Q ÷ capacity)^b)', unit: null, value: b },
 		{ id: 'seepage', label: 'Seepage per day (share of Q[t−1])', unit: null, value: seep },
 		...(lostShare ? [{ id: 'seepage_return', label: 'Share of the seepage returning below the dam', unit: null, value: seepReturn }] : []),
+		...(rel && Number.isFinite(rel.outletM3Day) ? [{ id: 'outlet', label: 'Outlet capacity (the most the dam can release in a day)', unit: 'm³/day', value: rel.outletM3Day }] : []),
 		{ id: 'pct_upstream', label: '% of upstream inflow to the dam', unit: null, value: n.pctUpstreamToDam },
 		{ id: 'pct_runoff', label: '% of runoff to the dam', unit: null, value: n.pctRunoffToDam },
 		...(onRiver ? [{ id: 'divert', label: 'Diversion capacity (0: the dam is on the river)', unit: 'm³/day', value: 0 }] : Number.isFinite(n.divertCapacityM3Day) ? [{ id: 'divert', label: 'Diversion capacity', unit: 'm³/day', value: n.divertCapacityM3Day }] : []),
@@ -303,7 +311,21 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 	const evRaw = div(mul(C('lake_evaporation'), C('dam_area')), 1000);
 	const evLimited = b > 1 ? min(evRaw, div(mul(sub(1, P('seepage')), max(prev('dam_storage'), 0)), P('b'))) : evRaw;
 	// Q[t−1] + rain on dam − evaporation − seepage + M + O + K + J: what the dam could give today.
-	const avail = chain(prev('dam_storage'), ['+', C('rain_on_dam')], ['-', C('dam_evaporation')], ['-', C('dam_seepage')], ['+', C('runoff_to_dam')], ['+', C('diverted_to_dam')], ['+', C('upstream_to_dam')], ['+', C('transfer')]);
+	const avail0 = chain(prev('dam_storage'), ['+', C('rain_on_dam')], ['-', C('dam_evaporation')], ['-', C('dam_seepage')], ['+', C('runoff_to_dam')], ['+', C('diverted_to_dam')], ['+', C('upstream_to_dam')], ['+', C('transfer')]);
+	// The release (docs/model.md §2.7a item 3), before irrigation, from what the dam holds once its losses and
+	// inflows are in (never less than nothing), at most the outlet. Pass inflow: today's inflow K + M + O, up to
+	// what the river below the wall still lacks of its target (the month's amount, or Z without amounts), dead
+	// storage included. Fixed: the month's amount, from the storage above dead storage.
+	const outlet = rel && Number.isFinite(rel.outletM3Day) ? [P('outlet')] : [];
+	const passing = sub(add(C('upstream_below_dam'), C('runoff_below_dam')), C('diverted_to_dam'));
+	const release = !rel
+		? null
+		: rel.rule === 1
+			? max(0, min(add(add(C('upstream_to_dam'), C('runoff_to_dam')), C('diverted_to_dam')), sub(rel.m3DayByMonth ? C('release_amount') : C('ewr_cumulative'), passing), ...outlet, max(avail0, 0)))
+			: max(0, min(C('release_amount'), ...outlet, sub(max(avail0, 0), P('dead'))));
+	const releaseAmount = rel?.m3DayByMonth ? Array.from({ length: days }, (_, t) => rel.m3DayByMonth![monthOfEpochDay(day0 + t)]!) : null;
+	// What the dam could give irrigation today: the same, less the release.
+	const avail = release ? sub(avail0, C('dam_release')) : avail0;
 	const seepReturned = lostShare ? mul(C('dam_seepage'), P('seepage_return')) : C('dam_seepage');
 
 	const columns: AuditColumn[] = [
@@ -316,6 +338,7 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		input('runoff', 'Runoff', 'm³/day', values(series('runoff'))),
 		input('transfer', 'Net transfer', 'm³/day', values(series('transfer'))),
 		input('ewr_cumulative', 'EWR required here', 'm³/day', values(series('ewr_cumulative'))),
+		...(releaseAmount ? [input('release_amount', rel!.rule === 1 ? 'Flow the release rule keeps below the dam this month' : 'Release amount this month (the release rule’s)', 'm³/day', releaseAmount)] : []),
 		formula('crop_requirement', 'Crop water requirement', 'm³/day', mul(C('demand_factor'), sub(max(0, C('gross_demand')), C('effective_rain')))),
 		formula('demand', 'Irrigation demand (abstraction)', 'm³/day', div(C('crop_requirement'), P('efficiency'))),
 		formula('upstream_to_dam', 'Upstream inflow to the dam', 'm³/day', min(mul(C('inflow_upstream'), P('pct_upstream')), C('inflow_upstream'))),
@@ -333,13 +356,14 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		formula('dam_evaporation', 'Evaporation from the dam', 'm³/day', min(evLimited, there)),
 		formula('dam_seepage', 'Seepage from the dam', 'm³/day', min(mul(P('seepage'), max(prev('dam_storage'), 0)), sub(there, C('dam_evaporation')))),
 		...(lostShare ? [formula('dam_seepage_lost', 'Seepage lost from the catchment', 'm³/day', sub(C('dam_seepage'), seepReturned))] : []),
+		...(release ? [formula('dam_release', 'Released below the dam (before irrigation; joins the outflow)', 'm³/day', release)] : []),
 		formula('supplied', 'Irrigation supplied', 'm³/day', min(max(sub(avail, P('dead')), 0), C('demand'))),
 		formula('interim_storage', 'Interim storage', 'm³', sub(avail, C('supplied'))),
 		formula('dam_storage', 'Dam storage', 'm³', min(C('interim_storage'), P('capacity'))),
 		formula('spill', 'Spill', 'm³/day', max(sub(C('interim_storage'), P('capacity')), 0)),
 		formula('below_dam_not_diverted', 'Flow below the dam, not diverted', 'm³/day', sub(add(C('upstream_below_dam'), C('runoff_below_dam')), C('diverted_to_dam'))),
 		formula('return_flow', 'Return flow', 'm³/day', mul(P('return'), C('supplied'))),
-		formula('outflow', 'Outflow', 'm³/day', chain(C('spill'), ['+', C('below_dam_not_diverted')], ['+', C('return_flow')], ['+', seepReturned])),
+		formula('outflow', 'Outflow', 'm³/day', chain(C('spill'), ['+', C('below_dam_not_diverted')], ['+', C('return_flow')], ['+', seepReturned], ...(release ? [['+', C('dam_release')] as ['+', AuditExpr]] : []))),
 		formula(
 			'balance_residual',
 			'Water balance residual (0 up to float noise)',

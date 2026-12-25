@@ -11,6 +11,7 @@ import { fitScores, kgePrime } from '../calibrate/objective';
 import type { ModelInput, NetworkNode } from '../project';
 import { Rng } from '../random';
 import { runModel } from '../run';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const SEC = 86_400;
 const apan = [150, 180, 200, 210, 180, 150, 100, 60, 40, 40, 60, 100];
@@ -107,7 +108,7 @@ describe('automatic calibration recovers known parameters (§2.10b)', () => {
 		// Scoring the truth itself gives a perfect fit on the same days: the target is the run.
 		const truthPairs = runPairs(input, TRUTH);
 		expect(kgePrime(truthPairs.o, truthPairs.s)!).toBeCloseTo(1, 9);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('the fit score is exactly the score of a plain run with the fitted parameters on the same days', () => {
 		const input = single({ noise: 0.2, gaps: true });
@@ -124,14 +125,14 @@ describe('automatic calibration recovers known parameters (§2.10b)', () => {
 		const x = structuredClone(input);
 		x.settings.gr4j = { ...x.settings.gr4j!, ...r.params };
 		expect(runModel(x).summary.calibration!.days).toBe(o.length);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('with ±10 % noise and gaps the fit still lands near the truth (X1, X3 within 15 %, X4 within 0.4 day)', () => {
 		const r = calibrate(single({ noise: 0.2, gaps: true }), { budget: 1500, seed: 1, validate: false, bounds: 'typical' });
 		expect(Math.abs(r.params.x1! / TRUTH.x1 - 1)).toBeLessThan(0.15);
 		expect(Math.abs(r.params.x3! / TRUTH.x3 - 1)).toBeLessThan(0.15);
 		expect(Math.abs(r.params.x4! - TRUTH.x4)).toBeLessThan(0.4);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('is deterministic for a seed (whole report), different for another seed, and one start equals the single-start fit', () => {
 		const input = single({ noise: 0.1 });
@@ -151,7 +152,7 @@ describe('automatic calibration recovers known parameters (§2.10b)', () => {
 			expect(p.x1).toBeGreaterThanOrEqual(1);
 			expect(p.x4).toBeGreaterThanOrEqual(0.5);
 		}
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('validation splits are the documented ones (§2.10b)', () => {
@@ -219,7 +220,7 @@ describe('independent record validation (§2.10b)', () => {
 		expect(ind.overlapDays).toBe(t.length);
 		// β ≈ 1/0.85 against the low logger: the volume error shows it.
 		expect(ind.validation.scores.volumeErrorPct!).toBeGreaterThan(10);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('calibrating at a gauge inside the network (§2.10k)', () => {
@@ -280,7 +281,7 @@ describe('calibrating at a gauge inside the network (§2.10k)', () => {
 		const outletSim = series(atH.out, 'simulated_outflow');
 		expect(Math.abs(kgePrime(atH.o, atH.t.map((t) => outletSim[t]!))! - r.fit.scores.kgePrime!)).toBeGreaterThan(0.05);
 		expect(r.notes.some((n) => n.includes('Rivierplaas weir'))).toBe(true);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it("the run's own statistics follow the site: the weir's record against the weir's outflow", () => {
 		const input = network();
@@ -323,7 +324,7 @@ describe('more validation details (§2.10b)', () => {
 		const p = calibrate(plain, { budget: 30, seed: 2 });
 		expect(p.params).toEqual(r.params);
 		expect(p.splitSample).toEqual(r.splitSample);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('benchmarks of a validation period are built from its calibration period (engine ≥ 1.62.0): the mean-flow benchmark uses the first half’s mean', () => {
 		const input = single({ noise: 0.1 });
@@ -337,7 +338,7 @@ describe('more validation details (§2.10b)', () => {
 		expect(b.meanFlow.kgePrime!).toBeCloseTo(kgePrime(val, val.map(() => calMean))!, 9);
 		// The fitted period's own benchmark is the textbook 1 − √2.
 		expect(r.fit.benchmarks!.meanFlow.kgePrime!).toBeCloseTo(1 - Math.SQRT2, 9);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('the WR2012 MAR penalty ratio is the simulated natural MAR over the complete water years inside the reference period ÷ the area-scaled target', () => {
 		const input = single({ years: 6 });
@@ -358,5 +359,5 @@ describe('more validation details (§2.10b)', () => {
 		let s = 0;
 		for (const wy of [2004, 2005, 2006]) for (let t = toEpochDay(`${wy}-10-01`) - d0; t <= toEpochDay(`${wy + 1}-09-30`) - d0; t++) s += nat[t]!;
 		expect(p.marRatio).toBeCloseTo(s / 3 / 1e6 / target, 9);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 });

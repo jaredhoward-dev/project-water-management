@@ -7590,8 +7590,10 @@ running. The workbook code loads only then, in a worker, never with the page.
 F through AA, as live Excel formulas over its inputs, so Excel, LibreOffice or
 Google Sheets recomputes the model itself, beside the model's own numbers and
 a column with each day's largest difference ([api.md § Export](./api.md#export)).
-It runs in the same worker, with the same progress line and Cancel. A unit
-whose rules the formulas don't carry yet (boreholes, a release rule, a river
+It runs in the same worker, with the same progress line and Cancel. A dam's
+release rule is in the formulas (2026-12-25): the release is its own column,
+before irrigation, and the storage, spill and outflow follow from it. A unit
+whose rules the formulas don't carry yet (boreholes, a river
 pump, off-takes, demand objects, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
@@ -10021,8 +10023,21 @@ calibration's line points at *How the shown run fits* for NSE and PBIAS.
   of the choices as they stand (the engine's `locationFitPlan`: a borrowing
   cycle naming both gauges, or a location left with no unit draining
   through it), e.g. "Fit automatically can’t run: the units above "Upper
-  weir" borrow …"; any other exception is a bug and throws. Save isn't
-  blocked by it (a run needs no fit); Fit automatically is.
+  weir" borrow …"; any other exception is a bug and throws. The refusal
+  carries the units whose choices are behind it (the engine's
+  `FitPlanRefusal.unitIds`: on a cycle, for each location on it that waits
+  for the next only because of borrowing, the units the next one borrows
+  that drain to it; for an emptied location, the units
+  of its own zone borrowed elsewhere), and their rows are marked: the
+  select is `aria-invalid` with the refusal in its `aria-describedby`, a
+  line under it reads "This choice is part of why Fit automatically can’t
+  run.", the fold's line says **needs fixing**, and the refusal ends "2
+  choices behind this are marked in the table." with a button **Go to the
+  first: <unit>** (**Go to it: <unit>** for one; none for a viewer) that
+  opens the fold and focuses that row's select. The focus never moves by
+  itself, since the refusal changes with each choice. A refusal with no
+  choice behind it (a ticked gauge no unit drains to) marks no row. Save
+  isn't blocked by it (a run needs no fit); Fit automatically is.
     **Flow records not placed in the network** (`lib/calibration/unplaced.ts`):
   a flow record whose Measured at names a gauge no longer in the model or a
   node that isn't a gauge inside the network, or a second outlet record of

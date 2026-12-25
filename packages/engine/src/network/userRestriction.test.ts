@@ -15,6 +15,7 @@ import { checkAll, sameOutput } from '../testing/invariants';
 import { checkResume } from '../testing/warmstartInvariants';
 import { otherUserCurtailment } from './curtailment';
 import { RESTRICTION_SERIES, userRestrictionShare } from './restriction';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const DAYS = 4;
 const NATURAL = new Array<number>(DAYS).fill(1000);
@@ -288,7 +289,7 @@ describe('a fixed restriction % for Priority users (engine 1.86.0)', () => {
 					expect(sameOutput(runModel(x), off), `seed ${seed}: ${v}`).toBe(true);
 				}
 			}
-		}, 120_000);
+		});
 
 		it('every invariant holds with the % and a rule: the balance, the self-checks, order invariance, determinism; and a resumed run is the run', () => {
 			const failures: string[] = [];
@@ -309,6 +310,6 @@ describe('a fixed restriction % for Priority users (engine 1.86.0)', () => {
 			expect(failures).toEqual([]);
 			expect(ran).toBeGreaterThan(6);
 			expect(cut).toBeGreaterThan(1);
-		}, 300_000);
+		}, 300_000 * COVERAGE_SLOWDOWN);
 	});
 });

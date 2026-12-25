@@ -806,7 +806,7 @@ push run on `main` checks the merged result. Dependabot's PRs get the same run.
 | `ci.yml` `test` | `pnpm test:scripts`, `pnpm check`, `pnpm test`, `pnpm build`, the CSP meta policy, the **bundle budget** (`pnpm check:bundle`) and `infra/scripts/package-lambdas.sh` (the packaging the backend release runs) |
 | `ci.yml` `db-test` | `pnpm test:backend:db` against a Postgres 17 service container |
 | `ci.yml` `e2e-build`, `e2e`, `e2e-report` | Playwright (Chromium) in 14 shards: the site is built once and shared, each shard runs its time-balanced `--test-list` (from `e2e/shard-timings.json`) against its own Postgres, and the shards' blob reports merge into one HTML `playwright-report`, where the report job also checks every test ran on exactly one shard and uploads the `e2e-timings` artifact ([e2e/README.md § CI](../e2e/README.md#ci-14-shards)) |
-| `ci.yml` `workflow-lint` | actionlint v1.7.12, the workflow guard, and the unit tests of every guard (`pnpm test:guards`) |
+| `ci.yml` `workflow-lint` | actionlint (the release pinned in `scripts/ci/actionlint.pin`, [§ The actionlint pin](#the-actionlint-pin)), the workflow guard, the pin guards and the unit tests of every guard (`pnpm test:guards`) |
 | `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
 | `ci.yml` `env-isolation` | committed env files point only at the local stack (`pnpm check:env`) |
 | `ci.yml` `terraform` → `terraform.yml` | `bin/check-infra.sh` (fmt, validate, plan-only `terraform test` with mocked providers; no AWS credentials) + a Trivy config scan of Terraform and the renderer Dockerfile (advisory: HIGH/CRITICAL findings go to the Security tab, never fail the job; accepted ones in [security.md § Accepted IaC findings](./security.md#accepted-iac-findings)) |
@@ -815,6 +815,40 @@ push run on `main` checks the merged result. Dependabot's PRs get the same run.
 | `compliance-drift.yml` | only when migrations, `backend/src`, `frontend/src`, a `package.json` or the two docs change; advisory: personal-data columns, outside hosts or telemetry SDKs added without the matching `docs/data-model.md` / `docs/security.md` change (`pnpm check:compliance`) |
 | `security.yml` | CodeQL (JS/TS + Actions) |
 | `scorecard.yml`, `pr-mergeable.yml`, `pr-title-lint.yml`, `labeler.yml` | OpenSSF Scorecard (push to `main` only); "CI never ran on this conflicted PR"; PR title and labels (PRs only) |
+
+#### The actionlint pin
+
+`workflow-lint` installs actionlint with `scripts/ci/install-actionlint.sh`:
+upstream's release tarball for linux amd64
+(`github.com/rhysd/actionlint/releases`), by the exact version in
+`scripts/ci/actionlint.pin`, checked against the SHA-256 committed beside it,
+and only the binary extracted. Nothing is built on the runner. Until
+2026-12 the job ran `go install …@<version>`, which fetched the module and
+a dozen dependencies through the Go module proxy and compiled them on every
+run, so an outage there, or at any of those modules' hosts, fails the gate
+before any lint runs, on a commit that touched no workflow. The
+other ways were weighed and left: upstream's download script checks no hash
+and is itself fetched from a branch; its container image is a registry pull,
+which is what refused CI before (issues #492, #521); and a cache in front of
+the Go build keeps the build and the proxy on every cache miss, and adds
+state a pull request's run writes and a later run trusts.
+
+A download that fails is tried three times in all (GitHub Releases, the host
+the checkout already needs). A hash that differs fails at once and is never
+retried: the file is not the pinned one.
+
+Dependabot cannot see this pin, so bump it by hand, both lines in one commit:
+
+1. `version=`: the new release, without the `v`.
+2. `sha256=`: the `actionlint_<version>_linux_amd64.tar.gz` line of that
+   release's `actionlint_<version>_checksums.txt`.
+3. `pnpm check:pins` (the pair is whole and well-formed, and no workflow
+   installs actionlint another way: `scripts/guards/check_actionlint_pin.mjs`),
+   then `pnpm check:workflows` with that version installed locally, since a
+   new actionlint can reject what the old one accepted.
+
+A version bumped without its hash passes `check:pins` (the guard reads no
+network) and fails the install step on the pull request, naming both hashes.
 
 Docs-only and draft **pull requests** (a draft by `github.event.pull_request.draft`; docs-only means only `docs/`, `.claude/` or `*.md` files,
 decided by the `changes` job) skip the heavy jobs, but `CI gate` still
@@ -836,11 +870,11 @@ install and no cache; opens an issue),
 issue when it fails), `renderer-apt-snapshot.yml` (weekly age check of the
 renderer image's apt snapshot; opens a `renderer-apt-snapshot` issue past 90
 days, § Reports), `disposable-domains.yml` (monthly refresh of the vendored
-disposable-email domain list; opens a PR when it moved, refuses a size change
-past ±20 %; data-sources.md § disposable-email-domains; it opens its PR with
-`GITHUB_TOKEN`, so it fails until the operator turns on the repo setting
-Settings → Actions → General → "Allow GitHub Actions to create and approve
-pull requests"), `fresh-clone.yml` (weekly `pnpm run setup && pnpm dev` on a
+disposable-email domain list; when it moved, pushes a branch and opens or
+updates a `disposable-domains` issue with the link that opens the PR, and
+writes a failure, such as a size change past ±20 %, to that issue too; it
+needs no repo setting; data-sources.md § disposable-email-domains),
+`fresh-clone.yml` (weekly `pnpm run setup && pnpm dev` on a
 clean checkout, also on PRs that touch setup; testing.md § Fresh clone), and
 weekly runs of `security.yml` and `scorecard.yml`.
 Also present: `claude.yml` (Claude Code on issue and PR comments, for the

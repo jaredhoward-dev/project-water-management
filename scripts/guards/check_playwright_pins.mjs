@@ -16,10 +16,16 @@
 // hand as renderer.Dockerfile's header says. Every pin must be exact: a range
 // would let the lockfile drift from the image.
 //
-// And every URL tarball in pnpm-lock.yaml (lockfileTarballProblems) keeps its
-// `integrity:` hash, its only pin. Dependabot's npm PRs drop it; the failure
-// prints the line to put back, read from the base's lockfile through git
-// (HEAD^1 in CI, origin/main locally), never from the network.
+// And every URL tarball in pnpm-lock.yaml (lockfileTarballProblems) is pinned
+// in scripts/guards/tarball-pins.json, and its lockfile `integrity:` is the
+// pinned one (issue #1026). pnpm up to 10.34.9 wrote a re-resolved tarball
+// entry back without its hash (pnpm/pnpm#14351; Dependabot's npm PRs hit it on
+// every lockfile rewrite) and, before 10.34.1, then installed whatever the
+// URL served. So `packageManager` stays on a pnpm that keeps the hash and
+// refuses a lockfile without it, a missing hash fails here with the line to
+// put back, read from the pin file, and the root `postinstall` checks the
+// installed files against the pin on every install (tarball_pins.mjs;
+// tarballVerifierProblems keeps both wired).
 //
 // And CI's service containers (serviceImageProblems): no workflow starts one
 // through a job's `services:`. GitHub always pulls a `services:` image from
@@ -66,10 +72,10 @@
 // CI:    ci.yml, job `workflow-lint` (Playwright pins step).
 // Tests: node --test scripts/guards/check_playwright_pins.test.mjs
 
-import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PINS_FILE, POSTINSTALL, SHA512, pinShapeProblems, readPinsFile } from './tarball_pins.mjs';
 
 const EXACT = /^\d+\.\d+\.\d+$/;
 const IMAGE = /^FROM\s+mcr\.microsoft\.com\/playwright:v([^\s@-]+)(?:-[^\s@]*)?(?:@\S+)?/gm;
@@ -236,38 +242,67 @@ function lockTarballs(lock) {
 }
 
 /**
- * The pnpm-lock.yaml entries resolved from a URL tarball (SheetJS's CDN
- * tarball, docs/STACK.md) that carry no `integrity:` hash, each with its fix. A
- * registry package's integrity comes from the registry, but a URL tarball's
- * only pin is the hash in the lockfile, and a regenerated lockfile can drop it
- * silently (Dependabot's did, PR #433), after which pnpm installs whatever the
- * URL serves.
- *
- * `base` is the lockfile this change merges into, `{ rev, lock }` (`lock` null
- * when it can't be read). Its hash for the same URL is the one to restore.
+ * Problems with the pnpm-lock.yaml entries resolved from a URL tarball
+ * (SheetJS's CDN tarball, docs/STACK.md), one line each. A registry package's
+ * integrity comes from the registry; a URL tarball's only pin is ours, in
+ * scripts/guards/tarball-pins.json (`pins`: url → { integrity, tree }), which
+ * no tool rewrites. Every such entry needs a pin and must carry the pinned
+ * `integrity:`: one with another hash fails, and one with none fails with the
+ * line to put back (a lockfile rewrite dropped it; nothing is read from the
+ * network). A URL with no pin gets no hash offered. A pin for a URL the
+ * lockfile no longer names is stale and fails too.
  */
-export function lockfileTarballProblems(lock, where, base) {
-	const known = new Map(lockTarballs(base?.lock ?? '').map((t) => [t.url, t.integrity]));
-	return lockTarballs(lock)
-		.filter((t) => !t.integrity)
-		.map((t) => {
-			const problem = `${where}:${t.line}: ${t.url} has no integrity hash`;
-			const integrity = known.get(t.url);
-			if (integrity) {
-				return `${problem}. Replace its resolution: line with this one (the hash is ${base.rev}'s for the same URL), then run pnpm install --frozen-lockfile:\n    resolution: {integrity: ${integrity}, ${t.fields}}`;
-			}
-			const why = !base ? '' : base.lock === null ? ` (can't read ${base.rev}'s ${where}; run git fetch origin and try again)` : ` (${base.rev}'s ${where} has none for this URL either)`;
-			return `${problem}${why}. Restore it from a commit whose lockfile has this exact URL (git log -S'${t.url}' -- ${where}); for a new URL, don't copy the hash of whatever the URL serves without comparing it with one from another source`;
-		});
+export function lockfileTarballProblems(lock, where, pins) {
+	const tarballs = lockTarballs(lock);
+	const fix = `pnpm gen:tarball-pins after a plain pnpm install; compare the hash with another source first, never trust what the URL serves by itself`;
+	const problems = [
+		...pinShapeProblems(pins),
+		...tarballs.flatMap((t) => {
+			const pin = pins[t.url];
+			if (!pin) return [`${where}:${t.line}: ${t.url} has no pin in ${PINS_FILE} (${fix})`];
+			if (!SHA512.test(pin.integrity ?? '')) return [];
+			if (!t.integrity) return [`${where}:${t.line}: ${t.url} has no integrity hash. Replace its resolution: line with this one (the hash is ${PINS_FILE}'s for this URL), then run pnpm install --frozen-lockfile:\n    resolution: {integrity: ${pin.integrity}, ${t.fields}}`];
+			if (t.integrity !== pin.integrity) return [`${where}:${t.line}: ${t.url} has integrity ${t.integrity}, but ${PINS_FILE} pins ${pin.integrity}. Put the pinned hash back in the lockfile; if the pin itself is moving, ${fix}`];
+			return [];
+		})
+	];
+	const named = new Set(tarballs.map((t) => t.url));
+	for (const url of Object.keys(pins)) if (!named.has(url)) problems.push(`${PINS_FILE}: ${url} is pinned but ${where} no longer names it; remove the stale pin (pnpm gen:tarball-pins)`);
+	return problems;
 }
 
-/** pnpm-lock.yaml at a git revision of the repo at `root`, or null when git can't read it. */
-export function lockfileAt(root, rev) {
-	try {
-		return execFileSync('git', ['show', `${rev}:pnpm-lock.yaml`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
-	} catch {
-		return null;
+// The first pnpm of each line that keeps a URL tarball's integrity when it
+// rewrites the lockfile and refuses to install an entry without one
+// (pnpm/pnpm#14351: 10.34.10 checked here, 11.28.8 as reported there).
+const PNPM_KEEPS_TARBALL_INTEGRITY = { 10: [10, 34, 10], 11: [11, 28, 8] };
+
+/**
+ * What keeps the pin enforced: `packageManager` names a pnpm that keeps a URL
+ * tarball's lockfile integrity and refuses an entry without one (Dependabot
+ * and CI both run that version), the root package's `postinstall` is
+ * tarball_pins.mjs, and no workflow runs a pnpm install under
+ * --ignore-scripts (which would skip it). `workflows` is [{ where, text }].
+ */
+export function tarballVerifierProblems(rootPackageJson, workflows) {
+	const problems = [];
+	const pkg = JSON.parse(rootPackageJson);
+	const version = /^pnpm@(\d+)\.(\d+)\.(\d+)/.exec(pkg.packageManager ?? '')?.slice(1).map(Number);
+	// Below 10: too old. 12 and later: not held back (upstream checked 12.5.1).
+	const floor = version && (version[0] < 10 ? [Infinity, 0, 0] : PNPM_KEEPS_TARBALL_INTEGRITY[version[0]]);
+	const below = (v, min) => v[0] !== min[0] ? v[0] < min[0] : v[1] !== min[1] ? v[1] < min[1] : v[2] < min[2];
+	if (!version) problems.push('package.json: packageManager must pin pnpm at an exact version (pnpm@x.y.z)');
+	else if (floor && below(version, floor)) {
+		problems.push(`package.json: packageManager pins pnpm ${version.join('.')}, which drops a URL tarball's integrity when it rewrites pnpm-lock.yaml (pnpm/pnpm#14351); use 10.34.10 or later on the 10 line, 11.28.8 or later on 11, or 12`);
 	}
+	const postinstall = pkg.scripts?.postinstall ?? '';
+	if (!postinstall.split('&&').some((part) => part.trim() === POSTINSTALL)) problems.push(`package.json: the root postinstall must run \`${POSTINSTALL}\` (it checks every installed URL tarball against ${PINS_FILE})`);
+	for (const { where, text } of workflows) {
+		text.split('\n').forEach((line, i) => {
+			if (/^\s*#/.test(line)) return;
+			if (/\bpnpm\s+(install|i|add|ci)\b.*--ignore-scripts\b|\bignore-scripts\s*[=:]\s*true\b/.test(line)) problems.push(`${where}:${i + 1}: a pnpm install under --ignore-scripts skips the root postinstall, which is what verifies URL tarballs (${PINS_FILE})`);
+		});
+	}
+	return problems;
 }
 
 /** What is wrong with the pins: one line each, empty when they agree. */
@@ -328,11 +363,10 @@ export function serviceImageProblems(workflows) {
 function main() {
 	const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 	const workflowDir = join(root, '.github', 'workflows');
-	const services = serviceImageProblems(
-		readdirSync(workflowDir)
-			.filter((f) => /\.ya?ml$/.test(f))
-			.map((f) => ({ where: `.github/workflows/${f}`, text: readFileSync(join(workflowDir, f), 'utf8') }))
-	);
+	const workflows = readdirSync(workflowDir)
+		.filter((f) => /\.ya?ml$/.test(f))
+		.map((f) => ({ where: `.github/workflows/${f}`, text: readFileSync(join(workflowDir, f), 'utf8') }));
+	const services = serviceImageProblems(workflows);
 	if (services.length) {
 		console.error(`::error::CI service images:\n${services.join('\n')}`);
 		process.exitCode = 1;
@@ -350,13 +384,12 @@ function main() {
 	if (scripts.length) console.error(`::error::Operator script images:\n${scripts.join('\n')}`);
 	const compose = composeImageProblems(readFileSync(join(root, 'docker-compose.yml'), 'utf8'), 'docker-compose.yml');
 	if (compose.length) console.error(`::error::Local-dev service images:\n${compose.join('\n')}`);
-	// The same base as check_migration_order.mjs: in CI, the merge ref's first parent.
-	const baseRev = process.env.GITHUB_ACTIONS === 'true' ? 'HEAD^1' : 'origin/main';
-	const tarballs = lockfileTarballProblems(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'), 'pnpm-lock.yaml', { rev: baseRev === 'HEAD^1' ? 'the base branch (HEAD^1)' : baseRev, lock: lockfileAt(root, baseRev) });
+	const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
+	const tarballs = [...lockfileTarballProblems(lock, 'pnpm-lock.yaml', readPinsFile(root)), ...tarballVerifierProblems(readFileSync(join(root, 'package.json'), 'utf8'), workflows)];
 	if (tarballs.length) console.error(`::error::Lockfile tarball pins:\n${tarballs.join('\n')}`);
 	if (problems.length || image.length || ingest.length || scripts.length || compose.length || tarballs.length) process.exit(1);
 	console.log(
-		`Playwright pins agree: ${pins[0].version} in ${pins.length} places. Renderer image: base by digest, apt packages by version and snapshot. Ingest image: arm64 Lambda base by digest, pip by hash. Operator script images and docker-compose.yml's: by digest. URL tarballs in pnpm-lock.yaml: by integrity.`
+		`Playwright pins agree: ${pins[0].version} in ${pins.length} places. Renderer image: base by digest, apt packages by version and snapshot. Ingest image: arm64 Lambda base by digest, pip by hash. Operator script images and docker-compose.yml's: by digest. URL tarballs in pnpm-lock.yaml: by the integrity ${PINS_FILE} pins, their installed files checked on every install.`
 	);
 }
 

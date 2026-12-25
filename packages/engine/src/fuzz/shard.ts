@@ -20,6 +20,7 @@
 // CI runner once took ~0.4 s a case, timing out three 400-case shards with
 // every invariant holding and stopping web@0.1.6.
 import { describe, expect, it } from 'vitest';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 import { randomInput, shrink } from '../testing/fuzz';
 import { checkAll } from '../testing/invariants';
 
@@ -84,5 +85,5 @@ function fuzzChunk(from: number, to: number, label: string): void {
 			failures.push(`seed ${seed}: ${bad}\n  shrunk: ${checkAll(small, seed)}\n  repro: ${JSON.stringify(small)}`);
 		}
 		expect(failures.join('\n\n')).toBe('');
-	}, shardTimeoutMs(to - from)); // a fraction of a second a case alone; a hang guard (see the top), the release's far looser
+	}, shardTimeoutMs(to - from) * COVERAGE_SLOWDOWN); // a fraction of a second a case alone; a hang guard (see the top), the release's far looser
 }

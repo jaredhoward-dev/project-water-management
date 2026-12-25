@@ -1,5 +1,6 @@
 import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
+import { coverageSlowdown as coverageFactor } from '../../scripts/coverage-slowdown.mjs';
 import { testTimeZone } from '../../scripts/test-tz.mjs';
 
 // Three projects:
@@ -13,8 +14,11 @@ import { testTimeZone } from '../../scripts/test-tz.mjs';
 // every gauge, calibrate/locations.test.ts: ~70 s in CI's unit job, past its
 // 240 s hang guard under coverage, ~500 s). The unit timeouts only catch a
 // hang, so a coverage run scales them, and tests with their own guard read
-// COVERAGE_SLOWDOWN the same way (as backend/vitest.config.ts does).
-const coverageSlowdown = process.argv.includes('--coverage') ? 4 : 1;
+// COVERAGE_SLOWDOWN the same way (as backend/vitest.config.ts does;
+// src/testing/coverageSlowdown.ts, and scripts/guards/coverage_timeouts.mjs
+// refuses a test's or hook's timeout that isn't multiplied by it). The factor
+// and what it was measured from: scripts/coverage-slowdown.mjs.
+const coverageSlowdown = coverageFactor();
 
 export default defineConfig({
 	test: {
@@ -43,8 +47,10 @@ export default defineConfig({
 					// timeout. The fuzz and invariant tests run the engine synchronously
 					// over hundreds of random networks: ~2–10 s alone, and up to ~40 s
 					// with every file in parallel on a loaded machine, past the default
-					// 5 s. The heaviest set their own (up to 300 s), times COVERAGE_SLOWDOWN.
-					testTimeout: 120_000 * coverageSlowdown
+					// 5 s. The heaviest set their own (up to 600 s), times COVERAGE_SLOWDOWN.
+					testTimeout: 120_000 * coverageSlowdown,
+					// Hooks keep vitest's 10 s, scaled the same way.
+					hookTimeout: 10_000 * coverageSlowdown
 				}
 			},
 			{
@@ -68,8 +74,9 @@ export default defineConfig({
 					// each ran past its hang guard (the Coverage workflow on #587;
 					// reproduced with `taskset -c 0-1`, 180–195 s a shard against ~12 s alone).
 					maxWorkers: Math.max(1, Math.min(4, availableParallelism() - 1)),
-					// Each shard sets its own timeout (shardTimeoutMs); this is the rest's.
-					testTimeout: 120_000
+					// Each shard sets its own timeout (shardTimeoutMs, times
+					// COVERAGE_SLOWDOWN); this is the rest's.
+					testTimeout: 120_000 * coverageSlowdown
 				}
 			},
 			{

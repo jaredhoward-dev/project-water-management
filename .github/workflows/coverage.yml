@@ -16,6 +16,7 @@ on:
     paths:
       - .github/workflows/coverage.yml
       - scripts/coverage-report/**
+      - scripts/coverage-slowdown.mjs
       - '**/vitest.config.ts'
 
 permissions:
@@ -25,6 +26,10 @@ jobs:
   unit:
     name: Unit coverage (engine, backend, frontend)
     runs-on: ubuntu-latest
+    # A hang guard: a hung test under coverage waits out its scaled timeout
+    # (scripts/coverage-slowdown.mjs), and nothing else stops the job short of
+    # GitHub's 6 h. Runs take 23 to 43 min.
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +71,10 @@ jobs:
   db:
     name: Backend DB coverage
     runs-on: ubuntu-latest
+    # A hang guard: a hung test under coverage waits out its scaled timeout
+    # (scripts/coverage-slowdown.mjs), and nothing else stops the job short of
+    # GitHub's 6 h. Runs take 23 to 43 min.
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

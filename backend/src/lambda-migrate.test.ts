@@ -104,7 +104,7 @@ describe('a reference load (docs/deployment.md § Reference datasets)', () => {
 		expect(inputs.some((f) => f.endsWith('src/geo/croplandGrid.ts'))).toBe(true);
 		expect(inputs.some((f) => f.endsWith('src/geo/evaporationGrid.ts'))).toBe(true);
 		expect(inputs.filter((f) => /geo\/loadCropland\.ts$|feeds\/sources\/tiff\.ts$|geo\/loadEvaporation\.ts$|h5wasm/.test(f))).toEqual([]);
-	}, 60_000);
+	});
 });
 
 describe('isMissingObject: S3 answers a GetObject-only role 403 for a missing key', () => {

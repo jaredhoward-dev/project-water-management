@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chunkRanges, CHUNK, ruleOf, shardRange, shardTimeoutMs, SHARDS } from './shard';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 describe('shardRange', () => {
 	it('splits the seeds into contiguous slices that cover the range exactly once', () => {
@@ -48,7 +49,7 @@ describe('ruleOf', () => {
 		const msg = '(seed 0'.repeat(100_000);
 		expect(ruleOf(msg)).toBe(msg);
 		// ~20 s before; the timeout is a hang guard, not a budget (linear time takes a millisecond).
-	}, 5_000);
+	}, 5_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('shardTimeoutMs', () => {

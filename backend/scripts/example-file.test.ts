@@ -16,6 +16,7 @@ import { modelProblems } from '../src/model/validate.js';
 import { ProjectFile } from '../src/projects/document.js';
 import { EXAMPLE_FILE, exampleDocument, formatDocument, GENERATED_BY } from './example-file.js';
 import { buildExamples, inputOf, type ExampleProject } from './examples/catchments.js';
+import { COVERAGE_SLOWDOWN } from '../src/__tests__/coverageSlowdown.js';
 
 const shipped = JSON.parse(readFileSync(EXAMPLE_FILE, 'utf8')) as ExampleProject & { generatedBy: string };
 /** Settings the generator computes by running the engine (the EWR from the natural flow, the fit). */
@@ -31,7 +32,7 @@ beforeAll(() => {
 	// Without the fit (seconds): what it fits is engine output, not compared.
 	source = buildExamples({ fit: false })[0]!;
 	out = runModelChecked(inputOf(shipped));
-}, 60_000);
+}, 60_000 * COVERAGE_SLOWDOWN);
 
 describe('the example catchment on the empty project list', () => {
 	it('says what it is: the invented Kleinberg example', () => {

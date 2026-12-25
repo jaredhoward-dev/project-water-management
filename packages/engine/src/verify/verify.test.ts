@@ -3,9 +3,11 @@ import type { Monthly } from '../calendar';
 import type { ModelInput, ModelOutput, NetworkNode, WaterBalanceRow } from '../project';
 import { runModel, runModelChecked, runModelWith, withVerification } from '../run';
 import { blankEwrRuleTable } from '../reserve/rules';
+import { testCatchment } from '../outlook/testCatchment';
 import { randomInput } from '../testing/fuzz';
 import { FARM_COLUMNS } from './columns';
-import { verifyRun } from './verify';
+import { checkUnitEwr } from './checks';
+import { bothDetails, verifyRun } from './verify';
 
 const zeros = new Array(12).fill(0) as unknown as Monthly;
 const flat = (v: number) => new Array(12).fill(v) as unknown as Monthly;
@@ -301,6 +303,87 @@ describe('the assurance self-check (engine 1.34.0, issue #192)', () => {
 		const none: ModelOutput = structuredClone(out);
 		delete none.summary.supplyAssurance;
 		expect(check(none).passed).toBe(true);
+	});
+});
+
+describe('the unit EWR self-check (engine 1.126.1, issue #973)', () => {
+	// The invented catchment: two farms whose EWR volumes differ, so one's figures under the other's id show.
+	const input = testCatchment({ end: '2003-09-30' });
+	const out = runModelChecked(input);
+	const check = (o: ModelOutput) => verifyRun(input, o).verification.checks.find((c) => c.id === 'reports')!;
+
+	it('passes on a sound run (the positive control), whose units have different EWR volumes', () => {
+		const [a, b] = out.summary.unitEwr!;
+		expect(a!.requiredM3).toBeGreaterThan(0);
+		expect(a!.requiredM3).not.toBe(b!.requiredM3);
+		expect(out.summary.verification!.passed).toBe(true);
+		expect(check(out)).toMatchObject({ passed: true, detail: null });
+		expect(checkUnitEwr(input, out)).toBeNull();
+	});
+
+	it('fails when a unit carries another unit’s volumes under its own id and day count, as the fault of engine-audit.md V2 left it', () => {
+		const t: ModelOutput = structuredClone(out);
+		const [a, b] = t.summary.unitEwr!;
+		t.summary.unitEwr![0] = { ...a!, requiredM3: b!.requiredM3, metM3: b!.metM3, outflowM3: b!.outflowM3 };
+		const c = check(t);
+		expect(c.passed).toBe(false);
+		const name = input.model.nodes.find((n) => n.id === a!.nodeId)!.name;
+		expect(c.detail).toContain(`unit EWR "${name}"`);
+		expect(c.detail).toContain('its own daily series give');
+	});
+
+	it('fails on one figure off, a unit missing, listed twice or of another kind, and has nothing to check on a run without the summary', () => {
+		for (const key of ['requiredM3', 'metM3', 'outflowM3', 'daysNotMet'] as const) {
+			const t: ModelOutput = structuredClone(out);
+			t.summary.unitEwr![1]![key] += 1;
+			expect(check(t).detail, key).toContain('its own daily series give');
+		}
+		const fewer: ModelOutput = structuredClone(out);
+		fewer.summary.unitEwr!.pop();
+		expect(check(fewer).detail).toMatch(/unit EWR lists 1 farms and water users, the model has 2/);
+		const twice: ModelOutput = structuredClone(out);
+		twice.summary.unitEwr![1] = structuredClone(twice.summary.unitEwr![0]!);
+		expect(check(twice).detail).toMatch(/listed twice/);
+		const kind: ModelOutput = structuredClone(out);
+		kind.summary.unitEwr![0]!.kind = 'user';
+		expect(check(kind).detail).toMatch(/listed as kind user, the model has it as kind farm/);
+		const none: ModelOutput = structuredClone(out);
+		delete none.summary.unitEwr;
+		expect(check(none).passed).toBe(true);
+	});
+});
+
+describe('two checks under the reports id (issue #973)', () => {
+	const input = testCatchment({ end: '2002-09-30' });
+	const out = runModelChecked(input);
+	const check = (o: ModelOutput) => verifyRun(input, o).verification.checks.find((c) => c.id === 'reports')!;
+
+	it('gives both findings when the report totals and the unit EWR figures are both off', () => {
+		const t: ModelOutput = structuredClone(out);
+		t.summary.unitEwr![0]!.outflowM3 += 5;
+		const unitOnly = check(t).detail!;
+		t.summary.ewrCompliance!.days[0]![0]! += 1;
+		const both = check(t);
+		const grid: ModelOutput = structuredClone(out);
+		grid.summary.ewrCompliance!.days[0]![0]! += 1;
+		const gridOnly = check(grid).detail!;
+		expect(gridOnly).toMatch(/^EWR grid: /);
+		expect(unitOnly).toMatch(/^unit EWR "Farm A": /);
+		expect(both.passed).toBe(false);
+		expect(both.detail).toBe(`${gridOnly}; ${unitOnly}`);
+	});
+
+	it('bothDetails: null when both pass, one finding alone, and a check that throws beside the other’s finding', () => {
+		const ok = () => null;
+		const bad = (text: string) => () => text;
+		const boom = () => {
+			throw new Error('no grid');
+		};
+		expect(bothDetails(ok, ok)(input, out)).toBeNull();
+		expect(bothDetails(bad('first'), ok)(input, out)).toBe('first');
+		expect(bothDetails(ok, bad('second'))(input, out)).toBe('second');
+		expect(bothDetails(bad('first'), bad('second'))(input, out)).toBe('first; second');
+		expect(bothDetails(boom, bad('second'))(input, out)).toBe('the check could not run: no grid; second');
 	});
 });
 

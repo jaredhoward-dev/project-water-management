@@ -693,7 +693,7 @@ describe('more of the per-unit run', () => {
 				expect(JSON.stringify(runModel(x)), `seed ${seed} ${JSON.stringify(unitRain)}`).toBe(want);
 			}
 		}
-	}, 120_000);
+	});
 });
 
 describe('chirpsMeanAnnual', () => {

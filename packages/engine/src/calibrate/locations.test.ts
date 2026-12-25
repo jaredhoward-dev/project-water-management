@@ -16,6 +16,7 @@ import { calibrate } from './calibrate';
 import { fitGroupChanged, fitRecordZone } from './provenance';
 import {
 	calibrationLocationsError,
+	FitPlanRefusal,
 	headlineCalibrationSettings,
 	headlineLocation,
 	locationFitPlan,
@@ -259,7 +260,103 @@ describe('the fit plan (dependency order)', () => {
 		expect(() => planOf({ unitParamsFrom: { U1: 'K', U11: 'K', U3: 'G1' } })).toThrow(/none of the land units in the group of "Upper weir" drains through it/);
 	});
 
+	// What a refusal carries beside its message: which one, its locations and the units whose choices to change.
+	const refusalOf = (over: Partial<ModelInput['settings']>) => {
+		try {
+			planOf(over);
+		} catch (e) {
+			if (!(e instanceof FitPlanRefusal)) throw e;
+			expect(e).toBeInstanceOf(Error);
+			return { kind: e.kind, unitIds: e.unitIds, locations: e.locations, message: e.message };
+		}
+		throw new Error('the plan was not refused');
+	};
+
+	it('a cycle of two carries the borrowed units that close it, and no other borrowed unit', () => {
+		// Unit 3, below every gauge, borrows the Bravo weir's too: it is on no cycle.
+		for (const more of [{}, { U3: 'K' }] as Record<string, string>[]) {
+			const r = refusalOf({ unitParamsFrom: { U5: 'G1', U1: 'K', ...more } });
+			expect([r.kind, r.unitIds, [...r.locations].sort()]).toEqual(['cycle', ['U1', 'U5'], ['G1', 'K']]);
+			expect(r.message).toMatch(/so neither can be fitted first: change one unit's Parameters from$/);
+		}
+	});
+
+	it('a cycle of three carries only the borrowed units: a location that waits for one upstream of it has none to change', () => {
+		// Upper weir waits for Bravo weir (Unit 1), Bravo weir for Middle weir (Unit 5), and Middle weir for Upper weir,
+		// which is upstream of it: nobody's choice.
+		const r = refusalOf({ calibrationZones: [zone('G1'), zone('G2'), zone('K')], unitParamsFrom: { U1: 'K', U5: 'G2' } });
+		expect([r.kind, r.unitIds, [...r.locations].sort()]).toEqual(['cycle', ['U1', 'U5'], ['G1', 'G2', 'K']]);
+		expect(r.message).toMatch(/^the calibration locations ("[^"]+" → ){2}"[^"]+" each need another's parameters fitted first/);
+	});
+
+	it('a cycle of three borrowings carries all three units', () => {
+		// Each of three side gauges keeps a unit of its own and lends one round the ring.
+		const ring = [
+			...NODES,
+			node({ id: 'W2', name: 'Far weir', kind: 'gauge', downstreamNodeId: 'O' }),
+			node({ id: 'U12', name: 'Unit 12', downstreamNodeId: 'W2', areaKm2: 3 }),
+			node({ id: 'U13', name: 'Unit 13', downstreamNodeId: 'W2', areaKm2: 4 })
+		];
+		const settings = { calibrateAtOutlet: true, calibrationZones: [zone('G1'), zone('K'), zone('W2')], unitParamsFrom: { U1: 'K', U5: 'W2', U12: 'G1' } };
+		let thrown: unknown;
+		try {
+			locationFitPlan({ settings, model: { nodes: ring, crops: [], cropAreas: [], transfers: [] }, series: {} } as unknown as ModelInput);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(FitPlanRefusal);
+		const r = thrown as FitPlanRefusal;
+		expect([r.kind, r.unitIds, [...r.locations].sort()]).toEqual(['cycle', ['U1', 'U12', 'U5'], ['G1', 'K', 'W2']]);
+	});
+
+	it('a cycle leaves out a borrowed unit whose location is waited for anyway, through a unit of its own', () => {
+		// G → H → O, both gauges ticked, the outlet not. A is above G; B and X drain straight to H; Y is above G. X takes
+		// G's parameters and Y takes H's. H waits for G twice over (A, upstream of it, and X); G waits for H through Y
+		// alone. Giving X back leaves the same cycle, so Y is the only choice to change.
+		const chain = [
+			node({ id: 'O', name: 'Outlet', kind: 'gauge' }),
+			node({ id: 'H', name: 'Lower weir', kind: 'gauge', downstreamNodeId: 'O' }),
+			node({ id: 'G', name: 'Upper weir', kind: 'gauge', downstreamNodeId: 'H' }),
+			node({ id: 'A', name: 'Unit A', downstreamNodeId: 'G', areaKm2: 10 }),
+			node({ id: 'Y', name: 'Unit Y', downstreamNodeId: 'G', areaKm2: 4 }),
+			node({ id: 'B', name: 'Unit B', downstreamNodeId: 'H', areaKm2: 6 }),
+			node({ id: 'X', name: 'Unit X', downstreamNodeId: 'H', areaKm2: 3 })
+		];
+		const refuse = (unitParamsFrom: Record<string, string>) => {
+			try {
+				locationFitPlan({ settings: { calibrateAtOutlet: false, calibrationZones: [zone('G'), zone('H')], unitParamsFrom }, model: { nodes: chain, crops: [], cropAreas: [], transfers: [] }, series: {} } as unknown as ModelInput);
+			} catch (e) {
+				if (!(e instanceof FitPlanRefusal)) throw e;
+				return [e.kind, e.unitIds, [...e.locations].sort()];
+			}
+			return null;
+		};
+		expect(refuse({ X: 'G', Y: 'H' })).toEqual(['cycle', ['Y'], ['G', 'H']]);
+		// The claim behind it: without X's choice the cycle is the same, without Y's there is none.
+		expect(refuse({ Y: 'H' })).toEqual(['cycle', ['Y'], ['G', 'H']]);
+		expect(refuse({ X: 'G' })).toBeNull();
+	});
+
+	it('an emptied location carries the units of its zone that are borrowed elsewhere', () => {
+		expect(refusalOf({ unitParamsFrom: { U5: 'G1', U10: 'G1' } })).toMatchObject({ kind: 'empty', unitIds: ['U10', 'U5'], locations: ['K'] });
+		// Unit 3 is borrowed into the Upper weir's group; the units to give back are the two borrowed out of its zone.
+		expect(refusalOf({ unitParamsFrom: { U1: 'K', U11: 'K', U3: 'G1' } })).toMatchObject({ kind: 'beside', unitIds: ['U1', 'U11'], locations: ['G1'] });
+	});
+
+	it('a location no unit drains to is refused with no unit to change', () => {
+		const bare = [...NODES, node({ id: 'E', name: 'Empty weir', kind: 'gauge', downstreamNodeId: 'O' })];
+		let thrown: unknown;
+		try {
+			locationFitPlan({ settings: { calibrateAtOutlet: true, calibrationZones: [zone('G1'), zone('E')] }, model: { nodes: bare, crops: [], cropAreas: [], transfers: [] }, series: {} } as unknown as ModelInput);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(FitPlanRefusal);
+		expect([(thrown as FitPlanRefusal).kind, (thrown as FitPlanRefusal).unitIds, (thrown as FitPlanRefusal).locations]).toEqual(['empty', [], ['E']]);
+	});
+
 	it('refuses no ticked location', () => {
+		expect(refusalOf({ calibrateAtOutlet: false, calibrationZones: [] })).toMatchObject({ kind: 'none', unitIds: [], locations: [] });
 		expect(() => planOf({ calibrateAtOutlet: false, calibrationZones: [] })).toThrow(/no calibration location is ticked/);
 		// The outlet alone: one step, every unit.
 		expect(planOf({ calibrationZones: [] }).map((s) => [s.zoneNodeId, s.units.length])).toEqual([[null, 10]]);

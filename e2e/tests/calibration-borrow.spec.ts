@@ -64,7 +64,8 @@ test('a unit on another tributary borrows the upstream gauge’s parameters: fit
 	await expect(sideRow.getByTestId('unit-params-runs-on')).toHaveText('Runs on: Middle weir (nearest upstream)');
 	await params.getByLabel('Parameters from: Side farm').selectOption({ label: 'Upper weir' });
 	await expect(sideRow.getByTestId('unit-params-runs-on')).toHaveText('Runs on: Upper weir (borrowed)');
-	await expect(params.getByTestId('unit-params-error')).toHaveCount(0);
+	// The refusal sits above the table, outside the unit-params fieldset: look for it on the page.
+	await expect(page.getByTestId('unit-params-error')).toHaveCount(0);
 	await saveSettings(page);
 	const saved = (await (await page.request.get(`${API_URL}/projects/${project.id}`)).json()).project.settings;
 	expect(saved.unitParamsFrom).toEqual({ [side.id]: upper.id });

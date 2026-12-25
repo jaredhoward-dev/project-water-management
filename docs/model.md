@@ -1369,6 +1369,47 @@ together, marked `source: 'record'`. `summary.chirpsCorrection.months` and
 `pooled` are the whole-record fit, or with listed ranges the all-ranges fit;
 the ranges are in `summary.chirpsCorrection.fitPeriod`.
 
+**The details** (stated here since the `verify/` cross-check took the listed
+ranges on; its probes `chirps-fit-ranges-*` pin each):
+
+- A range holds its water years from `fromWaterYear` to `toWaterYear`,
+  both included, and a day belongs to its **water year's** range (September
+  2013 is water year 2012). How near a range is to a year outside it is
+  counted in years to the range's nearest end: with ranges 2009–2012 and
+  2016–2019, 2013 takes the first (one year against three), 2015 the second,
+  and 2014, two years from each, the second. The order of the list changes
+  nothing.
+- "The factor for that month over all the listed ranges together" is the
+  factor the all-ranges fit applies for the month: its own ratio when the
+  ranges together have 90 shared days and 50 mm of CHIRPS in that month,
+  else the ratio pooled over all the ranges' months with the same minimums,
+  else none, and the month's CHIRPS stays raw. A range no year of the record
+  falls in gets all its factors this way, and still fills the years nearest
+  to it.
+- Everything that reads "the §2.4b factors" for a day reads that day's
+  range: the gap fill, the accumulation check (§2.4d, with factors fitted
+  per range before any accumulation is left out), a unit's CHIRPS under
+  per-unit rain (§2.4h) and the `rain_chirps_corrected` and `chirps_factor`
+  columns, which are written when any range has a factor for any month.
+- **A range that breaks the rules is ignored, on its own, and the run
+  warns.** A usable range is exactly one the API accepts
+  ([api.md](./api.md), `chirpsFitPeriod`): whole-number years from 1800 to
+  2200, the first not after the last; a reason that is text of 1–500
+  characters once the spaces round it are trimmed; no field beside
+  `fromWaterYear`, `toWaterYear` and `reason`; and among the first 100
+  entries of the list (the rest are not read). Any other entry is ignored:
+  years that run backwards, aren't whole numbers or fall outside 1800–2200,
+  no reason (or only spaces, or a number in its place), a reason of 501
+  characters, an extra field, an entry that isn't an object. So is a range
+  that shares a year with a usable range listed before it (of two
+  overlapping ranges the one listed first is used; an ignored range holds
+  no year). The ranges left are used whatever their order. With none left
+  (an empty list too), or a setting that is neither `'all'` nor a list, the
+  run warns and fits the whole record, as `'all'`. The API refuses such a
+  list before it is saved; this is what a run does with one handed to it
+  directly (verify/ probes `chirps-fit-ranges-invalid-*` and
+  `chirps-fit-ranges-reason-500`).
+
 **When to split.** A break alone doesn't say which record changed.
 
 - **Split only when the step is real against its own uncertainty**: the
@@ -11888,7 +11929,18 @@ no land unit, or none draining through it (all borrowed, or beside it), so
 its fit could not move its own score (this covers the issue's "own zone has
 no units left"); and a **cycle** of borrowing ("the units above *G* borrow
 *H*'s parameters and the units above *H* borrow *G*'s, so neither can be
-fitted first: change one unit's Parameters from"). A cycle is not refused on
+fitted first: change one unit's Parameters from"). Each refusal is a
+`FitPlanRefusal`, an `Error` with the same message that also says which it
+is (`kind`), the locations it is about and `unitIds`, the land units whose
+Parameters from to change: on a cycle, for each location on it that waits
+for the next only because of borrowing, the units the next one borrows that
+drain to it (a location that waits for the next through a unit of the
+next one's own zone, one upstream of it, adds none, borrowed units above it
+or not, since no choice undoes that wait; a cycle always has a step made by
+borrowing alone, so it never carries no unit); for a location with no unit, or none
+draining through it, the units of its own zone borrowed elsewhere (none
+when no unit drains to it at all). The Calibration page marks those rows
+(ui.md § Settings & calibration). A cycle is not refused on
 save, since a run doesn't care. Each step notes when its record has fewer
 than 2 complete water years (95 % of a water year's days observed, outside
 the exclusions) or no dry → wet test (`zoneCoverageNotes`), and what it
@@ -12722,6 +12774,18 @@ the pragmatic EWR's split (Z); a Reserve rule table's requirement at a site
 `metM3 ÷ requiredM3` (met in full = 100 %) or `outflowM3 ÷ requiredM3`
 ([ui.md § EWR](./ui.md#ewr), *On the map*). New output only: no other figure
 changes. Runs before 1.116.0 have no field.
+
+**Checked on every saved run (engine ≥ 1.126.1, issue #973).** `checkUnitEwr`
+(§6 Verification, part of the `reports` self-check) redoes each unit's four
+figures from its own `ewr_cumulative`, `ewr_shortfall` and `outflow` columns.
+It was added after a unit's row came out with another unit's volumes under
+its own id on Node 24, rarely and so far only under a garbage-collection
+stress setting; the mechanism is not known ([engine-audit.md
+V2](./engine-audit.md#findings); ER-47 in
+[engine-errata.md](./engine-errata.md) flags the runs of 1.116.0 … 1.126.0).
+`unitEwrMet`'s day loop lives in its own function, `unitEwrOver`, as an
+empirical workaround: that form never failed under the stress. Keep it that
+way.
 
 ### 2.12 Allocations: modelled use vs registered volume (roadmap WP-3.10)
 
@@ -15114,6 +15178,7 @@ text:
 | `checkReliability` | Engine ≥ 0.32.0 (§2.11a, in `testing/invariants.ts`): every reliability and stress ratio is in [0, 1]; each farm's volumetric reliability equals the curtailment table's I ÷ H; time-based reliability is 1 exactly when no demand day in the window fell short; the months add up to the whole; each stress class matches its ratio. `checkDoubledCropAreas` also asserts that no farm's time-based, volumetric or annual reliability rises. |
 | `checkWaterAccount` | Engine ≥ 0.32.0 (§2.11b): the account closes to 10⁻¹⁰ of Σ\|terms\| in every water year and over the run, the years add up to the run, each year opens with the last year's closing storage, and 0 ≤ EWR met ≤ required. |
 | `checkSupplyAssurance` | Engine ≥ 1.34.0 (§2.11a, issue #192), per saved run: `summary.supplyAssurance` lists every farm and water user once, with its kind; each one's Σ demand, Σ supplied, demand days, met days and ratios over the reporting window, overall and per water-year month, are those of its own `demand` and `supplied` columns; and every cell of each node's stress grid, and of the system's (every node together), is Σ supplied ÷ Σ demand of those columns; and the water account's EWR rows (each site's required, met and days not met, per water year and over the run) follow from the site's own requirement (`ewr` at the outlet, `ewr_cumulative` at a gauge, a rule-table site's `ewr_rule` where it has one) and shortfall (`ewr_shortfall`, or `ewr_charge_shortfall` for a rule-table site). Read from the output's series, not from the code that built the summary; to 10⁻⁹ of Σ\|x\| (a sound run agrees to the bit). It is the guard for [engine-audit.md V1](./engine-audit.md#findings), a V8 miscompile that gave a node another node's sums under its own id. |
+| `checkUnitEwr` | Engine ≥ 1.126.1 (§2.11c, issue #973, engine-audit.md V2), per saved run, under the `reports` id: `summary.unitEwr` lists every farm and water user once, with its kind; each one's required, met and outflow volumes and days not met are Σ Z, Σ MIN(U, Z), Σ U and the days AA < 0 of its own `ewr_cumulative`, `ewr_shortfall` and `outflow` columns (float noise: 1e-9 of Σ\|x\|). It catches a unit carrying another unit's volumes under its own id, as the fault of engine-audit.md V2 left it. A run saved before 1.116.0 has no `unitEwr`: nothing to check. |
 | `checkAll` | `runModel`, all of the above, and determinism (a second run is identical). |
 
 **An independent cross-check (`verify/`, [verify/README.md](../verify/README.md)).**
@@ -15151,7 +15216,9 @@ difference (`verify/audit.ts`, api.md § Export). The formulas come from one
 expression tree that renders to Excel text and evaluates in the engine;
 `verify/audit.test.ts` holds them to `runModel` on every supported farm of
 random networks, and the parameters are resolved by the same helpers as
-`checkWorkings` (`verify/workings.ts`). A farm with a feature the formulas
+`checkWorkings` (`verify/workings.ts`). A dam's release rule (§2.7a item 3)
+is in the formulas (2026-12-25): X as written there, before irrigation, with
+G, P and U reading it. A farm with a feature the formulas
 don't carry yet is refused by name (docs/followups.md § Verification).
 
 **The ordering rule (engine ≥ 0.26.1).** Floating-point addition is not

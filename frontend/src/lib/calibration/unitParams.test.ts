@@ -2,7 +2,7 @@
 // and the fit plan's live refusal (a borrowing cycle, a location left with no unit draining through it).
 import { describe, expect, it } from 'vitest';
 import { defaultProjectSettings, newCalibrationZone, type NetworkNode, type ProjectSettings } from '@water-management/engine';
-import { locationChoices, unitParamsLine, unitParamsPlanError, unitParamsRows, withUnitParamsFrom } from './unitParams';
+import { locationChoices, unitParamsLine, unitParamsMarkedLine, unitParamsPlanRefusal, unitParamsRows, withUnitParamsFrom } from './unitParams';
 
 const node = (id: string, name: string, kind: NetworkNode['kind'], downstreamNodeId: string | null, areaKm2 = 0) => ({ id, name, kind, downstreamNodeId, areaKm2 }) as NetworkNode;
 /** The weir H (Farm A) and the kloof K (Farm C) drain to the outlet G, as Farm B does; P is a pump with no land. */
@@ -90,23 +90,46 @@ describe('withUnitParamsFrom', () => {
 	});
 });
 
-describe('unitParamsPlanError', () => {
+describe('unitParamsPlanRefusal', () => {
 	// A second unit above the weir and above the kloof, so borrowing one away leaves each location a unit of its own.
 	const more = [...nodes, node('A2', 'Farm A2', 'farm', 'H', 5), node('C2', 'Farm C2', 'farm', 'K', 5)];
 
 	it('is null when the fit can run, and when no location is ticked', () => {
-		expect(unitParamsPlanError(more, settings(), { C: 'H' })).toBeNull();
-		expect(unitParamsPlanError(nodes, settings({ calibrateAtOutlet: false, calibrationZones: [] }), null)).toBeNull();
+		expect(unitParamsPlanRefusal(more, settings(), { C: 'H' })).toBeNull();
+		expect(unitParamsPlanRefusal(nodes, settings({ calibrateAtOutlet: false, calibrationZones: [] }), null)).toBeNull();
 	});
 
-	it('names both gauges of a borrowing cycle', () => {
+	it('names both gauges of a borrowing cycle and carries the two units whose choices close it', () => {
 		// Farm A (above the weir) borrows the kloof's and Farm C (above the kloof) the weir's: each needs the other fitted first.
-		const e = unitParamsPlanError(more, settings(), { A: 'K', C: 'H' });
-		expect(e).toMatch(/^Fit automatically can’t run: the units above "(Weir|Kloof)" borrow "(Kloof|Weir)"'s parameters/);
-		expect(e).toContain('change one unit\'s Parameters from');
+		const e = unitParamsPlanRefusal(more, settings(), { A: 'K', C: 'H' })!;
+		expect(e.message).toMatch(/^Fit automatically can’t run: the units above "(Weir|Kloof)" borrow "(Kloof|Weir)"'s parameters/);
+		expect(e.message).toContain('change one unit\'s Parameters from');
+		expect(e.unitIds).toEqual(['A', 'C']);
 	});
 
-	it('refuses a location every unit of whose zone is borrowed away', () => {
-		expect(unitParamsPlanError(nodes, settings(), { C: 'H' })).toMatch(/^Fit automatically can’t run: the calibration location "Kloof" has no land unit in its group/);
+	it('refuses a location every unit of whose zone is borrowed away, carrying that unit', () => {
+		const e = unitParamsPlanRefusal(nodes, settings(), { C: 'H' })!;
+		expect(e.message).toMatch(/^Fit automatically can’t run: the calibration location "Kloof" has no land unit in its group/);
+		expect(e.unitIds).toEqual(['C']);
+	});
+
+	it('lets anything that isn’t the plan’s refusal throw', () => {
+		// A plain Error and a TypeError from inside the plan are bugs, not refusals: here a node whose area can't be read.
+		for (const bug of [new Error('a bug'), new TypeError('another')]) {
+			const broken = Object.defineProperty({ ...node('X', 'Broken farm', 'farm', 'G') }, 'areaKm2', {
+				get() {
+					throw bug;
+				}
+			}) as ReturnType<typeof node>;
+			expect(() => unitParamsPlanRefusal([...nodes, broken], settings(), { C: 'H' })).toThrow(bug);
+		}
+	});
+});
+
+describe('unitParamsMarkedLine', () => {
+	it('counts the marked rows, and is nothing with none', () => {
+		expect(unitParamsMarkedLine(0)).toBeNull();
+		expect(unitParamsMarkedLine(1)).toBe('1 choice behind this is marked in the table.');
+		expect(unitParamsMarkedLine(3)).toBe('3 choices behind this are marked in the table.');
 	});
 });

@@ -582,6 +582,42 @@ export interface ZoneFitPlanStep {
 }
 
 /**
+ * Which refusal a fit plan made: no location is ticked ('none'), a location's
+ * group has no land unit ('empty'), none of its group drains through it
+ * ('beside'), or the borrowing makes a cycle ('cycle').
+ */
+export type FitPlanRefusalKind = 'none' | 'empty' | 'beside' | 'cycle';
+
+/**
+ * A fit plan's refusal (locationFitPlan). An Error with the same message as
+ * before it had a class, so a caller that reads `message` reads what it did.
+ */
+export class FitPlanRefusal extends Error {
+	readonly kind: FitPlanRefusalKind;
+	/**
+	 * The land units whose settings.unitParamsFrom choice makes the refusal,
+	 * node-id order; changing one of them (a cycle) or giving one back (an
+	 * emptied location) is the way out. A cycle: for each location on it that
+	 * waits for the next only because of borrowing (no unit of the next one's
+	 * own zone drains to it), the units the next one borrows that drain to it;
+	 * never none (cycleRefusal). 'empty'
+	 * and 'beside': the units of the location's own zone that are borrowed
+	 * elsewhere. Empty when no choice is behind it ('none'; a location no unit
+	 * drains to).
+	 */
+	readonly unitIds: readonly string[];
+	/** The locations it is about (one, or the cycle's in order), in LocationKey form; none for 'none'. */
+	readonly locations: readonly LocationKey[];
+	constructor(kind: FitPlanRefusalKind, message: string, unitIds: readonly string[] = [], locations: readonly LocationKey[] = []) {
+		super(message);
+		this.name = 'FitPlanRefusal';
+		this.kind = kind;
+		this.unitIds = [...new Set(unitIds)].sort(cmp);
+		this.locations = [...locations];
+	}
+}
+
+/**
  * The fit order of the ticked locations (docs/model.md §2.10n), a dependency
  * order: L depends on the group of every land unit draining to L's node
  * (every unit for the outlet), but its own and the settings.gr4j units'.
@@ -589,7 +625,8 @@ export interface ZoneFitPlanStep {
  * with more ticked locations below first, then name, then id. Throws, before
  * any step runs, when no location is ticked, a group has no unit draining
  * through its location (its score couldn't move with its parameters), or the
- * borrowing makes a cycle.
+ * borrowing makes a cycle. Every refusal is a FitPlanRefusal, which says which
+ * one it is and the land units whose Parameters from to change.
  */
 export function locationFitPlan(input: ModelInput): ZoneFitPlanStep[] {
 	const nodes = input.model.nodes;
@@ -599,20 +636,31 @@ export function locationFitPlan(input: ModelInput): ZoneFitPlanStep[] {
 	const outlet = outletNode(nodes);
 	if (!a) {
 		if (settings.calibrateAtOutlet === true && outlet) return [{ zoneNodeId: null, name: outlet.name, units: landUnitsOf(nodes), borrowed: [], deps: [], headline: true }];
-		throw new Error('no calibration location is ticked: tick Calibrate here at the outlet or at a gauge (Calibration → Calibration record), or run on the catchment parameters without a fit');
+		throw new FitPlanRefusal('none', 'no calibration location is ticked: tick Calibrate here at the outlet or at a gauge (Calibration → Calibration record), or run on the catchment parameters without a fit');
 	}
 	const byId = new Map(nodes.map((n) => [n.id, n]));
 	const groupOf = new Map<string, LocationKey>();
 	for (const l of a.locations) for (const u of l.units) groupOf.set(u, l.key);
 	const drainsTo = (u: string, node: string) => pathDown(byId, u).includes(node);
+	// The units of a location's own zone that a choice sends elsewhere: what emptied it.
+	const borrowedAway = (l: ResolvedLocation): string[] => {
+		const own = resolveLocations(nodes, { ...settings, unitParamsFrom: null }, base, [])?.paramSource ?? {};
+		return Object.keys(a.paramSource).filter((u) => a.paramSource[u]!.how === 'assigned' && own[u]?.how === 'zone' && own[u]!.from === l.key);
+	};
 	for (const l of a.locations) {
 		if (!l.units.length)
-			throw new Error(
-				`the calibration location "${l.name}" has no land unit in its group (none drains to it that isn't in a location further up or borrowed elsewhere): untick it, or give it units`
+			throw new FitPlanRefusal(
+				'empty',
+				`the calibration location "${l.name}" has no land unit in its group (none drains to it that isn't in a location further up or borrowed elsewhere): untick it, or give it units`,
+				borrowedAway(l),
+				[l.key]
 			);
 		if (!l.units.some((u) => drainsTo(u, l.nodeId)))
-			throw new Error(
-				`none of the land units in the group of "${l.name}" drains through it (they are all borrowed or beside it), so its fit could not move its own score: untick it, or change a unit's Parameters from`
+			throw new FitPlanRefusal(
+				'beside',
+				`none of the land units in the group of "${l.name}" drains through it (they are all borrowed or beside it), so its fit could not move its own score: untick it, or change a unit's Parameters from`,
+				borrowedAway(l),
+				[l.key]
 			);
 	}
 	const key = (k: LocationKey) => (k === null ? '\u0000outlet' : k);
@@ -628,7 +676,7 @@ export function locationFitPlan(input: ModelInput): ZoneFitPlanStep[] {
 	while (left.length) {
 		// a.locations is the priority order (headline last, upstream first): the first ready one goes next.
 		const i = left.findIndex((l) => [...deps.get(key(l.key))!].every((d) => done.has(key(d))));
-		if (i < 0) throw new Error(cycleText(left, deps, key));
+		if (i < 0) throw cycleRefusal(left, deps, key, drainsTo);
 		const [l] = left.splice(i, 1);
 		order.push(l!);
 		done.add(key(l!.key));
@@ -643,8 +691,23 @@ export function locationFitPlan(input: ModelInput): ZoneFitPlanStep[] {
 	}));
 }
 
-/** The refusal of a borrowing cycle, naming the locations on it. */
-function cycleText(left: readonly ResolvedLocation[], deps: ReadonlyMap<string, ReadonlySet<LocationKey>>, key: (k: LocationKey) => string): string {
+/**
+ * The refusal of a borrowing cycle, naming the locations on it and carrying the units whose choices close it. Each
+ * location on the cycle waits for the next because a unit of the next one's group drains to it. Where one of those
+ * units is the next one's own (not borrowed), the wait stands whatever is borrowed, so that step carries no unit;
+ * where they are all borrowed, the borrowing is the step, and it carries them.
+ *
+ * A cycle always carries a unit. A unit of a location's own zone that drains to another location passes its own
+ * location first, so a step made by an own unit goes from a location to one strictly upstream of it; a cycle of
+ * such steps alone would put a location upstream of itself, which a network that drains one way can't. So a step of
+ * the cycle is made by borrowing alone, and it has a borrowed unit, or it wouldn't be a step.
+ */
+function cycleRefusal(
+	left: readonly ResolvedLocation[],
+	deps: ReadonlyMap<string, ReadonlySet<LocationKey>>,
+	key: (k: LocationKey) => string,
+	drainsTo: (unit: string, node: string) => boolean
+): FitPlanRefusal {
 	const byKey = new Map(left.map((l) => [key(l.key), l]));
 	// Walk unmet dependencies from the first stuck location until one repeats: that stretch is a cycle.
 	const seen: string[] = [];
@@ -655,8 +718,23 @@ function cycleText(left: readonly ResolvedLocation[], deps: ReadonlyMap<string, 
 		if (next === undefined) break;
 		cur = next;
 	}
-	const cycle = seen.slice(Math.max(0, seen.indexOf(cur))).map((k) => byKey.get(k)!.name);
-	if (cycle.length === 2)
-		return `the units above "${cycle[0]}" borrow "${cycle[1]}"'s parameters and the units above "${cycle[1]}" borrow "${cycle[0]}"'s, so neither can be fitted first: change one unit's Parameters from`;
-	return `the calibration locations ${cycle.map((n) => `"${n}"`).join(' → ')} each need another's parameters fitted first (a unit above each borrows from the next), so none can be fitted first: change one unit's Parameters from`;
+	const on = seen.slice(Math.max(0, seen.indexOf(cur))).map((k) => byKey.get(k)!);
+	// Each location waits for the next (the last for the first). The next one's borrowed units above it are why,
+	// unless a unit of the next one's own is above it too: then no choice undoes that wait.
+	const units = on.flatMap((l, i) => {
+		const next = on[(i + 1) % on.length]!;
+		const lent = new Set(next.borrowed);
+		return next.units.some((u) => !lent.has(u) && drainsTo(u, l.nodeId)) ? [] : next.borrowed.filter((u) => drainsTo(u, l.nodeId));
+	});
+	const cycle = on.map((l) => l.name);
+	const text =
+		cycle.length === 2
+			? `the units above "${cycle[0]}" borrow "${cycle[1]}"'s parameters and the units above "${cycle[1]}" borrow "${cycle[0]}"'s, so neither can be fitted first: change one unit's Parameters from`
+			: `the calibration locations ${cycle.map((n) => `"${n}"`).join(' → ')} each need another's parameters fitted first (a unit above each borrows from the next), so none can be fitted first: change one unit's Parameters from`;
+	return new FitPlanRefusal(
+		'cycle',
+		text,
+		units,
+		on.map((l) => l.key)
+	);
 }

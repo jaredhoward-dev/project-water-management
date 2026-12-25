@@ -51,6 +51,9 @@ Every job that fetches from an upstream:
       ones;
 - [ ] has at most 1–2 requests in flight and makes about 1 request a second;
 - [ ] honours `Retry-After`;
+- [ ] retries a connection that could not be opened (a reset, a timeout)
+      only a few times, backing off and never past the run's time, then
+      leaves the rest to the next run; never retries a certificate error;
 - [ ] on a **403, stops the run and alerts**, and never retries.
 
 ## How to read and keep the register
@@ -1808,12 +1811,26 @@ refreshed in a PR.
   that isn't a lower-case domain and a change of more than ±20 % in the
   number of domains, and rewrites the file's header (commit, its date, the
   fetch date, the count, the SHA-256). When the list moved, the workflow
-  opens a PR on `chore/disposable-domains-<sha7>` and starts CI on it by
-  dispatch (a PR opened with `GITHUB_TOKEN` starts no `pull_request` run);
-  the operator reviews and merges. A refusal fails the run for the operator
-  to read upstream's history and rerun with a larger `max_change`. Needs
-  the repo setting "Allow GitHub Actions to create and approve pull
-  requests". Fallback: the committed copy, which keeps working when
+  pushes it to `chore/disposable-domains-<sha7>` and opens one issue
+  labelled `disposable-domains` (or updates the open one, never a second)
+  with the counts, the upstream commit and a link that opens the PR with its
+  title and text filled in (`scripts/ci/disposable_domains_publish.mjs`,
+  tests beside it). It opens no PR itself: the repo setting "Allow GitHub
+  Actions to create and approve pull requests" is off and the workflow
+  doesn't depend on it, and a PR opened by a person gets CI, which one
+  opened with `GITHUB_TOKEN` would not. The operator opens the PR from the
+  link, reviews and merges, which closes the issue; closing that issue as
+  not planned instead turns that upstream commit down, and later runs skip
+  it (read from a `refresh-commit` marker line only that issue carries, so
+  closing a failure report declines nothing). A rerun finds the branch already on origin with the same list and
+  reports it in the same issue (nothing is force-pushed); refresh branches
+  of older upstream commits are listed there for deletion. Nothing moved:
+  no branch and no issue, and an open issue is closed, unless the run was
+  pinned to a `ref` other than upstream's `main`, which doesn't show that
+  our `main` holds the newest list. A refusal (read
+  upstream's history, then rerun with a larger `max_change`), an
+  unreachable upstream or a refused push fails the run and is written to
+  the issue. Fallback: the committed copy, which keeps working when
   upstream is gone.
 - **Owner:** the operator.
 

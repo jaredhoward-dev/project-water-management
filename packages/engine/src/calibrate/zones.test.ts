@@ -2,6 +2,7 @@
 // docs/model.md §2.10n): each ticked gauge's land units on their own GR4J
 // parameters, fitted upstream first.
 import { describe, expect, it } from 'vitest';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 import { toEpochDay } from '../calendar';
 import { gaugeSeriesKey, type Gr4jSettings, type ModelInput, type NetworkNode } from '../project';
 import { mergeSettings } from '../prepare';
@@ -306,7 +307,7 @@ describe('the stepwise fit', () => {
 		for (const t of pb.scoredDays) expect(a[t]).toBeCloseTo(pb.observed[t]!, 6);
 	});
 
-	it('recovers each zone’s true parameters, upstream first, and applies them as one', { timeout: 120_000 }, () => {
+	it('recovers each zone’s true parameters, upstream first, and applies them as one', { timeout: 120_000 * COVERAGE_SLOWDOWN }, () => {
 		const input = withZones(network(), [zone('H')]);
 		const r = calibrateStepwise(input, { budget: 1200, validate: false, seed: 3 });
 		expect(r.cancelled).toBe(false);

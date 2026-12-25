@@ -2143,7 +2143,15 @@ Interaction details that bit:
   `.btn[aria-disabled='true']` in `app.css` dims it as `:disabled` does) and
   have its handler ignore the press; keep `disabled` for a reason that holds
   before the press (an empty required field). Test it with `toBeFocused()`
-  after the action (`runs-record-actions.spec.ts`, issue #586). Choose
+  after the action (`runs-record-actions.spec.ts`, issue #586). The other
+  side of it in a spec: such a button takes focus and drops the press
+  without a sound, and the action's message can show before its buttons
+  are back (the Data feeds panel says "Fetch queued", then re-reads its
+  list, and only then clears the busy state). So a message is not the
+  signal that the next press will land: before pressing a second button,
+  wait for `toHaveAttribute('aria-disabled', 'false')` on it
+  (`data-feeds.spec.ts`; an Enter on Remove in that gap opened no
+  confirmation and failed a main run). Choose
   sections' Reset to default, which has nothing left to reset once pressed,
   is the same (`own-sections.spec.ts`). Where the next step is a field, send
   the focus there instead: the fresh-code dialog's "Email me a code instead"

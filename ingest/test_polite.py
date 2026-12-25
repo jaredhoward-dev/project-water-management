@@ -1,4 +1,4 @@
-"""polite.py: pacing, conditional GET, Retry-After and the 403 stop, all offline.
+"""polite.py: pacing, conditional GET, Retry-After, the 403 stop and a connection that can't be opened, all offline.
 
     ingest/.venv/bin/python -m unittest discover -s ingest
 """
@@ -6,6 +6,8 @@
 import email.message
 import http.client
 import io
+import socket
+import ssl
 import sys
 import tempfile
 import unittest
@@ -46,7 +48,8 @@ class BrokenResponse(FakeResponse):
 
 
 class FakeServer:
-    """An opener answering from a script of responses: bytes, (status, headers) or an int status."""
+    """An opener answering from a script: a FakeResponse, (status, headers), an int status, or an
+    exception to raise in place of any response (a connection that could not be opened)."""
 
     def __init__(self, *script):
         self.script = list(script)
@@ -57,6 +60,8 @@ class FakeServer:
         nxt = self.script.pop(0)
         if isinstance(nxt, FakeResponse):
             return nxt
+        if isinstance(nxt, BaseException):
+            raise nxt
         status, hdrs = nxt if isinstance(nxt, tuple) else (nxt, {})
         raise urllib.error.HTTPError(req.full_url, status, "x", headers(**hdrs), io.BytesIO(b""))
 
@@ -342,6 +347,155 @@ class Truncation(unittest.TestCase):
     def test_unreadable_content_length_is_ignored(self):
         self.assertIsNone(polite.expected_length(headers(Content_Length="ten")))
         self.assertEqual(polite.expected_length(headers(Content_Length="10", Content_Encoding="identity")), 10)
+
+
+def reset():
+    """What urlopen raised in production (2026-12-10): the reset wrapped in a URLError."""
+    return urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+
+
+def bad_certificate():
+    return ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate")
+
+
+class ConnectFailures(unittest.TestCase):
+    """No response at all: the connection was not opened, or went away before the status line."""
+
+    OK = b"0123456789"
+
+    def test_a_failure_to_connect_is_retried_then_succeeds(self):
+        transient = (
+            reset(),
+            ConnectionResetError(104, "Connection reset by peer"),
+            urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")),
+            urllib.error.URLError(TimeoutError("timed out")),
+            TimeoutError("The read operation timed out"),
+            socket.timeout("timed out"),
+            http.client.RemoteDisconnected("Remote end closed connection without response"),
+            urllib.error.URLError(ssl.SSLEOFError(8, "EOF occurred in violation of protocol")),
+            ssl.SSLZeroReturnError(6, "TLS/SSL connection has been closed (EOF)"),
+            urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")),
+        )
+        for error in transient:
+            inner = getattr(error, "reason", error)
+            with self.subTest(error=f"{type(error).__name__}({type(inner).__name__})"):
+                server = FakeServer(error, FakeResponse(self.OK, Content_Length="10"))
+                c, t = client(server)
+                with self.assertLogs("ingest", level="WARNING") as logs:
+                    r = c.get("https://x/f", etag='"e"', byte_range=(0, 9))
+                self.assertEqual((r.body, len(server.requests), c.requests), (self.OK, 2, 2))
+                self.assertEqual(t.slept, [30.0])  # the body errors' backoff; the pacing interval is inside it
+                self.assertEqual([m.getMessage() for m in logs.records], [f"https://x/f could not be reached (attempt 1 of 4): {type(inner).__name__}: {inner}"])
+                self.assertEqual(server.requests[1].get_header("If-none-match"), '"e"')
+                self.assertEqual(server.requests[1].get_header("Range"), "bytes=0-9")
+
+    def test_persistent_failures_end_as_retry_later_after_max_retries(self):
+        server = FakeServer(*(reset() for _ in range(9)))
+        c, t = client(server)
+        with self.assertLogs("ingest", level="WARNING") as logs, self.assertRaises(polite.RetryLater) as cm:
+            c.get("https://x/f")
+        self.assertEqual(len(server.requests), 4)  # the first and max_retries more, never a fifth
+        self.assertEqual(t.slept, [30.0, 60.0, 120.0])
+        self.assertIs(type(cm.exception), polite.RetryLater)  # the name the backfill state machine retries
+        self.assertEqual(str(cm.exception), "https://x/f could still not be reached after 3 retries (ConnectionResetError: [Errno 104] Connection reset by peer)")
+        self.assertIsInstance(cm.exception.__cause__, urllib.error.URLError)
+        self.assertEqual(len(logs.records), 4)
+        self.assertIn("attempt 4 of 4", logs.records[-1].getMessage())
+
+    def test_the_wait_is_bounded_by_the_time_left(self):
+        asked = []
+
+        def may_retry(wait):
+            asked.append(wait)
+            return wait <= 150
+
+        server = FakeServer(reset(), reset(), FakeResponse(self.OK))
+        c, t = client(server, may_retry=may_retry)
+        with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater) as cm:
+            c.get("https://x/f")
+        # Asked for the wait and one request timeout (120 s): the retry may hang that long too. The 60 s wait was never started.
+        self.assertEqual((asked, t.slept, len(server.requests)), ([150.0, 180.0], [30.0], 2))
+        self.assertIn("no time left in this invocation to wait 60 s and ask again (up to 120 s)", str(cm.exception))
+
+    def test_a_host_that_hangs_on_connect_ends_before_the_time_is_spent(self):
+        # 400 s of invocation left, 90 s kept for writing: every request hangs for the whole 120 s timeout.
+        t = FakeTime()
+        start, total, reserve = t.now, 400.0, 90.0
+        requests = []
+
+        def hangs(req, timeout=None):
+            requests.append(req)
+            t.now += timeout
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        def may_retry(wait):
+            return total - (t.now - start) - wait >= reserve
+
+        c, _ = client(hangs, t, may_retry=may_retry)
+        with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater):
+            c.get("https://x/f")
+        self.assertEqual((len(requests), t.slept), (2, [30.0]))  # a third request could have ended at 450 s
+        self.assertLessEqual(t.now - start, total - reserve)
+
+    def test_a_backoff_over_max_wait_gives_up(self):
+        server = FakeServer(reset(), FakeResponse(self.OK))
+        c, t = client(server, default_backoff=600, max_wait=300)
+        with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater):
+            c.get("https://x/f")
+        self.assertEqual((t.slept, len(server.requests)), ([], 1))
+
+    def test_it_backs_off_like_a_body_that_ended_early_and_stays_paced(self):
+        server = FakeServer(reset(), reset(), FakeResponse(self.OK))
+        c, t = client(server, truncated_backoff=0.0, default_backoff=30.0)
+        with self.assertLogs("ingest", level="WARNING"):
+            c.get("https://x/f")
+        self.assertEqual(t.slept, [0.0, 1.0, 0.0, 1.0])  # no backoff configured: still one request a second
+
+    def test_the_retries_are_one_budget_with_429s_and_short_bodies(self):
+        server = FakeServer(reset(), 503, FakeResponse(b"0", Content_Length="2"), reset(), FakeResponse(self.OK))
+        c, _ = client(server, default_backoff=1)
+        with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater):
+            c.get("https://x/f")
+        self.assertEqual(len(server.requests), 4)
+
+    def test_a_403_after_a_reset_still_stops_at_once(self):
+        server = FakeServer(reset(), 403, FakeResponse(self.OK))
+        c, t = client(server)
+        with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.StopRun):
+            c.get("https://x/f")
+        self.assertEqual((len(server.requests), t.slept), (2, [30.0]))
+
+    def test_a_certificate_error_is_never_retried(self):
+        for error in (urllib.error.URLError(bad_certificate()), bad_certificate()):
+            with self.subTest(error=type(error).__name__):
+                server = FakeServer(error, FakeResponse(self.OK))
+                c, t = client(server)
+                with self.assertNoLogs("ingest", level="WARNING"), self.assertRaises(type(error)) as cm:
+                    c.get("https://x/f")
+                self.assertIs(cm.exception, error)  # as urlopen raised it, not a RetryLater
+                self.assertEqual((len(server.requests), t.slept), (1, []))
+
+    def test_what_a_retry_cannot_fix_is_raised_as_before(self):
+        lasting = (
+            urllib.error.URLError(ssl.SSLError(1, "[SSL: TLSV1_ALERT_PROTOCOL_VERSION] tlsv1 alert protocol version")),
+            urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "Name or service not known")),
+            urllib.error.URLError("unknown url type: ftp"),
+            urllib.error.URLError(OSError(101, "Network is unreachable")),
+            OSError(28, "No space left on device"),
+        )
+        for error in lasting:
+            with self.subTest(error=str(error)):
+                server = FakeServer(error, FakeResponse(self.OK))
+                c, t = client(server)
+                with self.assertRaises(type(error)) as cm:
+                    c.get("https://x/f")
+                self.assertIs(cm.exception, error)
+                self.assertNotIsInstance(cm.exception, polite.RetryLater)
+                self.assertEqual((len(server.requests), t.slept), (1, []))
+
+    def test_an_http_error_is_never_a_connect_failure(self):
+        self.assertIsNone(polite.connect_failure(urllib.error.HTTPError("https://x/f", 500, "x", headers(), io.BytesIO(b""))))
+        self.assertEqual(polite.connect_failure(reset()), "ConnectionResetError: [Errno 104] Connection reset by peer")
 
 
 class PacingAcrossRetries(unittest.TestCase):

@@ -1286,7 +1286,8 @@ are #641's checklist. Open items from building it:
       round 9's merge: `disposable`, nothing claimed); ~~(3) the list's monthly refresh is by hand~~ (done in round 10:
       `.github/workflows/disposable-domains.yml` runs `pnpm
       gen:disposable-domains` monthly, refuses a size change past ±20 %,
-      and opens a PR; data-sources.md § disposable-email-domains);
+      and, since it may not open a PR itself, pushes a branch and opens an
+      issue that links to one; data-sources.md § disposable-email-domains);
       ~~(4) the abuse report's "disposable rejections" count~~ (done in
       round 10: each refusal is logged with no address and counted per SAST
       day in `email_gate_refusal`, 348; billing.md § Metrics and the abuse
@@ -3185,14 +3186,18 @@ Still open:
   Network rings it. Durable fix: a dashed line layer in `mapStyle.ts` keyed on
   a `marker` property `overlayData` passes from `zoneFills`. Trigger: a
   hydrologist reading the map alone (the key closed) misses a borrowed unit.
-- **The fit's refusal doesn't point at a row.** Parameters from shows
-  `locationFitPlan`'s refusal (a borrowing cycle, a location left with no
-  unit draining through it) above the table, naming the locations but not
-  which units' choices to change. Durable fix: the engine's plan returns the
-  units involved (the borrowed units of the locations on the cycle, or of the
-  emptied group) beside the message, and the table marks those rows
-  `aria-invalid`. Trigger: a catchment with more than a handful of borrowed
-  units, where finding the culprits by hand is slow.
+- ✅ **The fit's refusal points at its rows** (2026-12-25). `locationFitPlan`
+  throws a `FitPlanRefusal` (an `Error` with the same message) carrying which
+  refusal it is, its locations and `unitIds`: on a borrowing cycle, for each
+  location on it that waits for the next only because of borrowing, the
+  units the next one borrows that drain to it (never none); for a location
+  left with no unit, or none draining through it, the units of its own zone
+  borrowed elsewhere. Parameters from marks those rows (the select
+  `aria-invalid`, described by the refusal, with a line in words under it),
+  the refusal counts them and a button in it opens the fold and focuses the
+  first (`unitParams.ts` `unitParamsPlanRefusal`, `UnitParamsTable.svelte`).
+  No model output changed, so no engine version bump. The button's focus
+  move has no test (server-rendered component tests only).
 
 ## Verification
 
@@ -3389,13 +3394,32 @@ Still open:
       user's fixed restriction % and a new dam's first filling; the
       scenario-only EWR trigger and snapshot resumes stay out), agreeing
       with `runModel`; the points the docs left open written into §2.7i.
+      **Done (2026-12-25, engine 1.126.0):** CHIRPS fit ranges (§2.4b
+      *Fit period and per-range factors*): one set of factors per listed
+      range, the range's pooled factor then the fit over all the ranges
+      together for a short month, years outside every range in no fit and
+      filled from the nearer range; in 43 of 200 random networks and 105
+      of 200 dense ones, with 23 probes and 21 mutants, agreeing with
+      `runModel` (no engine change). The points the docs left open (how
+      near a range is, the all-ranges factor when that fit is short too,
+      the accumulation check reading the day's own range, and a run
+      ignoring a range the API would refuse, the whole record when none is
+      left) were settled from its outputs and written into §2.4b.
+      `unsupported()` now refuses `settings.gapRain` (gap-filling products).
+      **Open, found by a wider sample (dense seed 3021,
+      `generate.random_input(3021, True)`):** the summary's
+      `allocations.limitBound` differs for one unit (water year 2001: 179
+      volume-bound days in the Python, 32 in the engine; every daily column
+      agrees), with or without a listed fit range. Not yet known whether
+      the engine departs from §2.12a or the Python reads it wrongly; CI's
+      sweep (seeds 1–200) does not reach it.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
       (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
-      areal correction (§2.4g), CHIRPS fit ranges (§2.4b), the CHIRPS
+      areal correction (§2.4g), the CHIRPS
       quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d), the
       non-default data-quality limits (§2.10a), scenario ops other than
       `climate.delta`, the outlook-only settings and the pinned factors.
-      Suggested next slice: rain-source periods and CHIRPS fit ranges. **Trigger:** the
+      Suggested next slice: rain-source periods. **Trigger:** the
       next engine change to any of these features (its PR adds that feature
       to `verify/` first, so the change lands against an independent
       reading), #258 merging (drought restrictions), or before the first
@@ -3871,15 +3895,23 @@ Still open:
       the client catchment run and the hydrologist persona review confirm it's
       wanted.
 - [ ] **Audit workbook: the farms it refuses today** (from issue #68). The
-      workbook names and refuses a farm with boreholes, a release rule, a
-      river pump, river off-takes, demand objects, priority users downstream,
-      an allocation cap, a storage reset, a survey curve, a daily A-pan
-      series on a dam, or a dam capacity that changes over the run (sediment,
-      an in-service date), since its formulas carry the b023 core only. It also
+      workbook names and refuses a farm with boreholes, a river pump, river
+      off-takes, demand objects, priority users downstream, an allocation
+      cap, a storage reset, a survey curve, a daily A-pan series on a dam, or
+      a dam capacity that changes over the run (sediment, an in-service
+      date), since its formulas carry the b023 core and the dam release rule
+      only. The code refuses more than this list names: also a hands-off
+      flow, River to dam by month, a drought restriction rule, base-flow loss
+      or gain, a crop supply table that splits the crops, crops supplied from
+      or to another unit's dam, and river abstractions beside the dam.
+      **Release rule done 2026-12-25**: pass inflow and fixed, the
+      release X as a formula before irrigation (the month's amount an input
+      column, the outlet a parameter), G, P and U reading it; the
+      random-network test audits farms of both rules. It also
       takes gross demand, the effective rain used and the open-water
       evaporation depth as values (headed "From the run"). Durable fix:
       grow `farmAuditPlan` feature by feature (the checkWorkings replay is the
-      reference for each: release, then the river pump and boreholes, then
+      reference for each: next the river pump and boreholes, then
       off-takes and demand objects), recompute gross demand from the crops
       sheet and the soil-water store from `rain_final` as `checkSoilWater`
       does, put the lake factor and the monthly A-pan on the Parameters sheet

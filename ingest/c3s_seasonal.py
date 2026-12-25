@@ -805,6 +805,7 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
         return lag
 
     try:
+        budget = chirps_final.Budget(context, COLLECT_RESERVE_S)
         if cds is None:
             if live:
                 cds = cdsjob.LazyLiveCds(
@@ -812,11 +813,12 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
                         cdsjob.read_cds_key(os.environ.get("CDS_KEY_SECRET_ARN", ""), secrets_client, PRODUCT, RUNBOOK),
                         contact=os.environ.get("INGEST_CONTACT"),
                         request_month=request_key,
+                        may_retry=budget.allows,
                     )
                 )
             else:
                 cds = _fake(os.environ.get("INGEST_FIXTURE_VARIANT") or None, today_d)
-        r = Run(cds=cds, budget=chirps_final.Budget(context, COLLECT_RESERVE_S), today=today_d, clock=clock)
+        r = Run(cds=cds, budget=budget, today=today_d, clock=clock)
         out = run(mirror, ev["mode"], ev, r)
     except lease.MirrorBusy as e:
         lag = publish()

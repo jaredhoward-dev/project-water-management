@@ -16,6 +16,7 @@ import { riverShortKey, riverSourcesOf, riverTakeKey } from './network/riverSour
 import { RESTRICTION_SERIES, restrictedObjectDemand, restrictionCutKey } from './network/restriction';
 import { basicNeedsM3Day } from './network/demandObjects';
 import type { DemandPart } from './project';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 describe('engine invariants on random networks', () => {
 	// The random soak itself (checkAll on FUZZ_CASES seeds, GR4J) is
@@ -528,7 +529,7 @@ describe.skipIf(!dataDir)('engine invariants on the client catchment (needs data
 		for (const seed of [1, 2, 3]) expect(checkAll(input, seed)).toBeNull();
 		const gr4j = { ...input, settings: { ...input.settings, runoffModel: 'gr4j' as const } };
 		expect(checkAll(gr4j, 1)).toBeNull();
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('calibration statistic identities', () => {

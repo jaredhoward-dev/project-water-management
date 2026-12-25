@@ -135,6 +135,151 @@ def low_vs_chirps_median() -> dict:
     return {"settings": _settings(), "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []}, "series": series}
 
 
+def chirps_fit_ranges(kind: str = "nearest") -> dict:
+    """Listed CHIRPS fit ranges (model.md §2.4b *Fit period*). Thirteen water
+    years from 1 October 2008, the catchment / CHIRPS ratio stepping up 0.05
+    a year from 0.8 (and a little by month), so each range's factors differ
+    and a gap filled from the wrong range shows. Every year has blank days
+    early in January (a month with its own factor in a four-year range) and
+    a blank fortnight in March (short of 90 shared days there, so the
+    range's pooled factor).
+
+    - `nearest`: ranges 2016–2019 and 2009–2012, listed later first. 2008
+      takes the first range; 2013 the earlier (one year off against three),
+      2015 the later, and 2014, two years from each, the later; 2020 the
+      later.
+    - `record`: the record runs on to 15 November 2021 and a third range
+      holds 2021 alone: 46 shared days, too few for its own or its pooled
+      factor, so each month takes its factor over the three ranges together.
+      2020, a year from 2019 and from 2021, takes the 2021 range's.
+    - `record-pooled`: ranges 2009 and 2021 alone. All the ranges together
+      have under 90 shared days in every month, so the 2021 range's months
+      take the pooled factor over the ranges together.
+    - `short`: the 2021 range alone: no factor anywhere, so CHIRPS is raw.
+    - `off-record`: one range of years the record doesn't reach (1990–1991):
+      no factor, and every gap takes that range's nothing (raw CHIRPS).
+    - `empty`, `backwards`, `no-reason`, `blank-reason`, `fractional`: lists
+      with no usable range (none; 2012 to 2009; a reason of "" or of spaces;
+      a year of 2009.5): the whole record is fitted, as `'all'`.
+    - `overlap`, `overlap-later-first`: 2009–2012 and 2012–2015 share 2012;
+      the one listed second is ignored, so the other's factors fill every
+      year.
+    - `mixed`: a backwards range, 2016–2019 and a range without a reason:
+      2016–2019 alone is used.
+    - `year-low`, `year-high`, `long-reason`, `reason-not-text`,
+      `unknown-field`, `not-an-object`, `unknown-mode`: more lists with no
+      usable range, each by one of the API's limits (api.md: years
+      1800–2200, a reason of 1–500 characters, no other field): 1700–1750;
+      2009–2201; a reason of 501 characters; a reason that is the number 7;
+      a range with a `note` beside its three fields; an entry that is a
+      number; the setting a word that isn't `all`. The whole record is
+      fitted.
+    - `reason-500`: 2009–2012 with a reason of exactly 500 characters (and
+      spaces round it), which is usable.
+    - `over-100`: 100 backwards ranges, then 2009–2012: only the first 100
+      entries are read, so none is usable and the whole record is fitted."""
+    start = dt.date(2008, 10, 1)
+    end = dt.date(2021, 11, 15) if kind in ("record", "record-pooled", "short") else dt.date(2021, 9, 30)
+    days = (end - start).days + 1
+    catch: list = []
+    ch: list = []
+    for k in range(days):
+        d = start + dt.timedelta(days=k)
+        wy = d.year if d.month >= 10 else d.year - 1
+        r = (0.8 + 0.05 * (wy - 2008)) * (1 + 0.05 * (d.month % 4))
+        c = 2.0 + (k % 5)
+        blank = (d.month == 1 and d.day <= 3) or (d.month == 3 and d.day <= 14) or (d.month == 11 and d.day in (5, 6))
+        catch.append(None if blank else c)
+        ch.append(round(c / r, 3))
+
+    def rg(a, b, reason="invented network change"):
+        return {"fromWaterYear": a, "toWaterYear": b, "reason": reason}
+
+    ranges = {
+        "nearest": [rg(2016, 2019), rg(2009, 2012)],
+        "record": [rg(2016, 2019), rg(2021, 2021), rg(2009, 2012)],
+        "record-pooled": [rg(2009, 2009), rg(2021, 2021)],
+        "short": [rg(2021, 2021)],
+        "off-record": [rg(1990, 1991)],
+        "empty": [],
+        "overlap": [rg(2009, 2012), rg(2012, 2015)],
+        "overlap-later-first": [rg(2012, 2015), rg(2009, 2012)],
+        "backwards": [rg(2012, 2009)],
+        "no-reason": [rg(2009, 2012, "")],
+        "blank-reason": [rg(2009, 2012, "  ")],
+        "fractional": [rg(2009.5, 2012)],
+        "mixed": [rg(2012, 2009), rg(2016, 2019), rg(2009, 2012, "")],
+        "year-low": [rg(1700, 1750)],
+        "year-high": [rg(2009, 2201)],
+        "long-reason": [rg(2009, 2012, "x" * 501)],
+        "reason-500": [rg(2009, 2012, "  " + "x" * 500 + "  ")],
+        "reason-not-text": [rg(2009, 2012, 7)],
+        "unknown-field": [{**rg(2009, 2012), "note": "invented"}],
+        "not-an-object": [7],
+        "unknown-mode": "ranges",
+        "over-100": [rg(2012, 2009)] * 100 + [rg(2009, 2012)],
+    }[kind]
+    nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
+    series = {
+        "rain_catchment_mm": {"startDate": start.isoformat(), "values": catch},
+        "rain_chirps_mm": {"startDate": start.isoformat(), "values": ch},
+    }
+    return {
+        "settings": _settings(chirpsFitPeriod=ranges),
+        "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []},
+        "series": series,
+    }
+
+
+def chirps_fit_ranges_accumulation() -> dict:
+    """The accumulation check (§2.4d) reads CHIRPS × the day's own range's
+    factors. Water years 2010–2011 read 0.6 × CHIRPS and 2012–2013 3 ×, one
+    range each (two years, so every month takes its range's pooled factor);
+    over the whole record the ratio is about 1.8. On 10 February 2013 a
+    50 mm reading follows five blank days on which CHIRPS read 2.5 mm a day
+    (0 on the day before, the day and the day after). Over the run's first
+    four days that is 10 mm of CHIRPS: 30 mm at the range's 3 ×, which is
+    half the reading or more, so it is an accumulation and is spread;
+    18 mm at the whole record's 1.8 ×, which is not, and the 50 mm would
+    stay on its day."""
+    start = dt.date(2010, 10, 1)
+    end = dt.date(2014, 9, 30)
+    reading = dt.date(2013, 2, 10)
+    catch: list = []
+    ch: list = []
+    for k in range((end - start).days + 1):
+        d = start + dt.timedelta(days=k)
+        wy = d.year if d.month >= 10 else d.year - 1
+        h = 2.0 + (k % 5)
+        back = (reading - d).days
+        if back == 0:
+            catch.append(50.0)
+            ch.append(0.0)
+        elif 1 <= back <= 5:
+            catch.append(None)
+            ch.append(0.0 if back == 1 else 2.5)
+        elif back == -1:
+            catch.append(0.6 * h if wy <= 2011 else 3 * h)
+            ch.append(0.0)
+        else:
+            catch.append(0.6 * h if wy <= 2011 else 3 * h)
+            ch.append(h)
+    ranges = [
+        {"fromWaterYear": 2010, "toWaterYear": 2011, "reason": "invented: the old network"},
+        {"fromWaterYear": 2012, "toWaterYear": 2013, "reason": "invented: two ridge gauges added"},
+    ]
+    nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
+    series = {
+        "rain_catchment_mm": {"startDate": start.isoformat(), "values": catch},
+        "rain_chirps_mm": {"startDate": start.isoformat(), "values": ch},
+    }
+    return {
+        "settings": _settings(chirpsFitPeriod=ranges),
+        "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []},
+        "series": series,
+    }
+
+
 def negative_reading() -> dict:
     """A negative catchment reading is still a reading: it blocks the CHIRPS
     fallback, shows as recorded in rain_final and runs as 0 mm (GR4J, demand
@@ -2446,6 +2591,29 @@ PROBES = {
     "flagged-zero-run-outage": flagged_zero_run_outage(),
     "low-vs-chirps-median": low_vs_chirps_median(),
     "negative-reading": negative_reading(),
+    "chirps-fit-ranges-nearest": chirps_fit_ranges("nearest"),
+    "chirps-fit-ranges-record": chirps_fit_ranges("record"),
+    "chirps-fit-ranges-record-pooled": chirps_fit_ranges("record-pooled"),
+    "chirps-fit-ranges-short": chirps_fit_ranges("short"),
+    "chirps-fit-ranges-off-record": chirps_fit_ranges("off-record"),
+    "chirps-fit-ranges-accumulation": chirps_fit_ranges_accumulation(),
+    "chirps-fit-ranges-invalid-empty": chirps_fit_ranges("empty"),
+    "chirps-fit-ranges-invalid-overlap": chirps_fit_ranges("overlap"),
+    "chirps-fit-ranges-invalid-backwards": chirps_fit_ranges("backwards"),
+    "chirps-fit-ranges-invalid-no-reason": chirps_fit_ranges("no-reason"),
+    "chirps-fit-ranges-invalid-blank-reason": chirps_fit_ranges("blank-reason"),
+    "chirps-fit-ranges-invalid-fractional": chirps_fit_ranges("fractional"),
+    "chirps-fit-ranges-invalid-overlap-later-first": chirps_fit_ranges("overlap-later-first"),
+    "chirps-fit-ranges-invalid-mixed": chirps_fit_ranges("mixed"),
+    "chirps-fit-ranges-invalid-year-low": chirps_fit_ranges("year-low"),
+    "chirps-fit-ranges-invalid-year-high": chirps_fit_ranges("year-high"),
+    "chirps-fit-ranges-invalid-long-reason": chirps_fit_ranges("long-reason"),
+    "chirps-fit-ranges-invalid-reason-not-text": chirps_fit_ranges("reason-not-text"),
+    "chirps-fit-ranges-invalid-unknown-field": chirps_fit_ranges("unknown-field"),
+    "chirps-fit-ranges-invalid-not-an-object": chirps_fit_ranges("not-an-object"),
+    "chirps-fit-ranges-invalid-unknown-mode": chirps_fit_ranges("unknown-mode"),
+    "chirps-fit-ranges-invalid-over-100": chirps_fit_ranges("over-100"),
+    "chirps-fit-ranges-reason-500": chirps_fit_ranges("reason-500"),
     "zero-catchment-area": zero_catchment_area(),
     "binding-site-tie": binding_site_tie(),
     "scaled-no-demand-tail-year": scaled_no_demand_tail_year(),

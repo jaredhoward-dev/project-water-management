@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 import { forecastSplit } from '../forecast';
 import { withForecastTail } from '../testing/forecastInvariants';
 import { fromEpochDay, toEpochDay } from '../calendar';
@@ -94,7 +95,7 @@ describe('the pan coefficient / A-pan evaporation is forcing, never a calibratab
 		expect(report.free).not.toContain('apanMm');
 		expect(Object.keys(report.params)).not.toContain('panCoefficient');
 		expect(Object.keys(report.params)).not.toContain('apanMm');
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('prepareCalibration scores what runModel produces', () => {
@@ -159,7 +160,7 @@ describe('calibrate', () => {
 		expect(report.fit.scores.kgePrime!).toBeGreaterThan(0.99);
 		expect(report.before.scores.kgePrime!).toBeLessThan(report.fit.scores.kgePrime!);
 		expect(report.evaluations).toBe(2500);
-	}, 120_000);
+	}, 120_000 * COVERAGE_SLOWDOWN);
 
 	it('fitted parameters, applied to the project, pass every run invariant', () => {
 		let checked = 0;
@@ -177,7 +178,7 @@ describe('calibrate', () => {
 			checked++;
 		}
 		expect(checked).toBe(8);
-	}, 120_000);
+	}, 120_000 * COVERAGE_SLOWDOWN);
 
 	it('keeps every parameter inside its bounds, and is deterministic for a seed', () => {
 		const input = synthetic({ x1: 2900, x2: 0, x3: 5, x4: 0.6 }, 4);
@@ -190,7 +191,7 @@ describe('calibrate', () => {
 		}
 		expect(calibrate(input, { budget: 300, seed: 4 })).toEqual(a);
 		expect(calibrate(input, { budget: 300, seed: 5 }).params).not.toEqual(a.params);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('bounds: "wide" (default) searches each parameter\'s min/max; "typical" restricts the search to Perrin et al.\'s (2003) 80 % range and clamps a starting point outside it', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 4);
@@ -203,7 +204,7 @@ describe('calibrate', () => {
 			expect(typical.params[s.key]).toBeGreaterThanOrEqual(s.typical[0]);
 			expect(typical.params[s.key]).toBeLessThanOrEqual(s.typical[1]);
 		}
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('fits only the free parameters; X2 moves only when freed', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 3);
@@ -220,7 +221,7 @@ describe('calibrate', () => {
 		expect(lowHigh.objective).toBe('kgeLowHigh');
 		expect(lowHigh.fit.scores.kgeLowHigh!).toBeGreaterThanOrEqual(lowHigh.before.scores.kgeLowHigh!);
 		expect(lowHigh.startResults.every((r) => r.score === null || r.score <= lowHigh.fit.scores.kgeLowHigh! + 1e-12)).toBe(true);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('every scored period carries its bootstrap intervals and benchmarks (CR-5); a start’s score does not need them', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 });
@@ -247,7 +248,7 @@ describe('calibrate', () => {
 		expect(r.splitSample!.validation.benchmarks!.meanFlow.kgePrime).not.toBeCloseTo(1 - Math.SQRT2, 6);
 		// Deterministic: the same fit gives the same intervals.
 		expect(calibrate(input, { budget: 50, seed: 2 }).fit.intervals).toEqual(r.fit.intervals);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('scores only observed days inside the calibration window and outside exclusions', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 4);
@@ -344,7 +345,7 @@ describe('calibrate', () => {
 		expect(dsst.dryYears.some((y) => dsst.wetYears.includes(y))).toBe(false);
 		expect(dsst.wetDryRatio).toBeGreaterThan(1);
 		expect(report.evaluations).toBe(3 * 150);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('reports the dry → wet test by the water years it used, which never overlap (skewed TZ)', () => {
 		const tz = process.env.TZ;
@@ -365,7 +366,7 @@ describe('calibrate', () => {
 		} finally {
 			process.env.TZ = tz;
 		}
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	describe('plannedFits (issue #865): the optimisations a fit makes, before it starts', () => {
 		const base = { starts: 1, validate: true, dsst: true, penalty: false, unpriored: false };
@@ -483,7 +484,7 @@ describe('calibrate', () => {
 			// Asked for 'observed', the reference is ignored.
 			const own = calibrate(input, { ...opts, rankYearsBy: 'observed' });
 			expect(own.differential!.rankedBy).toBe('observed');
-		}, 60_000);
+		}, 60_000 * COVERAGE_SLOWDOWN);
 
 		it('is never scored: with it the report is exactly the report without it, bar the ranking', () => {
 			const base = calibrate(synthetic(truth, 8), opts);
@@ -500,7 +501,7 @@ describe('calibrate', () => {
 			// Asked to rank by the fitted record, it matches the report without a reference in every field.
 			input.series.flow_reference_m3s = { startDate: '1990-10-01', values: obs.map((q) => q / 10) };
 			expect(calibrate(input, { ...opts, rankYearsBy: 'observed' })).toEqual(base);
-		}, 120_000);
+		}, 120_000 * COVERAGE_SLOWDOWN);
 
 		it('falls back to the observed ranking, with a note, when the reference misses a year', () => {
 			const input = synthetic(truth, 8);
@@ -512,7 +513,7 @@ describe('calibrate', () => {
 			const none = calibrate(synthetic(truth, 8), { ...opts, rankYearsBy: 'reference' });
 			expect(none.differential!.rankedBy).toBe('observed');
 			expect(none.notes).toContain('The project has no reference gauge, so the dry → wet test ranks water years by their own observed flow.');
-		}, 120_000);
+		}, 120_000 * COVERAGE_SLOWDOWN);
 	});
 
 	it('refuses a project with no observed record, and can be cancelled', () => {
@@ -566,7 +567,7 @@ describe('calibrate', () => {
 		expect(three.fit.scores.kgePrime).toBe(best[0]!.score);
 		expect(new Set(progress.map((p) => `${p.start}/${p.starts}`))).toEqual(new Set(['1/3', '2/3', '3/3']));
 		expect(calibrate(input, { budget: 150, seed: 9, validate: false, starts: 3 })).toEqual(three);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('refuses starts, a budget or a seed that is not a number of runs, saying which, before any model run (round 4 H3)', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 2);
@@ -661,7 +662,7 @@ describe('calibrate with an independent validation record', () => {
 		// Exclusions apply to it too.
 		const excl = calibrate(input, { budget: 50, validate: false, validationRecord: 'flow_logger_m3s', exclusions: [{ start: '1996-01-01', end: '1996-01-31' }] });
 		expect(excl.independentRecord!.validation.scores.days).toBe(loggerDays - 31);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('positive control: validating on the calibration record itself reproduces the fit score', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 3);
@@ -671,7 +672,7 @@ describe('calibrate with an independent validation record', () => {
 		expect(ind.validation.waterYears).toEqual(report.fit.waterYears);
 		expect(ind.overlapDays).toBe(report.fit.scores.days);
 		expect(report.notes.join(' ')).toMatch(/were also fitted to: that part tests the instrument/);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('is skipped, with a note, when the record is absent or too short; unset changes nothing', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 3);
@@ -695,7 +696,7 @@ describe('calibrate with an independent validation record', () => {
 		expect(rs.notes.join(' ')).toMatch(/logger record has only 20 observed days outside the exclusions once the quality flags leave out 40 extrapolated, suspect or infilled days/);
 		// A second record in the project, not asked for: the report is as without it.
 		expect(calibrate(short, { budget: 60, seed: 2 })).toEqual(plain);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('scores an independent logger record against the simulated outflow', () => {
 		const input = synthetic({ x1: 420, x2: 0, x3: 85, x4: 2.3 }, 3);
@@ -704,7 +705,7 @@ describe('calibrate with an independent validation record', () => {
 		expect(r.independentRecord!.simulatedKey).toBe('simulated_outflow');
 		// The same record under another name scores exactly as the fit.
 		expect(r.independentRecord!.validation.scores.kgePrime).toBeCloseTo(r.fit.scores.kgePrime!, 12);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('validationNotes', () => {
@@ -756,7 +757,7 @@ describe('calibrate reads the per-day quality flags (CR-18/19, engine ≥ 1.22.0
 		const inc = prepareCalibration(input);
 		expect(inc.scoredDays.length).toBe(pb.allDays!.length);
 		expect(calibrate(input, { budget: 40, validate: false }).fitAllDays).toBeNull();
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('suspect days follow the project’s data-check limits: a lower outlier factor leaves more days out', () => {
 		const input = synthetic(truth, 3);
@@ -777,7 +778,7 @@ describe('calibrate reads the per-day quality flags (CR-18/19, engine ≥ 1.22.0
 		expect(pb.dayQuality!.flow.inRange).toBe(pb.scoredDays.length);
 		expect(pb.dayQuality!.notes).toEqual([expect.stringMatching(/No highest gauging is recorded for the gauge record/)]);
 		expect(calibrate(input, { budget: 30, validate: false }).fitAllDays).toBeNull();
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 
 	it('censors days above the highest gauging: how far the record reads above it never changes the fit', () => {
 		const a = synthetic(truth, 4);
@@ -800,7 +801,7 @@ describe('calibrate reads the per-day quality flags (CR-18/19, engine ≥ 1.22.0
 		// Positive control: scored as recorded, the two records give different fits.
 		for (const x of [a, b]) x.settings.qualityFlags = { ...x.settings.qualityFlags!, aboveRating: 'include' };
 		expect(calibrate(b, opts).fit.scores).not.toEqual(calibrate(a, opts).fit.scores);
-	}, 60_000);
+	}, 60_000 * COVERAGE_SLOWDOWN);
 
 	it('"exclude" leaves the days above the highest gauging out altogether', () => {
 		const input = synthetic(truth, 3);
@@ -845,7 +846,7 @@ describe('calibrate reads the per-day quality flags (CR-18/19, engine ≥ 1.22.0
 		const days = segDays(input);
 		expect(days.length).toBeGreaterThan(0);
 		expect(days.some((t) => flow[t]! < lo)).toBe(false);
-	}, 30_000);
+	}, 30_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('a fit in steps (prepareCalibrationFits), as server jobs run it', () => {
