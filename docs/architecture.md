@@ -2071,7 +2071,7 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
     Still held at the wait's end, the pass skips the run
     (`stopped: "host_busy"`, logged, no lag datapoint that run). A backfill month raises `HostBusy`, which the state
     machine retries every 2 minutes for an hour; a daily `rnl`/`sat` run
-    reserves the next turn and waits the same way, until 120 s before its
+    reserves the next turn and waits the same way, until 180 s before its
     deadline (`lease.hold_host_waiting`, `DAILY_RUN_WORK_S`), then ends
     quietly, and ends at once while a backfill execution holds it. A backfill execution keeps the slot for its whole run
     (every month the same owner, kept through the pauses, released by the
@@ -2135,8 +2135,11 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
   (`ingest/polite.py`): every retry, of a 429/503, a short body or a
   connection that can't be opened, is made only while the wait plus one
   request's 120 s timeout still leaves the job's reserve of the Lambda's
-  time, and each reserve holds one such request at least, so a host that
-  hangs ends a run as `RetryLater`, never as a Lambda timeout
+  time, each reserve holds one such request at least, and no request (the
+  other ECMWF copy's, a mid-step one and each CDS API call included) starts
+  with under its timeout plus 30 s left, so a host that hangs ends a run as
+  `RetryLater`, never as a Lambda timeout; a body that trickles in under
+  the per-read timeout is the one case not bounded
   ([ingest/README.md](../ingest/README.md), the time bound).
 
   In the per-feed fetch, an HTTP 429 or 503 is a `FeedThrottledError` (a

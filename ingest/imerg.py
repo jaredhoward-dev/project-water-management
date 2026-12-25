@@ -572,6 +572,10 @@ def run_recent(mirror: zarrstore.Mirror, client: polite.PoliteClient, today: dt.
             held = held_days(m)
 
         first, last = today - dt.timedelta(days=days), today - dt.timedelta(days=1)
+        if not budget.allows(0.0):
+            # The search is a request too: under the reserve it is not asked (the client would refuse it as RetryLater).
+            log.info("%s: stopping before the search, too little time left; the next run continues", PRODUCT)
+            return {"copied": [], "dropped": [d.isoformat() for d in dropped], "stopped": "deadline", "listed": 0}
         res = _get(client, search_url(first, last))
         listed = parse_search(res.body or b"", first, last)
         todo = [g for d, g in sorted(listed.items(), reverse=True) if d not in held or held[d]["url"] != g.url]

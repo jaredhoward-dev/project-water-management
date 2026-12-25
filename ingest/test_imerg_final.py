@@ -199,17 +199,20 @@ class Backfill(Base):
 
     def test_the_time_budget_stops_before_a_request_and_keeps_what_it_fetched(self):
         class Context:
-            def __init__(self, generous):
-                self.left = generous
+            """600 s left until the fake has served `subsets` OPeNDAP requests, then 30 s (the job and its client both ask)."""
+
+            def __init__(self, fake, subsets):
+                self.fake, self.subsets = fake, subsets
 
             def get_remaining_time_in_millis(self):
-                self.left -= 1
-                return 600_000 if self.left > 0 else 30_000
+                return 600_000 if len(opendap_days(self.fake)) < self.subsets else 30_000
 
-        out = self.run_job(self.fake(), context=Context(0))
+        fake = self.fake()
+        out = self.run_job(fake, context=Context(fake, 0))
         self.assertEqual((out["stopped"], out["copied"], out["requests"]), ("deadline", 0, 0))
         self.assertEqual(self.metrics.published[-1], ("imerg_final", (TODAY - D(1997, 12, 31)).days))
-        out = self.run_job(self.fake(), context=Context(8))
+        fake = self.fake()
+        out = self.run_job(fake, context=Context(fake, 5))
         self.assertEqual(out["stopped"], "deadline")
         self.assertGreater(out["copied"], 0)
         self.assertEqual(self.manifest()["finalThrough"], out["last"])

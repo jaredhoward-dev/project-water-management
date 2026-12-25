@@ -2331,8 +2331,8 @@ runs, 02:00Z and 02:20Z, found the slot held by per-feed fetches and copied
 nothing). A daily run that finds the slot held by anyone but a backfill
 execution reserves the next turn (`reserved.json`, holder
 `ingest:rnl:monthly` or `ingest:sat:monthly`, renewed every 15 s), never
-over another waiter's live reservation, and waits until 120 s before its
-deadline (`DAILY_RUN_WORK_S`, about 12½ minutes of its 15); the next
+over another waiter's live reservation, and waits until 180 s before its
+deadline (`DAILY_RUN_WORK_S`, about 12 minutes of its 15); the next
 per-feed fetch then defers (`reserved: true`) and the run takes the freed
 slot within 15 s. Its log says `waiting for it` and `took the chc request
 slot after waiting N s`, or `gave up after waiting N s` (`busy` in its
