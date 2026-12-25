@@ -11,7 +11,7 @@
 // inputs, one cell each, that the formulas refer to); Audit (date, inputs as
 // values, formula columns, the difference column); Model (the same columns
 // with the run's stored numbers).
-import { auditFormula, evaluateAudit, isFormula, type AuditColumn, type FarmAuditPlan } from '@water-management/engine';
+import { auditFormula, evaluateAudit, isCompared, isFormula, type AuditColumn, type FarmAuditPlan } from '@water-management/engine';
 import { DATE_FORMAT, numberFormat } from '../export/formats';
 import { defuse } from '../export/names';
 import { readFirstRows, rowCells } from '../export/workbook';
@@ -80,10 +80,10 @@ export function formulaColumns(plan: FarmAuditPlan): Map<string, (row: number) =
 	return out;
 }
 
-/** The difference column's formula on `row`: MAX over the formula columns of ABS(Audit − Model). */
+/** The difference column's formula on `row`: MAX over the formula columns the run stores of ABS(Audit − Model). */
 export function differenceFormula(plan: FarmAuditPlan, row: number): string {
 	const { letter } = auditLayout(plan);
-	const terms = plan.columns.filter(isFormula).map((c) => `ABS(${letter.get(c.key)}${row}-${SHEETS.model}!${letter.get(c.key)}${row})`);
+	const terms = plan.columns.filter(isCompared).map((c) => `ABS(${letter.get(c.key)}${row}-${SHEETS.model}!${letter.get(c.key)}${row})`);
 	return `MAX(${terms.join(',')})`;
 }
 
@@ -97,6 +97,9 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 	// A dam with a release rule: the release is a formula; the month's amount it reads is an input, when the rule has amounts.
 	const release = plan.columns.some((c) => c.key === 'dam_release');
 	const releaseAmount = plan.columns.some((c) => c.key === 'release_amount');
+	// A river pump: what it takes is a formula; under the trigger rule its switch is a working column the run stores no series for.
+	const pump = plan.columns.some((c) => c.key === 'river_abstraction');
+	const working = plan.columns.find((c) => isFormula(c) && !isCompared(c));
 	const s = (v: string): XlsxCell => ({ t: 's', v });
 	return [
 		[s(defuse(`Audit workbook: ${plan.name}`))],
@@ -115,16 +118,19 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 			s('Formulas'),
 			s(`Columns ${colName(firstFormula + 1)} to ${colName(plan.columns.length)} are formulas over the inputs, the ${SHEETS.params} sheet and the row above (the dam's storage carries from day to day; day one starts from the storage parameter).`)
 		],
-		[s('Model'), s(`The ${SHEETS.model} sheet holds the model's own numbers in the same columns. The last column of ${SHEETS.audit} is each day's largest difference: float noise, far below a litre, when the two agree. Excel sets a difference within about 1e-15 of zero to exactly 0, so it can read 0 where the model's own check shows 1e-12: the two agree.`)],
+		[s('Model'), s(`The ${SHEETS.model} sheet holds the model's own numbers in the same columns. The last column of ${SHEETS.audit} is each day's largest difference: float noise, far below a litre, when the two agree.${working ? ` Column ${colName(plan.columns.indexOf(working) + 1)} (on the river today, 1 or 0) is a working column the model stores no numbers for: it is blank on ${SHEETS.model} and left out of the difference.` : ''} Excel sets a difference within about 1e-15 of zero to exactly 0, so it can read 0 where the model's own check shows 1e-12: the two agree.`)],
 		[s('Letters'), s('Letters in brackets are the Water Balance Tool workbook’s FarmTemplate columns (docs/model.md §2.7).')],
 		[
 			s('Editing'),
 			s(
-				`Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap${release ? ', the dam’s release rule and its outlet' : ''}), so a structural change is a new export.`
+				`Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap${release ? ', the dam’s release rule and its outlet' : ''}${pump ? ', the supply rule and whether its river pump has a capacity' : ''}), so a structural change is a new export.`
 			)
 		]
 	];
 }
+
+/** A working column on the Model sheet: the run stores no series for it, so its cells are blank there. */
+const WORKING_ONLY: ArrayLike<number | null> = { length: 0 };
 
 /** The workbook as .xlsx bytes. */
 export async function buildAuditWorkbook(input: AuditWorkbookInput): Promise<Uint8Array<ArrayBuffer>> {
@@ -153,7 +159,7 @@ export async function buildAuditWorkbook(input: AuditWorkbookInput): Promise<Uin
 	}));
 	audit.push({ format: '0.00E+00', values: largestDifference, formula: (row) => differenceFormula(plan, row) });
 	book.addDaily(SHEETS.audit, [...header, DIFFERENCE_HEADER], DATE_FORMAT, day0, audit, [...widths, 18]);
-	const model: XlsxDailyColumn[] = plan.columns.map((c) => ({ format: numberFormat(c.unit), values: isFormula(c) ? c.model : c.values! }));
+	const model: XlsxDailyColumn[] = plan.columns.map((c) => ({ format: numberFormat(c.unit), values: isCompared(c) ? c.model : isFormula(c) ? WORKING_ONLY : c.values! }));
 	book.addDaily(SHEETS.model, header, DATE_FORMAT, day0, model, widths);
 	return book.bytes();
 }
