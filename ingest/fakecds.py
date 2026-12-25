@@ -197,3 +197,73 @@ class FakeC3sCds(FakeCds):
             values = lambda *a: cfx.daily_mm(*a) + 0.5  # noqa: E731
         cfx.write_request(dest, key, members=self.members, leads=self.leads, years=self.years, values=values, skip=self.skip)
         return Path(dest).stat().st_size
+
+
+# --- the live client over a fake queue, on a fake clock (tests of the time bound) ---------------
+
+
+class TimedInvocation:
+    """One Lambda invocation on a fake clock, for tests of what a run does
+    when its time runs short: `context` (get_remaining_time_in_millis) and
+    `cds`, the real cdsjob.LiveCds (its gates and pacing) whose API client
+    and result download are answered by `fake` (a FakeCds), each API call
+    taking `takes` fake seconds. `api` lists the API calls made, `downloads`
+    the result downloads started; `download_error`, if set, is raised by the
+    download in place of answering."""
+
+    HTTP_TIMEOUT_S = 120.0
+
+    def __init__(self, fake: FakeCds, total: float, reserve: float, takes: float = 0.0, download_error: Exception | None = None):
+        inv = self
+        self.fake, self.now, self.ends, self.takes = fake, 0.0, total, takes
+        self.api: list[str] = []
+        self.downloads: list[str] = []
+
+        class Context:
+            def get_remaining_time_in_millis(self):
+                return int(inv.left() * 1000)
+
+        class Api:
+            def _spend(self, what):
+                inv.api.append(what)
+                inv.now += inv.takes
+
+            def submit(self, dataset, request):
+                self._spend("submit")
+                return type("Remote", (), {"request_id": fake.submit(dataset, request)})()
+
+            def get_remote(self, rid):
+                self._spend("get_remote")
+                return type("Remote", (), {"status": fake.status(rid), "collection_id": fake.job.DATASET, "request": {}})()
+
+            def get_jobs(self, **kw):
+                self._spend("get_jobs")
+                return type("Jobs", (), {"request_ids": []})()
+
+            def get_results(self, rid):
+                self._spend("get_results")
+                return type("Results", (), {"location": f"https://cds.invalid/results/{rid}", "content_length": 0})()
+
+        class Http:
+            timeout = inv.HTTP_TIMEOUT_S
+
+            def get(self, url, dest=None):
+                inv.downloads.append(url)
+                if download_error is not None:
+                    raise download_error
+                fake.download(url.rsplit("/", 1)[1], dest)
+                return type("Response", (), {"size": None})()
+
+        self.context = Context()
+        live = cdsjob.LiveCds.__new__(cdsjob.LiveCds)
+        live.client, live.http = Api(), Http()
+        live.budget = polite.Budget(self.context, reserve)
+        live.sleep, live.clock, live._last, live.request_month = self._sleep, (lambda: inv.now), None, (lambda request: None)
+        self.cds = live
+
+    def left(self) -> float:
+        return self.ends - self.now
+
+    def _sleep(self, s: float) -> None:
+        self.now += s
+

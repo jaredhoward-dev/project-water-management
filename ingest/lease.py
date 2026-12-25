@@ -423,9 +423,10 @@ def hold_host_waiting(
     from HOST_SLOT_DEFAULT_S). Held by someone else, it reserves the next
     turn (or renews its own reservation; another waiter's live one is never
     overwritten, it just waits behind it) and looks again every `poll_s`, so
-    the next per-feed fetch yields the freed slot to it. It stops waiting
-    when the next look would leave less than `keep_s` for the run's own
-    work, and at once when the holder is a backfill execution, which keeps
+    the next per-feed fetch yields the freed slot to it. Its last look is
+    when exactly `keep_s` is left for the run's own work (the pause before
+    it is cut short to land there); held still, it stops waiting, as it
+    does at once when the holder is a backfill execution, which keeps
     the slot for hours (hold_host_for_backfill): then it withdraws its
     reservation and raises HostBusy. Its reservation is withdrawn too once
     it holds the slot (_acquire), or on any other way out while waiting."""
@@ -448,12 +449,16 @@ def hold_host_waiting(
             except HostBusy as e:
                 if _is_backfill_hold(getattr(e, "held", None)):
                     raise  # the backfill keeps it for its whole run: waiting can't outlast it
-                if left() - poll_s < keep_s:
+                # The next look comes after `poll_s`, or sooner when that
+                # would pass the last moment the run can still do its work:
+                # the last look is at `keep_s` left, not up to a poll before.
+                pause = min(poll_s, left() - keep_s)
+                if pause <= 0:
                     raise HostBusy(f"{e}; gave up after waiting {now() - start:.0f} s") from None
                 if waits == 0:
                     log.info("%s: %s; waiting for it", ls.holder, e)
                 waits += 1
-                sleep(poll_s)
+                sleep(pause)
     except BaseException:
         # Giving up: our reservation would make others wait for nothing.
         _withdraw(mirror, ls, owner)

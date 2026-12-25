@@ -117,10 +117,10 @@ class EveryProductsNumbers(unittest.TestCase):
                     self.assertNotIn("may_retry", src)
 
     def test_a_daily_chirps_run_keeps_time_for_its_listing_request(self):
-        # It stops waiting for CHC's slot DAILY_RUN_WORK_S before its deadline, one look (15 s) late at worst.
-        import lease
-
-        self.assertGreaterEqual(lambda_handler.DAILY_RUN_WORK_S - lease.HOST_SLOT_POLL_S, polite.least_reserve(TIMEOUT))
+        # Its last look at CHC's slot is DAILY_RUN_WORK_S before its deadline (lease.hold_host_waiting cuts the
+        # last pause short to land there, so no look is a poll late): the listing's floor and the slot-take allowance.
+        self.assertEqual(lambda_handler.DAILY_RUN_WORK_S, polite.least_reserve(TIMEOUT) + lambda_handler.SLOT_TAKE_S)
+        self.assertGreater(lambda_handler.SLOT_TAKE_S, 0)
 
     def test_the_lambdas_timeout_is_read_from_infra(self):
         self.assertGreaterEqual(lambda_timeout_s(), 2 * polite.least_reserve(TIMEOUT))

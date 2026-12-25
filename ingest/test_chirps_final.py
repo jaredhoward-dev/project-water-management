@@ -458,7 +458,7 @@ class MetricOnEveryExit(Base):
         yield "success", dict, None, False
         yield "304", dict, None, True
         yield "budget", lambda: dict(seconds=400), None, False
-        yield "no time at all", lambda: dict(seconds=10), polite.RetryLater, False  # the listing can hang 120 s: not asked (polite.py, "The time bound")
+        yield "no time at all", lambda: dict(seconds=10), None, False  # the listing can hang 120 s: not asked, and the run ends `busy` (lambda_handler.py, DAILY_RUN_WORK_S)
         yield "403 file", fail(JAN, lambda: http_error(JAN, 403)), polite.StopRun, False
         yield "403 listing", fail(LISTING, lambda: http_error(LISTING, 403)), polite.StopRun, False
         yield "404 listing", fail(LISTING, lambda: http_error(LISTING, 404)), polite.HttpError, False
