@@ -20,6 +20,7 @@ import { DEFAULT_IRRIGATION_SYSTEMS, defaultProjectSettings, type FarmSummary, t
 import { ewrAgreement } from './network/ewrAgreement';
 import { assessSite } from './reserve/assurance';
 import type { EwrRuleTable } from './reserve/rules';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 /** The accumulation fields as a run saved before engine 0.20.0 ran them: as recorded. */
 const ACC: Pick<ZeroRainSettings, 'accumulationMode' | 'keepReadings' | 'addAccumulations'> = { accumulationMode: 'asRecorded', keepReadings: [], addAccumulations: [] };
@@ -2069,7 +2070,7 @@ describe('describeFitRecord', () => {
 	// An objective the engine doesn't know is shown as stored. Its trailing "(…)" is dropped without
 	// backtracking: `/ \(.*\)$/` rescanned to the end from every " (" (CodeQL js/polynomial-redos).
 	// The timeout is a hang guard, not a budget: the engine's default is 120 s, which the old pattern fit inside.
-	it('shows an unknown stored objective, and a long run of " (" returns at once', { timeout: 5_000 }, () => {
+	it('shows an unknown stored objective, and a long run of " (" returns at once', { timeout: 5_000 * COVERAGE_SLOWDOWN }, () => {
 		const fit = (objective: string) => describeFitRecord({ model: 'gr4j', fittedAt: null as unknown as string, objective: objective as 'kgePrime', seed: 2 });
 		expect(fit('custom (old)')).toBe('GR4J fit of unknown time (custom, seed 2)');
 		const run = ' ('.repeat(200_000);

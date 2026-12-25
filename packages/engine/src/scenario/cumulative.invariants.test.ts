@@ -17,6 +17,7 @@ import { combineScenarios } from './combine';
 import { cumulativeImpact, type CumulativeRun } from './cumulative';
 import { applyScenario } from './overrides';
 import type { ScenarioOp } from './ops';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const CASES = Number(env.SCENARIO_FUZZ_CASES ?? 60);
@@ -58,7 +59,7 @@ describe('cumulativeImpact on random networks', () => {
 			n++;
 		}
 		expect(n).toBeGreaterThan(CASES / 4);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`two disjoint scenarios: the report is the same in either order (${CASES} cases)`, () => {
 		let n = 0;
@@ -90,7 +91,7 @@ describe('cumulativeImpact on random networks', () => {
 			n++;
 		}
 		expect(n).toBeGreaterThan(CASES / 6);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it('independent effects add up: two headwater units each scaled alone, the outlet flow’s interaction is 0', () => {
 		const base = randomInput(3, GEN);

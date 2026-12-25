@@ -9,6 +9,7 @@ import { defaultProjectSettings, fromEpochDay, runModel, SUPPLY_DEFAULTS, toEpoc
 import { checkAll, sameOutput } from '@water-management/engine/testing';
 import { describe, expect, it } from 'vitest';
 import { buildExamples, inputOf } from '../../scripts/examples/catchments.js';
+import { COVERAGE_SLOWDOWN } from '../__tests__/coverageSlowdown.js';
 
 const examples = buildExamples({ fit: false });
 
@@ -40,7 +41,7 @@ describe('engine invariants on the example catchments', () => {
 			expect(input.model.cropAreas.length).toBeGreaterThan(0);
 			expect(runModel(input).summary.runoff?.model).toBe('gr4j');
 			for (const seed of [1, 2]) expect(checkAll(input, seed)).toBeNull();
-		}, 60_000);
+		});
 	}
 	// Supply rules (engine 0.42.0, WP-3.8) are off by default: an example with
 	// no supply fields and one with the dam-only defaults written out (and an
@@ -59,7 +60,7 @@ describe('engine invariants on the example catchments', () => {
 		const out = runModel(bare);
 		expect(sameOutput(out, runModel(explicit))).toBe(true);
 		expect(out.series.some((s) => s.key === 'river_abstraction')).toBe(false);
-	}, 60_000);
+	});
 
 	// Monthly transfer rates (engine 1.14.0): every example's rules rewritten as
 	// their one rate in each of their months give the same output to the bit.
@@ -72,7 +73,7 @@ describe('engine invariants on the example catchments', () => {
 			expect(monthly.model.transfers.every((t) => t.monthlyRateM3s?.length === 12)).toBe(true);
 			expect(sameOutput(runModel(bare), runModel(monthly)), ex.name).toBe(true);
 		}
-	}, 60_000);
+	});
 
 	// Demand objects (engine 1.7.0, issue #54 item 2b) are off unless added: an
 	// empty list and only disabled objects give the examples' output to the bit,
@@ -110,7 +111,7 @@ describe('engine invariants on the example catchments', () => {
 		const run = runModel(withObjects);
 		expect(run.summary.farms.filter((f) => f.demandObjects?.length)).toHaveLength(3);
 		for (const seed of [1, 2]) expect(checkAll(withObjects, seed)).toBeNull();
-	}, 120_000);
+	}, 120_000 * COVERAGE_SLOWDOWN);
 
 	// The default run window follows the rain (engine 0.45.0, issue #54): the
 	// examples' rain fills their record, so the default window is the one the
@@ -131,7 +132,7 @@ describe('engine invariants on the example catchments', () => {
 			const pinned = structuredClone(base);
 			pinned.settings = { ...pinned.settings, simulationStart: auto.startDate, simulationEnd: auto.endDate };
 			expect(sameOutput(auto, runModel(pinned))).toBe(true);
-		}, 60_000);
+		});
 	}
 
 	// Crop demand options (engine 0.43.0, issue #54): unset, they change nothing,
@@ -148,14 +149,14 @@ describe('engine invariants on the example catchments', () => {
 		const annual = repeated.settings.effectiveRainFraction ?? defaultProjectSettings().effectiveRainFraction;
 		repeated.settings = { ...repeated.settings, effectiveRainFractionMonthly: new Array(12).fill(annual) as never };
 		expect(runModel(repeated).series).toEqual(before.series);
-	}, 60_000);
+	});
 
 	it(`${examples[0]!.name}: every invariant holds with per-crop efficiencies and a monthly effective-rain fraction`, () => {
 		const input = inputOf(examples[0]!);
 		input.model.crops = input.model.crops.map((c, i) => ({ ...c, irrigationEfficiency: [0.9, 0.75, 0.85][i % 3] }));
 		input.settings = { ...input.settings, effectiveRainFractionMonthly: [0.5, 0.6, 0.7, 0.7, 0.7, 0.6, 0.5, 0.4, 0.3, 0.3, 0.4, 0.45] as never };
 		expect(checkAll(input, 1)).toBeNull();
-	}, 60_000);
+	});
 
 	// Runoff from each unit's own rain (engine ≥ 1.78.0, docs/model.md §2.4h, issue #482), the only flow generation method
 	// since engine 1.109.0 (issue #658): absent, null and the retired `catchment` (Fragmentation) run Per unit, the same
@@ -183,7 +184,7 @@ describe('engine invariants on the example catchments', () => {
 			}
 			for (let t = 0; t < natural.length; t++) expect(Math.abs(total[t] - natural[t]!), `${ex.name} day ${t}`).toBeLessThanOrEqual(1e-9 * Math.max(1, natural[t]!));
 		}
-	}, 120_000);
+	}, 120_000 * COVERAGE_SLOWDOWN);
 
 	it('every invariant holds with per-unit rain on every example', () => {
 		for (const ex of examples) {
@@ -198,7 +199,7 @@ describe('engine invariants on the example catchments', () => {
 			expect(new Set(out.summary.unitRain!.units.map((u) => u.rule)).size, ex.name).toBeGreaterThan(1);
 			expect(checkAll(input, 1), ex.name).toBeNull();
 		}
-	}, 180_000);
+	}, 180_000 * COVERAGE_SLOWDOWN);
 
 	// The GR4J-run timing budget lives in examples.perf.test.ts, its own vitest
 	// project (run serially via `pnpm test:perf`, not part of `pnpm test`) —

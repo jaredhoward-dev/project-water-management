@@ -13,6 +13,7 @@ import { redactRunAllocations } from './viewerUnits.js';
 import { sweepForViewer } from '../sweeps/routes.js';
 import type { SweepRow } from '../sweeps/store.js';
 import { withholdingFor } from '../runs/withheldSeries.js';
+import { COVERAGE_SLOWDOWN } from '../__tests__/coverageSlowdown.js';
 
 const VOL = 123_457;
 
@@ -168,7 +169,7 @@ describe('a run summary as that viewer reads it', () => {
 			}
 		}
 		expect(runs).toBeGreaterThan(10);
-	}, 120_000);
+	}, 120_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('an ensemble of such a run', () => {

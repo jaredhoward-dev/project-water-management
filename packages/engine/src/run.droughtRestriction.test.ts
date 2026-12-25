@@ -20,6 +20,7 @@ import { checkResume } from './testing/warmstartInvariants';
 import { checkAll, sameOutput } from './testing/invariants';
 import { checkDroughtRestriction, checkInvariants } from './verify/checks';
 import { ENGINE_VERSION } from './version';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const flat = (v: number) => new Array(12).fill(v);
 
@@ -254,7 +255,7 @@ describe('the drought restriction rule (engine 1.54.0)', () => {
 				const { verification: _w, ...restOff } = off.summary;
 				expect(JSON.stringify(rest), `seed ${seed}`).toBe(JSON.stringify(restOff));
 			}
-		}, 120_000);
+		});
 	});
 
 	describe('random networks with a rule', () => {
@@ -281,7 +282,7 @@ describe('the drought restriction rule (engine 1.54.0)', () => {
 			expect(failures).toEqual([]);
 			expect(ran).toBeGreaterThan(10);
 			expect(restricted).toBeGreaterThan(5);
-		}, 300_000);
+		}, 300_000 * COVERAGE_SLOWDOWN);
 		it('is causal: a forecast tail changes no level (or anything else) on the historical days', () => {
 			const failures: string[] = [];
 			for (let seed = 1; seed <= 12; seed++) {
@@ -289,7 +290,7 @@ describe('the drought restriction rule (engine 1.54.0)', () => {
 				if (bad) failures.push(`seed ${seed}: ${bad}`);
 			}
 			expect(failures).toEqual([]);
-		}, 120_000);
+		});
 		it('is causal: a run cut short has the full run’s levels on its days', () => {
 			for (let seed = 1; seed <= 12; seed++) {
 				const x = withRule(seed);
@@ -308,7 +309,7 @@ describe('the drought restriction rule (engine 1.54.0)', () => {
 				const a = get(full, null, RESTRICTION_SERIES.level.key);
 				expect(get(part, null, RESTRICTION_SERIES.level.key), `seed ${seed}`).toEqual(a.slice(0, part.days));
 			}
-		}, 120_000);
+		});
 		it('a run resumed from a snapshot keeps the level held since the last review', () => {
 			const input = model(halfBelow70);
 			const full = runModelWithoutChecks(input);
@@ -350,7 +351,7 @@ describe('the drought restriction rule (engine 1.54.0)', () => {
 				}
 			}
 			expect(checked).toBeGreaterThan(10);
-		}, 300_000);
+		}, 300_000 * COVERAGE_SLOWDOWN);
 	});
 
 	describe('the self-check', () => {
@@ -694,5 +695,5 @@ describe('first filling: a new dam left out of the reviews until it fills (engin
 		}
 		expect(failures).toEqual([]);
 		expect(filling).toBeGreaterThan(10);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

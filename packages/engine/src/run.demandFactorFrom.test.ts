@@ -11,6 +11,7 @@ import type { ScenarioOp } from './scenario/ops';
 import { randomInput } from './testing/fuzz';
 import { checkAll, floorLift } from './testing/invariants';
 import { Rng } from './random';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const N = 30;
 const col = (out: ModelOutput, nodeId: string | null, key: string) => out.series.find((x) => x.nodeId === nodeId && x.key === key)?.values;
@@ -51,7 +52,7 @@ describe('settings.demandFactorFrom (engine 0.44.0)', () => {
 			expect(checkAll(r.input, seed), `seed ${seed}`).toBeNull();
 		}
 		expect(scaledDays).toBeGreaterThan(N);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it('passes the self-checks (the crop-requirement working reads the factor from the day)', () => {
 		const base = randomInput(3, { maxNodes: 6, maxDays: 400, allocationModes: false });

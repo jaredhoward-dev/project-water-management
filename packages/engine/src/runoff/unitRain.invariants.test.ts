@@ -13,6 +13,7 @@ import { randomInput, withUnitChirpsChoice, withUnitRain } from '../testing/fuzz
 import { checkForecastPrefix, withForecastTail } from '../testing/forecastInvariants';
 import { checkAll } from '../testing/invariants';
 import { checkResume } from '../testing/warmstartInvariants';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const CASES = Number(process.env.UNIT_RAIN_CASES ?? 60);
 
@@ -33,7 +34,7 @@ describe('per-unit rain on random networks', () => {
 		}
 		expect(fails.slice(0, 10)).toEqual([]);
 		expect([...seen].sort()).toEqual(['catchment', 'chirpsBias', 'chirpsMap', 'chirpsRaw', 'gauge', 'gaugeMap']);
-	}, 600_000);
+	}, 600_000 * COVERAGE_SLOWDOWN);
 
 	it('a forecast tail changes no historical day, and a resumed run is the uninterrupted one', () => {
 		for (let seed = 1; seed <= 12; seed++) {
@@ -47,7 +48,7 @@ describe('per-unit rain on random networks', () => {
 			}
 			for (const k of [0, Math.floor(days / 2)]) expect(checkResume(input, k), `seed ${seed} at ${k}`).toBeNull();
 		}
-	}, 600_000);
+	}, 600_000 * COVERAGE_SLOWDOWN);
 });
 
 /**
@@ -87,7 +88,7 @@ describe('per-unit rain on the reference factors, on random networks', () => {
 		}
 		expect(fails.slice(0, 10)).toEqual([]);
 		expect(kUnits).toBeGreaterThan(0);
-	}, 600_000);
+	}, 600_000 * COVERAGE_SLOWDOWN);
 });
 
 describe('CHIRPS as units’ driver, bias-corrected or raw, on random networks', () => {
@@ -119,5 +120,5 @@ describe('CHIRPS as units’ driver, bias-corrected or raw, on random networks',
 		}
 		expect(fails.slice(0, 10)).toEqual([]);
 		for (const k of ['raw:map', 'bias:reference', 'bias:map', 'bias:bias:k']) expect([...seen], k).toContain(k);
-	}, 600_000);
+	}, 600_000 * COVERAGE_SLOWDOWN);
 });

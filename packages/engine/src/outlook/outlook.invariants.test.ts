@@ -21,6 +21,7 @@ import { randomInput, withUnitRain } from '../testing/fuzz';
 import { outlookAnalogues, outlookMember, outlookMemberInput, outlookSeasonInput } from './outlook';
 import { checkInvariants } from '../testing/invariants';
 import type { OutlookSeason } from './season';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const CASES = Number(env.OUTLOOK_FUZZ_CASES ?? 40);
@@ -137,7 +138,7 @@ describe('seasonal outlook on random networks', () => {
 		}
 		expect(compared).toBeGreaterThan(0);
 		expect(units).toBeGreaterThan(0);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`every level shares the history, and a lower level never asks for more (${CASES} networks)`, () => {
 		let compared = 0;
@@ -146,7 +147,7 @@ describe('seasonal outlook on random networks', () => {
 			if (c) compared += check(c, seed, false);
 		}
 		expect(compared).toBeGreaterThan(CASES);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`where demand only takes water out, a lower level never lowers season-end storage or adds a day below the EWR (${CASES} networks)`, () => {
 		let compared = 0;
@@ -155,5 +156,5 @@ describe('seasonal outlook on random networks', () => {
 			if (c) compared += check(c, seed, true);
 		}
 		expect(compared).toBeGreaterThan(CASES);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 });

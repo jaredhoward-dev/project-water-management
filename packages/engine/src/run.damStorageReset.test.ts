@@ -10,6 +10,7 @@ import { Rng } from './random';
 import { runModel, runModelChecked } from './run';
 import { randomInput } from './testing/fuzz';
 import { checkAll } from './testing/invariants';
+import { COVERAGE_SLOWDOWN } from './testing/coverageSlowdown';
 
 const N = 30;
 const col = (out: ModelOutput, nodeId: string | null, key: string) => out.series.find((x) => x.nodeId === nodeId && x.key === key)?.values;
@@ -64,7 +65,7 @@ describe('settings.damStorageReset (engine 0.46.0)', () => {
 			tried++;
 		}
 		expect(tried).toBeGreaterThan(N / 2);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it(`any reset leaves the days before it alone and passes every self-check and invariant (${N} random networks)`, () => {
 		let tried = 0;
@@ -102,7 +103,7 @@ describe('settings.damStorageReset (engine 0.46.0)', () => {
 			tried++;
 		}
 		expect(tried).toBeGreaterThan(N / 2);
-	}, 300_000);
+	}, 300_000 * COVERAGE_SLOWDOWN);
 
 	it('warns about a storage outside the dam, a node without a dam, and a value that is not a number', () => {
 		const base = randomInput(4, { maxNodes: 6, maxDays: 300 });
