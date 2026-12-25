@@ -5400,7 +5400,17 @@ role and not before it.
       and `scripts/guards/renderer_deps_image.mjs`, which every build asks
       (`check:pins` and the workflow guard's `packages` rule hold them;
       deployment.md § Reports, the prebuilt deps image). The pin is unset,
-      so builds still run the deps stage. **Left, in order:** the
+      so builds still run the deps stage. A stale or unset pin now opens
+      one `renderer-deps-pin` issue with the digest and the pin command
+      (the workflow's `pin-issue` job,
+      `scripts/ci/renderer_deps_pin_issue.mjs`; closed by the run that
+      finds the pin matching), so the second PR no longer depends on
+      someone reading a build warning. That job has not run on GitHub yet:
+      its first run is the one below, and what to check there is whether
+      the publish job's `digest` output reaches it when the job's last
+      step fails, and that `docker buildx imagetools inspect --format
+      '{{.Manifest.Digest}}'` prints the digest the pin command wants.
+      **Left, in order** (the issue carries these as its three steps): the
       workflow's first run on `main`; the owner makes the GHCR package
       public; a PR runs `renderer_deps_image.mjs pin <digest>`, whose
       `renderer-image` job is the first build on the published image (that

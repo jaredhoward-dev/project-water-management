@@ -430,6 +430,9 @@ test('packages: write is for renderer-deps.yml alone, on main alone', () => {
 	assert.match(packagesWriteProblems(file, publisher({ on: '  push:\n  pull_request:' })).join('\n'), /push and workflow_dispatch only, not pull_request/);
 	assert.match(packagesWriteProblems(file, publisher({ on: '  pull_request_target:\n    types: [opened]' })).join('\n'), /not pull_request_target/);
 	assert.match(packagesWriteProblems(file, publisher({ top: '\n  packages: write' })).join('\n'), /top-level permissions grant packages: write/);
+	// The token that pushes the image writes nothing else; a second job may hold issues: write.
+	assert.match(packagesWriteProblems(file, publisher().replace('      packages: write\n', '      packages: write\n      issues: write\n')).join('\n'), /job publish grants packages: write together with issues: write/);
+	assert.deepEqual(packagesWriteProblems(file, `${publisher()}  pin-issue:\n    needs: publish\n    if: always() && github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      issues: write\n    steps:\n      - run: echo hi\n`), []);
 });
 
 test("the repo's renderer-deps.yml is the only workflow that may push a package", () => {
@@ -438,4 +441,19 @@ test("the repo's renderer-deps.yml is the only workflow that may push a package"
 		assert.deepEqual(packagesWriteProblems(`.github/workflows/${f}`, readFileSync(new URL(f, dir), 'utf8')), [], f);
 	}
 	assert.match(readFileSync(new URL('renderer-deps.yml', dir), 'utf8'), /^ {6}packages: write$/m);
+});
+
+test("renderer-deps.yml's pin-issue job: main only, after publish whatever its result, issues: write and no packages scope", () => {
+	const text = readFileSync(new URL('../../.github/workflows/renderer-deps.yml', import.meta.url), 'utf8');
+	const at = text.indexOf('\n  pin-issue:\n');
+	assert.ok(at > 0, 'the pin-issue job exists');
+	const job = text.slice(at);
+	assert.match(job, /^ {4}needs: publish$/m);
+	assert.match(job, /^ {4}if: always\(\) && github\.ref == 'refs\/heads\/main'$/m);
+	assert.match(job, /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:$/m);
+	assert.doesNotMatch(job, /packages:|id-token:|docker login/);
+	// Values reach the script through env:, and its run: line expands nothing.
+	assert.match(job, /^ {8}run: node scripts\/ci\/renderer_deps_pin_issue\.mjs$/m);
+	assert.match(job, /^ {10}PUBLISH_DIGEST: \$\{\{ needs\.publish\.outputs\.digest \}\}$/m);
+	assert.match(text.slice(0, at), /^ {6}digest: \$\{\{ steps\.push\.outputs\.digest \}\}$/m);
 });
