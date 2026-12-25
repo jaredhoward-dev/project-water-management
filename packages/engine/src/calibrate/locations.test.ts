@@ -309,6 +309,34 @@ describe('the fit plan (dependency order)', () => {
 		expect([r.kind, r.unitIds, [...r.locations].sort()]).toEqual(['cycle', ['U1', 'U12', 'U5'], ['G1', 'K', 'W2']]);
 	});
 
+	it('a cycle leaves out a borrowed unit whose location is waited for anyway, through a unit of its own', () => {
+		// G → H → O, both gauges ticked, the outlet not. A is above G; B and X drain straight to H; Y is above G. X takes
+		// G's parameters and Y takes H's. H waits for G twice over (A, upstream of it, and X); G waits for H through Y
+		// alone. Giving X back leaves the same cycle, so Y is the only choice to change.
+		const chain = [
+			node({ id: 'O', name: 'Outlet', kind: 'gauge' }),
+			node({ id: 'H', name: 'Lower weir', kind: 'gauge', downstreamNodeId: 'O' }),
+			node({ id: 'G', name: 'Upper weir', kind: 'gauge', downstreamNodeId: 'H' }),
+			node({ id: 'A', name: 'Unit A', downstreamNodeId: 'G', areaKm2: 10 }),
+			node({ id: 'Y', name: 'Unit Y', downstreamNodeId: 'G', areaKm2: 4 }),
+			node({ id: 'B', name: 'Unit B', downstreamNodeId: 'H', areaKm2: 6 }),
+			node({ id: 'X', name: 'Unit X', downstreamNodeId: 'H', areaKm2: 3 })
+		];
+		const refuse = (unitParamsFrom: Record<string, string>) => {
+			try {
+				locationFitPlan({ settings: { calibrateAtOutlet: false, calibrationZones: [zone('G'), zone('H')], unitParamsFrom }, model: { nodes: chain, crops: [], cropAreas: [], transfers: [] }, series: {} } as unknown as ModelInput);
+			} catch (e) {
+				if (!(e instanceof FitPlanRefusal)) throw e;
+				return [e.kind, e.unitIds, [...e.locations].sort()];
+			}
+			return null;
+		};
+		expect(refuse({ X: 'G', Y: 'H' })).toEqual(['cycle', ['Y'], ['G', 'H']]);
+		// The claim behind it: without X's choice the cycle is the same, without Y's there is none.
+		expect(refuse({ Y: 'H' })).toEqual(['cycle', ['Y'], ['G', 'H']]);
+		expect(refuse({ X: 'G' })).toBeNull();
+	});
+
 	it('an emptied location carries the units of its zone that are borrowed elsewhere', () => {
 		expect(refusalOf({ unitParamsFrom: { U5: 'G1', U10: 'G1' } })).toMatchObject({ kind: 'empty', unitIds: ['U10', 'U5'], locations: ['K'] });
 		// Unit 3 is borrowed into the Upper weir's group; the units to give back are the two borrowed out of its zone.
