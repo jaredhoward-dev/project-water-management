@@ -5344,9 +5344,11 @@ role and not before it.
       so builds still run the deps stage. **Left, in order:** the
       workflow's first run on `main`; the owner makes the GHCR package
       public; a PR runs `renderer_deps_image.mjs pin <digest>`, whose
-      `renderer-image` job is the first build on the published image (the
-      `--build-context` override of a stage is buildx's documented
-      behaviour, not yet run here). Tick this when that PR is green.
+      `renderer-image` job is the first build on the published image (that
+      a `--build-context` named like a stage replaces it, so the stage never
+      runs, was checked on a toy Dockerfile with buildx 0.39; the real
+      image has not been built that way yet). Tick this when that PR is
+      green.
 - [ ] **The renderer image has never run on Lambda.** CI and
       the gates cover the render path with the local Chromium (the worker's
       inline renderer, MinIO, Mailpit, e2e) and the renderer Lambda's
