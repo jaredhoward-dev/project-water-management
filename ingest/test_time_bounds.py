@@ -13,6 +13,13 @@ invocation can outlast it and still end cleanly.
   deadline. Before, their reserves (60 and 90 s) were under the 120 s timeout
   and the retry was weighed as its wait alone, so the run outlived the Lambda.
 
+- structure, read from the sources: every HTTP call behind a gate; every
+  body read against its attempt's deadline (a body that trickles in can't
+  outlive the invocation; the behaviour is in test_polite.py's
+  AttemptDeadlines); a download reaching `dest` only by rename
+  (NoPartialFile there); Earthdata Login's calls gated on the budget
+  (test_earthdata.py's TimeBound).
+
 All on a fake clock: nothing sleeps, nothing touches the network.
 
     ingest/.venv/bin/python -m unittest test_time_bounds
@@ -477,7 +484,9 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
     """Structure, read from the sources. It catches: a module that starts
     making HTTP calls of its own (urlopen, a requests session, http.client),
     a Lambda job that builds a PoliteClient without `budget=`, a call to the
-    CDS client outside LiveCds._call, and either gate being removed. It does
+    CDS client outside LiveCds._call, either gate being removed, a body read
+    without the attempt's deadline, a download written straight to `dest`, and
+    an Earthdata Login call (or a caller of it) without the budget. It does
     not catch: boto3's calls (S3, Secrets Manager, CloudWatch: botocore's own
     timeouts), a library that makes requests behind an attribute read, or an
     HTTP library this list of names doesn't know."""
@@ -487,7 +496,7 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         "polite": "the gated client itself",
         "imerg": "wraps urlopen as the PoliteClient's opener (the Earthdata token header); every call goes through the client",
         "cdsjob": "the CDS client's requests session; every call goes through LiveCds._call",
-        "earthdata": "Earthdata Login's token API, its own 30 s timeout: outside the rule (ingest/README.md, the time bound)",
+        "earthdata": "Earthdata Login's token API, its own 30 s timeout; every call goes through EdlClient.call, gated on the budget the IMERG handlers give it",
     }
     #: Command line tools: no Lambda context, so no budget (max_retries alone bounds them).
     COMMAND_LINE = {"apan_grid", "verify_copy"}
@@ -516,6 +525,91 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
 
         src = inspect.getsource(polite.PoliteClient.get)
         self.assertLess(src.index("self.budget.fits(self.timeout)"), src.index("while True"))
+
+    def test_the_client_reads_every_body_against_the_attempts_deadline(self):
+        import inspect
+
+        get = inspect.getsource(polite.PoliteClient.get)
+        stream = inspect.getsource(polite.PoliteClient._stream)
+        for src in (get, stream):
+            self.assertNotRegex(src, r"res\.read\(")  # read(n) waits inside http.client until a slow body has filled n
+        self.assertIn("deadline = self._attempt_deadline()", get)
+        self.assertLess(get.index("self._attempt_deadline()"), get.index("self.opener("))  # counted from the attempt's start
+        self.assertEqual(get.count("read_chunks(res, deadline,") + stream.count("read_chunks(res, deadline,"), 2)  # in memory and to a file
+        self.assertIn("except AttemptDeadline", get)
+        chunks = inspect.getsource(polite.read_chunks)
+        self.assertLess(chunks.index("raise AttemptDeadline"), chunks.index("chunk = read(size)"))  # looked at before every read
+        self.assertIn("sock.settimeout(min(timeout, left))", chunks)  # and the read in flight ends there too
+        self.assertIn('"read1"', chunks)
+
+    def test_the_attempts_deadline_follows_every_products_reserve(self):
+        # From each reserve exactly, a body has one timeout and leaves what the reserve holds besides a request;
+        # from the Lambda's whole time, it has everything down to that.
+        for product, (module, name) in REQUEST_RESERVES.items():
+            reserve = getattr(module, name)
+            for left in (reserve, lambda_timeout_s()):
+                with self.subTest(product=product, left=left):
+                    t = FakeTime()
+                    c, _ = client(FakeServer(), t, budget=polite.Budget(Deadline(t, left), reserve))
+                    allowed = c._attempt_deadline() - t.now
+                    self.assertEqual(allowed, max(TIMEOUT, left - (reserve - TIMEOUT)))
+                    self.assertGreaterEqual(left - allowed, polite.MIN_FINISH_S)
+        # CHIRPS, the one product with files large enough to matter: 350 MiB took 37 s; a run that starts a file with
+        # the Lambda's time has over ten times that, and one that starts at the reserve three times.
+        t = FakeTime()
+        c, _ = client(FakeServer(), t, budget=polite.Budget(Deadline(t, lambda_timeout_s()), chirps_final.DOWNLOAD_RESERVE_S))
+        self.assertGreaterEqual(c._attempt_deadline() - t.now, 10 * 37)
+        # At the floor (a request between a job's gates): one timeout.
+        c, _ = client(FakeServer(), t, budget=polite.Budget(Deadline(t, polite.least_reserve(TIMEOUT)), 240.0))
+        self.assertEqual(c._attempt_deadline() - t.now, TIMEOUT)
+        self.assertIsNone(client(FakeServer(), budget=polite.Budget(None, 240.0))[0]._attempt_deadline())  # a command line run
+
+    def test_a_download_reaches_dest_only_by_rename(self):
+        import inspect
+
+        get = inspect.getsource(polite.PoliteClient.get)
+        self.assertNotRegex(get, r"open\(")
+        self.assertNotIn("dest", inspect.getsource(polite.PoliteClient._stream))  # it is handed the part, never dest
+        self.assertIn('part = None if dest is None else f"{dest}.part"', get)
+        self.assertEqual(get.count("os.replace(part, dest)"), 1)
+        self.assertLess(get.index("if not short:"), get.index("os.replace(part, dest)"))  # only a whole body is renamed
+        self.assertRegex(get, r"finally:\n(\s*#.*\n)*\s*if part is not None:\n\s*discard\(part\)")  # every way out removes the part
+        # And no job writes a response's body to a file itself: `dest=` is the one way.
+        for stem, src in job_sources().items():
+            if stem != "polite":
+                with self.subTest(module=stem):
+                    self.assertNotRegex(src, r"\.write\((r|res|resp|response)\.(body|read)")
+
+    def test_every_earthdata_login_call_is_gated_on_the_budget(self):
+        import ast
+        import inspect
+
+        import earthdata
+
+        call = inspect.getsource(earthdata.EdlClient.call)
+        self.assertLess(call.index("self.budget.fits(self.timeout)"), call.index("self.opener("))
+        self.assertLess(call.index("self._pace()"), call.index("self.budget.fits(self.timeout)"))  # pacing is time spent too
+        self.assertNotRegex(call, r"res\.read\(")
+        self.assertIn("polite.read_chunks(res, deadline,", call)
+        # One way to the network in the module, and every method goes through it.
+        self.assertEqual(inspect.getsource(earthdata).count("self.opener("), 1)
+        # Every caller on the way from a Lambda handler hands the budget on.
+        passed = 0
+        for stem, src in job_sources().items():
+            for node in ast.walk(ast.parse(src)):
+                if not isinstance(node, ast.Call):
+                    continue
+                f = node.func
+                name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+                if name in ("EdlClient", "_live_token") or (name == "resolve" and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "earthdata"):
+                    passed += 1
+                    with self.subTest(module=stem, line=node.lineno, call=name):
+                        self.assertIn("budget", {k.arg for k in node.keywords})
+        self.assertGreaterEqual(passed, 4)  # control: earthdata's own client, imerg's resolve, and each handler's _live_token
+        # The handlers build that budget from their context before the token is got.
+        for module in (imerg, imerg_final):
+            src = inspect.getsource(module.handle)
+            self.assertLess(src.index("budget = chirps_final.Budget(context, REQUEST_RESERVE_S)"), src.index("_live_token("))
 
     def test_every_call_to_the_cds_client_goes_through_the_gated_call(self):
         import ast

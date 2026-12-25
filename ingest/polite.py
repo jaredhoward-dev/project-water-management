@@ -59,11 +59,30 @@
      smaller reserve (`ValueError`), and test_time_bounds.py checks every
      product's numbers against infra/ingest.tf's Lambda timeout.
   A job that runs in the Lambda gives its client its `budget`; without one
-  (a command line run) nothing bounds the retries but `max_retries`. Not
-  bounded: `timeout` is urllib's, per socket operation, so a body that
-  trickles in (each read under `timeout`) can take longer than one
-  `timeout`; a job that downloads large files sizes its reserve for the
-  whole file (chirps_final.DOWNLOAD_RESERVE_S).
+  (a command line run) nothing bounds the retries but `max_retries`.
+- **An attempt's body has a deadline** (with a `budget`). `timeout` is
+  urllib's, per socket operation, so a body that trickles in (a few bytes
+  every 100 s) could run one attempt for hours. Each attempt may read its
+  body until the invocation is down to what the job's reserve holds besides
+  one request (`reserve_s - timeout`, at least MIN_FINISH_S: the job's work
+  after a download), and for at least one `timeout` from its start (what
+  the floor above already paid for): `_attempt_deadline`. So a body started
+  early has all the time the invocation can spare (a slow but healthy
+  350 MiB CHIRPS file is not cut at 120 s), and one started at the gate has
+  one `timeout`. The body is read one socket read at a time (`read1`), the
+  deadline is looked at before each, and the socket's own timeout is cut to
+  the time left to it, so the read in flight ends there too. A body past its
+  deadline is a body that ended early: `TruncatedDownload` unless a retry
+  still fits (it can't, when the deadline was the reserve's). Still per
+  socket operation, not bounded as a whole: opening the connection, the TLS
+  handshake and the response's status line and headers (urlopen returns
+  only after them).
+- **`dest` is the whole file or nothing.** The body streams to
+  `<dest>.part` beside it and is renamed onto `dest` only when it is
+  complete (same directory, so one filesystem: an atomic replace). A short
+  body, a deadline, a retry that gives up, a 403 and any other error remove
+  the part; `dest` is never created or changed by a failed `get` (a 304
+  leaves it as it was too).
 
 Stdlib `urllib` only. The clock, the sleep and the opener are injectable so
 the tests never touch the network or wait.
@@ -74,6 +93,7 @@ from __future__ import annotations
 import email.utils
 import http.client
 import logging
+import os
 import socket
 import ssl
 import time
@@ -203,6 +223,51 @@ class Budget:
         return left is None or left >= attempt_s + MIN_FINISH_S
 
 
+class AttemptDeadline(Exception):
+    """An attempt's body was still arriving at its deadline (read_chunks).
+    The client treats it as a body that ended early."""
+
+
+def _socket_of(res):
+    """The socket under an http.client response (`res.fp` is the buffered
+    reader socket.makefile gave, its `raw` a socket.SocketIO), or None for
+    anything else (the tests' in-memory responses). Private attributes of
+    the standard library: test_polite.py reads a body from a real loopback
+    server to prove they are still there on the Python we run."""
+    return getattr(getattr(getattr(res, "fp", None), "raw", None), "_sock", None)
+
+
+def read_chunks(res, deadline: float | None, clock: Callable[[], float], timeout: float, size: int = 1 << 20):
+    """The body of `res`, one socket read at a time, until `deadline` on
+    `clock` (None: no deadline). Before every read the time left is checked
+    (AttemptDeadline once there is none) and the socket's timeout is cut to
+    it, so no read, the one in flight included, outlasts the deadline; a
+    read that times out raises TimeoutError as ever. `read1` returns what one
+    read of the socket gave: `read(size)` would wait inside http.client until
+    a slow body had filled `size`."""
+    read = getattr(res, "read1", None) or res.read
+    sock = _socket_of(res) if deadline is not None else None
+    while True:
+        if deadline is not None:
+            left = deadline - clock()
+            if left <= 0:
+                raise AttemptDeadline()
+            if sock is not None:
+                sock.settimeout(min(timeout, left))
+        chunk = read(size)
+        if not chunk:
+            return
+        yield chunk
+
+
+def discard(path: str) -> None:
+    """Remove a part file, if there is one."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
 class HttpError(Exception):
     def __init__(self, url: str, status: int):
         super().__init__(f"{url} answered HTTP {status}")
@@ -300,12 +365,23 @@ class PoliteClient:
         to one more `timeout`. True when the invocation can't afford that."""
         return self.may_retry is not None and not self.may_retry(wait + self.timeout)
 
-    @staticmethod
-    def _stream(res, dest: str) -> int:
-        """Copy the body to `dest` (truncating whatever an earlier attempt left) and return its size."""
+    def _attempt_deadline(self) -> float | None:
+        """When, on `clock`, the attempt starting now must have its whole body
+        (module docstring, "An attempt's body has a deadline"); None without
+        a budget or a context. The later of: one `timeout` from now (the
+        floor paid for it), and the moment the invocation is down to what
+        the reserve holds besides one request."""
+        left = self.budget.remaining_s() if self.budget is not None else None
+        if left is None:
+            return None
+        after = self.budget.reserve_s - self.timeout  # >= MIN_FINISH_S (__init__)
+        return self.clock() + max(self.timeout, left - after)
+
+    def _stream(self, res, part: str, deadline: float | None) -> int:
+        """Copy the body to `part` (truncating whatever an earlier attempt left) and return its size."""
         size = 0
-        with open(dest, "wb") as out:
-            while chunk := res.read(1 << 20):
+        with open(part, "wb") as out:
+            for chunk in read_chunks(res, deadline, self.clock, self.timeout):
                 out.write(chunk)
                 size += len(chunk)
         return size
@@ -319,7 +395,9 @@ class PoliteClient:
         byte_range: tuple[int, int] | None = None,
     ) -> Response:
         """GET `url`, conditionally when `etag`/`last_modified` are given.
-        With `dest`, the body streams to that file instead of memory. With
+        With `dest`, the body streams to that file instead of memory: through
+        `<dest>.part`, renamed onto `dest` once the body is whole, so `dest`
+        is never a partial file and a failed `get` leaves none behind. With
         `byte_range` (first, last), inclusive, only those bytes are asked for
         (`Range`; a 206 answers it, and a server may clip it at the end of the
         file). A server that ignores Range answers 200 with the whole body:
@@ -338,76 +416,89 @@ class PoliteClient:
         # without room to hang for one timeout and still end cleanly.
         if self.budget is not None and not self.budget.fits(self.timeout):
             raise RetryLater(f"{url} was not asked: under {self.timeout + MIN_FINISH_S:.0f} s of this invocation is left, and a request can hang for {self.timeout:.0f} s")
+        part = None if dest is None else f"{dest}.part"
         attempt = 0
-        while True:
-            self._pace()
-            self.requests += 1
-            req = urllib.request.Request(url, headers=headers, method="GET")
-            try:
-                with self.opener(req, timeout=self.timeout) as res:
-                    status = getattr(res, "status", 200)
-                    h = res.headers
-                    if status == 304:
-                        return Response(url, 304, True, h.get("ETag"), h.get("Last-Modified"), None, None)
-                    expected = expected_length(h)
-                    try:
-                        if dest is not None:
-                            size = self._stream(res, dest)
-                            body = None
-                        else:
-                            body = res.read()
-                            size = len(body)
-                        short = expected is not None and size != expected
-                        why = f"{size} of {expected} bytes" if short else None
-                    except _BODY_ERRORS as e:
-                        short, why = True, f"{type(e).__name__} mid-body"
-                    if not short:
-                        return Response(url, status, False, h.get("ETag"), h.get("Last-Modified"), size, body)
-                attempt += 1
-                wait = self.truncated_backoff * 2 ** (attempt - 1)
-                if attempt > self.max_retries or wait > self.max_wait or self._no_time_for(wait):
-                    raise TruncatedDownload(f"{url} ended early ({why}) after {attempt - 1} retries")
-                self.sleep(wait)
-                continue
-            except urllib.error.HTTPError as e:
-                e.close()  # release the connection; the error body is never read
-                status = e.code
-                if status == 304:
-                    return Response(url, 304, True, e.headers.get("ETag"), e.headers.get("Last-Modified"), None, None)
-                if status == 403:
-                    raise StopRun(url) from None
-                if status in (429, 503):
+        try:
+            while True:
+                self._pace()
+                self.requests += 1
+                req = urllib.request.Request(url, headers=headers, method="GET")
+                deadline = self._attempt_deadline()
+                try:
+                    with self.opener(req, timeout=self.timeout) as res:
+                        status = getattr(res, "status", 200)
+                        h = res.headers
+                        if status == 304:
+                            return Response(url, 304, True, h.get("ETag"), h.get("Last-Modified"), None, None)
+                        expected = expected_length(h)
+                        try:
+                            if part is not None:
+                                size = self._stream(res, part, deadline)
+                                body = None
+                            else:
+                                body = b"".join(read_chunks(res, deadline, self.clock, self.timeout))
+                                size = len(body)
+                            short = expected is not None and size != expected
+                            why = f"{size} of {expected} bytes" if short else None
+                        except AttemptDeadline:
+                            short, why = True, "the body was still arriving at the attempt's deadline"
+                        except _BODY_ERRORS as e:
+                            short, why = True, f"{type(e).__name__} mid-body"
+                        if not short:
+                            if part is not None:
+                                os.replace(part, dest)
+                            return Response(url, status, False, h.get("ETag"), h.get("Last-Modified"), size, body)
                     attempt += 1
-                    raw = e.headers.get("Retry-After") if e.headers is not None else None
-                    asked = "absent" if raw is None else repr(raw.strip())
-                    log.warning("%s answered HTTP %d (attempt %d of %d), Retry-After %s", url, status, attempt, self.max_retries + 1, asked)
-                    if attempt > self.max_retries:
-                        raise RetryLater(f"{url} still answered HTTP {status} after {self.max_retries} retries (Retry-After {asked})") from None
-                    wait = retry_after_seconds(raw, self.wall_clock)
-                    if wait is None:
-                        wait = self.default_backoff * 2 ** (attempt - 1)
-                    if wait > self.max_wait:
-                        raise RetryLater(f"{url} answered HTTP {status} and asked us to wait {wait:.0f} s (over {self.max_wait:.0f} s; Retry-After {asked})") from None
-                    if self._no_time_for(wait):
-                        raise RetryLater(f"{url} answered HTTP {status}; no time left in this invocation to wait {wait:.0f} s and ask again (up to {self.timeout:.0f} s; Retry-After {asked})") from None
+                    wait = self.truncated_backoff * 2 ** (attempt - 1)
+                    if attempt > self.max_retries or wait > self.max_wait or self._no_time_for(wait):
+                        raise TruncatedDownload(f"{url} ended early ({why}) after {attempt - 1} retries")
                     self.sleep(wait)
                     continue
-                raise HttpError(url, status) from None
-            except _CONNECT_ERRORS as e:
-                # No response at all: the connection was not opened, or went
-                # away before the status line. (A break mid-body is caught
-                # above; TruncatedDownload and HTTPError never reach here.)
-                cause = connect_failure(e)
-                if cause is None:
-                    raise
-                attempt += 1
-                log.warning("%s could not be reached (attempt %d of %d): %s", url, attempt, self.max_retries + 1, cause)
-                if attempt > self.max_retries:
-                    raise RetryLater(f"{url} could still not be reached after {self.max_retries} retries ({cause})") from e
-                wait = self.truncated_backoff * 2 ** (attempt - 1)
-                if wait > self.max_wait:
-                    raise RetryLater(f"{url} could not be reached ({cause}); the next wait, {wait:.0f} s, is over {self.max_wait:.0f} s") from e
-                if self._no_time_for(wait):
-                    raise RetryLater(f"{url} could not be reached ({cause}); no time left in this invocation to wait {wait:.0f} s and ask again (up to {self.timeout:.0f} s)") from e
-                self.sleep(wait)
-                continue
+                except urllib.error.HTTPError as e:
+                    e.close()  # release the connection; the error body is never read
+                    status = e.code
+                    if status == 304:
+                        return Response(url, 304, True, e.headers.get("ETag"), e.headers.get("Last-Modified"), None, None)
+                    if status == 403:
+                        raise StopRun(url) from None
+                    if status in (429, 503):
+                        attempt += 1
+                        raw = e.headers.get("Retry-After") if e.headers is not None else None
+                        asked = "absent" if raw is None else repr(raw.strip())
+                        log.warning("%s answered HTTP %d (attempt %d of %d), Retry-After %s", url, status, attempt, self.max_retries + 1, asked)
+                        if attempt > self.max_retries:
+                            raise RetryLater(f"{url} still answered HTTP {status} after {self.max_retries} retries (Retry-After {asked})") from None
+                        wait = retry_after_seconds(raw, self.wall_clock)
+                        if wait is None:
+                            wait = self.default_backoff * 2 ** (attempt - 1)
+                        if wait > self.max_wait:
+                            raise RetryLater(f"{url} answered HTTP {status} and asked us to wait {wait:.0f} s (over {self.max_wait:.0f} s; Retry-After {asked})") from None
+                        if self._no_time_for(wait):
+                            raise RetryLater(f"{url} answered HTTP {status}; no time left in this invocation to wait {wait:.0f} s and ask again (up to {self.timeout:.0f} s; Retry-After {asked})") from None
+                        self.sleep(wait)
+                        continue
+                    raise HttpError(url, status) from None
+                except _CONNECT_ERRORS as e:
+                    # No response at all: the connection was not opened, or went
+                    # away before the status line. (A break mid-body is caught
+                    # above; TruncatedDownload and HTTPError never reach here.)
+                    cause = connect_failure(e)
+                    if cause is None:
+                        raise
+                    attempt += 1
+                    log.warning("%s could not be reached (attempt %d of %d): %s", url, attempt, self.max_retries + 1, cause)
+                    if attempt > self.max_retries:
+                        raise RetryLater(f"{url} could still not be reached after {self.max_retries} retries ({cause})") from e
+                    wait = self.truncated_backoff * 2 ** (attempt - 1)
+                    if wait > self.max_wait:
+                        raise RetryLater(f"{url} could not be reached ({cause}); the next wait, {wait:.0f} s, is over {self.max_wait:.0f} s") from e
+                    if self._no_time_for(wait):
+                        raise RetryLater(f"{url} could not be reached ({cause}); no time left in this invocation to wait {wait:.0f} s and ask again (up to {self.timeout:.0f} s)") from e
+                    self.sleep(wait)
+                    continue
+        finally:
+            # Whatever ended it (a short body given up on, a deadline, a 403,
+            # a full disk, an interrupt): no part file stays. After a
+            # success it has been renamed and there is nothing to remove.
+            if part is not None:
+                discard(part)

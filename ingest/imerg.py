@@ -625,12 +625,12 @@ def _record(mirror, m: dict, g: Granule, values: np.ndarray, r: polite.Response,
     return {"day": g.day.isoformat(), "version": g.version, "tag": g.tag, "outcome": outcome}
 
 
-def _live_token(secret: str, clock, sleep, edl_opener, publish_days, product: str = PRODUCT) -> str:
+def _live_token(secret: str, clock, sleep, edl_opener, publish_days, product: str = PRODUCT, budget: polite.Budget | None = None) -> str:
     """The token this run sends (earthdata.resolve: the bare token, or one got
     from the stored login), publishing its days left (0 on a refused login)."""
     now = dt.datetime.fromtimestamp(clock(), dt.UTC) if clock else dt.datetime.now(dt.UTC)
     try:
-        cred = earthdata.resolve(secret, os.environ.get("INGEST_CONTACT"), now, opener=edl_opener, sleep=sleep)
+        cred = earthdata.resolve(secret, os.environ.get("INGEST_CONTACT"), now, opener=edl_opener, sleep=sleep, budget=budget, clock=clock)
     except earthdata.LoginRefused:
         publish_days(0)
         raise
@@ -693,14 +693,15 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             if not arn:
                 raise RuntimeError("EARTHDATA_TOKEN_SECRET_ARN is not set (infra/imerg.tf)")
         try:
+            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
             if opener is None:
                 if live:
-                    opener = EarthdataOpener(_live_token(fetch_token(arn, secrets_client), clock, sleep, edl_opener, publish_token_days))
+                    # Earthdata Login's token calls are gated on the same budget (earthdata.EdlClient.call).
+                    opener = EarthdataOpener(_live_token(fetch_token(arn, secrets_client), clock, sleep, edl_opener, publish_token_days, budget=budget))
                 else:
                     import imerg_fixture
 
                     opener = imerg_fixture.FakeEarthdata(latest=day - dt.timedelta(days=1))
-            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
             client = polite.PoliteClient(
                 contact=os.environ.get("INGEST_CONTACT"),
                 min_interval=1.0 if live else 0.0,
