@@ -15151,7 +15151,9 @@ difference (`verify/audit.ts`, api.md § Export). The formulas come from one
 expression tree that renders to Excel text and evaluates in the engine;
 `verify/audit.test.ts` holds them to `runModel` on every supported farm of
 random networks, and the parameters are resolved by the same helpers as
-`checkWorkings` (`verify/workings.ts`). A farm with a feature the formulas
+`checkWorkings` (`verify/workings.ts`). A dam's release rule (§2.7a item 3)
+is in the formulas (2026-12-25): X as written there, before irrigation, with
+G, P and U reading it. A farm with a feature the formulas
 don't carry yet is refused by name (docs/followups.md § Verification).
 
 **The ordering rule (engine ≥ 0.26.1).** Floating-point addition is not

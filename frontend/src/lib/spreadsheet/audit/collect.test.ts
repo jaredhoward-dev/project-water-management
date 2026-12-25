@@ -56,12 +56,11 @@ describe('collectAudit', () => {
 	it("says why it can't recompute a farm", async () => {
 		const input = structuredClone(fx.input);
 		const n = input.model.nodes.find((x) => x.id === fx.nodeId)!;
-		n.damReleaseRule = 'fixed';
-		n.damReleaseM3Day = Array(12).fill(10);
+		n.handsOffEwr = true;
 		const { runModel } = await import('@water-management/engine');
 		const { fn } = fakeFetch(input, runModel(input));
 		const err = await collectAudit({ apiBase: 'http://api.test', projectId: P, runId: R, auditNodeId: fx.nodeId }, fn, () => {}).catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(DownloadError);
-		expect((err as Error).message).toMatch(/can't recompute .+ yet: .*a dam release rule/);
+		expect((err as Error).message).toMatch(/can't recompute .+ yet: .*a hands-off flow/);
 	});
 });

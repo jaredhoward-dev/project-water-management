@@ -4,6 +4,7 @@
 // set of random networks (./testing/fuzz.ts). Their Excel text keeps the
 // tree's order of operations.
 import { describe, expect, it } from 'vitest';
+import { monthOfEpochDay, toEpochDay } from '../calendar';
 import type { ModelInput, ModelOutput, NetworkNode } from '../project';
 import { runModel } from '../run';
 import { randomInput } from '../testing/fuzz';
@@ -171,6 +172,8 @@ describe('farmAuditPlan + evaluateAudit', () => {
 	it('reproduce every supported farm of 60 random networks', () => {
 		let audited = 0;
 		let refused = 0;
+		// Farms audited with a release rule that released something (model.md §2.7a item 3), by rule.
+		const released = { passInflow: 0, fixed: 0 };
 		for (let seed = 1; seed <= 60; seed++) {
 			const input = randomInput(seed, { maxDays: 800 });
 			const out = runModel(input);
@@ -184,11 +187,17 @@ describe('farmAuditPlan + evaluateAudit', () => {
 				}
 				expect(disagreement(input, out, n.id), `seed ${seed}`).toBeNull();
 				audited++;
+				const x = out.series.find((s) => s.nodeId === n.id && s.key === 'dam_release');
+				expect(r.plan.columns.some((c) => c.key === 'dam_release'), `seed ${seed} ${n.id}`).toBe(!!x);
+				if (x && x.values.some((v) => v > 0)) released[n.damReleaseRule as 'passInflow' | 'fixed']++;
 			}
 		}
 		// Enough of both for the property to mean something.
 		expect(audited).toBeGreaterThan(40);
 		expect(refused).toBeGreaterThan(0);
+		// A release rule no longer refuses a farm: both rules are among the audited.
+		expect(released.passInflow).toBeGreaterThan(0);
+		expect(released.fixed).toBeGreaterThan(0);
 	});
 
 	// A farm series runModel writes is one the formulas read or compare against, one whose presence
@@ -197,6 +206,7 @@ describe('farmAuditPlan + evaluateAudit', () => {
 	// storage can't slip into a workbook that disagrees with the model.
 	const HANDLED: Record<string, string> = {
 		dam_seepage_lost: 'a formula column when part of the seepage is lost',
+		dam_release: 'a formula column on a dam with a release rule',
 		allocation_demand_factor: 'read into the demand factor input'
 	};
 	// Diagnostics beside the balance, or already inside an input column (runoff I, transfer J).
@@ -265,7 +275,7 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		}
 		expect([...unclassified]).toEqual([]);
 		// The random networks reach the refusing features, so the lists above are exercised.
-		for (const k of ['groundwater_used', 'offtake_in', 'senior_requirement', 'object_demand@', 'dam_seepage_lost']) expect(seen, k).toContain(k);
+		for (const k of ['groundwater_used', 'offtake_in', 'senior_requirement', 'object_demand@', 'dam_seepage_lost', 'dam_release']) expect(seen, k).toContain(k);
 	});
 
 	it('plans the same days under a skewed TZ (a demand factor from the 1st of a month)', () => {
@@ -314,18 +324,147 @@ describe('farmAuditPlan + evaluateAudit', () => {
 			{ levelM: 1, volumeM3: 5_000, areaM2: 4_000 },
 			{ levelM: 3, volumeM3: 25_000, areaM2: 12_000 }
 		];
-		input.model.nodes[1]!.damReleaseRule = 'fixed';
-		input.model.nodes[1]!.damReleaseM3Day = Array(12).fill(50);
+		// A release rule beside a feature still refused: refused, naming the other feature only.
+		input.model.nodes[2]!.damReleaseRule = 'fixed';
+		input.model.nodes[2]!.damReleaseM3Day = Array(12).fill(50);
+		input.model.nodes[1]!.handsOffEwr = true;
 		const out = runModel(input);
+		expect(out.series.some((s) => s.nodeId === 'up' && s.key === 'dam_release')).toBe(true);
 		expect(farmAuditPlan(auditRun(input, out, 'up'), 'up')).toEqual({ unsupported: ['a dam survey curve'] });
-		expect(farmAuditPlan(auditRun(input, out, 'low'), 'low')).toEqual({ unsupported: ['a dam release rule'] });
+		expect(farmAuditPlan(auditRun(input, out, 'low'), 'low')).toEqual({ unsupported: ['a hands-off flow'] });
 		expect(farmAuditPlan(auditRun(input, out, 'out'), 'out')).toEqual({ unsupported: ['it is a gauge, not a farm'] });
 		const legacy = auditRun(input, out, 'low');
-		legacy.farm = new Map([...legacy.farm].filter(([k]) => k !== 'dam_area' && k !== 'dam_release'));
-		expect(farmAuditPlan(legacy, 'low')).toEqual({ unsupported: ['no dam_area column (a run saved by an older engine)'] });
+		legacy.farm = new Map([...legacy.farm].filter(([k]) => k !== 'dam_area'));
+		expect(farmAuditPlan(legacy, 'low')).toEqual({ unsupported: ['a hands-off flow', 'no dam_area column (a run saved by an older engine)'] });
 		const lost = auditRun(handBuilt(), runModel(handBuilt()), 'up');
 		lost.farm = new Map([...lost.farm].filter(([k]) => k !== 'dam_seepage_lost'));
 		expect(farmAuditPlan(lost, 'up')).toEqual({ unsupported: ['no dam_seepage_lost column (a run saved by an older engine)'] });
+	});
+});
+
+// The dam release rule (docs/model.md §2.7a item 3): the release X as a formula before irrigation, and G, P, U with it.
+describe('farmAuditPlan: a dam release rule', () => {
+	const seriesOf = (out: ModelOutput, id: string, key: string) => out.series.find((s) => s.nodeId === id && s.key === key)!.values;
+	const planOf = (input: ModelInput, out: ModelOutput, id: string) => {
+		const r = farmAuditPlan(auditRun(input, out, id), id);
+		if (!('plan' in r)) throw new Error(`unsupported: ${r.unsupported.join(', ')}`);
+		return r.plan;
+	};
+	/** The hand-built pair with a release rule on the lower farm's dam. */
+	const withRule = (over: Partial<NetworkNode>): ModelInput => {
+		const input = handBuilt();
+		Object.assign(input.model.nodes.find((n) => n.id === 'low')!, over);
+		return input;
+	};
+	// Water-year months (Oct–Sep): nothing in December to February, nor in September; in March and April a third of
+	// the dam a day, which empties it to its dead storage within days.
+	const amounts = [300, 300, 0, 0, 0, 20_000, 20_000, 400, 400, 400, 200, 0];
+
+	it('reproduces a fixed release: cut to the storage above dead storage, 0 in the months without an amount', () => {
+		const input = withRule({ damReleaseRule: 'fixed', damReleaseM3Day: amounts });
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const plan = planOf(input, out, 'low');
+		const keys = plan.columns.map((c) => c.key);
+		// An input for the month's amount, the release before irrigation, and no outlet parameter without an outlet.
+		expect(keys.indexOf('release_amount')).toBeLessThan(keys.indexOf('crop_requirement'));
+		expect(keys.indexOf('dam_release')).toBe(keys.indexOf('supplied') - 1);
+		expect(plan.columns.find((c) => c.key === 'dam_release')!.letter).toBe('X');
+		expect(plan.params.map((p) => p.id)).not.toContain('outlet');
+		const x = seriesOf(out, 'low', 'dam_release');
+		const q = seriesOf(out, 'low', 'dam_storage');
+		const amount = plan.columns.find((c) => c.key === 'release_amount')!.values!;
+		const day0 = toEpochDay(out.startDate);
+		let full = 0;
+		let cut = 0;
+		let idle = 0;
+		for (let t = 0; t < out.days; t++) {
+			const month = monthOfEpochDay(day0 + t);
+			expect(amount[t]).toBe(amounts[(month + 2) % 12]);
+			if (amount[t] === 0) {
+				expect(x[t]).toBe(0);
+				idle++;
+			} else if (x[t] === amount[t]) full++;
+			else {
+				// Less than the amount: the dam had no more above dead storage, so it ends the day there at most.
+				expect(x[t]).toBeLessThan(amount[t]!);
+				expect(q[t]).toBeLessThanOrEqual(0.05 * 60_000 + 1e-3);
+				cut++;
+			}
+		}
+		// The run takes every branch: the month's amount in full, a release cut by the storage, and idle months.
+		expect(full, 'days with the amount in full').toBeGreaterThan(0);
+		expect(cut, 'days the storage cut the release').toBeGreaterThan(0);
+		expect(idle, 'days in a month without an amount').toBeGreaterThan(0);
+	});
+
+	it('reproduces a fixed release larger than the dam holds, down to an empty dam', () => {
+		const input = withRule({ damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(1e9), damMinPct: 0, damInitialPct: 1 });
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const x = seriesOf(out, 'low', 'dam_release');
+		const q = seriesOf(out, 'low', 'dam_storage');
+		// Day one releases the whole dam (it starts full, 60 000 m³); it ends every day empty, so irrigation gets
+		// nothing, and each later day releases at most what came in that day.
+		expect(x[0]).toBeGreaterThan(50_000);
+		expect(Math.max(...q)).toBeLessThan(1e-6);
+		expect(Math.max(...seriesOf(out, 'low', 'supplied'))).toBe(0);
+		expect(Math.min(...x)).toBeGreaterThanOrEqual(0);
+		const { largestDifference } = evaluateAudit(planOf(input, out, 'low'));
+		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
+	});
+
+	it('reproduces an outlet limit on either rule, as a parameter', () => {
+		for (const rule of ['fixed', 'passInflow'] as const) {
+			const input = withRule({ damReleaseRule: rule, damReleaseM3Day: amounts, damOutletCapacityM3Day: 250 });
+			const out = runModel(input);
+			expect(disagreement(input, out, 'low'), rule).toBeNull();
+			const plan = planOf(input, out, 'low');
+			expect(plan.params.find((p) => p.id === 'outlet')!.value).toBe(250);
+			const x = seriesOf(out, 'low', 'dam_release');
+			expect(Math.max(...x), rule).toBe(250);
+		}
+	});
+
+	it('reproduces pass inflow: the inflow to the dam, up to what the river below still lacks, with and without amounts', () => {
+		const input = withRule({ damReleaseRule: 'passInflow', damReleaseM3Day: amounts });
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const x = seriesOf(out, 'low', 'dam_release');
+		const into = ['upstream_to_dam', 'runoff_to_dam', 'diverted_to_dam'].map((k) => seriesOf(out, 'low', k));
+		// It releases on some days and never more than the day's inflow to the dam.
+		expect(x.some((v) => v > 0)).toBe(true);
+		for (let t = 0; t < out.days; t++) expect(x[t]).toBeLessThanOrEqual(into[0]![t]! + into[1]![t]! + into[2]![t]! + 1e-9);
+		// Without amounts the target is the EWR required here, Z: the formula reads the Z input, and there is no amount column.
+		const noAmounts = withRule({ damReleaseRule: 'passInflow', damReleaseM3Day: null });
+		const outZ = runModel(noAmounts);
+		expect(disagreement(noAmounts, outZ, 'low')).toBeNull();
+		expect(planOf(noAmounts, outZ, 'low').columns.map((c) => c.key)).not.toContain('release_amount');
+	});
+
+	it('writes the release in Excel as the documented MIN, and refuses a run whose release column is missing', () => {
+		const input = withRule({ damReleaseRule: 'fixed', damReleaseM3Day: amounts, damOutletCapacityM3Day: 250 });
+		const out = runModel(input);
+		const plan = planOf(input, out, 'low');
+		const text = (key: string) =>
+			auditFormula(
+				plan.columns.find((c) => c.key === key)!.expr!,
+				(col, prev) => `${col}${prev ? '[t-1]' : ''}`,
+				(id) => `$${id}`
+			);
+		const avail = 'dam_storage[t-1]+rain_on_dam-dam_evaporation-dam_seepage+runoff_to_dam+diverted_to_dam+upstream_to_dam+transfer';
+		expect(text('dam_release')).toBe(`MAX(0,MIN(release_amount,$outlet,MAX(${avail},0)-$dead))`);
+		expect(text('supplied')).toBe(`MIN(MAX(${avail}-dam_release-$dead,0),demand)`);
+		expect(text('interim_storage')).toBe(`${avail}-dam_release-supplied`);
+		expect(text('outflow')).toBe('spill+below_dam_not_diverted+return_flow+dam_seepage+dam_release');
+		const legacy = auditRun(input, out, 'low');
+		legacy.farm = new Map([...legacy.farm].filter(([k]) => k !== 'dam_release'));
+		expect(farmAuditPlan(legacy, 'low')).toEqual({ unsupported: ['no dam_release column (a run saved by an older engine)'] });
+		// The other way round (a release column, no rule in the model) is refused too.
+		const plain = handBuilt();
+		const mixed = auditRun(plain, runModel(plain), 'low');
+		mixed.farm = new Map([...mixed.farm, ['dam_release', new Float64Array(out.days)]]);
+		expect(farmAuditPlan(mixed, 'low')).toEqual({ unsupported: ['a dam_release column without a release rule in the run’s model'] });
 	});
 });
 
