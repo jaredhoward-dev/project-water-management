@@ -532,8 +532,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The migration-order guard reads the base's migrations at HEAD^1
-          # (the merge ref's base tip on a PR, the previous main on a push).
+          # The migration-order guard reads the base's migrations at HEAD's
+          # first parent (the merge ref's base tip on a PR, the previous main
+          # on a push or a manual run), so the clone needs both commits.
           fetch-depth: 2
 
       # One pinned release tarball, checked against the SHA-256 committed in
@@ -569,9 +570,13 @@ jobs:
 
       # The released migrations are the reference for "applied" (an edited
       # one stops the deploy's migrate step); a shallow fetch of just the tags.
-      # Depth 2, not 1: a release tagged on the commit under test (cut right
-      # after its merge, while this run is going) would otherwise mark that
-      # commit shallow and cut off HEAD^1, the base the next step reads.
+      # A depth-limited fetch moves the clone's shallow boundary: a release
+      # tagged on the commit under test at depth 1, or on its child at depth 2
+      # (main moved and was released while this run was starting; run
+      # 48382921436), marks the commit under test shallow, and `HEAD^1` stops
+      # resolving although its objects are still here. So the guard reads the
+      # base from HEAD's commit object, never as HEAD^1; don't put a HEAD^
+      # expression after this step.
       - name: Fetch the backend release tags
         run: git fetch --no-tags --depth=2 origin 'refs/tags/backend@*:refs/tags/backend@*'
 
