@@ -466,7 +466,7 @@ def main(argv: Sequence[str] | None = None, opener=None) -> int:
         o = result["overall"]
         print(f"{o['stations']} stations compared; ratio {_f(o['ratio'], 3)}, RMSE {_f(o['rmse'])} mm a month -> {a.out}")
         return 0
-    except (OSError, GridError, ValueError, nasapower.PowerFormatError, polite.StopRun, nasapower.Refused) as e:
+    except (OSError, GridError, ValueError, nasapower.PowerFormatError, polite.StopRun, polite.RetryLater, nasapower.Refused) as e:
         print(f"apan_grid.py: {e}", file=sys.stderr)
         return 1
 

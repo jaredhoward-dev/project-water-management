@@ -27,6 +27,18 @@
   short body without raising when the server closes early, so without this a
   dropped connection reached the NetCDF reader as a truncated file (the
   1986-08 backfill, 2026-10-30).
+- **A connection that can't be opened is retried the same way.** A reset, a
+  refusal, a timeout or a TLS EOF before any response (urlopen's `URLError`
+  around it, or the bare error from reading the status line), and a DNS
+  lookup that answers "try again" (EAI_AGAIN), back off like a body that
+  ended early: paced, counted in the same `max_retries`, `truncated_backoff`
+  doubling, and only while `max_wait` and `may_retry(wait)` allow; then a
+  plain `RetryLater` whose message and `__cause__` name the error, each
+  attempt logged (warning). One reset on connect ended an IMERG Final run
+  with an unhandled `URLError` (2026-12-10). Not retried, raised as before:
+  a certificate that fails verification (never retried, never accepted), any
+  other TLS error (a protocol or cipher mismatch is ours to fix), a name
+  that doesn't resolve, and every other `URLError`/`OSError`.
 
 Stdlib `urllib` only. The clock, the sleep and the opener are injectable so
 the tests never touch the network or wait.
@@ -37,6 +49,7 @@ from __future__ import annotations
 import email.utils
 import http.client
 import logging
+import socket
 import ssl
 import time
 import urllib.error
@@ -71,6 +84,44 @@ class TruncatedDownload(RetryLater):
 #: A connection that breaks while the body is read: retried as a truncation.
 #: Not OSError at large, which would also retry a full disk.
 _BODY_ERRORS = (http.client.IncompleteRead, ConnectionError, TimeoutError, ssl.SSLError)
+
+
+#: What opening a request can raise before any response (see connect_failure).
+_CONNECT_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError, ssl.SSLError)
+
+#: TLS errors that are the connection going away (during the handshake or
+#: before the status line), not a disagreement a retry can't settle.
+_TLS_DROPPED = (ssl.SSLEOFError, ssl.SSLZeroReturnError, ssl.SSLSyscallError)
+
+
+def connect_failure(e: BaseException) -> str | None:
+    """Why opening the request failed, when asking again later may work; None
+    when it can't (the caller re-raises `e` untouched).
+
+    Transient: a reset, refused, aborted or closed connection
+    (ConnectionError; http.client's RemoteDisconnected is one), a timeout, a
+    TLS EOF, and a DNS lookup answering EAI_AGAIN ("temporary failure"), bare
+    or as the reason of urlopen's URLError. Not transient: a certificate that
+    fails verification (checked first: retrying must never turn it into a
+    success), any other ssl.SSLError (protocol, cipher or alert: ours to
+    fix), any other DNS answer (EAI_NONAME is a wrong host name, a
+    configuration error a retry would only hide), a URLError whose reason is
+    text (an unknown scheme, no host), and OSError at large."""
+    if isinstance(e, urllib.error.HTTPError):
+        return None
+    if isinstance(e, urllib.error.URLError):
+        e = e.reason
+        if not isinstance(e, BaseException):
+            return None
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return None
+    if isinstance(e, socket.gaierror):
+        transient = e.errno == socket.EAI_AGAIN
+    elif isinstance(e, ssl.SSLError):
+        transient = isinstance(e, _TLS_DROPPED)
+    else:
+        transient = isinstance(e, (ConnectionError, TimeoutError))
+    return f"{type(e).__name__}: {e}" if transient else None
 
 
 def expected_length(headers) -> int | None:
@@ -249,3 +300,21 @@ class PoliteClient:
                     self.sleep(wait)
                     continue
                 raise HttpError(url, status) from None
+            except _CONNECT_ERRORS as e:
+                # No response at all: the connection was not opened, or went
+                # away before the status line. (A break mid-body is caught
+                # above; TruncatedDownload and HTTPError never reach here.)
+                cause = connect_failure(e)
+                if cause is None:
+                    raise
+                attempt += 1
+                log.warning("%s could not be reached (attempt %d of %d): %s", url, attempt, self.max_retries + 1, cause)
+                if attempt > self.max_retries:
+                    raise RetryLater(f"{url} could still not be reached after {self.max_retries} retries ({cause})") from e
+                wait = self.truncated_backoff * 2 ** (attempt - 1)
+                if wait > self.max_wait:
+                    raise RetryLater(f"{url} could not be reached ({cause}); the next wait, {wait:.0f} s, is over {self.max_wait:.0f} s") from e
+                if self.may_retry is not None and not self.may_retry(wait):
+                    raise RetryLater(f"{url} could not be reached ({cause}); no time left in this invocation to wait {wait:.0f} s") from e
+                self.sleep(wait)
+                continue
