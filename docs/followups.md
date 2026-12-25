@@ -3484,8 +3484,8 @@ Still open:
       the source couldn't take read as room not taken. The engine
       (`limitBoundKind`), the self-check (which calls it) and
       `verify/model.py` `note_limit` apply it, §2.12a states it. It can
-      change `limitBound` on such a day, so it needs an engine version;
-      no committed fixture has one (`mode.test.ts` replays the old rule day
+      change `limitBound` on such a day, so it ships in engine 1.126.2 with
+      the fix above (ER-48 names it); no committed fixture has one (`mode.test.ts` replays the old rule day
       by day on the cap fixtures, `allocations/limitBoundReplay.ts`).
       (2) The regression test pins both water years of the fixture (2002:
       71 days, 9 volume, 62 months; the old sum gave 63 and 1). (3) Why the
@@ -3498,8 +3498,30 @@ Still open:
       random network's own use (40 seeds, ~4 s, unit project): 144 sources
       run out and go short on 27 442 days, one of them with the old drift,
       and the self-check passes on all.
+      **Done (2026-12-25):** rain-source periods with fixed factors
+      (§2.4e): the alternative series × the calendar month's factor, its
+      gaps to CHIRPS × the §2.4b factors then the forecast, the replaced
+      days out of every fit and of the low-vs-CHIRPS years, zero runs and
+      accumulation windows inside a period and the run window; in the
+      generator, two probes and 12 mutants, agreeing with `runModel` (no
+      engine change). Settled from its outputs and written into §2.4e: a
+      negative value of the alternative series is a gap, and a flagged
+      zero run is still set aside on its days after a period.
+      `unsupported()` refuses the rest of §2.4e by name: fitted factors
+      (`'fit'`), the named reanalysis fallback, the quantile map, a gauge
+      in CHIRPS, a list the API would refuse, and periods beside the
+      catchment's station, a station that is the catchment gauge, a
+      gauge MAP (rule 2) or a reference gauge (§2.4h: both read a period's
+      series days, which no case yet tells from the fallback) or a
+      scenario op. Open beside it: `model.py` applies a
+      `unitRain.gaugeMapMm` without `gaugeMapSource`, which `runModel`
+      ignores with a warning (an input the API refuses; `unsupported()`
+      should name it). The harness's structural checks (named
+      regressions, mutants' texts, coverage keys) are now
+      `test_verify.Structure`, run without the engine.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
-      (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
+      (§2.4f), calibration (§2.10, §2.10b), the rest of rain-source periods
+      (§2.4e: `'fit'`, the reanalysis fallback, the quantile map), the
       areal correction (§2.4g), the CHIRPS
       quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d), the
       non-default data-quality limits (§2.10a), scenario ops other than

@@ -570,4 +570,17 @@ MUTANTS = [
     ("CHIRPS fit ranges: the entries past the first 100 are read", "    for r in fp[:FIT_RANGES_MAX]:", "    for r in fp:"),
     ("CHIRPS fit ranges: a list with no usable range fits nothing (not the whole record)", "    return out or None\n", "    return out or [(0, 0)]\n"),
     ("CHIRPS fit ranges: the accumulation check reads CHIRPS at the whole-record factors", "    det_factors = fit_chirps_factors(c, h, base_left_out, low_years, ranges)", "    det_factors = fit_chirps_factors(c, h, base_left_out, low_years, None)"),
+    # Rain-source periods (§2.4e), fixed factors.
+    ("rain-source periods: the periods are ignored", "        out.append((iso_to_ord(p[\"start\"]), iso_to_ord(p[\"end\"]), by_month))\n", "        pass\n"),
+    ("rain-source periods: a negative value of the alternative series is a reading", "            if v is not None and v >= 0:\n                return v * fm", "            if v is not None:\n                return v * fm"),
+    ("rain-source periods: the alternative series is read without its factor", "                return v * fm[cal_month(o)], 1", "                return v, 1"),
+    ("rain-source periods: the factors are read Jan … Dec, not Oct … Sep", "by_month = [None] + [float(f[(m - 10) % 12]) for m in range(1, 13)]", "by_month = [None] + [float(f[m - 1]) for m in range(1, 13)]"),
+    ("rain-source periods: a period's last day is not in it", "        for o in range(a_, b_ + 1):\n            period_of[o] = fm_", "        for o in range(a_, b_):\n            period_of[o] = fm_"),
+    ("rain-source periods: the gauge's own reading fills a gap of the alternative series", "                return v * fm[cal_month(o)], 1\n", "                return v * fm[cal_month(o)], 1\n            if c.get(o) is not None:\n                return c.get(o), 0\n"),
+    ("rain-source periods: a gap of the alternative series skips CHIRPS for the forecast", "                return v * fm[cal_month(o)], 1\n", "                return v * fm[cal_month(o)], 1\n            return (fc.get(o), 4) if fc.get(o) is not None else (None, None)\n"),
+    ("rain-source periods: the replaced days stay in the CHIRPS fit", "    base_left_out = flagged_out | missing_days | replaced\n", "    base_left_out = flagged_out | missing_days\n"),
+    ("rain-source periods: the low-vs-CHIRPS years are judged with the replaced days", "    low_years = low_vs_chirps_years(c_trusted, h)\n", "    low_years = low_vs_chirps_years(c, h)\n"),
+    ("rain-source periods: the run window doesn't follow the alternative series", "    if inside:\n        cands.append((inside[0], inside[-1]))\n", ""),
+    ("rain-source periods: a unit's own gauge is checked with the catchment's periods", "    prep = prepare_rain({**settings, \"zeroRainRuns\": zr, \"rainSource\": []}", "    prep = prepare_rain({**settings, \"zeroRainRuns\": zr}"),
+    ("rain-source periods: a rainfall station's record is checked with the catchment's periods", "self.prep = prepare_rain({**settings, \"zeroRainRuns\": zr, \"rainSource\": []}", "self.prep = prepare_rain({**settings, \"zeroRainRuns\": zr}"),
 ]

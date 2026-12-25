@@ -38,19 +38,20 @@ returns. It imports the engine by path and the example catchments from
 | `generate.py` | This harness's own seeded random-network generator (stdlib `random`; not the engine's fuzz generator, which is never read). Synthetic data only. `dense=True` puts every phase-2a feature in most networks (each in about a third otherwise) |
 | `probes.py` | Hand-built inputs, each pinning a point the docs left open (§ Findings), and a few coverage probes for rules the random networks rarely reach |
 | `diff.py` | Runs both sides on the examples, the probes, N random and dense networks and the named regression networks (`REGRESSIONS`: a seed a wider sample found the two sides apart on) and prints, per column, the largest absolute and relative difference, the known differences and a coverage count |
-| `test_verify.py` | The guard: agreement, the mutation self-test and the generator's scope |
+| `test_verify.py` | The guard: agreement, the mutation self-test, the generator's scope and the harness's own structure (`Structure`, no engine run) |
 | `mutants.py` | The mutation self-test's mutants (`MUTANTS`), apart so `test_verify.py` and `diff.py --mutants` both read them without importing each other |
 
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 316 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 328 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
 python3 verify/diff.py --no-examples --probes apan-daily --random 10 --dense 10 --workers 2   # a targeted run: the probes named by these substrings and a few networks
 python3 verify/diff.py --no-examples --probes apan-daily --random 12 --dense 12 --mutants "A-pan"   # a targeted self-test: only the mutants whose description contains the text
 python3 verify/diff.py --no-examples --probes regress-dense-3021 --random 0   # one named regression network alone (seconds)
+(cd verify && python3 -m unittest test_verify.Structure)   # the harness's own structure, no engine run (seconds)
 ```
 
 A change to one feature needs only the targeted runs above (its probes, a
@@ -65,6 +66,16 @@ each, about a second, in shard 1 only. The mutation self-test leaves them
 out (a rule gets its own probe and mutant instead), so they add nothing to
 the mutants' time. `--probes` filters them by name like the probes.
 
+**The structure tests** (`test_verify.Structure`) need no engine run, so
+they can be run alone: every named regression is one of the cases
+`build_cases` makes (`diff.regression_inputs`), under its name, in scope
+and left out of the mutants' cases (`diff.is_mutant_case`); every mutant
+has a description of its own and edits that each match `model.py` exactly
+once; every coverage count the sweep asserts (`COVERAGE_KEYS`) is one
+`model.py` writes; and every probe is in scope. Until 2026-12-25 the first
+of these sat inside the agreement sweep, and the others failed only when
+the sweep or a mutant's shard reached them.
+
 It needs Python 3.14 and the repo's `pnpm install` (for `tsx`); no database,
 no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 5 shards.
@@ -73,7 +84,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-316 mutants, each running the cases in order until its first disagreement
+328 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -640,6 +651,37 @@ of a seed is unchanged), with probes and mutants:
   `chirps_fit_ranges`, `chirps_fit_range_pooled_months`,
   `chirps_fit_range_record_months` and `chirps_fit_outside_range_days`.
 
+- **Rain-source periods with fixed factors** (§2.4e, engine ≥ 0.30.0;
+  `generate.py` `add_rain_source_periods`, a quarter of the random networks
+  with a catchment gauge and 60 % of the dense ones, less those with the
+  catchment's station, a station that is the catchment gauge, a gauge MAP
+  or a reference gauge: 22 and 28 of seeds 1–100; `model.py`
+  `rain_source_periods`, `rain_source_unsupported` and `prepare_rain`):
+  over each period (inclusive) a day's catchment rain is
+  `rain_catchment_alt_mm` × the period's factor for the day's calendar
+  month (the 12 listed Oct … Sep), the gauge's own reading never used; a
+  day the alternative series lacks takes CHIRPS × the §2.4b factors, then
+  the forecast, then nothing; the replaced days are in no §2.4b fit
+  (per-range fits too) and the low-vs-CHIRPS years are judged without
+  them; a flagged zero run claims no day inside a period, and an
+  accumulation window overlapping one is dropped; the run window extends
+  to the alternative series' first and last day inside a period; a unit's
+  own gauge and a rainfall station are checked without the periods. Probes `rain-source-periods` and
+  `rain-source-periods-ends-before`; 12 mutants; coverage counts
+  `rain_source_periods`, `rain_source_series_days` and
+  `rain_source_gap_days`. **Still refused, by name**
+  (`rain_source_unsupported`): a fitted period (`'fit'`), a named
+  reanalysis fallback, the quantile map, a gauge that reports to CHIRPS
+  (it needs a named fallback), a list the API would refuse (what a run
+  does with one isn't settled here), and periods beside the catchment's
+  rainfall station, a station that is the catchment gauge, §2.4h's gauge
+  MAP (rule 2) or reference gauge (both read a period's series days as
+  gauge rain: written, but the cases could not tell it from the fallback,
+  so it is out until a probe with a unit's own CHIRPS shows it), a scenario
+  op or unreliable periods on the alternative gauge. No mutant yet for
+  "inside a period" in the run window rule (an alternative series running
+  past its periods; no case has one outside the record).
+
 ## Phase 2b (not covered yet)
 
 `model.unsupported()` names each of these, and the generator never produces
@@ -661,7 +703,10 @@ docs/followups.md § Verification ("`verify/` phase 2b").
   § What phase 2b covers so far);
 - gap-filling rain products (`settings.gapRain`: ERA5-Land and IMERG Late
   in CHIRPS' place, §2.4b *Gap-filling product*, engine ≥ 1.101.0);
-- rain-source periods (§2.4e), the areal rainfall correction (§2.4g),
+- the rest of rain-source periods (§2.4e: fitted factors, the named
+  reanalysis fallback, the quantile map, a gauge in CHIRPS, and periods
+  beside a catchment station, a gauge MAP, a reference gauge or a scenario op; fixed factors are covered,
+  § What phase 2b covers so far), the areal rainfall correction (§2.4g),
   the CHIRPS quantile
   map (CR-23), keep-dry periods and the keep-dry guard, listed and kept
   accumulations, non-default data-quality limits (§2.10a) and the
@@ -709,11 +754,11 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (316
-mutants; phase 2b's 91 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (328
+mutants; phase 2b's 103 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
-land cover's 9, development during a run's 19, drought restrictions' 27 and
-CHIRPS fit ranges' 21). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+land cover's 9, development during a run's 19, drought restrictions' 27,
+CHIRPS fit ranges' 21 and rain-source periods' 12). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the
@@ -1144,6 +1189,37 @@ written into it:
   the engine fits the whole record. Eight more `-invalid-*` probes and
   `-reason-500` (a reason of exactly 500 characters is usable) pin each
   from `runModel`'s output; §2.4b now lists them, citing api.md.
+
+Rain-source periods with fixed factors, 2026-12-25 (engine 1.126.x; § What
+phase 2b covers so far): written from §2.4e, the two probes and random and
+dense seeds 1–12 (11 of those 24 networks carrying periods: 19 periods,
+4 755 series days, 1 383 period days the series lacks; that run still drew
+periods beside a gauge MAP and a reference gauge, since put out of scope,
+so fewer networks carry them now) agree on every compared column. No engine behaviour departs from §2.4e. Two points §2.4e
+left open, each settled from `runModel`'s output on probe
+`rain-source-periods` and now written into §2.4e:
+
+- **A negative value of the alternative series** is no reading: the day
+  falls through to CHIRPS × the §2.4b factor (20 March 2014: the engine's
+  4 mm, CHIRPS 2 mm × 2.00, where `model.py` first ran −1 mm × the factor
+  as a reading, as §2.4b reads a negative primary reading). The run's
+  period warning counts it among the series' gaps.
+- **A flagged zero run that goes on after a period** (June 2014 to February
+  2015 around a period ending in December): the checks read the record as
+  stored, so the run is flagged whole and its 59 days after the period are
+  set aside (47 filled from CHIRPS, 12 kept dry at the threshold). The
+  engine agreed with `model.py`'s reading at the first run.
+
+The probe's first version set `unitRain.gaugeMapMm` without
+`gaugeMapSource`: `runModel` then ignores the per-unit rain setting with a
+warning, and `model.py` applied rule 2. That is an input the API refuses
+(a gauge MAP needs its source), not a §2.4e point; the probe no longer
+sets a gauge MAP (periods beside one are out of scope for now). `model.py` still runs such a setting where the engine drops it,
+and `unsupported()` doesn't refuse it (not fixed here; the generator
+always sets the source). Not settled here, so still refused or not
+probed: what a run does with a period list the API would refuse, and
+whether a negative value at the alternative series' first or last day
+inside a period moves the run window (`model.py` counts any finite value).
 
 `unsupported()` did not name `settings.gapRain` (§2.4b *Gap-filling
 product*), which `model.py` doesn't model, so an input with it would have
