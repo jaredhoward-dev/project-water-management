@@ -6436,7 +6436,13 @@ ids are rejected.
   (`scripts/guards/check_migration_order.mjs`) fails when a file the branch
   adds sorts before, or shares a number with, the highest on `origin/main`,
   and prints the `git mv` that fixes it; CI runs it on every PR's merge ref
-  and on every push to `main`. Branch protection doesn't re-run a PR's
+  and on every push to `main`, against that commit's first parent (the
+  base's tip, or the previous `main`). CI reads the parent from the commit
+  itself, since its clone is shallow and the job's fetch of the release tags
+  can leave `HEAD^1` unresolvable (a release cut on the next commit while
+  the run starts); when the base, the change or the release truly can't be
+  read, the guard exits 2 with the checked-out commit, whether the clone is
+  shallow, the event and the fix. Branch protection doesn't re-run a PR's
   checks when `main` moves, so before merging a PR that adds a migration,
   merge `origin/main` into it (or rerun its CI) if another migration has
   landed since. Renumbering also means updating the places that cite the
