@@ -16,6 +16,7 @@ on:
     paths:
       - .github/workflows/coverage.yml
       - scripts/coverage-report/**
+      - scripts/coverage-slowdown.mjs
       - '**/vitest.config.ts'
 
 permissions:

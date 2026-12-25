@@ -284,9 +284,9 @@ wall-clock claim (the perf projects do), and both set a 60 s
 `testTimeout`/`hookTimeout` that only catches a hang
 (`backend/vitest.config.ts`). Until 2026-10 the DB project had the default,
 and the Coverage workflow failed on whichever runner was slow that day. A
-backend coverage run (`--coverage`) multiplies the unit project's hang guard
-by 4, and exposes the factor as `COVERAGE_SLOWDOWN` for a test that sets its
-own: the example catchments' GR4J fit (`scripts/examples/catchments.test.ts`)
+backend coverage run (`--coverage`) multiplies the unit project's hang guards
+(tests and hooks) by the factor in `scripts/coverage-slowdown.mjs`, and
+exposes it as `COVERAGE_SLOWDOWN` for a test that sets its own: the example catchments' GR4J fit (`scripts/examples/catchments.test.ts`)
 took about 100 s of its 120 s guard under coverage, and went over it on a
 slower runner (PR #570). A timeout written on a test as a plain number
 replaces the scaled guard with an unscaled one, so it is tighter under
@@ -295,8 +295,42 @@ coverage than no timeout at all: the precomputed channels' tests
 project's own figure, took 113–135 s as a file under coverage on a fast runner
 and failed the weekly run on six slower ones (2026-11-09 to 2026-12-15,
 "Test timed out in 60000ms"). They now carry none and build the archive once
-between them. Leave a unit test's timeout off unless it needs more than the
-project's, and then multiply it by `COVERAGE_SLOWDOWN`. The engine does the same
+between them.
+
+So the rule, for the engine's and the backend's unit tests (the engine's fuzz
+shards included): a test or hook either sets no timeout, or multiplies its own
+by `COVERAGE_SLOWDOWN`, imported from the workspace's helper
+(`packages/engine/src/testing/coverageSlowdown.ts`,
+`backend/src/__tests__/coverageSlowdown.ts`):
+
+```ts
+it('holds every invariant over 300 random networks', () => { … }, 300_000 * COVERAGE_SLOWDOWN);
+```
+
+`scripts/guards/coverage_timeouts.mjs` (`pnpm test:guards`) reads every test
+file of those projects and fails on a timeout with a number in it and no
+factor, naming the file and line. The perf projects (`*.perf.test.ts`) are
+exempt, since they never run under coverage, and so are the backend's DB tests,
+whose project sets one flat 60 s. Its `PENDING` list names the files still to
+convert; a listed file that no longer needs it fails the guard, so the list
+only shrinks.
+
+The factor is 12 (it was 4 until 2026-12-25). v8 coverage counts every block
+it enters, so what it costs follows how tight the code's loops are: about 1.3×
+over a whole suite, about 7× for the stepwise GR4J fit, and 11.4× for the DEM
+routing behind the precomputed channels (4.0 s → 45.7 s, the file alone on one
+machine). 4 was a fair figure for a suite and under what the hot loops pay; it
+held because most guards are many times their test's plain run time. 12 is the
+worst clean measurement rounded up, so a test inside its guard without
+coverage stays inside it with coverage. A larger factor costs a passing run
+nothing: it only sets how long a hung test waits before it fails. That is also
+why the long files are expected to be long: `model/examples.zones.test.ts`
+(nine tests, most of them several GR4J fits and runs of one example catchment)
+takes 253–436 s under coverage in CI, runner to runner,
+`calibrate/locations.test.ts` 196–500 s and
+`delineation/subcatchments.test.ts` 108–194 s;
+all of it is the model's and the routing's inner loops with a counter on every
+block, none of it waiting. The engine does the same
 (`packages/engine/vitest.config.ts`): the stepwise fit at every gauge
 (`calibrate/locations.test.ts`) took roughly a minute in CI's unit job and
 about 500 s under coverage, past its 240 s guard until the guard scaled; it
