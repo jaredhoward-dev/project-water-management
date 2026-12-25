@@ -12780,12 +12780,15 @@ changes. Runs before 1.116.0 have no field.
 figures from its own `ewr_cumulative`, `ewr_shortfall` and `outflow` columns.
 It was added after a unit's row came out with another unit's volumes under
 its own id on Node 24, rarely and so far only under a garbage-collection
-stress setting; the mechanism is not known ([engine-audit.md
-V2](./engine-audit.md#findings); ER-47 in
+stress setting; it is a fault of V8's Maglev compiler in code entered by
+on-stack replacement in the day loop, though the V8 change at fault is not
+identified ([engine-audit.md V2](./engine-audit.md#findings); ER-47 in
 [engine-errata.md](./engine-errata.md) flags the runs of 1.116.0 … 1.126.0).
-`unitEwrMet`'s day loop lives in its own function, `unitEwrOver`, as an
-empirical workaround: that form never failed under the stress. Keep it that
-way.
+`unitEwrMet`'s day loop lives in its own function, `unitEwrOver`, whose
+result is read and dropped before the next row is built: that form never
+failed under the stress. Keep it that way. The drought restriction
+summary's rows (§2.7i) take their sums from `restrictedCutOver` for the same
+reason.
 
 ### 2.12 Allocations: modelled use vs registered volume (roadmap WP-3.10)
 

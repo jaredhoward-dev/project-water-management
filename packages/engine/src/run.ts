@@ -2198,6 +2198,30 @@ export function fillPlanOutletEwr(
 }
 
 /**
+ * The demand cut over the days a restriction level was in force, the count of
+ * those days, and the days at each level, for one unit or user. Its own
+ * function, the series as parameters: restrictionSummary's per-unit callbacks
+ * build their rows from what it returns. With the day loop and the row's
+ * object literal together in a per-unit callback, V8's Maglev OSR code has
+ * given a row another row's float figures (issue #973, engine-audit.md V2);
+ * this is unitEwr.ts's unitEwrOver again. Don't fold it back into the
+ * callbacks. The sums add in the same order as before, so the figures are
+ * the same to the bit.
+ */
+function restrictedCutOver(level: ArrayLike<number>, demand: ArrayLike<number>, restricted: ArrayLike<number>, days: number, levels: number) {
+	let cut = 0;
+	let k = 0;
+	const byLevel = new Array<number>(levels).fill(0);
+	for (let t = 0; t < days; t++) {
+		byLevel[level[t]!]!++;
+		if (level[t] === 0) continue;
+		cut += demand[t]! - restricted[t]!;
+		k++;
+	}
+	return { cut, k, byLevel };
+}
+
+/**
  * RunSummary.droughtRestriction (engine ≥ 1.54.0, docs/model.md §2.7i): the
  * days at each level per water year and over the run, the days the level was
  * decided, and per unit (node-id order) its mean demand before and after the
@@ -2239,15 +2263,7 @@ function restrictionSummary(
 		.sort((a, b) => cmpStr(a.node.id, b.node.id))
 		.map(({ node, r, ul }) => {
 			// The cut on the days a level was in force only: the run means dilute it with every unrestricted day.
-			let cut = 0;
-			let k = 0;
-			const byLevel = new Array<number>(n).fill(0);
-			for (let t = 0; t < days; t++) {
-				byLevel[ul[t]!]!++;
-				if (ul[t] === 0) continue;
-				cut += r.demand[t]! - r.restrictedDemand![t]!;
-				k++;
-			}
+			const { cut, k, byLevel } = restrictedCutOver(ul, r.demand, r.restrictedDemand!, days, n);
 			return {
 				nodeId: node.id,
 				name: node.name,
@@ -2266,15 +2282,7 @@ function restrictionSummary(
 				.filter((x) => x.c > 0 && x.r.restrictedDemand)
 				.sort((a, b) => cmpStr(a.node.id, b.node.id))
 				.map(({ node, r, c }) => {
-					let cut = 0;
-					let k = 0;
-					const byLevel = new Array<number>(n).fill(0);
-					for (let t = 0; t < days; t++) {
-						byLevel[ulv[t]!]!++;
-						if (ulv[t] === 0) continue;
-						cut += r.demand[t]! - r.restrictedDemand![t]!;
-						k++;
-					}
+					const { cut, k, byLevel } = restrictedCutOver(ulv, r.demand, r.restrictedDemand!, days, n);
 					return {
 						nodeId: node.id,
 						name: node.name,
