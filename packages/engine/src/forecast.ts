@@ -152,23 +152,8 @@ function forecastSummary(input: ModelInput, full: ModelOutput, split: ForecastSp
 		const supplied = get(n.id, 'supplied');
 		const deficit = get(n.id, 'deficit');
 		const storage = get(n.id, 'dam_storage');
-		let d = 0;
-		let s = 0;
-		let short = 0;
-		let minPct = Infinity;
-		let minAt = -1;
 		const cap = n.damCapacityM3 ?? 0;
-		for (let t = from; t <= to; t++) {
-			d += fin(demand?.[t]);
-			s += fin(supplied?.[t]);
-			if (fin(deficit?.[t]) > NOISE_M3) short++;
-			// Against the day's capacity (engine ≥ 1.30.0: sediment, an in-service date; none before it).
-			const capT = cap > 0 ? damCapacityOn(n, d0 + t) : 0;
-			if (capT > 0 && storage && fin(storage[t]) / capT < minPct) {
-				minPct = fin(storage[t]) / capT;
-				minAt = t;
-			}
-		}
+		const { d, s, short, minPct, minAt } = farmForecastOver(n, cap, d0, from, to, demand, supplied, deficit, storage);
 		perFarm.push({
 			nodeId: n.id,
 			name: n.name,
@@ -182,12 +167,7 @@ function forecastSummary(input: ModelInput, full: ModelOutput, split: ForecastSp
 	}
 	const shortfall = get(null, 'ewr_shortfall');
 	const rain = get(null, 'rain_final');
-	let atRisk = 0;
-	let rainMm = 0;
-	for (let t = from; t <= to; t++) {
-		if (fin(shortfall?.[t]) < 0) atRisk++;
-		rainMm += fin(rain?.[t]);
-	}
+	const { atRisk, rainMm } = forecastRainOver(from, to, shortfall, rain);
 	return {
 		from: split.forecastFrom,
 		to: full.endDate,
@@ -200,6 +180,42 @@ function forecastSummary(input: ModelInput, full: ModelOutput, split: ForecastSp
 }
 
 const fin = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+// forecastSummary's two day loops, each in its own function, so its rows are
+// built in a frame with no day loop (the day-loop rule, engine-audit.md § Day loops and kept objects).
+// The sums add in the order they did there. Don't fold them back.
+
+/** One farm over the forecast days: Σ demand and supplied, the days short, and its dam's lowest share of the day's capacity and when. */
+function farmForecastOver(n: ModelInput['model']['nodes'][number], cap: number, d0: number, from: number, to: number, demand: number[] | undefined, supplied: number[] | undefined, deficit: number[] | undefined, storage: number[] | undefined) {
+	let d = 0;
+	let s = 0;
+	let short = 0;
+	let minPct = Infinity;
+	let minAt = -1;
+	for (let t = from; t <= to; t++) {
+		d += fin(demand?.[t]);
+		s += fin(supplied?.[t]);
+		if (fin(deficit?.[t]) > NOISE_M3) short++;
+		// Against the day's capacity (engine ≥ 1.30.0: sediment, an in-service date; none before it).
+		const capT = cap > 0 ? damCapacityOn(n, d0 + t) : 0;
+		if (capT > 0 && storage && fin(storage[t]) / capT < minPct) {
+			minPct = fin(storage[t]) / capT;
+			minAt = t;
+		}
+	}
+	return { d, s, short, minPct, minAt };
+}
+
+/** The forecast days the outlet EWR is short and their rain. */
+function forecastRainOver(from: number, to: number, shortfall: number[] | undefined, rain: number[] | undefined) {
+	let atRisk = 0;
+	let rainMm = 0;
+	for (let t = from; t <= to; t++) {
+		if (fin(shortfall?.[t]) < 0) atRisk++;
+		rainMm += fin(rain?.[t]);
+	}
+	return { atRisk, rainMm };
+}
 
 /**
  * A forecast-mode run, with the engine's self-checks (what a saved forecast

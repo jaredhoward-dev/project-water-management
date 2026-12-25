@@ -16,6 +16,101 @@ export interface CalibrationWindow {
 	exclusions?: readonly ExclusionRange[];
 }
 
+// calibrationStats's day loops, each in its own function: the result
+// and the year rows are built in frames with no day loop (the day-loop rule,
+// docs/engine-audit.md § Day loops and kept objects; issue #973). The sums
+// add in the order they did inside calibrationStats, so the statistics are
+// the same to the bit. Don't fold them back.
+
+/** The scored days from … to: their count, Σ observed and Σ simulated (m³/s) and the first and last of them. */
+function scoredSumsOver(from: number, to: number, obsAt: (t: number) => number | null, simulatedM3Day: ArrayLike<number>) {
+	let n = 0;
+	let sumObs = 0;
+	let sumSim = 0;
+	let firstT = -1;
+	let lastT = -1;
+	for (let t = from; t <= to; t++) {
+		const o = obsAt(t);
+		if (o === null) continue;
+		if (firstT < 0) firstT = t;
+		lastT = t;
+		n++;
+		sumObs += o;
+		sumSim += simulatedM3Day[t]! / SEC_PER_DAY;
+	}
+	return { n, sumObs, sumSim, firstT, lastT };
+}
+
+/** Σ ln(max(observed, 0) + ε) over the scored days. */
+function logObsSumOver(from: number, to: number, obsAt: (t: number) => number | null, eps: number): number {
+	let sum = 0;
+	for (let t = from; t <= to; t++) {
+		const o = obsAt(t);
+		if (o !== null) sum += Math.log(Math.max(o, 0) + eps);
+	}
+	return sum;
+}
+
+/** The scored days from … to that an exclusion covers. */
+function excludedDaysOver(from: number, to: number, excluded: ArrayLike<unknown>, rawObsAt: (t: number) => number | null): number {
+	let k = 0;
+	for (let t = from; t <= to; t++) if (excluded[t] && rawObsAt(t) !== null) k++;
+	return k;
+}
+
+/** Each water year's scored days and volumes (Mm³), by water year − `first`: typed arrays, so the day loop builds no object. */
+interface YearTallies {
+	first: number;
+	days: Float64Array;
+	observedMm3: Float64Array;
+	simulatedMm3: Float64Array;
+}
+
+/** The error sums over the scored days; adds each day to its water year in `years` when the dates are known (d0). */
+function scoredErrorsOver(
+	from: number,
+	to: number,
+	obsAt: (t: number) => number | null,
+	simulatedM3Day: ArrayLike<number>,
+	meanObs: number,
+	meanSim: number,
+	eps: number | null,
+	meanLogObs: number,
+	d0: number | null,
+	years: YearTallies | null
+) {
+	let sse = 0;
+	let sst = 0;
+	let diff = 0;
+	let covOS = 0;
+	let varS = 0;
+	let logSse = 0;
+	let logSst = 0;
+	for (let t = from; t <= to; t++) {
+		const o = obsAt(t);
+		if (o === null) continue;
+		const s = simulatedM3Day[t]! / SEC_PER_DAY;
+		sse += (o - s) ** 2;
+		sst += (o - meanObs) ** 2;
+		diff += o - s;
+		covOS += (o - meanObs) * (s - meanSim);
+		varS += (s - meanSim) ** 2;
+		if (eps !== null) {
+			const lo = Math.log(Math.max(o, 0) + eps);
+			const ls = Math.log(Math.max(s, 0) + eps);
+			logSse += (lo - ls) ** 2;
+			logSst += (lo - meanLogObs) ** 2;
+		}
+		if (d0 !== null && years) {
+			const y = waterYearOf(d0 + t) - years.first;
+			years.days[y]!++;
+			years.observedMm3[y]! += (o * SEC_PER_DAY) / 1e6;
+			years.simulatedMm3[y]! += simulatedM3Day[t]! / 1e6;
+		}
+	}
+	return { sse, sst, diff, covOS, varS, logSse, logSst };
+}
+
 /**
  * Goodness-of-fit over the days where an observation exists, optionally
  * restricted to a calibration window. Flows are compared in m³/s.
@@ -55,8 +150,7 @@ export function calibrationStats(
 		const o = observedM3s[t];
 		return o === null || o === undefined || !Number.isFinite(o) ? null : o;
 	};
-	let excludedDays = 0;
-	if (excluded) for (let t = from; t <= to; t++) if (excluded[t] && rawObsAt(t) !== null) excludedDays++;
+	const excludedDays = excluded ? excludedDaysOver(from, to, excluded, rawObsAt) : 0;
 	const base = {
 		windowStart: hasWindow ? fromEpochDay(d0! + from) : null,
 		windowEnd: hasWindow ? fromEpochDay(d0! + to) : null,
@@ -65,20 +159,7 @@ export function calibrationStats(
 
 	const obsAt = (t: number): number | null => (excluded?.[t] ? null : rawObsAt(t));
 
-	let n = 0;
-	let sumObs = 0;
-	let sumSim = 0;
-	let firstT = -1;
-	let lastT = -1;
-	for (let t = from; t <= to; t++) {
-		const o = obsAt(t);
-		if (o === null) continue;
-		if (firstT < 0) firstT = t;
-		lastT = t;
-		n++;
-		sumObs += o;
-		sumSim += simulatedM3Day[t]! / SEC_PER_DAY;
-	}
+	const { n, sumObs, sumSim, firstT, lastT } = scoredSumsOver(from, to, obsAt, simulatedM3Day);
 	if (n === 0) {
 		return {
 			days: 0,
@@ -106,52 +187,17 @@ export function calibrationStats(
 	const meanObs = sumObs / n;
 	const meanSim = sumSim / n;
 	const eps = meanObs > 0 ? meanObs / 100 : null;
-	let meanLogObs = 0;
-	if (eps !== null) {
-		for (let t = from; t <= to; t++) {
-			const o = obsAt(t);
-			if (o !== null) meanLogObs += Math.log(Math.max(o, 0) + eps);
-		}
-		meanLogObs /= n;
-	}
+	const meanLogObs = eps !== null ? logObsSumOver(from, to, obsAt, eps) / n : 0;
 
-	let sse = 0;
-	let sst = 0;
-	let diff = 0;
-	let covOS = 0;
-	let varS = 0;
-	let logSse = 0;
-	let logSst = 0;
-	const years = new Map<number, AnnualVolume>();
-	for (let t = from; t <= to; t++) {
-		const o = obsAt(t);
-		if (o === null) continue;
-		const s = simulatedM3Day[t]! / SEC_PER_DAY;
-		sse += (o - s) ** 2;
-		sst += (o - meanObs) ** 2;
-		diff += o - s;
-		covOS += (o - meanObs) * (s - meanSim);
-		varS += (s - meanSim) ** 2;
-		if (eps !== null) {
-			const lo = Math.log(Math.max(o, 0) + eps);
-			const ls = Math.log(Math.max(s, 0) + eps);
-			logSse += (lo - ls) ** 2;
-			logSst += (lo - meanLogObs) ** 2;
-		}
-		if (d0 !== null) {
-			const wy = waterYearOf(d0 + t);
-			let y = years.get(wy);
-			if (!y) {
-				y = { waterYear: wy, days: 0, daysInWindow: 0, observedMm3: 0, simulatedMm3: 0, diffPct: null };
-				years.set(wy, y);
-			}
-			y.days++;
-			y.observedMm3 += (o * SEC_PER_DAY) / 1e6;
-			y.simulatedMm3 += simulatedM3Day[t]! / 1e6;
-		}
-	}
+	// Water years by index (firstT and lastT are scored days, so every scored day's year is in range).
+	const firstYear = d0 !== null ? waterYearOf(d0 + firstT) : 0;
+	const yearCount = d0 !== null ? waterYearOf(d0 + lastT) - firstYear + 1 : 0;
+	const years: YearTallies | null = d0 !== null ? { first: firstYear, days: new Float64Array(yearCount), observedMm3: new Float64Array(yearCount), simulatedMm3: new Float64Array(yearCount) } : null;
+	const { sse, sst, diff, covOS, varS, logSse, logSst } = scoredErrorsOver(from, to, obsAt, simulatedM3Day, meanObs, meanSim, eps, meanLogObs, d0, years);
 
-	const annualVolumes = [...years.values()].sort((a, b) => a.waterYear - b.waterYear);
+	// A row per water year with a scored day, in year order (the order the old Map's rows were sorted into).
+	const annualVolumes: AnnualVolume[] = [];
+	if (years) for (let y = 0; y < yearCount; y++) if (years.days[y]! > 0) annualVolumes.push({ waterYear: firstYear + y, days: years.days[y]!, daysInWindow: 0, observedMm3: years.observedMm3[y]!, simulatedMm3: years.simulatedMm3[y]!, diffPct: null });
 	for (const y of annualVolumes) {
 		// Days of this water year inside the window (whether observed or not): flags part years.
 		const a = Math.max(d0! + from, toEpochDay(`${y.waterYear}-10-01`));
