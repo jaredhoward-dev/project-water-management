@@ -3259,6 +3259,38 @@ Still open:
       run's `assurance` check on a new Node version, that is this bug in
       another place: look for another long per-node loop read through an
       object argument.
+- [ ] **Find the V8 change behind the unit EWR summary fault, and sweep the
+      other builders of its shape** (issue #973,
+      [engine-audit.md V2](./engine-audit.md#findings), ER-47). Narrowed on
+      2026-12-25: V8's Maglev code entered by on-stack replacement in the day
+      loop, compiled in the background, with lazy feedback allocation; row
+      `a`'s floats change at the moment row `b`'s object literal is built;
+      Node 24.15.0 and 24.22.3 fail under `--stress-compaction` (about 30
+      runs in 100 with `--single-threaded-gc` added), Node 26.15.1 did not,
+      and no run without `--stress-compaction` has failed (0 of 720).
+      `unitEwrOver` stays, and the drought restriction summary's rows now
+      use `restrictedCutOver` the same way. What is left:
+      (1) a standalone reproduction (a 60-line loop-and-literal script never
+      failed; cut the engine run down instead, starting from the bundle
+      `unit-ewr-jit.perf.test.ts` builds), then a draft under
+      `docs/upstream/` beside the Maglev OSR one, checked against V8's
+      tracker for a fix that landed between Node 24's V8 and Node 26's;
+      (2) a sweep of every function that carries a float sum out of a long
+      day loop into an object it returns and the caller keeps: the old loop
+      and row in a named top-level function failed too (84 of 360), so it
+      is not only inline callbacks. Start with the summary builders in
+      `run.ts`, `network/` and `reserve/` (a scan for a `for` loop followed
+      by an object literal in the same function gave about 100 places in
+      `packages/engine/src`, most with short loops or integer fields),
+      and give each exposed one a self-check or the `unitEwrOver` form;
+      (3) a stress catchment with a drought restriction on two farms and two
+      Priority users, so `unit-ewr-jit.perf.test.ts` would fail on the old
+      shape of `restrictionSummary`'s callbacks (today only
+      `checkDroughtRestriction` guards them);
+      (4) whether a one-unit run, or a row kept from an earlier run in a
+      long-lived process, can be overwritten by a later run.
+      Trigger: before the next release that changes a summary builder, and
+      on every Node version bump run `pnpm test:backend:perf` alone.
 - [x] **The water account's EWR rows are redone by a per-run check**
       (issue #192, engine 1.34.0): `checkSupplyAssurance` holds each
       site's required, met and days not met, per water year and over the

@@ -7,9 +7,14 @@
 // row it returns sat together in its per-unit callback, now and then the
 // first unit's EWR required, met and outflow came out as the next unit's
 // under its own id, with its own day count and every daily series right.
-// The mechanism is not known (not V1's: the loop's own sums were right).
-// network/unitEwr.ts keeps the loop in its own function (unitEwrOver), an
-// empirical workaround: 0 of 720 stressed runs against about 20 of 720.
+// It is V8's Maglev code entered by on-stack replacement in the day loop
+// (engine-audit.md V2 has what is and is not established): the first row's
+// floats change at the moment the next row's object literal is built.
+// network/unitEwr.ts keeps the loop in its own function (unitEwrOver), so
+// the object built beside the loop is read and dropped before the next one
+// is built: 0 of 720 stressed runs against about 20 of 720. Half the
+// children also run with `--single-threaded-gc`, under which the old form
+// failed about 30 runs in 100 instead of 3 to 5 (Node 24.15.0 and 24.22.3).
 //
 // In the `perf` project, not `pnpm test`, for assurance-jit.perf.test.ts's
 // reasons: the fault depends on JIT and GC timing, so the stress is
@@ -54,7 +59,7 @@ describe('unit EWR sums under V8 compaction stress (issue #973)', () => {
 	it(`every stressed run, captured or not, is the unstressed run to the bit (${CHILDREN} children × ${RUNS} runs)`, async () => {
 		// The reference is a child on the same binary: Math.tanh and ** may differ in the last bit between Node versions.
 		const [ref] = await child([], 1);
-		const results = await Promise.all(Array.from({ length: CHILDREN }, async (_, c) => ({ c, runs: await child(['--stress-compaction'], RUNS) })));
+		const results = await Promise.all(Array.from({ length: CHILDREN }, async (_, c) => ({ c, runs: await child(c % 2 ? ['--stress-compaction', '--single-threaded-gc'] : ['--stress-compaction'], RUNS) })));
 		const bad = results.flatMap(({ c, runs }) =>
 			runs.flatMap((r, i) => {
 				if (r.unitEwr !== ref!.unitEwr) return [`child ${c} run ${i}: summary.unitEwr is ${r.figures}, not ${ref!.figures}`];

@@ -153,7 +153,9 @@ same kind of guard for `summary.unitEwr`: the engine's invented catchment,
 run plainly and capturing its state, in 4 child processes of 60 runs under
 `node --stress-compaction`, every output the unstressed child's to the bit.
 With `unitEwrMet`'s day loop folded back into its callback, about 3 runs in
-100 came out wrong under that flag (why is not known; engine-audit.md V2). Run it when you touch
+100 came out wrong under that flag, and about 30 in 100 with
+`--single-threaded-gc` added, which half the children now run with (V8's
+Maglev OSR code; engine-audit.md V2). Run it when you touch
 `network/unitEwr.ts` and on every Node version bump. Its unstressed half is
 `model/unit-ewr-jit.test.ts`, in `pnpm test`.
 
@@ -518,11 +520,15 @@ One case is reproduced and worked around, without its mechanism being known
 its own count of days not met and every series unchanged. It is not V1's
 fault: the loop read the right arrays and its sums were right (a copy taken
 before the row was built proved it), and V1's deopt stress never showed it.
-Float fields wrong, the integer field right and compaction as the trigger
-point at float values going wrong around garbage collection. Moving the loop
+It is V8's Maglev code, entered by on-stack replacement in the day loop
+and compiled in the background (each of `--no-maglev`, `--no-use-osr`,
+`--no-concurrent-recompilation` and `--no-lazy-feedback-allocation` stops
+it), and the first row's floats change at the moment the next row's object
+literal is built, not around a garbage collection. Moving the loop
 out of the function that builds the row stopped it (0 of 720 stressed runs
-against about 20 of 720): an empirical workaround, not the removal of a
-shape known to be bad. That fits all four CI failures, but their messages
+against about 20 of 720, and 0 of 360 against about 110 of 360 with
+`--single-threaded-gc` added). The V8 change at fault is not identified, and
+Node 26.15.1 did not fail. That fits all four CI failures, but their messages
 didn't name the field, so the link is inferred. The other stresses tried
 (the flags and counts are in issue #973 and PRs #978 and #983) showed
 nothing on linux/x64, and the engine gives the same bytes on every V8 tier.
@@ -533,17 +539,20 @@ an object's arrays, V1's shape, are listed below because V1 was real and
 they are where a fault of V1's kind would land. **Don't reshape any of them
 without a failure that points at it**, and keep the figures the same to the
 bit if one does. Since V2 turned out not to be V1's mechanism, this may be
-the wrong list for the next failure: V2's own shape is a callback that
+the wrong list for the next failure: V2's own shape is a function that
 builds a result object with float fields after a long loop, while an
-earlier unit's result is still held.
+earlier result from the same code is still held (a named top-level
+function fails like a callback: 84 of 360 stressed runs). The drought restriction
+summary's two per-unit callbacks (`run.ts` `restrictionSummary`) had it and
+now take their sums from `restrictedCutOver`.
 
 | Loop | What it feeds |
 |---|---|
 | `runoff/simulate.ts:343` (`units.forEach`: `tr.qMm[t]`, `tr.aetMm[t]`, `u.rainMm[t]`) | each unit's runoff and the catchment's natural flow, so every figure downstream; the closest to V1's shape |
 | `runoff/simulate.ts:167` (`simulateRunoff`: `forcing.rainMm[t]`, `forcing.petMm[t]`, once per land unit) | each unit's GR4J trace; a capture day takes a branch (`t === opts.captureAt`) no earlier run took |
-| `run.ts:2245`, `run.ts:2272` | the drought restriction summary's cut and days by level, per unit |
-| `run.ts:2383` | the land-cover reduction volumes per unit and class |
-| `run.ts:3598`, `run.ts:3618` | each farm's gross demand on a daily A-pan, and its demand factors |
+| `run.ts` `restrictedCutOver` (its own function since 2026-12-25, engine-audit.md V2) | the drought restriction summary's cut and days by level, per unit |
+| `run.ts:2391` | the land-cover reduction volumes per unit and class |
+| `run.ts:3606`, `run.ts:3626` | each farm's gross demand on a daily A-pan, and its demand factors |
 | `network/ewrSplit.ts:144` | each unit's runoff volume for the EWR split |
 | `network/curtailment.ts:116`, `network/curtailment.ts:199` | a farm's consumptive share; the days an EWR site was not met |
 | `reserve/riverMeasures.ts:79` | the days a site's EWR failed while units were served |
@@ -555,7 +564,7 @@ earlier unit's result is still held.
 | `calibrate/priorTarget.ts:91` | the area-weighted mean rain of a calibration location's units |
 | `network/yield.ts:172`, `network/yield.ts:353`, `network/yield.ts:379` | a dam's demand by month, failure days and inflow in the yield search |
 
-Line numbers are as of engine 1.126.1. `simulateRunoff`'s loop stressed
+Line numbers are as of engine 1.126.1 (`run.ts`'s as of 2026-12-25). `simulateRunoff`'s loop stressed
 alone (600 rounds a flag) never went wrong, and in 2 880 stressed full runs
 nothing but `summary.unitEwr` differed.
 
