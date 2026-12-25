@@ -32,13 +32,7 @@ export const PROJECTS = Object.freeze([
  * file listed here that no longer has one fails the guard, so the list only
  * shrinks. Empty is the goal.
  */
-export const PENDING = Object.freeze([
-	// The calibration tests, left to the change that owns packages/engine/src/calibrate.
-	'packages/engine/src/calibrate/calibrate.test.ts',
-	'packages/engine/src/calibrate/locations.legacy.test.ts',
-	'packages/engine/src/calibrate/site.test.ts',
-	'packages/engine/src/calibrate/zones.test.ts'
-]);
+export const PENDING = Object.freeze([]);
 
 // A test, a suite, or a hook: a hook's timeout replaces the project's hookTimeout the same way.
 const TEST_CALL = /^\s*(?:it|test|describe|beforeAll|beforeEach|afterAll|afterEach)\b/;

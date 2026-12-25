@@ -18,6 +18,7 @@
 // does: the search takes the same path on both platforms.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 import { toEpochDay } from '../calendar';
 import { gaugeSeriesKey, type ModelInput, type NetworkNode } from '../project';
 import { Rng } from '../random';
@@ -193,7 +194,7 @@ const PINNED: Record<string, Pin> = process.env.GOLDEN_WRITE ? {} : JSON.parse(r
 describe('legacy calibration settings run and fit as engine 1.109.0 did', () => {
 	const base = network();
 	for (const [name, over] of Object.entries(CASES)) {
-		it(name, { timeout: 60_000 }, () => {
+		it(name, { timeout: 60_000 * COVERAGE_SLOWDOWN }, () => {
 			const input = { ...base, settings: { ...base.settings, ...over } } as ModelInput;
 			const got: Pin = { run: runPin(input), fit: fitPin(input) };
 			if (process.env.GOLDEN_WRITE) {
@@ -236,7 +237,7 @@ describe('legacy calibration settings run and fit as engine 1.109.0 did', () => 
 		expect(calibrationZoneFlags(section).map((f) => f.text)).toEqual(['Validation not assessed for the calibration zone at Weir: its parameters don’t come from a stored automatic fit.']);
 	});
 
-	it('raw legacy settings and their normalised form run and fit alike', { timeout: 60_000 }, () => {
+	it('raw legacy settings and their normalised form run and fit alike', { timeout: 60_000 * COVERAGE_SLOWDOWN }, () => {
 		for (const name of ['innerSite', 'innerSiteAndZoneWithOrphans']) {
 			const input = { ...base, settings: { ...base.settings, ...CASES[name] } } as ModelInput;
 			const norm = { ...input, settings: normalizeCalibrationLocations(input.settings, input.model.nodes) };

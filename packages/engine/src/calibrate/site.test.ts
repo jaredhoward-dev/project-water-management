@@ -1,6 +1,7 @@
 // Calibrating at a gauge inside the network (engine ≥ 1.41.0,
 // settings.calibrationSiteNodeId, docs/model.md §2.10k).
 import { describe, expect, it } from 'vitest';
+import { COVERAGE_SLOWDOWN } from '../testing/coverageSlowdown';
 import { toEpochDay } from '../calendar';
 import { CHECK_GAUGE_FLOW_KEY, gaugeSeriesKey, type ModelInput, type NetworkNode } from '../project';
 import { mergeSettings } from '../prepare';
@@ -140,7 +141,7 @@ describe('calibration sites', () => {
 		}
 	});
 
-	it('fits at the gauge, records the site, and a fit at the outlet cannot reach the gauge’s truth', { timeout: 60_000 }, () => {
+	it('fits at the gauge, records the site, and a fit at the outlet cannot reach the gauge’s truth', { timeout: 60_000 * COVERAGE_SLOWDOWN }, () => {
 		const input = atSite(network({ outletRecord: true }), 'H');
 		const r = calibrate(input, { budget: 400, validate: false, seed: 3 });
 		expect(r.siteNodeId).toBe('H');
@@ -186,7 +187,7 @@ describe('calibration sites', () => {
 		expect(gauge.censor ?? null).toBeNull();
 	});
 
-	it('validates against the other record at the same gauge, and says when the gauge has none', { timeout: 60_000 }, () => {
+	it('validates against the other record at the same gauge, and says when the gauge has none', { timeout: 60_000 * COVERAGE_SLOWDOWN }, () => {
 		const both = atSite(network({ outletRecord: true, loggerAtH: true }), 'H');
 		const r = calibrate(both, { budget: 200, validate: false, seed: 1, validationRecord: 'flow_logger_m3s' });
 		expect(r.independentRecord?.flowKind).toBe('flow_logger_m3s');
@@ -246,7 +247,7 @@ describe('a run at the calibration site (engine ≥ 1.41.0)', () => {
 		expect(a.series.filter((s) => s.nodeId !== null && s.key.startsWith('observed_flow')).map((s) => [s.nodeId, s.key])).toEqual([['H', CHECK_GAUGE_FLOW_KEY]]);
 	});
 
-	it('a fit at the gauge is in-sample for a run that scores the gauge', { timeout: 60_000 }, () => {
+	it('a fit at the gauge is in-sample for a run that scores the gauge', { timeout: 60_000 * COVERAGE_SLOWDOWN }, () => {
 		const input = atSite(network({ outletRecord: true }), 'H');
 		const r = calibrate(input, { budget: 100, validate: false, seed: 2 });
 		const record = fitRecordFromReport(r, {

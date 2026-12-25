@@ -311,9 +311,9 @@ it('holds every invariant over 300 random networks', () => { … }, 300_000 * CO
 file of those projects and fails on a timeout with a number in it and no
 factor, naming the file and line. The perf projects (`*.perf.test.ts`) are
 exempt, since they never run under coverage, and so are the backend's DB tests,
-whose project sets one flat 60 s. Its `PENDING` list names the files still to
-convert; a listed file that no longer needs it fails the guard, so the list
-only shrinks.
+whose project sets one flat 60 s. Its `PENDING` list (empty today) is for a
+file that can't be converted in the change that finds it; a listed file that
+no longer needs it fails the guard, so the list only shrinks.
 
 The factor is 12 (it was 4 until 2026-12-25). v8 coverage counts every block
 it enters, so what it costs follows how tight the code's loops are: about 1.3×
