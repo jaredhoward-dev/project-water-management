@@ -23,7 +23,8 @@
 //
 // Network: two HTTPS GETs per run (api.github.com, raw.githubusercontent.com),
 // no token, a descriptive User-Agent. The monthly workflow
-// .github/workflows/disposable-domains.yml runs it and opens a pull request.
+// .github/workflows/disposable-domains.yml runs it, pushes a branch and opens
+// an issue that links to the pull request (scripts/ci/disposable_domains_publish.mjs).
 //
 // Run:   pnpm gen:disposable-domains [--ref <sha|branch>] [--max-change 0.2]
 // CI:    .github/workflows/disposable-domains.yml (monthly, and by hand)
@@ -111,7 +112,7 @@ export function render({ commit, commitDate, fetched, domains, sha256 }) {
 // Never fetched at runtime (local-first). Generated: \`pnpm
 // gen:disposable-domains\` (scripts/guards/disposable_domains.mjs) rewrites
 // it, refusing a size change beyond ±20 %; the monthly workflow
-// .github/workflows/disposable-domains.yml opens the pull request. One
+// .github/workflows/disposable-domains.yml pushes the branch. One
 // lower-case domain a line, as upstream ships it. Read only by disposable.ts.
 export const DISPOSABLE_DOMAINS_TEXT = \`
 ${domains.join('\n')}
@@ -131,7 +132,7 @@ export function prBody({ oldCommit, commit, commitDate, oldCount, newCount, adde
 - Domains: ${oldCount} → ${newCount} (+${added} / -${removed}), inside the ±${(maxChange * 100).toFixed(0)} % size-change guard${maxChange === DEFAULT_MAX_CHANGE ? '' : ' (raised from the default ±20 % for this run: say why in review)'}.
 - Licence: CC0 1.0 (unchanged; check upstream's \`LICENSE.txt\` if its history touched it).
 
-Opened by \`.github/workflows/disposable-domains.yml\` (\`pnpm gen:disposable-domains\`). Before merging: skim the diff for a common provider added by mistake (gmail.com, outlook.com, a South African ISP); \`backend/src/auth/disposable.test.ts\` checks the format, a size range and the positive controls.
+Built by \`.github/workflows/disposable-domains.yml\` (\`pnpm gen:disposable-domains\`). Before merging: skim the diff for a common provider added by mistake (gmail.com, outlook.com, a South African ISP); \`backend/src/auth/disposable.test.ts\` checks the format, a size range and the positive controls.
 `;
 }
 
