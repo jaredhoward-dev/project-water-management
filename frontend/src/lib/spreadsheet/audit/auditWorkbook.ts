@@ -99,7 +99,13 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 	const releaseAmount = plan.columns.some((c) => c.key === 'release_amount');
 	// A river pump: what it takes is a formula; under the trigger rule its switch is a working column the run stores no series for.
 	const pump = plan.columns.some((c) => c.key === 'river_abstraction');
-	const working = plan.columns.find((c) => isFormula(c) && !isCompared(c));
+	// Working columns: formulas the run stores no series for (the trigger rule's switch, each borehole's pumping and
+	// its water year's total, the demand left for the dam, what the dam supplied, the stream depletion's steps).
+	const working = plan.columns.filter((c) => isFormula(c) && !isCompared(c));
+	const workingLetters = working.map((c) => colName(plan.columns.indexOf(c) + 1)).join(', ');
+	// Boreholes: a working column each, in the supply order; their annual caps restart on the calendar input's 1 October.
+	const boreholes = plan.columns.some((c) => c.key === 'groundwater_used');
+	const yearStart = plan.columns.some((c) => c.key === 'water_year_start');
 	const s = (v: string): XlsxCell => ({ t: 's', v });
 	return [
 		[s(defuse(`Audit workbook: ${plan.name}`))],
@@ -113,17 +119,27 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 		],
 		[],
 		[s('What this is'), s(`The ${SHEETS.audit} sheet recomputes this unit's daily water balance with live formulas, so this spreadsheet checks the model's arithmetic on its own.`)],
-		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z)${releaseAmount ? ', and the dam release rule’s amount for the month, as the model has it' : ''}. The model checks those in its own verification.`)],
+		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z)${releaseAmount ? ', and the dam release rule’s amount for the month, as the model has it' : ''}${yearStart ? ', and a calendar column marking 1 October, when the boreholes’ annual caps start again' : ''}. The model checks those in its own verification.`)],
 		[
 			s('Formulas'),
 			s(`Columns ${colName(firstFormula + 1)} to ${colName(plan.columns.length)} are formulas over the inputs, the ${SHEETS.params} sheet and the row above (the dam's storage carries from day to day; day one starts from the storage parameter).`)
 		],
-		[s('Model'), s(`The ${SHEETS.model} sheet holds the model's own numbers in the same columns. The last column of ${SHEETS.audit} is each day's largest difference: float noise, far below a litre, when the two agree.${working ? ` Column ${colName(plan.columns.indexOf(working) + 1)} (on the river today, 1 or 0) is a working column the model stores no numbers for: it is blank on ${SHEETS.model} and left out of the difference.` : ''} Excel sets a difference within about 1e-15 of zero to exactly 0, so it can read 0 where the model's own check shows 1e-12: the two agree.`)],
+		...(boreholes
+			? [
+					[
+						s('Boreholes'),
+						s(
+							`Each borehole has its own column for what it pumps that day, in the model's supply order: primary boreholes to the crop first, then those that pump into the dam, the dam${pump ? ' and the river pump' : ''}, then supplemental and emergency boreholes for what is left. Each pumps at most its capacity${yearStart ? ' and what its annual cap leaves, counted from 1 October in the column beside it' : ''}. The share of the pumping that the river loses enters a lag store; what falls due each day is taken from the flow leaving the unit [Dep], and what the river can't give stays owed [Dd]. Capacities, caps, levels and shares are on the ${SHEETS.params} sheet.`
+						)
+					]
+				]
+			: []),
+		[s('Model'), s(`The ${SHEETS.model} sheet holds the model's own numbers in the same columns. The last column of ${SHEETS.audit} is each day's largest difference: float noise, far below a litre, when the two agree.${working.length === 1 ? ` Column ${workingLetters} (${working[0]!.key === 'on_river' ? 'on the river today, 1 or 0' : 'a step of the working'}) is a working column the model stores no numbers for: it is blank on ${SHEETS.model} and left out of the difference.` : working.length ? ` Columns ${workingLetters} are working columns the model stores no numbers for (steps the model takes inside a day, such as each borehole's pumping): they are blank on ${SHEETS.model} and left out of the difference, and the columns computed from them are compared.` : ''} Excel sets a difference within about 1e-15 of zero to exactly 0, so it can read 0 where the model's own check shows 1e-12: the two agree.`)],
 		[s('Letters'), s('Letters in brackets are the Water Balance Tool workbook’s FarmTemplate columns (docs/model.md §2.7).')],
 		[
 			s('Editing'),
 			s(
-				`Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap${release ? ', the dam’s release rule and its outlet' : ''}${pump ? ', the supply rule and whether its river pump has a capacity' : ''}), so a structural change is a new export.`
+				`Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap${release ? ', the dam’s release rule and its outlet' : ''}${pump ? ', the supply rule and whether its river pump has a capacity' : ''}${boreholes ? ', each borehole’s mode, where it pumps to and whether it has an annual cap' : ''}), so a structural change is a new export.`
 			)
 		]
 	];
@@ -145,7 +161,7 @@ export async function buildAuditWorkbook(input: AuditWorkbookInput): Promise<Uin
 	book.addRows(SHEETS.about, aboutRows(input, worst), 1, [44, 120]);
 	const params: (XlsxCell | undefined)[][] = [
 		[{ t: 's', v: 'Parameter' }, { t: 's', v: 'Value' }, { t: 's', v: 'Unit' }],
-		...plan.params.map((p): XlsxCell[] => [{ t: 's', v: p.label }, { t: 'n', v: p.value }, { t: 's', v: p.unit ?? '' }])
+		...plan.params.map((p): XlsxCell[] => [{ t: 's', v: defuse(p.label) }, { t: 'n', v: p.value }, { t: 's', v: p.unit ?? '' }])
 	];
 	book.addRows(SHEETS.params, params, 2, [60, 16, 10]);
 

@@ -1,5 +1,5 @@
 // Test fixture: a run of a random network (the engine's fuzz generator,
-// synthetic) and the first farm with a dam and no river pump the audit
+// synthetic) and the first farm with a dam, no river pump and no boreholes the audit
 // workbook can recompute, with what the API would return for it. Test-only.
 import { farmAuditPlan, runModel, type AuditRun, type FarmAuditPlan, type ModelInput, type ModelOutput } from '@water-management/engine';
 import { randomInput } from '@water-management/engine/testing';
@@ -34,7 +34,7 @@ export function auditFixture(): AuditFixture {
 			out ??= runModel(input);
 			const run = auditRunOf(input, out, n.id);
 			const r = farmAuditPlan(run, n.id);
-			if ('plan' in r && out.days > 30) return { input, out, nodeId: n.id, run, plan: r.plan };
+			if ('plan' in r && out.days > 30 && !r.plan.columns.some((c) => c.key === 'groundwater_used')) return { input, out, nodeId: n.id, run, plan: r.plan };
 		}
 	}
 	throw new Error('no random network has a farm the audit workbook can recompute');
