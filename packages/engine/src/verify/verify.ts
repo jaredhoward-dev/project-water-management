@@ -21,7 +21,7 @@ import {
 	type WaterBalance,
 	type WaterBalanceRow
 } from '../project';
-import { checkAllocations, checkBalance, checkDroughtRestriction, checkEwrAttribution, checkGroundwater, checkLandCover, checkOperatingRules, checkReportTotals, checkRunoffBalance, checkSoilWater, checkSupplyAssurance, checkTransferLimits, checkWorkings } from './checks';
+import { checkAllocations, checkBalance, checkDroughtRestriction, checkEwrAttribution, checkGroundwater, checkLandCover, checkOperatingRules, checkReportTotals, checkRunoffBalance, checkSoilWater, checkSupplyAssurance, checkTransferLimits, checkUnitEwr, checkWorkings } from './checks';
 
 const CHECKS: [VerificationCheckId, string, (input: ModelInput, out: ModelOutput) => string | null][] = [
 	['balance', 'Every farm balances every day, storage stays within the dam, supply stays within demand', checkBalance],
@@ -29,7 +29,8 @@ const CHECKS: [VerificationCheckId, string, (input: ModelInput, out: ModelOutput
 	['soilWater', 'Each farm’s soil-water store stays between empty and full and hands out no more effective rain than fell', checkSoilWater],
 	['runoff', 'The runoff model balances: rain − evaporation − flow + exchange = change in storage', checkRunoffBalance],
 	['transfers', 'Transfers stay within their months, rates, daily caps and minimum storage; river off-takes within their capacity and the flow above what they must leave', checkTransferLimits],
-	['reports', 'The EWR grid, farm summaries and curtailment report add up to the daily series', checkReportTotals],
+	// With each unit's EWR met (checkUnitEwr, engine ≥ 1.126.1, issue #973) under the same id: the label is printed into hashed statements, so it stays.
+	['reports', 'The EWR grid, farm summaries and curtailment report add up to the daily series', (input, out) => checkReportTotals(input, out) ?? checkUnitEwr(input, out)],
 	['ewrAttribution', 'Each EWR site’s shortfall splits exactly into the part charged to the farms upstream (pro rata to their net impact, never more than a farm took) and the natural part', checkEwrAttribution],
 	['groundwater', 'Boreholes pump within their capacity, and the stream depletion they cause is lagged without losing or making water and never takes the river below 0', checkGroundwater],
 	['landCover', 'Land cover removes no more than each farm’s natural runoff, by its low-flow and MAR reductions, and the catchment total adds up', checkLandCover],
