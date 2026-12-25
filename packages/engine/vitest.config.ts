@@ -20,6 +20,18 @@ import { testTimeZone } from '../../scripts/test-tz.mjs';
 // and what it was measured from: scripts/coverage-slowdown.mjs.
 const coverageSlowdown = coverageFactor();
 
+// At most four workers, leaving a core for vitest, for the unit project and
+// the fuzz shards alike (backend/vitest.config.ts has the same rule). On CI's
+// 4-core runners that is 3, vitest's own default, so CI is unchanged. On a
+// many-core laptop the default (a worker a core) ran the unit project past
+// `heavy`'s 6 GB memory cap: measured 2026-12-25 on 16 cores (Node 24.15,
+// cgroup memory.peak), 15 workers were OOM-killed at 6 GB 17 s in; 4 workers
+// peaked at 3.2 GB (a worker up to ~0.85 GB) and the whole `pnpm test:engine`
+// took 4 min 40 s. The root `pnpm test` then peaks at 4.3 GB (while the
+// frontend and backend run side by side). `--maxWorkers=<n>` on the command
+// line still overrides it. docs/testing.md § Memory.
+const workerCap = Math.max(1, Math.min(4, availableParallelism() - 1));
+
 export default defineConfig({
 	test: {
 		// TZ: a skewed time zone for every project (CLAUDE.md rule 7; scripts/test-tz.mjs).
@@ -50,7 +62,9 @@ export default defineConfig({
 					// 5 s. The heaviest set their own (up to 600 s), times COVERAGE_SLOWDOWN.
 					testTimeout: 120_000 * coverageSlowdown,
 					// Hooks keep vitest's 10 s, scaled the same way.
-					hookTimeout: 10_000 * coverageSlowdown
+					hookTimeout: 10_000 * coverageSlowdown,
+					// The memory cap (workerCap, above).
+					maxWorkers: workerCap
 				}
 			},
 			{
@@ -73,7 +87,7 @@ export default defineConfig({
 					// 4-core CI runner, under coverage's instrumentation, shared the CPU and
 					// each ran past its hang guard (the Coverage workflow on #587;
 					// reproduced with `taskset -c 0-1`, 180–195 s a shard against ~12 s alone).
-					maxWorkers: Math.max(1, Math.min(4, availableParallelism() - 1)),
+					maxWorkers: workerCap,
 					// Each shard sets its own timeout (shardTimeoutMs, times
 					// COVERAGE_SLOWDOWN); this is the rest's.
 					testTimeout: 120_000 * coverageSlowdown

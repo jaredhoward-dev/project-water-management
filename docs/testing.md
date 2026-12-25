@@ -106,12 +106,26 @@ echo "SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database W
 Vitest starts a worker a core by default. On a many-core laptop that is many
 Node processes at once, and the backend's unit project ran past a per-job
 memory cap and was OOM-killed (20 workers; it passed with 4). The backend
-`unit` project and the engine's fuzz shards therefore cap themselves at
-`min(4, cores − 1)` workers (`backend/vitest.config.ts`,
+`unit` project and the engine's `unit` project and fuzz shards therefore cap
+themselves at `min(4, cores − 1)` workers (`backend/vitest.config.ts`,
 `packages/engine/vitest.config.ts`): on CI's 4-core runners that is 3,
 vitest's own default, so CI is unchanged. A run killed with exit 137 or 143
 and no failing test printed is a memory limit, not the code; pass
 `--maxWorkers=2` to go lower.
+
+Measured on a 16-core, 14 GB laptop under `heavy`'s 6 GB cap (2026-12-25,
+Node 24.15, the cgroup's `memory.peak`):
+
+| Run | Workers | Peak memory | Result |
+|---|---|---|---|
+| engine `unit` alone, vitest's default | 15 | 6 GB (the cap) | OOM-killed after 17 s |
+| `pnpm test:engine` (`unit`, then `fuzz`) | 4 | 3.2 GB | passed, 4 min 40 s |
+| `pnpm test` (engine, then frontend beside backend, e2e's helpers) | 4 + (15 + 4) | 4.3 GB | passed, 7 min 20 s |
+
+An engine worker reaches about 0.85 GB. The root `pnpm test` runs the engine
+first (the others depend on it), then the frontend and backend side by side;
+the frontend has no cap of its own (15 workers there), and that is where the
+4.3 GB peak falls.
 
 ## Performance budgets
 
