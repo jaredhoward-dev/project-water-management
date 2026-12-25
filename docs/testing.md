@@ -288,7 +288,15 @@ backend coverage run (`--coverage`) multiplies the unit project's hang guard
 by 4, and exposes the factor as `COVERAGE_SLOWDOWN` for a test that sets its
 own: the example catchments' GR4J fit (`scripts/examples/catchments.test.ts`)
 took about 100 s of its 120 s guard under coverage, and went over it on a
-slower runner (PR #570). The engine does the same
+slower runner (PR #570). A timeout written on a test as a plain number
+replaces the scaled guard with an unscaled one, so it is tighter under
+coverage than no timeout at all: the precomputed channels' tests
+(`delineation/channelArchive.test.ts`) each carried a literal 60 s, the
+project's own figure, took 113–135 s as a file under coverage on a fast runner
+and failed the weekly run on six slower ones (2026-11-09 to 2026-12-15,
+"Test timed out in 60000ms"). They now carry none and build the archive once
+between them. Leave a unit test's timeout off unless it needs more than the
+project's, and then multiply it by `COVERAGE_SLOWDOWN`. The engine does the same
 (`packages/engine/vitest.config.ts`): the stepwise fit at every gauge
 (`calibrate/locations.test.ts`) took roughly a minute in CI's unit job and
 about 500 s under coverage, past its 240 s guard until the guard scaled; it

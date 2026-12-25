@@ -22,6 +22,10 @@ const memory =
 	async (o, l) =>
 		b.subarray(o, o + l);
 const dem = () => openDem(fileURLToPath(FIXTURE_FILE));
+// The whole synthetic DEM's archive, built once for the tests that read it: the build is this file's cost (every tile's
+// routing), and v8 coverage multiplies it several times over.
+let whole: ReturnType<typeof buildChannelArchive> | undefined;
+const wholeArchive = () => (whole ??= buildChannelArchive(dem()));
 const json = (b: Uint8Array | null) => (b ? JSON.parse(new TextDecoder().decode(b)) : null);
 
 /** Each tile the archive holds, decoded, by `i,j`, and its metadata. */
@@ -46,8 +50,10 @@ describe('tileRange', () => {
 });
 
 describe('the precomputed channels', () => {
-	it('hold, tile for tile, exactly what the on-request route computes, and leave tiles off the DEM to it', { timeout: 60_000 }, async () => {
-		const { archive, meta, built, skipped } = await buildChannelArchive(dem());
+	// No timeout of their own: the unit project's hang guard applies, which a coverage run scales (COVERAGE_SLOWDOWN,
+	// backend/vitest.config.ts). A literal 60 s here was never scaled, and the weekly Coverage run went over it on slower runners.
+	it('hold, tile for tile, exactly what the on-request route computes, and leave tiles off the DEM to it', async () => {
+		const { archive, meta, built, skipped } = await wholeArchive();
 		expect(meta).toMatchObject({ format: CHANNEL_ARCHIVE_FORMAT, window: CHANNEL_WINDOW, minKm2: CHANNEL_FLOOR_KM2, dem: { fingerprint: (await dem().info()).fingerprint } });
 		const { tiles, header } = await contents(archive);
 		expect(header).toMatchObject({ tileType: 0, tileCompression: 2 });
@@ -76,15 +82,15 @@ describe('the precomputed channels', () => {
 		expect(withLines).toBeGreaterThan(0);
 	});
 
-	it('leaves the tiles wholly past the data to the route (they refuse no data), and builds those straddling its edge', { timeout: 60_000 }, async () => {
-		const plain = await buildChannelArchive(dem());
+	it('leaves the tiles wholly past the data to the route (they refuse no data), and builds those straddling its edge', async () => {
+		const plain = await wholeArchive();
 		const holed = await buildChannelArchive(widerEast(dem()));
 		expect(holed.skipped).toBeGreaterThan(0);
 		expect(holed.built).toBe(plain.built);
 	});
 
-	it('is what the committed fixture holds (rerun `pnpm gen:channels-fixture` after changing the channels or the terrain)', { timeout: 60_000 }, async () => {
-		const fresh = await contents((await buildChannelArchive(dem())).archive);
+	it('is what the committed fixture holds (rerun `pnpm gen:channels-fixture` after changing the channels or the terrain)', async () => {
+		const fresh = await contents((await wholeArchive()).archive);
 		const committed = await contents(readFileSync(CHANNELS_FIXTURE_FILE));
 		expect(committed.meta).toEqual(fresh.meta);
 		expect([...committed.tiles.keys()]).toEqual([...fresh.tiles.keys()]);
