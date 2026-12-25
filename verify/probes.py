@@ -366,6 +366,49 @@ def rain_source_periods(variant: str = "") -> dict:
     }
 
 
+def rain_source_window(variant: str) -> dict:
+    """Where a run ends under a rain-source period (§2.1, §2.4e): on the
+    last day with rain the model can use. October 2014 on: CHIRPS 2–6 mm a
+    day to 30 June 2015, the gauge 2 × it, the alternative gauge 3–6 mm a
+    day from 1 March to 10 August 2015, no forecast, no simulation end.
+
+    'alt-past-period': the period is April to July 2015 and the gauge ends
+    on 20 July, inside it. The run ends on 31 July, the alternative gauge's
+    last day inside the period: its days after the period (to 10 August)
+    are rain nothing reads.
+
+    'gauge-past-alt' (dense seed 144's shape): the period runs to December
+    2015 and the gauge to 30 September, inside it, past the alternative
+    gauge, whose last value, on 10 August, is −1 mm. The gauge's readings
+    inside the period are never used, so they don't hold the window, and
+    the negative value is no reading: the run ends on 9 August."""
+    start = dt.date(2014, 10, 1)
+    gauge_end = dt.date(2015, 7, 20) if variant == "alt-past-period" else dt.date(2015, 9, 30)
+    chirps_end = dt.date(2015, 6, 30)
+    alt0, alt1 = dt.date(2015, 3, 1), dt.date(2015, 8, 10)
+    ch = [2.0 + (k % 5) for k in range((chirps_end - start).days + 1)]
+    catch = [2 * (2.0 + (k % 5)) for k in range((gauge_end - start).days + 1)]
+    alt: list = [3.0 + (k % 4) for k in range((alt1 - alt0).days + 1)]
+    if variant == "gauge-past-alt":
+        alt[-1] = -1.0
+    period = {
+        "start": "2015-04-01", "end": "2015-07-31" if variant == "alt-past-period" else "2015-12-31",
+        "series": "rain_catchment_alt_mm", "factors": [1.2] * 12,
+        "provenance": {"source": "invented", "fittedFrom": "2010-10-01", "fittedTo": "2012-09-30", "method": "invented"},
+        "reason": "invented: the gauge moved",
+    }
+    nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
+    return {
+        "settings": _settings(rainSource=[period]),
+        "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []},
+        "series": {
+            "rain_catchment_mm": {"startDate": start.isoformat(), "values": catch},
+            "rain_chirps_mm": {"startDate": start.isoformat(), "values": ch},
+            "rain_catchment_alt_mm": {"startDate": alt0.isoformat(), "values": alt},
+        },
+    }
+
+
 def negative_reading() -> dict:
     """A negative catchment reading is still a reading: it blocks the CHIRPS
     fallback, shows as recorded in rain_final and runs as 0 mm (GR4J, demand
@@ -2703,6 +2746,8 @@ PROBES = {
     # Rain-source periods (§2.4e), fixed factors.
     "rain-source-periods": rain_source_periods(),
     "rain-source-periods-ends-before": rain_source_periods("ends-before"),
+    "rain-source-window-alt-past-period": rain_source_window("alt-past-period"),
+    "rain-source-window-gauge-past-alt": rain_source_window("gauge-past-alt"),
     "zero-catchment-area": zero_catchment_area(),
     "binding-site-tie": binding_site_tie(),
     "scaled-no-demand-tail-year": scaled_no_demand_tail_year(),
