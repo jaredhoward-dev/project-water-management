@@ -263,7 +263,7 @@ def handler(event, context=None, s3_client=None, opener=None, metrics=None, cloc
             # fits in this invocation; past that it raises TruncatedDownload,
             # which the backfill state machine retries (ingest_backfill.tf).
             truncated_backoff=chirps_final.DOWNLOAD_INTERVAL_S if live else 0.0,
-            may_retry=budget.allows,
+            budget=budget,
             **client_kw,
             **({"sleep": sleep} if sleep else {}),
             **({"clock": clock} if clock else {}),

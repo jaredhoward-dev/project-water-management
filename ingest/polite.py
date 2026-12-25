@@ -7,8 +7,8 @@
 - Pacing: at most one request every `min_interval` seconds (1 by default),
   retries included, so the job never runs more than one request at a time.
 - 429 and 503 honour `Retry-After` (seconds or an HTTP date), up to
-  `max_retries` times; a wait longer than `max_wait`, or one `may_retry(wait)`
-  refuses (the Lambda's time budget), gives up with `RetryLater` instead of
+  `max_retries` times; a wait longer than `max_wait`, or one `may_retry`
+  refuses (the Lambda's time budget, "The time bound" below), gives up with `RetryLater` instead of
   sleeping past the Lambda's budget. Each 429/503 is logged (warning) with its
   status, the attempt and the Retry-After received (or "absent"), and the
   `RetryLater` message names that Retry-After too, so a failed backfill says
@@ -22,7 +22,7 @@
   or a connection that breaks mid-body (`IncompleteRead`, a reset, a timeout,
   a TLS EOF), is retried like a 503 without `Retry-After`: paced, counted,
   backing off `truncated_backoff` (default `default_backoff`) doubling, up to
-  `max_retries` times and only while `may_retry(wait)` allows (the Lambda's
+  `max_retries` times and only while `may_retry` allows (the Lambda's
   time budget), then `TruncatedDownload`. http.client's `read(amt)` returns a
   short body without raising when the server closes early, so without this a
   dropped connection reached the NetCDF reader as a truncated file (the
@@ -35,16 +35,29 @@
   doubling, and only while `max_wait` and `may_retry` allow; then a
   plain `RetryLater` whose message and `__cause__` name the error, each
   attempt logged (warning). One reset on connect ended an IMERG Final run
-  with an unhandled `URLError` (2026-12-10). Here `may_retry` is asked for
-  the wait **plus one request `timeout`**: a host that hangs holds the retry
-  for that long too, so a retry the wait alone allowed could outlive the
-  invocation (a 429 or a short body came from a host that answers, and is
-  asked for the wait only). A job that runs in the Lambda gives its client a
-  `may_retry`; without one (a command line run) nothing bounds the retries
-  but `max_retries`. Not retried, raised as before:
+  with an unhandled `URLError` (2026-12-10). Not retried, raised as before:
   a certificate that fails verification (never retried, never accepted), any
   other TLS error (a protocol or cipher mismatch is ours to fix), a name
   that doesn't resolve, and every other `URLError`/`OSError`.
+- **The time bound (one rule, every product).** No attempt may start unless
+  the invocation can outlast it and still end cleanly: an attempt can hang
+  for one `timeout`, and the job then needs time to write what it fetched
+  and release its lease. Two halves keep that true:
+  1. *Every retry*, whatever caused it (429/503, a short body, a connection
+     that can't be opened), asks `may_retry` for the wait **plus one request
+     `timeout`**. A host that answered a 429 or cut a body short can hang on
+     the next attempt as well, so the wait alone is not what a retry costs.
+  2. *The first attempt* is the job's to gate (`Budget.allows(0)`: at least
+     `reserve_s` left), so a job's reserve must hold one `timeout` plus
+     `MIN_FINISH_S`. A client given its `budget` refuses to be built with a
+     smaller reserve (`ValueError`), and test_time_bounds.py checks every
+     product's numbers against infra/ingest.tf's Lambda timeout.
+  A job that runs in the Lambda gives its client its `budget`; without one
+  (a command line run) nothing bounds the retries but `max_retries`. Not
+  bounded: `timeout` is urllib's, per socket operation, so a body that
+  trickles in (each read under `timeout`) can take longer than one
+  `timeout`; a job that downloads large files sizes its reserve for the
+  whole file (chirps_final.DOWNLOAD_RESERVE_S).
 
 Stdlib `urllib` only. The clock, the sleep and the opener are injectable so
 the tests never touch the network or wait.
@@ -140,6 +153,42 @@ def expected_length(headers) -> int | None:
     return int(value) if value.isdigit() else None
 
 
+#: The least a job keeps, beyond one request `timeout`, of an invocation's time
+#: before it starts an attempt: what ending cleanly takes once the attempt
+#: has returned or given up (a state or manifest write, releasing the lease,
+#: the metric). A job whose ending takes longer holds back more.
+MIN_FINISH_S = 30.0
+
+
+def least_reserve(timeout: float) -> float:
+    """The smallest `Budget.reserve_s` a client with this request `timeout` accepts."""
+    return timeout + MIN_FINISH_S
+
+
+class Budget:
+    """An invocation's time left (context.get_remaining_time_in_millis), or
+    unlimited without a context (a command line run).
+
+    `reserve_s`: the job starts no attempt with less than this left
+    (`allows(0)`), and waits before a retry only while the wait still leaves
+    it (`allows(wait)`). It must cover one request `timeout` (an attempt that
+    hangs) plus the job's own ending: PoliteClient checks that
+    (least_reserve)."""
+
+    def __init__(self, context=None, reserve_s: float = 0.0):
+        self.context = context
+        self.reserve_s = reserve_s
+
+    def remaining_s(self) -> float | None:
+        if self.context is None:
+            return None
+        return self.context.get_remaining_time_in_millis() / 1000.0
+
+    def allows(self, wait_s: float) -> bool:
+        left = self.remaining_s()
+        return left is None or left - wait_s >= self.reserve_s
+
+
 class HttpError(Exception):
     def __init__(self, url: str, status: int):
         super().__init__(f"{url} answered HTTP {status}")
@@ -189,6 +238,7 @@ class PoliteClient:
         default_backoff: float = 30.0,
         truncated_backoff: float | None = None,
         may_retry: Callable[[float], bool] | None = None,
+        budget: Budget | None = None,
         timeout: float = 120.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -201,6 +251,19 @@ class PoliteClient:
         self.max_wait = max_wait
         self.default_backoff = default_backoff
         self.truncated_backoff = default_backoff if truncated_backoff is None else truncated_backoff
+        if budget is not None:
+            # The time bound's second half (module docstring): the job's own
+            # gate on a first attempt (budget.allows(0)) must leave room for
+            # an attempt that hangs and for the job's ending.
+            if may_retry is not None:
+                raise ValueError("give the client a budget or a may_retry, not both")
+            if budget.reserve_s < least_reserve(timeout):
+                raise ValueError(
+                    f"a reserve of {budget.reserve_s:.0f} s is under one request timeout ({timeout:.0f} s) plus {MIN_FINISH_S:.0f} s to end cleanly: "
+                    "an attempt that hangs would outlive the invocation"
+                )
+            may_retry = budget.allows
+        self.budget = budget
         self.may_retry = may_retry
         self.timeout = timeout
         self.clock = clock
@@ -216,6 +279,12 @@ class PoliteClient:
             if wait > 0:
                 self.sleep(wait)
         self._last = self.clock()
+
+    def _no_time_for(self, wait: float) -> bool:
+        """The time bound's first half (module docstring), the one place every
+        retry is weighed: it costs the wait and, from a host that hangs, up
+        to one more `timeout`. True when the invocation can't afford that."""
+        return self.may_retry is not None and not self.may_retry(wait + self.timeout)
 
     @staticmethod
     def _stream(res, dest: str) -> int:
@@ -278,7 +347,7 @@ class PoliteClient:
                         return Response(url, status, False, h.get("ETag"), h.get("Last-Modified"), size, body)
                 attempt += 1
                 wait = self.truncated_backoff * 2 ** (attempt - 1)
-                if attempt > self.max_retries or wait > self.max_wait or (self.may_retry is not None and not self.may_retry(wait)):
+                if attempt > self.max_retries or wait > self.max_wait or self._no_time_for(wait):
                     raise TruncatedDownload(f"{url} ended early ({why}) after {attempt - 1} retries")
                 self.sleep(wait)
                 continue
@@ -301,8 +370,8 @@ class PoliteClient:
                         wait = self.default_backoff * 2 ** (attempt - 1)
                     if wait > self.max_wait:
                         raise RetryLater(f"{url} answered HTTP {status} and asked us to wait {wait:.0f} s (over {self.max_wait:.0f} s; Retry-After {asked})") from None
-                    if self.may_retry is not None and not self.may_retry(wait):
-                        raise RetryLater(f"{url} answered HTTP {status}; no time left in this invocation to wait {wait:.0f} s (Retry-After {asked})") from None
+                    if self._no_time_for(wait):
+                        raise RetryLater(f"{url} answered HTTP {status}; no time left in this invocation to wait {wait:.0f} s and ask again (up to {self.timeout:.0f} s; Retry-After {asked})") from None
                     self.sleep(wait)
                     continue
                 raise HttpError(url, status) from None
@@ -320,8 +389,7 @@ class PoliteClient:
                 wait = self.truncated_backoff * 2 ** (attempt - 1)
                 if wait > self.max_wait:
                     raise RetryLater(f"{url} could not be reached ({cause}); the next wait, {wait:.0f} s, is over {self.max_wait:.0f} s") from e
-                # The retry costs the wait and, from a host that hangs, up to one more timeout.
-                if self.may_retry is not None and not self.may_retry(wait + self.timeout):
+                if self._no_time_for(wait):
                     raise RetryLater(f"{url} could not be reached ({cause}); no time left in this invocation to wait {wait:.0f} s and ask again (up to {self.timeout:.0f} s)") from e
                 self.sleep(wait)
                 continue

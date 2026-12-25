@@ -215,10 +215,10 @@ class Backfill(Base):
         self.assertEqual(self.manifest()["finalThrough"], out["last"])
 
     def test_a_429_is_not_waited_out_past_the_lambdas_time(self):
-        # 100 s left: enough to start a request (the 90 s reserve), not to sleep polite's 30 s backoff and still write.
+        # 230 s left: enough to start a request (the 210 s reserve), not to sleep polite's 30 s backoff, ask again and still write.
         class Context:
             def get_remaining_time_in_millis(self):
-                return 100_000
+                return 230_000
 
         class Busy(imerg_fixture.FakeEarthdata):
             def _subset(self, url):
@@ -255,10 +255,10 @@ class Backfill(Base):
         self.assertEqual(sum("could not be reached (attempt 1 of 4): ConnectionResetError" in m for m in logs.output), 1)
 
     def test_resets_that_persist_end_the_run_as_retry_later_and_keep_what_it_fetched(self):
-        # 100 s left: a request may start (the 90 s reserve), the 30 s backoff may not, so the run ends at the first reset.
+        # 230 s left: a request may start (the 210 s reserve), the 30 s backoff and another request may not, so the run ends at the first reset.
         class Context:
             def get_remaining_time_in_millis(self):
-                return 100_000
+                return 230_000
 
         class Down(imerg_fixture.FakeEarthdata):
             def _subset(self, url):

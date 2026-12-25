@@ -222,7 +222,7 @@ class Refusals(unittest.TestCase):
         c, t = client(server, may_retry=lambda wait: asked.append(wait) or False)
         with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater) as e:
             c.get("https://x/f")
-        self.assertEqual(asked, [200.0])
+        self.assertEqual(asked, [320.0])  # the wait and one request timeout (120 s): the attempt after it may hang (test_time_bounds.py)
         self.assertEqual(t.slept, [])
         self.assertEqual(len(server.requests), 1)
         self.assertIn("no time left", str(e.exception))
@@ -289,7 +289,7 @@ class Truncation(unittest.TestCase):
         c, t = client(server, default_backoff=60, may_retry=lambda wait: asked.append(wait) or False)
         with self.assertRaises(polite.TruncatedDownload):
             c.get("https://x/f")
-        self.assertEqual(asked, [60.0])
+        self.assertEqual(asked, [180.0])  # the 60 s backoff and one request timeout
         self.assertEqual(len(server.requests), 1)
         self.assertEqual(t.slept, [])
 

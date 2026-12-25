@@ -813,7 +813,7 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
                         cdsjob.read_cds_key(os.environ.get("CDS_KEY_SECRET_ARN", ""), secrets_client, PRODUCT, RUNBOOK),
                         contact=os.environ.get("INGEST_CONTACT"),
                         request_month=request_key,
-                        may_retry=budget.allows,
+                        budget=budget,
                     )
                 )
             else:
