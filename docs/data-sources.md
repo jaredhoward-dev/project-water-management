@@ -51,6 +51,9 @@ Every job that fetches from an upstream:
       ones;
 - [ ] has at most 1–2 requests in flight and makes about 1 request a second;
 - [ ] honours `Retry-After`;
+- [ ] retries a connection that could not be opened (a reset, a timeout)
+      only a few times, backing off and never past the run's time, then
+      leaves the rest to the next run; never retries a certificate error;
 - [ ] on a **403, stops the run and alerts**, and never retries.
 
 ## How to read and keep the register
