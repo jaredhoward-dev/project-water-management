@@ -3276,11 +3276,21 @@ Still open:
       and no run without `--stress-compaction` has failed (0 of 720).
       `unitEwrOver` stays, and the drought restriction summary's rows now
       use `restrictedCutOver` the same way. What is left:
-      (1) a standalone reproduction (a 60-line loop-and-literal script never
-      failed; cut the engine run down instead, starting from the bundle
-      `unit-ewr-jit.perf.test.ts` builds), then a draft under
-      `docs/upstream/` beside the Maglev OSR one, checked against V8's
-      tracker for a fix that landed between Node 24's V8 and Node 26's;
+      (1) confirm the upstream match. The fault is likely V8 issue
+      547819997 (Maglev deopt frames shared one HeapNumber; fixed by V8
+      commit `7d5eb1df2a72`, in Node 24.23.0 and 26.12.0): V8's own
+      regression test reports the bug on Node 24.15.0 and 24.22.3 and not
+      on 26.15.1, the same boundary as the engine's fault, so Node 26.15.1
+      is clean because of that backport, not its newer V8.
+      [upstream/v8-maglev-deopt-heapnumber.md](./upstream/v8-maglev-deopt-heapnumber.md)
+      has the evidence, the standalone engine reproduction (27 wrong runs
+      in 120 on Node 24.22.3) and why Node 26 is not needed for this. Still
+      owed: one run of that reproduction on Node 24.23.0 or later (0 wrong
+      confirms it; § To confirm there), learning which Node 24 patch the
+      Lambdas (arm64) and CI run, and moving the workstations' Node 24 to
+      the current patch. Nothing to file at V8 unless that run still fails.
+      The Node issue for the same bug failed with no stress flag on arm64,
+      which is what production runs on; nothing here has been run on arm64;
       (2) a sweep of every function that carries a float sum out of a long
       day loop into an object it returns and the caller keeps: the old loop
       and row in a named top-level function failed too (84 of 360), so it
