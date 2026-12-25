@@ -216,7 +216,16 @@ jobs:
           # default from Engine 29), and ECR's untagged-image expiry would
           # then delete the index's children. Same command as CI's
           # renderer-image job (bin/check-renderer-image.sh).
-          docker buildx build --provenance=false --sbom=false --platform linux/amd64 --load \
+          #
+          # The deps stage (build tools from snapshot.ubuntu.com, npm ci) is
+          # not rebuilt when backend/renderer-deps/image.json pins the image
+          # renderer-deps.yml published from main for these exact inputs: the
+          # build then reads it from GHCR by digest, anonymously (issue #987).
+          # A digest names content, so this is no cache a later run could
+          # have rewritten. With the pin unset or behind, the stage is built
+          # here as before and the step says so in a warning.
+          deps_arg=$(node scripts/guards/renderer_deps_image.mjs build-arg)
+          docker buildx build --provenance=false --sbom=false --platform linux/amd64 --load ${deps_arg:+"$deps_arg"} \
             -f backend/renderer.Dockerfile -t "renderer:${VERSION}" backend
           # As Lambda runs it: Chromium prints, the handler answers under the
           # runtime interface emulator, the init check is live (CI's

@@ -87,6 +87,12 @@ test('a literal snapshot id passes as well as the build arg', () => {
 	assert.deepEqual(imageProblems(PINNED_IMAGE.replaceAll('"$APT_SNAPSHOT"', '${APT_SNAPSHOT}')), []);
 });
 
+test('FROM scratch needs no digest; an image named scratch-something does', () => {
+	const withExport = PINNED_IMAGE.replace(`FROM mcr.microsoft.com/playwright:v1.63.0-noble${DIGEST}\nUSER`, `FROM scratch AS deps-export\nFROM mcr.microsoft.com/playwright:v1.63.0-noble${DIGEST}\nUSER`);
+	assert.deepEqual(imageProblems(withExport), []);
+	assert.equal(imageProblems(withExport.replace('FROM scratch AS', 'FROM scratchy AS')).length, 1);
+});
+
 test('a FROM without a digest is refused', () => {
 	const problems = imageProblems(PINNED_IMAGE.replace(`noble${DIGEST}\nUSER`, 'noble\nUSER'));
 	assert.deepEqual(problems, ['backend/renderer.Dockerfile:9: FROM without an @sha256 digest (keep the tag beside it: image:tag@sha256:…)']);

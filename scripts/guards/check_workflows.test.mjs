@@ -8,6 +8,7 @@ import {
 	isProductionGated,
 	jobsOf,
 	needsOf,
+	packagesWriteProblems,
 	pnpmVersionSteps,
 	prTargetHeadCheckouts,
 	pushFullProblem,
@@ -395,4 +396,46 @@ test('auto-merge: gh pr merge --auto only after reading allow_auto_merge', () =>
 test('auto-merge: the repo workflow passes', () => {
 	const file = new URL('../../.github/workflows/dependabot-auto-merge.yml', import.meta.url);
 	assert.equal(autoMergeProblem(readFileSync(file, 'utf8')), null);
+});
+
+const publisher = (over = {}) => `name: x
+on:
+${over.on ?? "  push:\n    branches: [main]\n  workflow_dispatch:"}
+permissions:
+  contents: read${over.top ?? ''}
+jobs:
+  publish:
+${over.cond ?? "    if: github.ref == 'refs/heads/main'"}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - run: echo hi
+`;
+
+test('packages: write is for renderer-deps.yml alone, on main alone', () => {
+	const file = '.github/workflows/renderer-deps.yml';
+	assert.deepEqual(packagesWriteProblems(file, publisher()), []);
+	assert.deepEqual(checkWorkflow(file, publisher()).filter((f) => f.rule === 'packages'), []);
+	// No grant, no finding, whatever the file.
+	assert.deepEqual(packagesWriteProblems('.github/workflows/ci.yml', good), []);
+	// A commented-out grant is not a grant.
+	assert.deepEqual(packagesWriteProblems('.github/workflows/ci.yml', good.replace('jobs:', '# packages: write\njobs:')), []);
+	assert.match(packagesWriteProblems('.github/workflows/ci.yml', publisher()).join('\n'), /packages: write outside renderer-deps\.yml/);
+	assert.match(checkWorkflow('.github/workflows/ci.yml', publisher()).map((f) => `${f.rule}: ${f.message}`).join('\n'), /packages: packages: write outside/);
+	assert.match(packagesWriteProblems('.github/workflows/ci.yml', good.replace('    environment: production\n    permissions:\n', '    environment: production\n    permissions:\n      packages: write\n')).join('\n'), /outside renderer-deps\.yml/);
+	assert.match(packagesWriteProblems(file, publisher({ cond: '    if: always()' })).join('\n'), /job publish grants packages: write without/);
+	assert.match(packagesWriteProblems(file, publisher({ cond: "    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'" })).join('\n'), /job publish grants packages: write without/);
+	assert.match(packagesWriteProblems(file, publisher({ on: '  push:\n  pull_request:' })).join('\n'), /push and workflow_dispatch only, not pull_request/);
+	assert.match(packagesWriteProblems(file, publisher({ on: '  pull_request_target:\n    types: [opened]' })).join('\n'), /not pull_request_target/);
+	assert.match(packagesWriteProblems(file, publisher({ top: '\n  packages: write' })).join('\n'), /top-level permissions grant packages: write/);
+});
+
+test("the repo's renderer-deps.yml is the only workflow that may push a package", () => {
+	const dir = new URL('../../.github/workflows/', import.meta.url);
+	for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
+		assert.deepEqual(packagesWriteProblems(`.github/workflows/${f}`, readFileSync(new URL(f, dir), 'utf8')), [], f);
+	}
+	assert.match(readFileSync(new URL('renderer-deps.yml', dir), 'utf8'), /^ {6}packages: write$/m);
 });

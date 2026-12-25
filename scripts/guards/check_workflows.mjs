@@ -44,6 +44,13 @@
 //              data mirror's ingest job), on the command's first line.
 //              Lambda accepts one image manifest, never the image index
 //              attestations or a multi-platform build produce.
+//   packages   `packages: write` (pushing to GHCR) is granted only by
+//              renderer-deps.yml, on a job whose `if:` is exactly
+//              `github.ref == 'refs/heads/main'`, in a workflow triggered by
+//              push and workflow_dispatch only. That workflow publishes the
+//              renderer image's deps stage, which release builds then read
+//              by the digest pinned in backend/renderer-deps/image.json
+//              (issue #987): nothing but main may write it.
 //   image-sha  a step that runs `docker push` names the commit it built from
 //              (`${{ needs.<job>.outputs.sha }}` or `${{ github.sha }}`), so
 //              its tag can carry it. The renderer's ECR tags are immutable
@@ -382,6 +389,51 @@ export function autoMergeProblem(text) {
 	return null;
 }
 
+/** The one workflow that may push a package, and the job that does. */
+export const PACKAGES_WORKFLOW = 'renderer-deps.yml';
+const MAIN_ONLY_IF = /^ {4}if:\s*github\.ref == 'refs\/heads\/main'\s*$/;
+
+/**
+ * What is wrong with a workflow's `packages: write` grants (rule `packages`).
+ * The renderer's deps image is read by digest in release builds, so the
+ * package must only ever be written from main: the grant is allowed in
+ * PACKAGES_WORKFLOW alone, on a job (never the top level) whose `if:` is
+ * exactly `github.ref == 'refs/heads/main'`, in a workflow triggered by push
+ * and workflow_dispatch and nothing else. (`write-all`, which includes it,
+ * is the perms and oidc-gate rules' to refuse.)
+ * @param {string} file
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function packagesWriteProblems(file, text) {
+	const grants = (lines) => lines.some((l) => !/^\s*#/.test(l) && (/^\s*packages:\s*['"]?write/.test(l) || /^\s*permissions:.*packages:\s*['"]?write/.test(l)));
+	const top = grants((topLevelPermissions(text) ?? '').split('\n'));
+	const jobs = jobsOf(text).filter((j) => grants(j.lines));
+	if (!top && !jobs.length) return [];
+	if (!file.endsWith(`/${PACKAGES_WORKFLOW}`)) {
+		return [`packages: write outside ${PACKAGES_WORKFLOW}; only that workflow, on main, may push the image release builds read by digest`];
+	}
+	const problems = [];
+	if (top) problems.push('top-level permissions grant packages: write; grant it on the publish job only');
+	for (const job of jobs) {
+		if (!job.lines.some((l) => MAIN_ONLY_IF.test(l))) problems.push(`job ${job.id} grants packages: write without \`if: github.ref == 'refs/heads/main'\`; a run from any other ref could push the image`);
+	}
+	const lines = text.split('\n');
+	const at = lines.findIndex((l) => /^['"]?on['"]?:/.test(l));
+	const events = [];
+	if (at >= 0) {
+		const inline = lines[at].replace(/^['"]?on['"]?:/, '').replace(/#.*$/, '').trim();
+		if (inline) events.push(...inline.replace(/[[\]'"]/g, '').split(/[\s,]+/).filter(Boolean));
+		for (let i = at + 1; i < lines.length && !/^\S/.test(lines[i]); i++) {
+			const m = lines[i].match(/^ {2}(?:- )?['"]?([\w-]+)['"]?:?\s*(?:$|#)/);
+			if (m) events.push(m[1]);
+		}
+	}
+	const extra = events.filter((e) => e !== 'push' && e !== 'workflow_dispatch');
+	if (!events.length || extra.length) problems.push(`${PACKAGES_WORKFLOW} may be triggered by push and workflow_dispatch only${extra.length ? `, not ${extra.join(', ')}` : ''}`);
+	return problems;
+}
+
 const COMMIT_SHA_REF = /\$\{\{\s*(needs\.[\w-]+\.outputs\.sha|github\.sha)\s*\}\}/;
 
 /**
@@ -532,6 +584,8 @@ export function checkWorkflow(file, text, repo = {}) {
 		const job = jobsOf(text).find((j) => j.id === id);
 		out.push({ file, line: job?.startLine, rule: 'preflight', message: `job ${id} is gated on environment: production without needing a job that runs scripts/release/preflight.mjs; a missing environment would be auto-created with no reviewer` });
 	}
+
+	for (const problem of packagesWriteProblems(file, text)) out.push({ file, rule: 'packages', message: problem });
 
 	for (const f of prTargetHeadCheckouts(text)) out.push({ file, line: f.line, rule: 'prt-head', message: f.message });
 

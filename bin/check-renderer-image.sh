@@ -17,6 +17,10 @@ infra/scripts/package-lambdas.sh
 # linux/amd64 image manifest, no provenance or SBOM attestations. Lambda
 # rejects an image index, which is what attestations turn a push into once
 # Docker uses the containerd image store (the default from Engine 29).
-docker buildx build --provenance=false --sbom=false --platform linux/amd64 --load \
+# The deps stage comes from the prebuilt image when
+# backend/renderer-deps/image.json pins one for the current inputs (issue
+# #987: no snapshot.ubuntu.com, no npm registry); otherwise it is built here.
+deps_arg=$(node scripts/guards/renderer_deps_image.mjs build-arg)
+docker buildx build --provenance=false --sbom=false --platform linux/amd64 --load ${deps_arg:+"$deps_arg"} \
 	-f backend/renderer.Dockerfile -t "$image" backend
 infra/scripts/smoke-renderer-image.sh "$image"

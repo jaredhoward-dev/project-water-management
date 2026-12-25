@@ -5072,6 +5072,16 @@ key there would let any read-only principal forge any user's session.
   The workflow guard refuses any job that grants `id-token: write` outside
   `environment: production` (one allowlisted exception, Scorecard's signing
   job) and any `pull_request_target` workflow that checks out the PR's head.
+- **The one prebuilt thing a release build reads is pinned by digest.** The
+  renderer image's deps stage (build tools and `npm ci`) may come from this
+  repository's GHCR package instead of being rebuilt (issue #987). It is not
+  a cache: the build reads the `sha256` digest in
+  `backend/renderer-deps/image.json`, which only a reviewed PR moves, and
+  only for the inputs that image was built from. Only `renderer-deps.yml`
+  may push the package, from `main`, with the run's own token (workflow
+  guard rule `packages`; `check:pins` holds the pin's shape). What that
+  leaves, and why not ECR: [deployment.md § Reports](./deployment.md#reports),
+  the prebuilt deps image.
 - **CI's dependency cache is not trusted by release builds.** Every job in
   `ci.yml` restores pnpm's store through `actions/setup-node`'s `cache: pnpm`; both deploy
   workflows, `load-reference.yml` and `billing-admin.yml` restore no cache at all, setup-node's
