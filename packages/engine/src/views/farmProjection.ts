@@ -251,6 +251,13 @@ export interface WindowSummary {
 
 const val = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+/** Σ val over days lo … hi: windowSummary's day loop, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function valSumOver(values: StoredValues, lo: number, hi: number): number {
+	let sum = 0;
+	for (let t = lo; t <= hi; t++) sum += val(values[t]);
+	return sum;
+}
+
 /**
  * A daily series (index 0 = startDate) over from … to (ISO, inclusive),
  * clamped to the days the series covers; null when the window misses it
@@ -262,8 +269,7 @@ export function windowSummary(values: StoredValues, startDate: string, from: str
 	const lo = Math.max(0, toEpochDay(from) - d0);
 	const hi = Math.min(values.length - 1, toEpochDay(to) - d0);
 	if (hi < lo) return null;
-	let sum = 0;
-	for (let t = lo; t <= hi; t++) sum += val(values[t]);
+	const sum = valSumOver(values, lo, hi);
 	const last = values[hi];
 	return {
 		from: fromEpochDay(d0 + lo),

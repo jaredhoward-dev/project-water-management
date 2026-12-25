@@ -687,7 +687,7 @@ export function assessSite(
  * Each day of the given complete months against that day's requirement
  * (requiredM3Day, the month's R ÷ its days), on the day's total flow.
  */
-function dailyCompliance(blocks: readonly { from: number; days: number }[], impacted: ArrayLike<number>, requiredM3Day: Float64Array): EwrDailyCompliance {
+function dailyComplianceOver(blocks: readonly { from: number; days: number }[], impacted: ArrayLike<number>, requiredM3Day: Float64Array) {
 	let days = 0;
 	let daysNotMet = 0;
 	let requiredM3 = 0;
@@ -704,6 +704,12 @@ function dailyCompliance(blocks: readonly { from: number; days: number }[], impa
 				shortfallM3 += r - a;
 			}
 		}
+	return { days, daysNotMet, requiredM3, shortfallM3 };
+}
+
+/** The row built from dailyComplianceOver's tallies, in a frame with no day loop (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function dailyCompliance(blocks: readonly { from: number; days: number }[], impacted: ArrayLike<number>, requiredM3Day: Float64Array): EwrDailyCompliance {
+	const { days, daysNotMet, requiredM3, shortfallM3 } = dailyComplianceOver(blocks, impacted, requiredM3Day);
 	return {
 		days,
 		daysNotMet,

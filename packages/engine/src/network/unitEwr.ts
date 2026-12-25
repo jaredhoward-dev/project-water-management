@@ -54,6 +54,12 @@ const nz = (x: number) => (x === 0 ? 0 : x);
  * the next one is built; this form failed 0 of 720 stressed runs against
  * about 20 of 720. The V8 change at fault is not identified. Don't fold it
  * back into unitEwrMet.
+ *
+ * The rule for every summary builder (docs/engine-audit.md § Day loops and
+ * kept objects): a function that runs a loop over the run's days builds no
+ * object that outlives the call. Put the loop in a function like this one,
+ * return its sums, and build the row the caller keeps from them, outside.
+ * `node scripts/engine/day-loop-scan.cjs` lists the places to look at.
  */
 function unitEwrOver(required: ArrayLike<number>, shortfall: ArrayLike<number>, outflow: ArrayLike<number>, days: number) {
 	let req = 0;

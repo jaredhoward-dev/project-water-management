@@ -3291,18 +3291,23 @@ Still open:
       the current patch. Nothing to file at V8 unless that run still fails.
       The Node issue for the same bug failed with no stress flag on arm64,
       which is what production runs on; nothing here has been run on arm64;
-      (2) a sweep of every function that carries a float sum out of a long
-      day loop into an object it returns and the caller keeps: the old loop
-      and row in a named top-level function failed too (84 of 360), so it
-      is not only inline callbacks. Start with the summary builders in
-      `run.ts`, `network/` and `reserve/` (a scan for a `for` loop followed
-      by an object literal in the same function gave about 100 places in
-      `packages/engine/src`, most with short loops or integer fields),
-      and give each exposed one a self-check or the `unitEwrOver` form;
-      (3) a stress catchment with a drought restriction on two farms and two
-      Priority users, so `unit-ewr-jit.perf.test.ts` would fail on the old
-      shape of `restrictionSummary`'s callbacks (today only
-      `checkDroughtRestriction` guards them);
+      (2) the sweep's remainder. The engine was swept on 2026-12-25
+      ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973):
+      the criterion, `node scripts/engine/day-loop-scan.cjs`, and twelve
+      builders now of the `unitEwrOver` form, the run's summary builders
+      among them). Still of the exposed shape, none shown to fail: the
+      places in that section's "not reshaped yet" table (`rain.ts`,
+      `accumulation.ts`, `quality.ts`, `checkPeriods.ts`, `flowGapFill.ts`,
+      `plausibility/signatures.ts`, `calibrate/objective.ts`,
+      `recession/analysis.ts`, `uncertainty/ensemble.ts`,
+      `outlook/outlook.ts`, `verify/verify.ts`, `farmProjection`'s month
+      rows, and two places under `allocations/`). Give each the same form,
+      figures the same to the bit;
+      (3) stress cover for the reshaped builders the two stress catchments
+      don't reach: neither has an observed flow record (`calibrationStats`),
+      a WR2012 reference or a forecast tail. The restriction catchment
+      (two farms, two Priority users, land cover, a Reserve rule table) is
+      in `unit-ewr-jit.perf.test.ts` since 2026-12-25;
       (4) whether a one-unit run, or a row kept from an earlier run in a
       long-lived process, can be overwritten by a later run.
       Trigger: before the next release that changes a summary builder, and

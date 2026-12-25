@@ -240,8 +240,8 @@ export function mapBlockDryBelow(values: readonly number[], table: { source: rea
 	);
 }
 
-/** Share of `values`' total that fell on days of at least `heavyMm` (0 … 1), or null with no rain. */
-export function heavyDayShare(values: Iterable<number>, heavyMm: number): { share: number | null; totalMm: number; heavyTotalMm: number; heavyDays: number } {
+/** heavyDayShare's day loop, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function heavyDaysOver(values: Iterable<number>, heavyMm: number) {
 	let total = 0;
 	let heavy = 0;
 	let heavyDays = 0;
@@ -253,5 +253,11 @@ export function heavyDayShare(values: Iterable<number>, heavyMm: number): { shar
 			heavyDays++;
 		}
 	}
+	return { total, heavy, heavyDays };
+}
+
+/** Share of `values`' total that fell on days of at least `heavyMm` (0 … 1), or null with no rain. */
+export function heavyDayShare(values: Iterable<number>, heavyMm: number): { share: number | null; totalMm: number; heavyTotalMm: number; heavyDays: number } {
+	const { total, heavy, heavyDays } = heavyDaysOver(values, heavyMm);
 	return { share: total > 0 ? heavy / total : null, totalMm: total, heavyTotalMm: heavy, heavyDays };
 }

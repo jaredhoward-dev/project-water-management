@@ -2370,6 +2370,28 @@ function storageResetOf(
 
 // ---------------------------------------------------------------------------
 
+/** One cover class's reduction volume on one farm over the run: landCoverSummary's day loop, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function coverVolumeOver(runoff: ArrayLike<number>, reduction: ArrayLike<number>, q: number, lowFlow: number, mar: number, days: number): number {
+	let vol = 0;
+	for (let t = 0; t < days; t++) {
+		const i0 = runoff[t]! + reduction[t]!;
+		const low = Math.min(i0, Math.max(q, 0));
+		vol += lowFlow * low + mar * (i0 - low);
+	}
+	return vol;
+}
+
+/** The natural flow and the land cover's reduction summed over the run, for landCoverSummary (the same rule). */
+function naturalAndReductionOver(natural: ArrayLike<number>, total: ArrayLike<number>, days: number) {
+	let sumNat = 0;
+	let sumRed = 0;
+	for (let t = 0; t < days; t++) {
+		sumNat += natural[t]!;
+		sumRed += total[t]!;
+	}
+	return { sumNat, sumRed };
+}
+
 /**
  * The land-cover summary (WP-1.35): the low-flow threshold, the mean and
  * relative reduction, and per class its condensed area, mean reduction and
@@ -2387,24 +2409,14 @@ function landCoverSummary(input: ModelInput, natural: Float64Array, total: Float
 		const r = sim.nodes[i]!;
 		const q = qLow * plan.nodes[i]!.share;
 		for (const [cls, w] of Object.entries(u.byClass) as [LandCoverClass, { mar: number; lowFlow: number }][]) {
-			let vol = 0;
-			for (let t = 0; t < days; t++) {
-				const i0 = r.runoff[t]! + r.landCoverReduction[t]!;
-				const low = Math.min(i0, Math.max(q, 0));
-				vol += w.lowFlow * low + w.mar * (i0 - low);
-			}
+			const vol = coverVolumeOver(r.runoff, r.landCoverReduction, q, w.lowFlow, w.mar, days);
 			const c = byClass.get(cls) ?? { condensedKm2: 0, volume: 0 };
 			c.condensedKm2 += u.condensedKm2[cls] ?? 0;
 			c.volume += vol;
 			byClass.set(cls, c);
 		}
 	});
-	let sumNat = 0;
-	let sumRed = 0;
-	for (let t = 0; t < days; t++) {
-		sumNat += natural[t]!;
-		sumRed += total[t]!;
-	}
+	const { sumNat, sumRed } = naturalAndReductionOver(natural, total, days);
 	return {
 		lowFlowThresholdM3Day: qLow,
 		reductionM3Day: days ? sumRed / days : 0,

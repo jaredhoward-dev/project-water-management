@@ -16,6 +16,13 @@
 // children also run with `--single-threaded-gc`, under which the old form
 // failed about 30 runs in 100 instead of 3 to 5 (Node 24.15.0 and 24.22.3).
 //
+// A second catchment (the child's restrictionJitInput) has a drought
+// restriction on both farms, two Priority users with a fixed restriction %,
+// land cover and a Reserve rule table, so the summaries built from day loops
+// that the sweep reshaped run under the same stress (engine-audit.md § Day
+// loops and kept objects). The whole output is compared for both catchments,
+// and a difference names the parts of the summary it is in.
+//
 // In the `perf` project, not `pnpm test`, for assurance-jit.perf.test.ts's
 // reasons: the fault depends on JIT and GC timing, so the stress is
 // probabilistic, and it needs the machine to itself. Run it alone with
@@ -29,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { UnitEwrJitRun } from './unit-ewr-jit.child.js';
+import { jitDifference, type UnitEwrJitRun } from './unit-ewr-jit.child.js';
 
 const run = promisify(execFile);
 const CHILDREN = 4;
@@ -38,8 +45,8 @@ const RUNS = 60;
 let dir = '';
 let bundle = '';
 
-async function child(flags: string[], runs: number): Promise<UnitEwrJitRun[]> {
-	const { stdout } = await run(process.execPath, [...flags, bundle, String(runs)], { timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
+async function child(flags: string[], runs: number, catchment: 'plain' | 'restriction' = 'plain'): Promise<UnitEwrJitRun[]> {
+	const { stdout } = await run(process.execPath, [...flags, bundle, String(runs), catchment], { timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
 	return stdout
 		.trim()
 		.split('\n')
@@ -56,14 +63,16 @@ describe('unit EWR sums under V8 compaction stress (issue #973)', () => {
 		if (dir) await rm(dir, { recursive: true, force: true });
 	});
 
-	it(`every stressed run, captured or not, is the unstressed run to the bit (${CHILDREN} children × ${RUNS} runs)`, async () => {
+	// Each catchment in turn (never both at once: the stress needs the machine to itself). The whole output is
+	// compared, so every float of every summary is; a difference names the summary's parts that differ.
+	it.each(['plain', 'restriction'] as const)(`every stressed run of the %s catchment, captured or not, is the unstressed run to the bit (${CHILDREN} children × ${RUNS} runs)`, async (catchment) => {
 		// The reference is a child on the same binary: Math.tanh and ** may differ in the last bit between Node versions.
-		const [ref] = await child([], 1);
-		const results = await Promise.all(Array.from({ length: CHILDREN }, async (_, c) => ({ c, runs: await child(c % 2 ? ['--stress-compaction', '--single-threaded-gc'] : ['--stress-compaction'], RUNS) })));
+		const [ref] = await child([], 1, catchment);
+		const results = await Promise.all(Array.from({ length: CHILDREN }, async (_, c) => ({ c, runs: await child(c % 2 ? ['--stress-compaction', '--single-threaded-gc'] : ['--stress-compaction'], RUNS, catchment) })));
 		const bad = results.flatMap(({ c, runs }) =>
 			runs.flatMap((r, i) => {
-				if (r.unitEwr !== ref!.unitEwr) return [`child ${c} run ${i}: summary.unitEwr is ${r.figures}, not ${ref!.figures}`];
-				return r.output !== ref!.output ? [`child ${c} run ${i}: the output differs from the unstressed run outside summary.unitEwr`] : [];
+				const d = jitDifference(r, ref!);
+				return d ? [`child ${c} run ${i} ${d}`] : [];
 			})
 		);
 		for (const { runs } of results) expect(runs).toHaveLength(RUNS);

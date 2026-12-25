@@ -2271,6 +2271,23 @@ const SERIES_LABELS: Record<string, string> = {
 /** A run's stored input values by series kind (backend: run_input_series + series_blob), when it has them. */
 export type StoredSeriesValues = Partial<Record<string, readonly (number | null)[]>>;
 
+/** The shared days from … to (epoch days) of two series: the days that differ and each series' total on the days both have a value. Its own function, so sharedDaysChange builds its result in a frame with no day loop (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function sharedDaysOver(a: readonly (number | null)[], b: readonly (number | null)[], a0: number, b0: number, from: number, to: number) {
+	let changed = 0;
+	let totalA = 0;
+	let totalB = 0;
+	for (let d = from; d <= to; d++) {
+		const va = a[d - a0] ?? null;
+		const vb = b[d - b0] ?? null;
+		if (va !== vb) changed++;
+		if (va !== null && vb !== null) {
+			totalA += va;
+			totalB += vb;
+		}
+	}
+	return { changed, totalA, totalB };
+}
+
 /**
  * The days two versions of a series share, compared value by value: how many
  * differ, and the change in their total over the days both have a number.
@@ -2284,18 +2301,7 @@ export function sharedDaysChange(
 	const from = Math.max(x0, y0);
 	const to = Math.min(x0 + x.values.length, y0 + y.values.length) - 1;
 	if (to < from) return null;
-	let changed = 0;
-	let totalA = 0;
-	let totalB = 0;
-	for (let d = from; d <= to; d++) {
-		const va = x.values[d - x0] ?? null;
-		const vb = y.values[d - y0] ?? null;
-		if (va !== vb) changed++;
-		if (va !== null && vb !== null) {
-			totalA += va;
-			totalB += vb;
-		}
-	}
+	const { changed, totalA, totalB } = sharedDaysOver(x.values, y.values, x0, y0, from, to);
 	return { shared: to - from + 1, changed, first: fromEpochDay(from), last: fromEpochDay(to), totalA, totalB };
 }
 
