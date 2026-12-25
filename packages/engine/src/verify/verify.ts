@@ -23,6 +23,26 @@ import {
 } from '../project';
 import { checkAllocations, checkBalance, checkDroughtRestriction, checkEwrAttribution, checkGroundwater, checkLandCover, checkOperatingRules, checkReportTotals, checkRunoffBalance, checkSoilWater, checkSupplyAssurance, checkTransferLimits, checkUnitEwr, checkWorkings } from './checks';
 
+type Check = (input: ModelInput, out: ModelOutput) => string | null;
+
+/**
+ * Two checks under one id: both run, and when both fail the detail holds both findings, "; " between them, so the
+ * second isn't hidden by the first. One that can't run is reported the way verifyRun reports it, beside the other's finding.
+ */
+export function bothDetails(first: Check, second: Check): Check {
+	const attempt = (fn: Check, input: ModelInput, out: ModelOutput) => {
+		try {
+			return fn(input, out);
+		} catch (e) {
+			return `the check could not run: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	};
+	return (input, out) => {
+		const found = [attempt(first, input, out), attempt(second, input, out)].filter((d): d is string => d !== null);
+		return found.length ? found.join('; ') : null;
+	};
+}
+
 const CHECKS: [VerificationCheckId, string, (input: ModelInput, out: ModelOutput) => string | null][] = [
 	['balance', 'Every farm balances every day, storage stays within the dam, supply stays within demand', checkBalance],
 	['workings', 'The intermediate columns follow their formulas (the daily farm CSV)', checkWorkings],
@@ -30,7 +50,7 @@ const CHECKS: [VerificationCheckId, string, (input: ModelInput, out: ModelOutput
 	['runoff', 'The runoff model balances: rain − evaporation − flow + exchange = change in storage', checkRunoffBalance],
 	['transfers', 'Transfers stay within their months, rates, daily caps and minimum storage; river off-takes within their capacity and the flow above what they must leave', checkTransferLimits],
 	// With each unit's EWR met (checkUnitEwr, engine ≥ 1.126.1, issue #973) under the same id: the label is printed into hashed statements, so it stays.
-	['reports', 'The EWR grid, farm summaries and curtailment report add up to the daily series', (input, out) => checkReportTotals(input, out) ?? checkUnitEwr(input, out)],
+	['reports', 'The EWR grid, farm summaries and curtailment report add up to the daily series', bothDetails(checkReportTotals, checkUnitEwr)],
 	['ewrAttribution', 'Each EWR site’s shortfall splits exactly into the part charged to the farms upstream (pro rata to their net impact, never more than a farm took) and the natural part', checkEwrAttribution],
 	['groundwater', 'Boreholes pump within their capacity, and the stream depletion they cause is lagged without losing or making water and never takes the river below 0', checkGroundwater],
 	['landCover', 'Land cover removes no more than each farm’s natural runoff, by its low-flow and MAR reductions, and the catchment total adds up', checkLandCover],

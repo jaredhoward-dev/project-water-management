@@ -3152,9 +3152,9 @@ function unitEwrTally(Z: number[], AA: number[], U: number[], days: number) {
  * 1.126.1, issue #973, engine-audit.md V2): one row per farm and water user,
  * each under its own id and kind, whose required, met and outflow volumes and
  * days not met are Σ Z, Σ MIN(U, Z), Σ U and the days AA < 0 of that unit's
- * `ewr_cumulative`, `ewr_shortfall` and `outflow`. A V8 miscompile gave a
- * unit another unit's volumes under its own id; this is what catches that in
- * a saved run. Sums add in the same order as the code under test, so they
+ * `ewr_cumulative`, `ewr_shortfall` and `outflow`. Under V8 a unit's row has
+ * held another unit's volumes under its own id (mechanism not known); this is
+ * what catches that in a saved run. Sums add in the same order as the code under test, so they
  * agree to the bit on a sound run; the tolerance is float noise, 1e-9 of
  * Σ|x|. A run saved before 1.116.0 has no unitEwr: nothing to check.
  */

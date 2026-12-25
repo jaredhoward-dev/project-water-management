@@ -41,11 +41,15 @@ export interface UnitEwrMet {
 const nz = (x: number) => (x === 0 ? 0 : x);
 
 /**
- * One unit's sums over days 0 … days − 1. Its own function with the series as
- * parameters (tallyWindow's pattern in ./reliability.ts, engine-audit.md V1
- * and V2): as a day loop inside the per-unit callback, reading the unit
- * object's arrays, V8 could give a unit another unit's sums (issue #973).
- * Don't fold it back into unitEwrMet.
+ * One unit's sums over days 0 … days − 1, in its own function; unitEwrMet
+ * builds each row from the numbers it returns. An empirical workaround
+ * (issue #973, engine-audit.md V2): with the loop and the row's object
+ * literal together in unitEwrMet's per-unit callback, Node 24 under
+ * `--stress-compaction` now and then gave the first unit's row the next
+ * unit's required, met and outflow volumes, with its own day count and the
+ * loop's own sums right. The mechanism is not known (it is not V1's: the
+ * loop read the right arrays); this form failed 0 of 720 stressed runs
+ * against about 20 of 720. Don't fold it back into unitEwrMet.
  */
 function unitEwrOver(required: ArrayLike<number>, shortfall: ArrayLike<number>, outflow: ArrayLike<number>, days: number) {
 	let req = 0;
