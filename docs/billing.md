@@ -2027,8 +2027,8 @@ them on together.
   (`backend/src/auth/disposableDomains.ts`, its source, commit, date,
   licence and hash in the header; [data-sources.md §
   disposable-email-domains](./data-sources.md#disposable-email-domains)).
-  Never fetched at runtime; refreshed monthly by a PR from
-  `.github/workflows/disposable-domains.yml` (`pnpm gen:disposable-domains`,
+  Never fetched at runtime; refreshed monthly on a branch pushed by
+  `.github/workflows/disposable-domains.yml`, which opens an issue for the PR (`pnpm gen:disposable-domains`,
   a ±20 % size-change guard). The reverse trial (a disposable address gets no
   trial), sign-up and an email change all call it (the round 10 bullet below).
 - **The words.** Workspace English, #641's copy: "Verify your email to use

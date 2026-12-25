@@ -1286,7 +1286,8 @@ are #641's checklist. Open items from building it:
       round 9's merge: `disposable`, nothing claimed); ~~(3) the list's monthly refresh is by hand~~ (done in round 10:
       `.github/workflows/disposable-domains.yml` runs `pnpm
       gen:disposable-domains` monthly, refuses a size change past ±20 %,
-      and opens a PR; data-sources.md § disposable-email-domains);
+      and, since it may not open a PR itself, pushes a branch and opens an
+      issue that links to one; data-sources.md § disposable-email-domains);
       ~~(4) the abuse report's "disposable rejections" count~~ (done in
       round 10: each refusal is logged with no address and counted per SAST
       day in `email_gate_refusal`, 348; billing.md § Metrics and the abuse
