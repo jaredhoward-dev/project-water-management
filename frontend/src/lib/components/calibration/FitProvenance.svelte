@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
 	import { arealRainText, exclusionLabel, fitPeriodText, fitRecordCaveats, fitRecordStatus, gapFillRecordLabel, originLabel, provenanceLabel, rainSourceText, resolveArealRain, type ApanDailyFingerprint, type ChirpsFactorSet, type FitForcingNow, type FitRecord, type PeInput, type ProjectSettings, type SeriesOrigin, type SeriesProvenance } from '@water-management/engine';
-	import { fittedAtText, objectiveName, priorCostLine, rankedByText, scoreCellText, scoreColumns, waterYearsText } from '#lib/calibration/fit.js';
+	import { fitBoundsText, fittedAtText, objectiveName, priorCostLine, rankedByText, scoreCellText, scoreColumns, waterYearsText } from '#lib/calibration/fit.js';
 	import { FLOW_KIND_LABEL } from '#lib/components/calibration/metrics.js';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { CHIRPS_BIAS_OPTIONS, describeZeroRain } from '#lib/components/settings/rain.js';
@@ -103,7 +103,7 @@
 		{#each caveats as c (c)}<p class="alert alert-warning small" role="status">{c}</p>{/each}
 		<dl class="meta">
 			<div><dt>Objective</dt><dd>{objectiveName(record.objective)}</dd></div>
-			<div><dt>Bounds</dt><dd>{record.bounds === 'typical' ? 'typical (Perrin et al. 80 %)' : record.bounds === 'prior' ? 'the regional prior’s p10–p90' : 'wide'}</dd></div>
+			<div><dt>Bounds</dt><dd>{fitBoundsText(record.bounds)}</dd></div>
 			<!-- Issue #622: the regional prior the fit used, its donors and the donor set's hash. -->
 			{#if record.prior}
 				{@const cost = priorCostLine(record)}

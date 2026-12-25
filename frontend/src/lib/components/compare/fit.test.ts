@@ -75,6 +75,18 @@ describe('fitValidationRows', () => {
 		expect(row(rows, 'Bounds')).toEqual({ label: 'Bounds', a: 'wide', b: 'typical (Perrin et al. 80 %)' });
 	});
 
+	// A fit held to the regional prior's p10–p90 box (issue #622) read "wide" here: the row tested typical or else.
+	it('names the regional prior’s box, in the words the run’s own fit record uses', () => {
+		const rows = fitValidationRows(record({ bounds: 'prior' }), record({ bounds: 'wide' }));
+		expect(row(rows, 'Bounds')).toEqual({ label: 'Bounds', a: 'the regional prior’s p10–p90', b: 'wide' });
+	});
+
+	it('shows two runs that differ only in typical or the prior’s bounds as different', () => {
+		const bounds = row(fitValidationRows(record({ bounds: 'typical' }), record({ bounds: 'prior' })), 'Bounds');
+		expect(bounds).toEqual({ label: 'Bounds', a: 'typical (Perrin et al. 80 %)', b: 'the regional prior’s p10–p90' });
+		expect(bounds.a).not.toBe(bounds.b);
+	});
+
 	it('says when a run has no fit record, and returns null when neither has', () => {
 		const rows = fitValidationRows(null, record());
 		expect(row(rows, 'Fit').a).toMatch(/^none/);

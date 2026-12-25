@@ -2,7 +2,7 @@
 // score next to its validation scores, from each run's stored fit record.
 // Pure, so it is unit-tested; FitValidationCompare.svelte draws it.
 import { describeFitRecord, fitRecordStatus, type ApanDailyFingerprint, type ChirpsFactorSet, type FitForcingNow, type FitRecord, type FitScores, type ProjectSettings, type SeriesProvenance } from '@water-management/engine';
-import { fittedAtText, objectiveName } from '#lib/calibration/fit.js';
+import { fitBoundsText, fittedAtText, objectiveName } from '#lib/calibration/fit.js';
 
 export interface FitValidationRow {
 	label: string;
@@ -80,7 +80,7 @@ export function fitValidationRows(
 		// the engine hands over the stored timestamp and leaves its format to the screen (issue #521).
 		{ label: 'Fit', a: ra ? describeFitRecord(ra, fittedAtText) : NONE, b: rb ? describeFitRecord(rb, fittedAtText) : NONE },
 		{ label: 'Objective', ...both((r) => objectiveName(r.objective)) },
-		{ label: 'Bounds', ...both((r) => (r.bounds === 'typical' ? 'typical (Perrin et al. 80 %)' : 'wide')) },
+		{ label: 'Bounds', ...both((r) => fitBoundsText(r.bounds)) },
 		{ label: 'Calibration period (in-sample)', ...both((r) => score(r.fit.scores[r.objective])) },
 		{ label: 'Split-sample: other half', ...both((r) => at(r, (x) => x.splitSample?.validation)) },
 		{ label: 'Dry → wet: wet years', ...both((r) => at(r, (x) => x.differential?.validation)) },

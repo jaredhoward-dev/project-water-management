@@ -1,4 +1,4 @@
-import { calibrate, defaultProjectSettings, ENGINE_VERSION, fitRecordStatus, forecastSplit, rainCheckLimits, type CalibrationProgress, type CalibrationReport, type ModelInput, type ProjectSettings } from '@water-management/engine';
+import { calibrate, defaultProjectSettings, ENGINE_VERSION, FIT_BOUNDS, fitRecordStatus, forecastSplit, rainCheckLimits, type CalibrationProgress, type CalibrationReport, type ModelInput, type ProjectSettings } from '@water-management/engine';
 import { describe, expect, it } from 'vitest';
 import { tipFor } from '#lib/help/tips.js';
 import { fmtNum } from '#lib/format/number.js';
@@ -20,6 +20,7 @@ import {
 	SCORE_ROWS,
 	scoreCellText,
 	scoreColumns,
+	fitBoundsText,
 	searchSummary,
 	SEED_MAX,
 	seedError,
@@ -698,6 +699,21 @@ describe('fitInput leaves the forecast tail out (issue #51)', () => {
 		const input = fitInput(server('2020-07-25'), form);
 		expect(input.settings.simulationEnd).toBe('2020-07-24');
 		expect(input.settings.runoffModel).toBe('gr4j');
+	});
+});
+
+describe('fitBoundsText', () => {
+	it('names each box a fit may search', () => {
+		expect(fitBoundsText('wide')).toBe('wide');
+		expect(fitBoundsText('typical')).toBe('typical (Perrin et al. 80 %)');
+		expect(fitBoundsText('prior')).toBe('the regional prior’s p10–p90');
+	});
+	it('names every value the engine allows, each differently', () => {
+		const words = FIT_BOUNDS.map(fitBoundsText);
+		expect(new Set(words).size).toBe(FIT_BOUNDS.length);
+	});
+	it('shows a value this build doesn’t know as stored, never as another box', () => {
+		expect(fitBoundsText('donor' as never)).toBe('donor');
 	});
 });
 
