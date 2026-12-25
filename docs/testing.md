@@ -16,7 +16,7 @@ and never run the suites one after another. Measured on the 20-core dev laptop
 | `pnpm test:backend` | backend unit | ~15 s |
 | `pnpm test:backend:db` | API + RLS against Postgres (serial) | ~1.5 min |
 | `pnpm test:e2e <spec…>` | Playwright, one or a few specs | 15–60 s + build |
-| `pnpm test:engine:perf` / `pnpm test:backend:perf` | wall-clock budgets, no database; the backend's also the V8 deopt stress run of the assurance of supply (`model/assurance-jit.perf.test.ts`, issue #192: 8 child processes under `node --deopt-every-n-times`, timing-dependent, so alone) and the check that the server's time estimate still bounds a fit evaluation and a model run on this machine (`calibration/estimate.perf.test.ts`; its envelope was measured on a Ryzen 9 5900HX) | seconds; the stress run ~1–5 min |
+| `pnpm test:engine:perf` / `pnpm test:backend:perf` | wall-clock budgets, no database; the backend's also the V8 deopt stress run of the assurance of supply (`model/assurance-jit.perf.test.ts`, issue #192: 8 child processes under `node --deopt-every-n-times`, timing-dependent, so alone) and the compaction stress run of the unit EWR sums (`model/unit-ewr-jit.perf.test.ts`, issue #973: 4 child processes under `node --stress-compaction`, alone too) and the check that the server's time estimate still bounds a fit evaluation and a model run on this machine (`calibration/estimate.perf.test.ts`; its envelope was measured on a Ryzen 9 5900HX) | seconds; the stress run ~1–5 min |
 | `pnpm test:verify` | the independent cross-check of the engine (verify/README.md): a Python model written from the docs against `runModel` on the example catchments, the probes, 12 random and 12 dense networks (every phase-2a feature in most), and its 191-mutant self-test, per-unit rain (§2.4h) included; Python 3.14, no DB. Runs on `VERIFY_WORKERS` processes (default the cores, at most 4; the results never depend on it) with a progress line per batch; the mutants are most of the time (verify/README.md § Running it). CI's `verify` job runs 200 of each (`VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200`) in 3 shards (`VERIFY_SHARD=k/3`: shard 1 the agreement sweep, each a third of the mutants), about 10 min each; serial on one core it took about an hour. Run it when you change `packages/engine` or `verify/`, or the model's docs | ~11 min (4 workers; ~35 min on one) |
 | `pnpm test:backend:perf:db` | wall-clock budgets against Postgres (`*.db.perf.test.ts`, the `perf-db` project): the team portfolio for 10 catchments × 60 farms under 500 ms, median of 7 (measured 41 ms); the RLS role check in a session with no user costs under 20 bare function calls (094_role_check_no_user; measured ~4); the Step 2 load checks (`runs/load.db.perf.test.ts`, WP-2.16): a 60-farm ten-year manual run and auto re-run under 10 s, measured and scaled to the Lambda's 0.58 vCPU, and 30 simulated feed days keeping `run_series` flat; the Map's search over 150 000 invented gazetteer places (`geo/search.db.perf.test.ts`): each search's plan, explained in the search's own transaction (so with its sequential scans off, maps.md § Gazetteer), goes through both trigram indexes, never a scan of the table, and answers under 40 ms, median of 7 (measured 5–11 ms; about 150 ms before the index); reading 5,000 allocations and their holders as an editor, a viewer with the switch on and the authority's member under 250 ms each, median of 7 (`allocations/allocations.db.perf.test.ts`, 235: measured ~100 ms; 231's per-row policy ~560 ms); the V1 demo budget (`runs/load.db.perf.test.ts`, plan.md Phase 1 acceptance): a run of an invented catchment about the client's size (a dozen or so nodes, several crops on a couple of dozen planted areas, one transfer, four daily records of 16 000 days, about four and a half decades) answers, stored, in under 2 s, median of 5 (measured 1.5 s, 2026-11-01, ~0.85 s of it the engine; 11.1 s before 304 and the one-pass series spans; 400-odd series, ~22 MB a run; followups.md § V1 run budget); the alert claim's mode re-check with a digest backlog of 10 000 daily lines (`alerts/send.db.perf.test.ts`, 386, issue #890): `app_alert_claim` under 150 ms, median of 5, and under 370's audience read of the same backlog on the same connection, with a positive control that a person who switched back to right away is still moved | ~4 min, most of it the 30 simulated days |
 | `pnpm check:infra` | Terraform fmt, validate and every `infra/tests/*.tftest.hcl` file against mocked providers, the files in parallel (infra/README.md § Validating locally). About 33 CPU-minutes, every run block a full plan, so CI splits the files across 4 runners (`terraform.yml`, `CHECK_INFRA_SHARD=k/4`, packed by `infra/tests/shard-weights.json`, about 8 CPU-minutes each) and fans them in as `fmt, validate, test (mocked providers)`. `CHECK_INFRA_SHARD=k/4 pnpm check:infra` runs one shard; `-filter=tests/<file>` one file | ~3.5 min on the 20-core laptop; ~8 min pinned to 4 CPUs |
@@ -147,6 +147,15 @@ only under JIT timing, so the stress is timing-dependent and can make V8
 thrash: like the budgets, it runs alone. Run it when you touch
 `network/reliability.ts` and on every Node version bump. Its unstressed half,
 `model/assurance-jit.test.ts`, is in `pnpm test`.
+
+`model/unit-ewr-jit.perf.test.ts` (issue #973, engine-audit.md V2) is the
+same kind of guard for `summary.unitEwr`: the engine's invented catchment,
+run plainly and capturing its state, in 4 child processes of 60 runs under
+`node --stress-compaction`, every output the unstressed child's to the bit.
+With `unitEwrMet`'s day loop folded back into its callback, about 3 runs in
+100 came out wrong under that flag. Run it when you touch
+`network/unitEwr.ts` and on every Node version bump. Its unstressed half is
+`model/unit-ewr-jit.test.ts`, in `pnpm test`.
 
 `pnpm test:backend:v8-osr` (`backend/scripts/v8-osr-stress.ts`, issue #232)
 is the same stress against the engine at any git revision, built with
@@ -416,6 +425,67 @@ value fails 9 of its 11 tests. To check x64 from a Mac:
 `docker run --platform linux/amd64 -v "$PWD":/w -w /w/packages/engine node:24 npx vitest run <file>`
 after a `pnpm install` inside that container. Don't hash model output with
 `sha256(JSON.stringify(...))` in a test.
+
+## When two runs of one input differ
+
+Three tests compare a run with another run of the same input, and each has
+failed on a loaded CI runner without a code change (issue #973). Each one's failure message says where the
+runs differ, so read it before re-running the job, and paste it into the
+issue:
+
+| Test | What the message names |
+|---|---|
+| `packages/engine/src/allocations/baseline.test.ts` | the series and day, else the top-level summary field (`seed 36 summary.unitEwr`) |
+| `backend/src/runs/reproducible.db.test.ts` | the first summary path with both values, and which of the stored run and the re-run a third run matches |
+| every test that calls `checkResume` (`packages/engine/src/testing/warmstartInvariants.ts`; `warmstart/warmstart.test.ts` and the other tests of capture and resume) | see below |
+
+`checkResume` fails in one of two ways. `capturing at <date> changed the
+run` compares the capture run's JSON with the uninterrupted run's, the
+summary included, so by itself it doesn't say a series differed. It is
+followed by `outputDifference`'s line and by which run a third run of the
+same input matches:
+
+```
+capturing at 2006-10-01 changed the run: series b/dam_storage on day 2192 (2006-10-02):
+  41250.5 [0x40e4245000000000] vs 41250.50000000001 [0x40e4245000000001]
+  (capture run vs uninterrupted run; a third run matches the uninterrupted run)
+```
+
+(one line in the real message; the figures here are invented). The series is `<node id>/<key>`,
+`(catchment)` for a catchment series; the day is the run's day index and its
+date; each value is followed by its float64 bits, so a last-bit difference
+and `-0` against `0` both show. When no series differs it names the first
+field by its path instead (`output.summary.farms[0].avgSuppliedM3Day: …`), a
+key only one run has, or the same keys in another order. `resumed at <date>:
+…` is the resumed run against the uninterrupted run's tail, with the days
+after the snapshot, the run day, the date and both values the same way.
+
+What the message tells you: a whole series shifted to another unit's values
+points at a loop that read the wrong unit's arrays (the V1 fault of
+[engine-audit.md](./engine-audit.md), a V8 miscompile); one value off in its
+last bit points at arithmetic; a `-0`, a missing key or another key order
+points at the summary's own code. "A third run matches the uninterrupted
+run" means the capture run was the odd one out.
+
+One cause is found and worked around
+([engine-audit.md V2](./engine-audit.md#findings)): `unitEwrMet`'s day loop
+had V1's shape (a long loop inside a per-unit callback, reading the unit
+object's arrays), and under `node --stress-compaction` a run now and then
+gave a unit other sums in `summary.unitEwr`, every series unchanged. That
+fits all four CI failures, but their messages didn't name the field, so it
+is inferred. If one of these tests fails again, the message says whether it
+is the same family in another loop. The other stresses tried (the flags and
+counts are in issue #973 and PRs #978 and #983) showed nothing on linux/x64,
+and the engine gives the same bytes on every V8 tier.
+
+A loop to look at if a capture run is the odd one out in a *series*:
+`simulateRunoff`'s day loop (`packages/engine/src/runoff/simulate.ts`). It
+reads an object argument's arrays (`forcing.rainMm`, `forcing.petMm`) once
+per land unit, and a capture day takes a branch of it (`t ===
+opts.captureAt`) that no earlier run took. Stressed alone (600 rounds a flag) it never went
+wrong, and no stressed full run differed in a series, so it is a suspect, not a finding: don't reshape it on
+that alone, and keep the figures the same to the bit if a failure does
+point there.
 
 ## Why the slow ones are shaped the way they are
 
