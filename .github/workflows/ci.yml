@@ -536,23 +536,19 @@ jobs:
           # (the merge ref's base tip on a PR, the previous main on a push).
           fetch-depth: 2
 
+      # One pinned release tarball, checked against the SHA-256 committed in
+      # scripts/ci/actionlint.pin: no build from source and no Go module proxy
+      # on the gate's path (`go install` fetched and compiled the module and
+      # its dependencies on every run). A failed download is retried a few
+      # times; a hash mismatch never is.
       - name: Install actionlint
-        run: |
-          # The Go module proxy is the flaky part, so the fetch retries; only a
-          # persistent failure is a verdict (and it is not about the workflows).
-          for attempt in 1 2 3; do
-            if go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12; then exit 0; fi
-            echo "::warning::actionlint install attempt $attempt failed; retrying"
-            sleep $((attempt * 5))
-          done
-          echo "::error::actionlint install failed after 3 attempts (Go module fetch, before any lint ran)."
-          exit 1
+        run: scripts/ci/install-actionlint.sh "$RUNNER_TEMP/actionlint"
 
       # -shellcheck= / -pyflakes= off, matching the estate: the gate is what
       # GitHub itself enforces (syntax + expressions), not shell style.
       - name: actionlint
         run: |
-          if ! "$(go env GOPATH)/bin/actionlint" -color -shellcheck= -pyflakes=; then
+          if ! "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck= -pyflakes=; then
             echo "::error::A workflow does not parse the way GitHub parses it. The line above names the file and rule. Reproduce: actionlint -shellcheck= -pyflakes="
             exit 1
           fi
@@ -564,6 +560,9 @@ jobs:
 
       - name: Workflow guard (pins, OIDC, environment, CI gate)
         run: node scripts/guards/check_workflows.mjs
+
+      - name: actionlint pin (version + hash, no other install)
+        run: node scripts/guards/check_actionlint_pin.mjs
 
       - name: Playwright pins (backend, e2e, renderer image)
         run: node scripts/guards/check_playwright_pins.mjs
