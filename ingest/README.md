@@ -178,10 +178,17 @@ Held by the fetcher, a monthly (daily) run waits for it
 (`lease.hold_host_waiting`): it reserves the next turn
 (`ingest-state/hosts/chc/reserved.json`, renewed at each look, every 15 s;
 never over another waiter's live reservation, behind which it just waits)
-and looks again until `DAILY_RUN_WORK_S` (180 s: its listing request can hang 120 s) before its deadline, about
-12 minutes of its 15: longer than one per-feed CHIRPS fetch holds the slot
-(9–12 minutes), and the reservation keeps the next fetch from taking the
-freed slot first. It withdraws the reservation once it holds the slot or
+and looks again, the last time `DAILY_RUN_WORK_S` before its deadline (160 s:
+the 150 s its listing request needs to start, which can hang 120 s, and 10 s
+for the S3 round trips of taking the slot, the product's lease and the state
+read; the last pause is cut short so that look lands exactly there). That is
+740 s of its 900: 33 s longer than the longest per-feed CHIRPS fetch seen
+(707 s; they hold the slot 9–12 minutes), and the reservation keeps the next
+fetch from taking the freed slot first. The work after the wait needs no
+more than the listing: a file is downloaded only with 360 s left, and a run
+that gets the slot later reads the listing and leaves the month `pending`
+for the next day's run. A slot that comes with under the listing's 150 s
+left (taking it ran over the 10 s) ends as `busy` too, with nothing asked. It withdraws the reservation once it holds the slot or
 gives up. Still held then, or held by a backfill execution (which keeps it
 for hours, so it doesn't wait at all), it ends quietly (`busy` in its
 answer, the lag still published; the next day's run catches up). A
@@ -831,7 +838,7 @@ written as `0x7FC00000`. When a file is copied again:
   | `c3s` | `c3s_seasonal.COLLECT_RESERVE_S`, 420 s | the same, for a larger result |
   | `ecmwf` | `ecmwf_forecast.STEP_RESERVE_S`, 240 s (was 120) | a step's 51 requests at one a second and decoding, about 120 s (a planning number: each request is gated by the client's floor) |
 
-  All sit inside the Lambda's 900 s (`infra/ingest.tf` `ingest_timeout_s`). `test_time_bounds.py` checks every row against the client's timeout and the Lambda's, fails on a `*_RESERVE_S` constant it doesn't list or a job that passes a bare `may_retry`, runs IMERG Late and Final into a 429 with a long `Retry-After` and into a short body near the deadline on a fake clock, runs ECMWF into two hanging copies from exactly its step reserve and into a request that hangs mid-step, and `LiveCds` into each API call and the download with too little left; it also reads the sources, so a module that starts naming an HTTP opener, a Lambda job that builds a client without `budget=`, or a CDS client call outside `_call` fails it. A command line run has no context, so no time limit: `max_retries` alone bounds it. **Not bounded:** the `timeout` is per socket operation, so a body that trickles in can take longer than one `timeout`; only CHIRPS downloads files large enough to matter, and its reserve is sized for the whole file. Earthdata Login's token call (`earthdata.py`, its own 30 s timeout, IMERG runs only) and boto3's calls (S3, Secrets Manager, CloudWatch: botocore's timeouts) are outside the rule too. A CDS run the floor stops ends as `RetryLater` (an errored invocation; the next scheduled run adopts or collects what was queued).
+  All sit inside the Lambda's 900 s (`infra/ingest.tf` `ingest_timeout_s`). `test_time_bounds.py` checks every row against the client's timeout and the Lambda's, fails on a `*_RESERVE_S` constant it doesn't list or a job that passes a bare `may_retry`, runs IMERG Late and Final into a 429 with a long `Retry-After` and into a short body near the deadline on a fake clock, runs ECMWF into two hanging copies from exactly its step reserve and into a request that hangs mid-step, and `LiveCds` into each API call and the download with too little left; it also reads the sources, so a module that starts naming an HTTP opener, a Lambda job that builds a client without `budget=`, or a CDS client call outside `_call` fails it. A command line run has no context, so no time limit: `max_retries` alone bounds it. **Not bounded:** the `timeout` is per socket operation, so a body that trickles in can take longer than one `timeout`; only CHIRPS downloads files large enough to matter, and its reserve is sized for the whole file. Earthdata Login's token call (`earthdata.py`, its own 30 s timeout, IMERG runs only) and boto3's calls (S3, Secrets Manager, CloudWatch: botocore's timeouts) are outside the rule too. A CDS run the floor stops (`cdsjob.OutOfTime`, raised by `_call` and before the result download) ends cleanly, like the other products' `deadline` stops: `"stopped": "deadline"` in its answer, the lag published, the lease released, and the state object as it stands (every request id kept, so the next scheduled run asks after the same CDS request and never submits a second; a submit that was not made leaves no intent behind). The Lambda has no retry and its errors alarm and DLQ page (`infra/ingest.tf`), so before this a run that only ran out of time paged like a failure. An upstream failure still fails the invocation as before: the client's other `RetryLater`s (a lasting 429/503, a result that keeps ending early, a host it can't reach), a `CdsError`, a 401/403 (`StopRun`) and `RequestsFailed` (`test_era5land.py` and `test_c3s_seasonal.py` `OutOfTime`).
 
 ## Verify the copy
 

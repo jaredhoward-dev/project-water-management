@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "fixtures" / "era5land"))
 
+import cdsjob  # noqa: E402
 import cloudwatch  # noqa: E402
 import era5land as e5  # noqa: E402
 import fakecds  # noqa: E402
@@ -66,9 +67,9 @@ class Base(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
 
-    def call(self, cds, today=TODAY, mode="monthly", month=None):
+    def call(self, cds, today=TODAY, mode="monthly", month=None, context=None):
         ev = {"product": "era5l", "mode": mode, **({"month": month} if month else {})}
-        return e5.handler(ev, cds=cds, metrics=self.metrics, clock=self.clock, today=lambda: today)
+        return e5.handler(ev, context, cds=cds, metrics=self.metrics, clock=self.clock, today=lambda: today)
 
     def state(self):
         return json.loads((self.root / e5.state_key()).read_text())["months"]
@@ -462,6 +463,98 @@ class Refusal(Base):
         live.client = raising(503)
         with self.assertRaises(e5.CdsError):
             live.submit(e5.DATASET, {})
+
+
+class OutOfTime(Base):
+    """A run whose time left is under what the next CDS call needs ends cleanly (`"stopped": "deadline"`),
+    the state as it stands, and the next run goes on from it; an upstream failure still fails the run."""
+
+    FLOOR = cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S  # 90 s: what a CDS API call needs to start
+
+    def timed(self, fake, total, **kw):
+        return fakecds.TimedInvocation(fake, total, e5.COLLECT_RESERVE_S, **kw)
+
+    def run_timed(self, fake, total, **kw):
+        inv = self.timed(fake, total, **kw)
+        return inv, self.call(inv.cds, context=inv.context)
+
+    def assert_clean(self, out):
+        self.assertEqual(out["stopped"], "deadline")
+        self.assertEqual(out["gaveUp"], [])
+        self.assertFalse((self.root / lease.lease_key("era5l")).exists(), "the lease is released")
+        self.assertEqual(self.metrics.published[-1][0], "era5l")  # the lag, as on every exit
+
+    def test_stopped_before_the_submit_nothing_is_submitted_and_no_intent_is_left(self):
+        fake = fakecds.FakeCds(today=TODAY, ready_after=0)
+        # No state yet, so the run first looks for a queued request (one 60 s call); the submit then no longer fits.
+        inv, out = self.run_timed(fake, self.FLOOR + 10, takes=60.0)
+        self.assert_clean(out)
+        self.assertEqual((inv.api, fake.submits, out["submitted"], out["inFlight"]), (["get_jobs"], [], [], 0))
+        e = self.state()["2024-03"]
+        self.assertEqual((e["requestId"], e["submittedAt"], e["purpose"], e["attempts"]), (None, None, None, 0))
+        self.assertGreaterEqual(inv.left(), polite.MIN_FINISH_S)
+        # The next run submits it, once, without searching the account's jobs for an intent.
+        inv, out = self.run_timed(fake, 900.0)
+        self.assertNotIn("stopped", out)
+        self.assertEqual((inv.api, fake.submits), (["submit"], ["2024-03"]))
+
+    def test_stopped_before_anything_is_asked(self):
+        fake = fakecds.FakeCds(today=TODAY)
+        inv, out = self.run_timed(fake, self.FLOOR - 1)
+        self.assert_clean(out)
+        self.assertEqual((inv.api, fake.calls), ([], []))
+        self.assertEqual(self.state()["2024-03"]["submittedAt"], None)
+        # Control: with the floor left the CDS is asked (the state now exists, with no intent: no search first).
+        inv, out = self.run_timed(fake, self.FLOOR)
+        self.assertNotIn("stopped", out)
+        self.assertEqual((inv.api, fake.submits), (["submit"], ["2024-03"]))
+
+    def test_stopped_after_the_submit_the_next_run_resumes_the_same_request(self):
+        fake = fakecds.FakeCds(today=TODAY, ready_after=0)
+        _, out = self.run_timed(fake, 900.0)
+        rid = out["submitted"][0]["requestId"]
+        inv, out = self.run_timed(fake, self.FLOOR - 1)  # too late even to ask after it
+        self.assert_clean(out)
+        self.assertEqual((inv.api, out["inFlight"], out["collected"]), ([], 1, []))
+        self.assertEqual(self.state()["2024-03"]["requestId"], rid)
+        self.assertIsNone(self.manifest())
+        inv, out = self.run_timed(fake, 900.0)
+        self.assertNotIn("stopped", out)
+        self.assertEqual([c["month"] for c in out["collected"]], ["2024-03"])
+        self.assertEqual(inv.api, ["get_remote", "get_results"])  # the same request: no search, no second submit
+        self.assertEqual(inv.downloads, [f"https://cds.invalid/results/{rid}"])
+        self.assertEqual(fake.submits, ["2024-03"])
+
+    def test_stopped_before_the_download_the_request_is_kept_and_collected_next_run(self):
+        fake = fakecds.FakeCds(today=TODAY, ready_after=0)
+        _, out = self.run_timed(fake, 900.0)
+        rid = out["submitted"][0]["requestId"]
+        # The status (60 s) leaves the job's reserve; get_results (60 s more) leaves under the download's 150 s.
+        inv, out = self.run_timed(fake, e5.COLLECT_RESERVE_S + 70, takes=60.0)
+        self.assert_clean(out)
+        self.assertEqual((inv.api, inv.downloads, out["collected"], out["inFlight"]), (["get_remote", "get_results"], [], [], 1))
+        self.assertEqual(self.state()["2024-03"]["requestId"], rid)
+        self.assertIsNone(self.manifest())
+        self.assertGreaterEqual(inv.left(), polite.MIN_FINISH_S)
+        # And before get_results itself: the job's own reserve stops that one, as before, with no `stopped`.
+        inv, out = self.run_timed(fake, e5.COLLECT_RESERVE_S + 50, takes=60.0)
+        self.assertEqual((inv.api, out["collected"], out["inFlight"]), (["get_remote"], [], 1))
+        inv, out = self.run_timed(fake, 900.0)
+        self.assertEqual([c["month"] for c in out["collected"]], ["2024-03"])
+        self.assertEqual(fake.submits, ["2024-03"])
+
+    def test_an_upstream_failure_still_fails_the_run(self):
+        fake = fakecds.FakeCds(today=TODAY, ready_after=0)
+        self.run_timed(fake, 900.0)
+        # The result host kept answering 503: the client's own RetryLater, with all the time in the world.
+        inv = self.timed(fake, 900.0, download_error=polite.RetryLater("https://cds.invalid still answered HTTP 503 after 3 retries"))
+        with self.assertRaises(polite.RetryLater) as caught:
+            self.call(inv.cds, context=inv.context)
+        self.assertNotIsInstance(caught.exception, cdsjob.OutOfTime)
+        self.assertEqual(len(inv.downloads), 1)
+        self.assertIsNotNone(self.state()["2024-03"]["requestId"])  # kept: the next run asks for the result again
+        # A refusal is still a StopRun, and a failed request still counts an attempt (Refusal, SubmitThenCollect).
+        self.assertTrue(issubclass(cdsjob.OutOfTime, polite.RetryLater))  # outside a run it is still "not now"
 
 
 class Lease(Base):
