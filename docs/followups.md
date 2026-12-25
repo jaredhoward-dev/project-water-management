@@ -7422,6 +7422,49 @@ assume, the questions for counsel); these are the actions, with triggers.
       surface it as a 500: the killed checked-out client's `error` event had
       no listener and would have ended the Node process. `db/tx.ts` now
       listens and releases the dead client (`db/tx.db.test.ts`).
+- [ ] **Swap the private VPC's S3 interface endpoint for a gateway endpoint
+      (issue #967, first box): the owner's decision, not built.** The
+      issue's premise was wrong: the free gateway endpoint
+      (`…-egress-s3`, `infra/modules/fixed-egress/main.tf`) is in the
+      fixed-egress VPC, on that VPC's private route table only, and carries
+      no policy. The private VPC has no S3 gateway endpoint in either tier
+      (`infra/packs.tf` says so beside `aws_vpc_endpoint.s3`), so the
+      interface endpoint is the API, worker and migrate Lambdas' only S3
+      path, and its policy (`s3_endpoint`, ten statements, each naming a
+      role, an action and a bucket path) is the control. Nothing pins the
+      endpoint's own DNS name: the backend uses the SDK's default regional
+      name (`reports/storage.ts` sets an endpoint only with `STORAGE=local`)
+      and no bucket policy names a `SourceVpce`; the Lambdas do depend on
+      the endpoint's private DNS, which a gateway endpoint doesn't need.
+      A swap can keep the policy word for word (gateway endpoints take the
+      same document, and all five buckets are in the stack's region), and
+      saves the hourly charge (about $9.40 a month an AZ) and the $0.01/GB.
+      What it changes, and why it waits for a yes:
+      (1) the three Lambda groups' egress to `vpce_s3` becomes 443 to S3's
+      managed prefix list, the first rule in the root module that isn't
+      group to group, which `tests/guardrails_network.tftest.hcl` (run
+      "network") refuses by design; (2) the private route table stops being
+      route-less (the endpoint adds the prefix-list route); (3) with
+      `stripe_egress_enabled` the API runs in the stripe-egress module's
+      subnets, whose route table sends 0.0.0.0/0 to the NAT and whose extra
+      group already allows 443 anywhere: today private DNS keeps the API's
+      S3 calls on the endpoint, but after a swap they follow routes, so the
+      gateway endpoint must also be on that module's route table or the
+      API's S3 calls leave through the NAT, working, and past the endpoint
+      policy with nothing failing to say so; (4) the apply replaces the
+      endpoint (interface destroyed, gateway created), a short window in
+      which pack issue, pack PDF checks, DEM and mirror reads fail.
+      **Durable fix if approved:** one PR that replaces the endpoint in
+      place with the same policy document, associates it with the private
+      route table and (when on) the stripe-egress API route table, swaps
+      the three egress rules for prefix-list ones, drops `vpce_s3` and
+      `s3_endpoint_az_count`, and changes the network guardrail to allow
+      exactly `aws_vpc_endpoint.s3.prefix_list_id` on those three rules,
+      with a plan test for the stripe-egress association. **Recommendation:**
+      keep the interface endpoint unless the $9.40 matters more than the
+      group-to-group rule; SES, SQS and Secrets Manager stay either way
+      (no gateway type exists for them). **Trigger:** the owner's yes on
+      #967, or a cost review of the VPC endpoint line.
 
 ## Housekeeping
 
