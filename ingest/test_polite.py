@@ -586,6 +586,9 @@ class _Sock:
         self.timeout = s
         self.set.append(s)
 
+    def fileno(self):
+        return 3  # open
+
 
 class _Fp:
     def __init__(self, sock):
@@ -828,6 +831,136 @@ class NoPartialFile(unittest.TestCase):
             c.get("https://x/f.nc", dest=f"{tmp}/f.nc")
             self.assertEqual(Path(f"{tmp}/f.nc").read_bytes(), b"0123456789")
             self.assertEqual([p.name for p in Path(tmp).iterdir()], ["f.nc"])
+
+
+BIG = bytes(range(256)) * 12_000  # 3 MiB: many socket reads, and more than one of read_chunks' 1 MiB
+
+
+class _Bodies(__import__("http.server").server.BaseHTTPRequestHandler):
+    """A loopback origin: whole bodies that *complete*, each way a server can frame one."""
+
+    protocol_version = "HTTP/1.1"
+    BODIES = {"/small": b"hello", "/big": BIG, "/empty": b""}
+
+    def do_GET(self):
+        if self.path == "/304":
+            self.send_response(304)
+            self.send_header("ETag", '"a"')
+            self.end_headers()
+        elif self.path == "/chunked":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for i in range(0, len(BIG), 700_000):
+                piece = BIG[i : i + 700_000]
+                self.wfile.write(b"%x\r\n" % len(piece) + piece + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+        elif self.path == "/keepalive":  # the server leaves the connection open after a whole body
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            self.wfile.write(b"hello")
+            self.close_connection = False
+        else:
+            body = self.BODIES[self.path]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("ETag", '"b"')
+            self.end_headers()
+            self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def loopback(test: unittest.TestCase, handler) -> str:
+    """A stdlib HTTP server on 127.0.0.1, an ephemeral port, in this process, until the test ends."""
+    import http.server
+    import threading
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
+#: urlopen itself, but never through a proxy named in the environment.
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+
+class _Lambda:
+    """A context with the Lambda's whole 900 s left."""
+
+    def get_remaining_time_in_millis(self) -> int:
+        return 900_000
+
+
+class RealSocketsThatComplete(unittest.TestCase):
+    """THE GUARD FOR polite.read_chunks: whole bodies over a real socket,
+    through http.client's own response, with a budget (so with a deadline).
+
+    The in-memory fakes above can't stand in for this: when http.client hands
+    over a body's last bytes it closes `res.fp`, and the socket closes with it
+    (urllib has already dropped its own reference). A read loop that touches
+    the socket after that (2026-12-25: `settimeout` before the read that would
+    have returned b"") dies with `OSError: [Errno 9] Bad file descriptor` on
+    every download that completes, which no fake showed and the one loopback
+    test then (a body that never completes) could not. Any change to the read
+    loop is exercised here against each framing; keep these tests real."""
+
+    def setUp(self):
+        self.base = loopback(self, _Bodies)
+
+    def client(self):
+        return polite.PoliteClient(contact="ops@example.com", min_interval=0.0, budget=polite.Budget(_Lambda(), 200.0), opener=DIRECT)
+
+    def test_every_framing_in_memory(self):
+        for path, body in (("/small", b"hello"), ("/big", BIG), ("/chunked", BIG), ("/empty", b""), ("/keepalive", b"hello")):
+            with self.subTest(path=path):
+                r = self.client().get(self.base + path)
+                self.assertEqual((r.status, r.size), (200, len(body)))
+                self.assertEqual(r.body, body)
+
+    def test_every_framing_to_a_file(self):
+        for path, body in (("/small", b"hello"), ("/big", BIG), ("/chunked", BIG), ("/empty", b""), ("/keepalive", b"hello")):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "f.nc"
+                r = self.client().get(self.base + path, dest=str(dest))
+                self.assertEqual((r.status, r.size, r.body), (200, len(body), None))
+                self.assertEqual(dest.read_bytes(), body)  # the rename, on a real filesystem, of a real completed body
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], ["f.nc"])  # no .part left
+
+    def test_a_304(self):
+        r = self.client().get(self.base + "/304", etag='"a"')
+        self.assertTrue(r.not_modified)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "f.nc"
+            dest.write_bytes(b"held")
+            self.assertTrue(self.client().get(self.base + "/304", etag='"a"', dest=str(dest)).not_modified)
+            self.assertEqual((dest.read_bytes(), [p.name for p in Path(tmp).iterdir()]), (b"held", ["f.nc"]))
+
+    def test_one_client_many_requests(self):
+        c = self.client()
+        for _ in range(3):
+            self.assertEqual(c.get(self.base + "/small").body, b"hello")
+        self.assertEqual(c.get(self.base + "/big").size, len(BIG))
+
+    def test_a_command_line_run_without_a_budget(self):
+        c = polite.PoliteClient(min_interval=0.0, opener=DIRECT)
+        self.assertEqual(c.get(self.base + "/big").body, BIG)
+        self.assertEqual(c.get(self.base + "/chunked").body, BIG)
+
+    def test_read_chunks_never_touches_a_closed_socket(self):
+        # The loop itself, on http.client's response: the socket is looked up before each read and left alone once closed.
+        import time
+
+        for path, body in (("/small", b"hello"), ("/chunked", BIG), ("/empty", b"")):
+            with self.subTest(path=path), DIRECT(self.base + path, timeout=5) as res:
+                self.assertEqual(b"".join(polite.read_chunks(res, time.monotonic() + 30, time.monotonic, 5.0)), body)
+                self.assertIsNone(polite._socket_of(res))  # http.client closed it with the last bytes
 
 
 if __name__ == "__main__":
