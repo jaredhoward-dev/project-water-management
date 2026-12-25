@@ -123,6 +123,50 @@ describe('a dam with a release rule', async () => {
 	});
 });
 
+describe('a river pump under the trigger supply rule', async () => {
+	// The fixture's farm pumping from the river while its dam is low: the workbook carries the pump and the rule's switch.
+	const input = structuredClone(fx.input);
+	Object.assign(input.model.nodes.find((n) => n.id === fx.nodeId)!, { supplyRule: 'trigger', pumpCapacityM3Day: 30, supplyTriggerPct: 1, supplyStopPct: 1, damInitialPct: 0.5 });
+	const out = runModel(input);
+	const planned = farmAuditPlan(auditRunOf(input, out, fx.nodeId), fx.nodeId);
+	if (!('plan' in planned)) throw new Error(`unsupported: ${planned.unsupported.join(', ')}`);
+	const plan = planned.plan;
+	const bytes = await buildAuditWorkbook({ plan, run: { label: 'Baseline', engineVersion: '9.9.9' } });
+	const [about, audit, model] = await Promise.all([2, 4, 5].map((i) => text(bytes, `xl/worksheets/sheet${i}.xml`)));
+	const { letter } = auditLayout(plan);
+	const L = (key: string) => letter.get(key)!;
+	const paramCell = (id: string) => `${SHEETS.params}!$B$${plan.params.findIndex((p) => p.id === id) + 2}`;
+
+	it('writes the switch as a formula over the row above, starting on the dam, with no model column beside it', () => {
+		expect(formulaOf(audit, `${L('on_river')}2`)).toBe(`IF(0<${paramCell('on_river_start')},IF(${paramCell('initial')}<${paramCell('supply_stop')},1,0),IF(${paramCell('initial')}<${paramCell('supply_trigger')},1,0))`);
+		expect(formulaOf(audit, `${L('on_river')}5`)).toBe(`IF(0<${L('on_river')}4,IF(${L('dam_storage')}4<${paramCell('supply_stop')},1,0),IF(${L('dam_storage')}4<${paramCell('supply_trigger')},1,0))`);
+		const { values, largestDifference } = evaluateAudit(plan);
+		// It starts half full, below the trigger (the capacity): on the river from day one.
+		expect(valueOf(audit, `${L('on_river')}2`)).toBe(1);
+		expect(valueOf(audit, `${L('on_river')}5`)).toBe(values.get('on_river')![3]);
+		expect(cellXml(model, `${L('on_river')}5`)).toBeNull();
+		expect(formulaOf(audit, `${auditLayout(plan).differenceLetter}5`)).not.toContain(`${SHEETS.model}!${L('on_river')}5`);
+		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
+	});
+
+	it('writes what the pump takes as a formula the supply, the storage and the outflow read', () => {
+		const f = formulaOf(audit, `${L('river_abstraction')}5`)!;
+		expect(f.startsWith(`MAX(0,MIN(IF(0<${L('on_river')}5,MAX(0,MIN(${paramCell('pump')},`)).toBe(true);
+		for (const key of ['supplied', 'interim_storage', 'outflow']) expect(formulaOf(audit, `${L(key)}5`), key).toContain(`${L('river_abstraction')}5`);
+		const { values } = evaluateAudit(plan);
+		expect(valueOf(audit, `${L('river_abstraction')}5`)).toBe(values.get('river_abstraction')![3]);
+		expect(valueOf(model, `${L('river_abstraction')}5`)).toBe(out.series.find((s) => s.nodeId === fx.nodeId && s.key === 'river_abstraction')!.values[3]);
+	});
+
+	it('heads the pump column with its letter and explains the working column on the About sheet', () => {
+		const header = [...audit.matchAll(/<c r="[A-Z]+1"[^>]*><v>(.*?)<\/v><\/c>/g)].map((m) => unescape(m[1]!));
+		expect(header).toContain('Pumped from the river (before the dam; part of G) [Gr] (m³/day)');
+		expect(header).toContain('On the river today (1) or on the dam (0): the trigger supply rule’s switch');
+		expect(about).toContain('is a working column the model stores no numbers for');
+		expect(about).toContain('the supply rule and whether its river pump has a capacity');
+	});
+});
+
 describe('names', () => {
 	it('defuse a unit or run named like a formula', async () => {
 		const plan = { ...fx.plan, name: '=HYPERLINK("x")' };
