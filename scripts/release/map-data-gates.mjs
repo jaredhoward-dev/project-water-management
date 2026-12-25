@@ -16,8 +16,9 @@
 //
 //   node scripts/release/map-data-gates.mjs load
 //     load-reference.yml, before the production approval. LOAD_KIND,
-//     LOAD_KEY, LOAD_SHA256, LOAD_DATASET, LOAD_SOURCE, LOAD_MIN_ORDER and
-//     LOAD_STATION (the workflow's inputs) must have the shapes the migrate
+//     LOAD_KEY, LOAD_SHA256, LOAD_DATASET, LOAD_SOURCE, LOAD_MIN_ORDER,
+//     LOAD_STATION, LOAD_ORIGINALS and LOAD_UPSTREAM_VERSION (the workflow's
+//     inputs) must have the shapes the migrate
 //     Lambda accepts (backend/src/geo/referenceLoad.ts parseLoadRequest
 //     checks them again), the kind must be one the Sources table allows
 //     (land-cover, evaporation, rivers, gazetteer, map-grid, tiles,
@@ -157,8 +158,23 @@ export function loadProblems(env, hasText = legalTextHas) {
 	if (kind === 'rivers' && !source.trim()) problems.push('rivers need a source: the attribution stored on every reach');
 	if (kind === 'dws' && (!source.trim() || source.length > 200)) problems.push('dws needs a source of 1 to 200 characters: the record’s reference, stored on every row');
 	// This run's log is public and a station code points at the client's catchment: the key and label must not carry one.
-	if (kind === 'dws' && /[A-Z][0-9][A-Z][0-9]{3}/i.test(`${env.LOAD_KEY ?? ''} ${env.LOAD_DATASET ?? ''}`)) {
-		problems.push('name the dws key and dataset without a station code (this log is public): the station comes from the file, or the station input');
+	if (kind === 'dws' && /[A-Z][0-9][A-Z][0-9]{3}/i.test(`${env.LOAD_KEY ?? ''} ${env.LOAD_DATASET ?? ''} ${env.LOAD_ORIGINALS ?? ''} ${env.LOAD_UPSTREAM_VERSION ?? ''}`)) {
+		problems.push('name the dws key, dataset, originals and upstream_version without a station code (this log is public): the station comes from the file, or the station input');
+	}
+	// A table load's provenance (reference_load's originals and upstream_version, migration 248), both optional.
+	// The same shapes as backend/src/geo/referenceOrigin.ts tableOriginalsProblem and upstreamVersionProblem
+	// (referenceLoad.test.ts holds the two together); the Lambda checks them again.
+	const originals = env.LOAD_ORIGINALS ?? '';
+	const upstreamVersion = env.LOAD_UPSTREAM_VERSION ?? '';
+	if (kind === 'tiles' && (originals || upstreamVersion)) {
+		problems.push('tiles takes no originals or upstream_version: the provenance file carries the archive’s own');
+	} else {
+		if (originals && (originals.length > 200 || originals.includes('..') || !new RegExp(`^originals/${kind}/(?:[A-Za-z0-9][A-Za-z0-9._-]{0,99}/){0,4}$`).test(originals))) {
+			problems.push(`originals must be originals/${kind}/ or a folder under it, ending in a slash, at most 200 characters`);
+		}
+		if (upstreamVersion && !/^[\x21-\x7e](?:[\x20-\x7e]{0,98}[\x21-\x7e])?$/.test(upstreamVersion)) {
+			problems.push('upstream_version must be 1 to 100 printable ASCII characters on one line, with no space at either end');
+		}
 	}
 	const named = `${env.LOAD_KEY ?? ''} ${env.LOAD_DATASET ?? ''}`;
 	const listedApan = kind === 'evaporation' && APAN_DATASETS.includes(env.LOAD_DATASET ?? '');

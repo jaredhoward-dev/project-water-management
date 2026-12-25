@@ -96,6 +96,56 @@ describe('load: a reference load’s inputs', () => {
 		assert.match(loadProblems({ ...dws, LOAD_KEY: 'reference/land-cover/reply.txt' }, has).join('\n'), /reference\/dws\/<file>/);
 	});
 
+	it('a table load may name its originals folder and upstream version; both are checked, never echoed, and tiles takes neither', () => {
+		const SECRET = 'AKIAEXAMPLESECRET';
+		for (const LOAD_ORIGINALS of ['originals/land-cover/', 'originals/land-cover/2021-v200/', 'originals/land-cover/a/b/c/d/']) {
+			assert.deepEqual(loadProblems({ ...landCover, LOAD_ORIGINALS, LOAD_UPSTREAM_VERSION: 'v200 (2021)' }, lacks), [], LOAD_ORIGINALS);
+		}
+		// Empty is "not given": the load is as it was before the inputs existed.
+		assert.deepEqual(loadProblems({ ...landCover, LOAD_ORIGINALS: '', LOAD_UPSTREAM_VERSION: '' }, lacks), []);
+		for (const LOAD_ORIGINALS of [
+			'originals/rivers/', // another kind's folder
+			'originals/land-cover', // no closing slash
+			`originals/land-cover/${SECRET}.zip`, // a file, not a folder
+			'originals/', // no kind
+			'reference/land-cover/',
+			`s3://${SECRET}/originals/land-cover/`,
+			`https://${SECRET}/originals/land-cover/`,
+			`/originals/land-cover/${SECRET}/`,
+			`originals/land-cover/../${SECRET}/`,
+			`originals/land-cover/a..${SECRET}/`,
+			`originals/land-cover/.${SECRET}/`,
+			`originals/land-cover/${SECRET} x/`,
+			`originals/land-cover/${SECRET}/\n`,
+			`originals/land-cover/a/b/c/d/${SECRET}/`, // too deep
+			`originals/land-cover/${`${'a'.repeat(99)}/`.repeat(2)}` // over 200 characters
+		]) {
+			const problems = loadProblems({ ...landCover, LOAD_ORIGINALS }, lacks);
+			assert.equal(problems.length, 1, LOAD_ORIGINALS);
+			assert.match(problems[0], /^originals must be originals\/land-cover\/ or a folder under it/);
+			assert.doesNotMatch(problems[0], new RegExp(SECRET));
+		}
+		for (const LOAD_UPSTREAM_VERSION of [`1\n${SECRET}`, `${SECRET}\u0000`, ` ${SECRET}`, `${SECRET} `, `${SECRET}\u00e9`, `${SECRET}\u007f`, 'x'.repeat(101)]) {
+			const problems = loadProblems({ ...landCover, LOAD_UPSTREAM_VERSION }, lacks);
+			assert.equal(problems.length, 1, JSON.stringify(LOAD_UPSTREAM_VERSION));
+			assert.match(problems[0], /^upstream_version must be 1 to 100 printable ASCII characters/);
+			assert.doesNotMatch(problems[0], new RegExp(SECRET));
+		}
+		assert.deepEqual(loadProblems({ ...landCover, LOAD_UPSTREAM_VERSION: 'x'.repeat(100) }, lacks), []);
+		// A tile archive's provenance file lists its own originals and version.
+		const tiles = { ...landCover, LOAD_KIND: 'tiles', LOAD_KEY: 'reference/tiles/terrain.provenance.json', LOAD_DATASET: 'terrain' };
+		assert.deepEqual(loadProblems(tiles, lacks), []);
+		for (const patch of [{ LOAD_ORIGINALS: 'originals/tiles/' }, { LOAD_UPSTREAM_VERSION: '0.0.13' }]) {
+			assert.deepEqual(loadProblems({ ...tiles, ...patch }, lacks), ['tiles takes no originals or upstream_version: the provenance file carries the archive’s own'], JSON.stringify(patch));
+		}
+		// The public log again: a dws load's originals folder and version name no station.
+		const dws = { ...landCover, LOAD_KIND: 'dws', LOAD_KEY: 'reference/dws/reply-01.txt.gz', LOAD_DATASET: 'dws-reply-01', LOAD_SOURCE: 'SYNTHETIC-REPLY-0001' };
+		assert.deepEqual(loadProblems({ ...dws, LOAD_ORIGINALS: 'originals/dws/reply-01/', LOAD_UPSTREAM_VERSION: 'reply of 2026-10-28' }, lacks), []);
+		for (const patch of [{ LOAD_ORIGINALS: 'originals/dws/X0H001/' }, { LOAD_UPSTREAM_VERSION: 'x0h001 1990-2009' }]) {
+			assert.match(loadProblems({ ...dws, ...patch }, lacks).join('\n'), /without a station code/, JSON.stringify(patch));
+		}
+	});
+
 	it('a MAP grid loads only a dataset whose licence is recorded, with no source of its own', () => {
 		const mapGrid = { ...landCover, LOAD_KIND: 'map-grid', LOAD_KEY: 'reference/map-grid/grid.json.gz', LOAD_DATASET: 'WAAS-SWCape-2007' };
 		assert.deepEqual(DATASETS['map-grid'], ['WAAS-SWCape-2007', 'Lynch-2004']);

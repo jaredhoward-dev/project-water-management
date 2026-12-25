@@ -4886,12 +4886,46 @@ rule](./data-sources.md#the-rule)). Each refresh keeps the original
 download in the reference bucket under `originals/<dataset>/`, named by
 version, so the dataset can be rebuilt without the upstream. A tile
 archive's originals go up with `tiles-upload.ts`; a table dataset's with
-`aws s3 cp <file> s3://<reference_bucket>/originals/<kind>/<version>-<file>
---profile water-management` before its load (their hashes are not yet
-recorded in `reference_load`, only the loaded file's). The last recorded
+`aws s3 cp <file> s3://<reference_bucket>/originals/<kind>/<version>/<file>
+--profile water-management` before its load. The last recorded
 ETag and Last-Modified: the `reference-provenance` check ([§ Read-only
 production checks](#read-only-production-checks)), or the archive's
 `<file>.provenance.json` beside your cached copy.
+
+**Recording a table dataset's originals and version.** Two optional inputs
+of `load-reference.yml` put them on the dataset's `reference_load` row, in
+the columns a tile archive's record fills (migration 248):
+
+- `originals`: the folder that keeps this load's original downloads,
+  `originals/<kind>/` for the load's own kind or up to four folders under
+  it, ending in a slash, at most 200 characters
+  (`originals/rivers/v1.0/`). Letters, digits, dots, dashes and underscores
+  in each name; no `..`, no bucket name or `s3://`, no other kind's folder.
+- `upstream_version`: the upstream's version as you read it, 1 to 100
+  printable ASCII characters on one line (`v1.0`, `2021 v200`).
+
+```bash
+gh workflow run load-reference.yml -f kind=rivers -f key=reference/rivers/hydrorivers-za.geojson.gz -f sha256=<hex> -f dataset=HydroRIVERS-v10 -f source="<attribution>" -f originals=originals/rivers/v1.0/ -f upstream_version=v1.0
+```
+
+The check job tests both before the approval and the migrate Lambda tests
+them again (`geo/referenceOrigin.ts` `tableOriginalsProblem`,
+`upstreamVersionProblem`); a refused value is never echoed. Both print in
+the run's public log, so a `dws` load's must name no station. A load
+without them records the file's key and SHA-256 only, as before, and a
+later load without them clears what an earlier one recorded (the row is
+rewritten with the data). `kind=tiles` takes neither: its provenance file
+lists the archive's own. What is recorded is the folder's name, as
+`[{"prefix": "originals/rivers/v1.0/"}]`, not its files or their hashes,
+and the load does not check that anything is under it: the migrate role
+reads `reference/*` only (`infra/map_data.tf` `migrate_reference`), so
+upload the originals first and check the name yourself
+(`aws s3 ls s3://<reference_bucket>/originals/rivers/v1.0/ --profile water-management`).
+The WRC Atlas zip under `originals/atlas/` serves two kinds, so the input
+can't name it: record those loads' `upstream_version` only, or keep a copy
+under each kind's own folder. The `reference-provenance` check then shows
+the version and `originals: 1` for the row (one folder; a tile archive's
+count is its files).
 
 | Dataset | Where it comes from | Is there a new version? | Rebuild and upload | Verify |
 | --- | --- | --- | --- | --- |
@@ -5219,7 +5253,9 @@ water-management`; the answer is written to the named file, then printed:
   `kind`, `dataset`, `source_sha256` (our hash of the file loaded or the
   archive served), `upstream_version`, `upstream_etag`,
   `upstream_last_modified`, `originals` (how many original downloads are
-  kept for it) and `loaded_at`; never a bucket key.
+  kept for a tile archive; 1 for a table dataset loaded with its
+  `originals` folder, 0 when none is recorded) and `loaded_at`; never a
+  bucket key.
 
   ```bash
   aws lambda invoke --function-name water-management-migrate --cli-binary-format raw-in-base64-out --payload '{"check":"reference-provenance"}' --cli-read-timeout 300 --region af-south-1 --profile water-management reference-provenance.json && jq . reference-provenance.json

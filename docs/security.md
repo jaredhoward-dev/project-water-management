@@ -5376,6 +5376,13 @@ key there would let any read-only principal forge any user's session.
   dPET's reference ET loads under any label). No S-pan (Symons) grid loads:
   the release gate refuses any evaporation load that names one, and the
   Lambda reads no `span` kind (removed in 318, issue #738).
+  The run's optional `originals` and `upstream_version` inputs are text
+  the Lambda only records (`reference_load`, 248): they reach the scripts
+  through the environment, never the shell's text, and are held to a
+  folder under `originals/<kind>/` for the load's own kind and to one line
+  of printable ASCII, in the check job and again in `parseLoadRequest`
+  (the boundary that counts). The Lambda never reads or lists
+  `originals/`; its role can't.
   Its answer and its failure summary carry counts, codes and fixed text
   only, since the Actions log is public; the file's problems go to
   CloudWatch.

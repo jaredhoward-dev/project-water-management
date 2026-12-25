@@ -87,6 +87,28 @@ describe('a reference load (docs/deployment.md § Reference datasets)', () => {
 		expect(JSON.stringify(summary)).not.toContain('DROP');
 	});
 
+	it('a load takes its originals folder and upstream version from the event: well-formed ones go on to the file read, anything else is refused without echoing it', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { loadReference } = await import('./lambda-migrate.js');
+		const rivers = { kind: 'rivers', key: 'reference/rivers/r.geojson', sha256: 'a'.repeat(64), dataset: 'HydroRIVERS-v10', source: 's' };
+		const ok = await loadReference({ ...rivers, originals: 'originals/rivers/v1.0/', upstreamVersion: 'v1.0' }, context, async () => null).catch((e: Error) => e);
+		expect(JSON.parse((ok as Error).message)).toMatchObject({ code: 'not_found' });
+		let read = 0;
+		const never = async () => (read++, null);
+		for (const [patch, reason] of [
+			[{ originals: 'originals/land-cover/SECRETNAME/' }, 'originals must be originals/rivers/ or a folder under it, ending in a slash, at most 200 characters'],
+			[{ originals: 's3://SECRETNAME/originals/rivers/' }, 'originals must be originals/rivers/ or a folder under it, ending in a slash, at most 200 characters'],
+			[{ upstreamVersion: 'v1\nSECRETNAME' }, 'upstreamVersion must be 1 to 100 printable ASCII characters on one line, with no space at either end']
+		] as const) {
+			const bad = await loadReference({ ...rivers, ...patch }, context, never).catch((e: Error) => e);
+			const summary = JSON.parse((bad as Error).message);
+			expect(summary).toMatchObject({ code: 'refused', reason });
+			expect(JSON.stringify(summary)).not.toContain('SECRETNAME');
+		}
+		// Refused before the bucket is touched.
+		expect(read).toBe(0);
+	});
+
 	it('the bundle carries the reference loaders but no raster or HDF5 code (geo/loadCropland.ts, the feeds’ GeoTIFF reader, geo/loadEvaporation.ts and h5wasm)', async () => {
 		const { build } = await import('esbuild');
 		const out = await build({
