@@ -10,8 +10,9 @@ import { testTimeZone } from '../scripts/test-tz.mjs';
 //          median-of-several sampling so a loaded machine doesn't produce a
 //          flake (`pnpm test:perf`, root `pnpm test:backend:perf`). Also the
 //          V8 deopt stress run of the assurance of supply
-//          (model/assurance-jit.perf.test.ts, issue #192), which needs the
-//          machine to itself for the same reason.
+//          (model/assurance-jit.perf.test.ts, issue #192) and the compaction
+//          stress run of the unit EWR sums (model/unit-ewr-jit.perf.test.ts,
+//          issue #973), which need the machine to itself for the same reason.
 //   perf-db — timing budgets against Postgres (`*.db.perf.test.ts`), with the
 //          db project's setup and global setup (a fresh water_test…), serial
 //          (`pnpm test:perf:db`, root `pnpm test:backend:perf:db`). It rebuilds
