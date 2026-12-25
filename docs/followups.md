@@ -3980,12 +3980,12 @@ Still open:
       the client catchment run and the hydrologist persona review confirm it's
       wanted.
 - [ ] **Audit workbook: the farms it refuses today** (from issue #68). The
-      workbook names and refuses a farm with boreholes, river
+      workbook names and refuses a farm with river
       off-takes, demand objects, priority users downstream, an allocation
       cap, a storage reset, a survey curve, a daily A-pan series on a dam, or
       a dam capacity that changes over the run (sediment, an in-service
-      date), since its formulas carry the b023 core, the dam release rule
-      and the river pump only. The code refuses more than this list names: also a hands-off
+      date), since its formulas carry the b023 core, the dam release rule,
+      the river pump and boreholes only. The code refuses more than this list names: also a hands-off
       flow, River to dam by month, a drought restriction rule, base-flow loss
       or gain, a crop supply table that splits the crops, crops supplied from
       or to another unit's dam, and river abstractions beside the dam.
@@ -3999,15 +3999,29 @@ Still open:
       beside it), the pump's capacity and the trigger and stop storages
       parameters, a pass-inflow release's target left in the river, G, P and
       U reading it; the random-network test audits farms of all three rules,
-      alone and beside a release rule. Boreholes are still refused, and so a
-      pump beside boreholes: their supply order, each borehole's annual cap
-      from 1 October and the stream depletion store need a column per
-      borehole. It also
+      alone and beside a release rule (each of the four with a pump that took
+      water, asserted: the test puts the carried features on the farms the
+      plain networks already audit).
+      **Boreholes done 2026-12-25**: a working column per borehole for what
+      it pumps, in the supply order of `groundwaterDay` (`boreholeReplay` the
+      reference), within its capacity and its annual cap from 1 October (a
+      second working column counts the water year; a calendar input marks
+      1 October), GW and GWd as their sums, the depletion lag store Sd, Dep
+      and Dd as compared formulas, and G, P, U and V reading them; alone,
+      beside a river pump under each rule and beside a release rule, all
+      audited on random networks with water pumped. No run series was needed
+      as an input. Known difference, inside the tolerance: after a
+      supplemental borehole tops the dam up the engine lets the dam supply the
+      demand left itself, an ulp of the dam's volume from the formulas' plain
+      MAX. A run saved before engine 1.57.0 (the boreholes' rules changed in
+      1.8.0, 1.10.0 and 1.57.0) is not told apart and would show its
+      differences in the comparison column. Next: off-takes and demand
+      objects. It also
       takes gross demand, the effective rain used and the open-water
       evaporation depth as values (headed "From the run"). Durable fix:
       grow `farmAuditPlan` feature by feature (the checkWorkings replay is the
-      reference for each: next boreholes (`boreholeReplay`), then
-      off-takes and demand objects), recompute gross demand from the crops
+      reference for each: next off-takes (`checkOfftakes`) and demand
+      objects (`objectColumns`)), recompute gross demand from the crops
       sheet and the soil-water store from `rain_final` as `checkSoilWater`
       does, put the lake factor and the monthly A-pan on the Parameters sheet
       so the evaporation depth is a formula, and store the day's evaporation
