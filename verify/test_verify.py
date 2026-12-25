@@ -124,6 +124,8 @@ class CrossCheck(unittest.TestCase):
             "dev_dams", "dev_no_capacity_days", "dev_shrink_spill_days", "abstraction_from_units",
             # Splits between destinations and a maximum or a formula by month (§2.6, §2.6a, engine >= 1.114.0).
             "split_days", "formula_month_days", "maximum_month_days",
+            # CHIRPS fit ranges (§2.4b).
+            "chirps_fit_ranges", "chirps_fit_range_pooled_months", "chirps_fit_range_record_months", "chirps_fit_outside_range_days",
         ):
             self.assertGreater(cov[k][0], 0, f"no case exercises {k}")
 
@@ -197,6 +199,67 @@ class Generator(unittest.TestCase):
         self.assertEqual(model.unsupported({"settings": {"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}, "model": {}}), [])
         self.assertEqual(len(model.unsupported({"settings": {"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u", "pinnedFactors": [1] * 12}}}, "model": {}})), 1)
         self.assertEqual(len(model.unsupported({"settings": {}, "model": {}, "series": {"rain_forecast_mm@u": {"startDate": "2020-01-01", "values": [1]}}})), 1)
+
+    def test_chirps_fit_ranges_are_in_scope(self):
+        # §2.4b *Fit period* is modelled (phase 2b): listed ranges are cross-checked, and the generator makes some.
+        rg = [{"fromWaterYear": 2010, "toWaterYear": 2012, "reason": "invented"}]
+        self.assertEqual(model.unsupported({"settings": {"chirpsFitPeriod": rg}, "model": {}}), [])
+        for dense, least in ((False, 0.15), (True, 0.4)):
+            docs = [generate.random_input(seed, dense) for seed in range(1, 101)]
+            n = sum(1 for d in docs if isinstance(d["settings"].get("chirpsFitPeriod"), list))
+            self.assertGreater(n / len(docs), least)
+            for d in docs:
+                # Only lists the setting allows: every range drawn is usable.
+                fp = d["settings"].get("chirpsFitPeriod")
+                if isinstance(fp, list):
+                    self.assertEqual(len(model.fit_ranges(d["settings"])), len(fp))
+
+    def test_chirps_fit_ranges_unusable(self):
+        # A range that breaks the rules is ignored on its own; with none left, the whole record ('all').
+        def rg(a, b, reason="invented"):
+            return {"fromWaterYear": a, "toWaterYear": b, "reason": reason}
+
+        def of(*ranges):
+            return model.fit_ranges({"chirpsFitPeriod": list(ranges)})
+
+        self.assertIsNone(of())
+        self.assertIsNone(of(rg(2012, 2009)))
+        self.assertIsNone(of(rg(2009, 2012, "")))
+        self.assertIsNone(of(rg(2009, 2012, "  ")))
+        self.assertEqual(of(rg(2009, 2012), rg(2012, 2015)), [(2009, 2012)])
+        self.assertEqual(of(rg(2012, 2015), rg(2009, 2012)), [(2012, 2015)])
+        self.assertEqual(of(rg(2012, 2009), rg(2016, 2019), rg(2009, 2012, "")), [(2016, 2019)])
+        self.assertEqual(of(rg(2009, 2009), rg(2010, 2010)), [(2009, 2009), (2010, 2010)])
+
+    def test_chirps_fit_range_of_a_year(self):
+        # The range that holds the year; between two, the nearer, the later on a tie; outside, the first or last.
+        ranges = [(2016, 2019), (2009, 2012)]
+        want = {2005: 1, 2008: 1, 2009: 1, 2012: 1, 2013: 1, 2014: 0, 2015: 0, 2016: 0, 2019: 0, 2025: 0}
+        self.assertEqual({y: model.fit_range_of_year(ranges, y) for y in want}, want)
+        self.assertEqual(model.fit_ranges({"chirpsFitPeriod": "all"}), None)
+        self.assertEqual(model.fit_ranges({}), None)
+
+    def test_chirps_fit_per_range_factors(self):
+        # Water years 2010–2012 at catchment = 2 × CHIRPS, 2013 (outside every range) at 10 ×, 2014–2016 at 0.5 ×,
+        # and 60 days of 2017 at 3 ×: each range its own factors, 2013 in no fit, and the range too short for a
+        # pooled factor takes the months' factors over the ranges together.
+        start = model.iso_to_ord("2010-10-01")
+        end = model.iso_to_ord("2017-11-29")
+        ratio = {2010: 2, 2011: 2, 2012: 2, 2013: 10, 2014: 0.5, 2015: 0.5, 2016: 0.5, 2017: 3}
+        ch = [4.0] * (end - start + 1)
+        c = [4.0 * ratio[model.water_year(start + i)] for i in range(len(ch))]
+        cs = model.Series({"startDate": "2010-10-01", "values": c})
+        hs = model.Series({"startDate": "2010-10-01", "values": ch})
+        f = model.fit_chirps_factors(cs, hs, set(), set(), [(2010, 2012), (2014, 2016), (2017, 2017)])
+        self.assertEqual(f.at(model.iso_to_ord("2011-01-15")), 2)
+        self.assertEqual(f.at(model.iso_to_ord("2013-11-15")), 0.5)  # a year from each range: the later
+        self.assertEqual(f.at(model.iso_to_ord("2015-06-15")), 0.5)
+        together_oct = (3 * 31 * 8 + 3 * 31 * 2 + 31 * 12) / (7 * 31 * 4)
+        self.assertAlmostEqual(f.at(model.iso_to_ord("2017-10-15")), together_oct, places=12)
+        self.assertAlmostEqual(f.at(model.iso_to_ord("2030-01-15")), (3 * 31 * 8 + 3 * 31 * 2) / (6 * 31 * 4), places=12)
+        whole = model.fit_chirps_factors(cs, hs, set(), set())
+        # The whole-record fit has 2013's 10 × in it: seven Januaries, (3 × 2 + 10 + 3 × 0.5) ÷ 7.
+        self.assertAlmostEqual(whole.at(model.iso_to_ord("2011-01-15")), 2.5, places=12)
 
     def test_drought_restrictions_are_in_scope(self):
         # §2.7i is modelled (phase 2b): an input with the rule is cross-checked, not refused.

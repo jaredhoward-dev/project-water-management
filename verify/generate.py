@@ -279,9 +279,38 @@ def random_input(seed: int, dense: bool = False) -> dict:
     add_apan_units(random.Random(seed * 67867999 + 61), doc, dense)
     # Drought restrictions (§2.7i): its own stream, after every other, so no other draw moves.
     add_drought_restriction(random.Random(seed * 86028199 + 67), doc, start, days, dense)
+    # CHIRPS fit ranges (§2.4b): its own stream, after every other, so no other draw moves.
+    add_chirps_fit_ranges(random.Random(seed * 15485941 + 71), doc, start, days, dense)
     # The EWR split by each unit's natural MAR (§2.5b) is every network's from engine 1.105.0 (issue #615): no
     # setting to draw any more (add_ewr_split's stream was the last, so no other draw moves).
     return doc
+
+
+def add_chirps_fit_ranges(rng: random.Random, doc: dict, start: dt.date, days: int, dense: bool = False) -> None:
+    """Listed CHIRPS fit ranges (docs/model.md §2.4b *Fit period*) in 30 % of
+    the networks with CHIRPS (70 % of the dense ones): one to three ranges of
+    one to four water years over the record, in any order, with years left
+    between them, before the first and after the last, so some gaps fall in
+    a year no range holds and some ranges are too short for their own
+    factors (a year's months fall back to the range's pooled factor; a range
+    off the record's end to the fit over all the ranges)."""
+    if "rain_chirps_mm" not in doc["series"] or rng.random() >= (0.7 if dense else 0.3):
+        return
+
+    def wy(d: dt.date) -> int:
+        return d.year if d.month >= 10 else d.year - 1
+
+    last = wy(start + dt.timedelta(days=days - 1))
+    y = wy(start) + rng.choice([-1, 0, 0, 0, 1])
+    ranges = []
+    for k in range(rng.randint(1, 3)):
+        if ranges and y > last + 1:
+            break
+        to = y + rng.choice([0, 0, 1, 1, 2, 3])
+        ranges.append({"fromWaterYear": y, "toWaterYear": to, "reason": f"synthetic network change {k + 1}"})
+        y = to + 1 + rng.choice([0, 0, 0, 1, 2])
+    rng.shuffle(ranges)
+    doc["settings"]["chirpsFitPeriod"] = ranges
 
 
 def add_apan_units(rng: random.Random, doc: dict, dense: bool = False) -> None:

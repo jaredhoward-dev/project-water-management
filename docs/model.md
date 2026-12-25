@@ -1369,6 +1369,37 @@ together, marked `source: 'record'`. `summary.chirpsCorrection.months` and
 `pooled` are the whole-record fit, or with listed ranges the all-ranges fit;
 the ranges are in `summary.chirpsCorrection.fitPeriod`.
 
+**The details** (stated here since the `verify/` cross-check took the listed
+ranges on; its probes `chirps-fit-ranges-*` pin each):
+
+- A range holds its water years from `fromWaterYear` to `toWaterYear`,
+  both included, and a day belongs to its **water year's** range (September
+  2013 is water year 2012). How near a range is to a year outside it is
+  counted in years to the range's nearest end: with ranges 2009–2012 and
+  2016–2019, 2013 takes the first (one year against three), 2015 the second,
+  and 2014, two years from each, the second. The order of the list changes
+  nothing.
+- "The factor for that month over all the listed ranges together" is the
+  factor the all-ranges fit applies for the month: its own ratio when the
+  ranges together have 90 shared days and 50 mm of CHIRPS in that month,
+  else the ratio pooled over all the ranges' months with the same minimums,
+  else none, and the month's CHIRPS stays raw. A range no year of the record
+  falls in gets all its factors this way, and still fills the years nearest
+  to it.
+- Everything that reads "the §2.4b factors" for a day reads that day's
+  range: the gap fill, the accumulation check (§2.4d, with factors fitted
+  per range before any accumulation is left out), a unit's CHIRPS under
+  per-unit rain (§2.4h) and the `rain_chirps_corrected` and `chirps_factor`
+  columns, which are written when any range has a factor for any month.
+- **A range that breaks the rules is ignored, on its own, and the run
+  warns**: one whose years run backwards or aren't whole numbers, one with
+  no reason (or only spaces), and one that shares a year with a range
+  listed before it (so of two overlapping ranges the one listed first is
+  used). The ranges left are used as listed. With none left (an empty list
+  too) the run warns and fits the whole record, as `'all'`. The API refuses
+  such a list before it is saved (api.md); this is what a run does with one
+  handed to it directly.
+
 **When to split.** A break alone doesn't say which record changed.
 
 - **Split only when the step is real against its own uncertainty**: the

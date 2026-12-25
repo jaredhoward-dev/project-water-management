@@ -25,8 +25,10 @@ other water users (§2.7c), supply rules and the river pump (§2.7e), dam
 survey curves and releases (§2.7a) and hands-off flows with River to dam by
 month (§2.7h). Per-unit rain (§2.4h) and, engine 1.91.0, rainfall stations
 (§2.4i: the catchment's and each land unit's station × the MAP ratio, the
-area's CHIRPS × the station pairing's factors on the gaps). `unsupported(input_doc)`
-lists what an input uses beyond that.
+area's CHIRPS × the station pairing's factors on the gaps). Phase 2b adds, among
+others (verify/README.md), listed CHIRPS fit ranges (§2.4b *Fit period and
+per-range factors*). `unsupported(input_doc)` lists what an input uses beyond
+that.
 """
 
 from __future__ import annotations
@@ -260,38 +262,136 @@ def low_vs_chirps_years(c: Series, h: Series) -> set[int]:
     return {y for y, r in judged.items() if r < 0.5 * usual}
 
 
-def fit_chirps_factors(c: Series, h: Series, left_out_days: set[int], left_out_years: set[int]):
-    """§2.4b: factor(m) = Σ catchment / Σ CHIRPS over the shared days of
-    calendar month m, with the minimum sample, the pooled fallback and the
-    clamp. Returns 13 entries (index = calendar month), None = no factor."""
-    sc = [0.0] * 13
-    sh = [0.0] * 13
-    n = [0] * 13
+class ChirpsFactors:
+    """The §2.4b factors a day's CHIRPS takes: one set of 13 (index = calendar
+    month, None = no factor) for the whole record, or with listed fit ranges
+    (*Fit period and per-range factors*) one set per range, a day taking its
+    water year's range's."""
+
+    def __init__(self, sets: list, ranges=None):
+        self.sets = sets
+        self.ranges = ranges
+
+    def at(self, o: int):
+        if self.ranges is None:
+            return self.sets[0][cal_month(o)]
+        return self.sets[fit_range_of_year(self.ranges, water_year(o))][cal_month(o)]
+
+    def any(self) -> bool:
+        return any(f is not None for fs in self.sets for f in fs[1:])
+
+    def off(self) -> "ChirpsFactors":
+        return ChirpsFactors([[None] * 13], None)
+
+
+def fit_ranges(settings: dict):
+    """`settings.chirpsFitPeriod` (§2.4b *Fit period*): None for 'all' (one
+    fit over every year), else the listed ranges as (fromWaterYear,
+    toWaterYear), inclusive water years (each the calendar year its
+    1 October falls in). A range that breaks the rules is ignored, one by
+    one, with a warning: years that aren't whole numbers or run backwards,
+    a blank reason, or a year shared with a range listed before it. A list
+    with no usable range left (an empty one too) is the whole record, as
+    'all' (settled from runModel, probes `chirps-fit-ranges-invalid-*`)."""
+    fp = settings.get("chirpsFitPeriod")
+    if not isinstance(fp, list):
+        return None
+    out: list = []
+    for r in fp:
+        a, b = r.get("fromWaterYear"), r.get("toWaterYear")
+        ok = all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x == int(x) for x in (a, b))
+        if not ok or a > b or not str(r.get("reason") or "").strip():
+            continue
+        if any(a <= b2 and a2 <= b for a2, b2 in out):
+            continue
+        out.append((int(a), int(b)))
+    return out or None
+
+
+def fit_range_of_year(ranges, y: int) -> int:
+    """§2.4b: the range that holds water year y; a year between two ranges
+    takes the nearer, the later one on a tie; a year before the first or
+    after the last takes that one."""
+    best = None
+    for k, (a, b) in enumerate(ranges):
+        d = a - y if y < a else y - b if y > b else 0
+        if best is None or d < best[0] or (d == best[0] and a > ranges[best[1]][0]):
+            best = (d, k)
+    return best[1]
+
+
+def _fit_sums(c: Series, h: Series, left_out_days: set[int], left_out_years: set[int], ranges):
+    """Σ catchment, Σ CHIRPS and the shared days per calendar month, one row
+    per listed range (one row for the whole record). A year outside every
+    range is in no row."""
+    rows = [([0.0] * 13, [0.0] * 13, [0] * 13) for _ in (ranges or [None])]
     if c and h:
         for i, v in enumerate(c.values):
             o = c.start + i
-            if o in left_out_days or water_year(o) in left_out_years:
+            y = water_year(o)
+            if o in left_out_days or y in left_out_years:
                 continue
             w = h.get(o)
             if valid(v) and valid(w):
+                if ranges is None:
+                    k = 0
+                else:
+                    k = next((j for j, (a, b) in enumerate(ranges) if a <= y <= b), None)
+                    if k is None:
+                        continue
+                sc, sh, n = rows[k]
                 m = cal_month(o)
                 sc[m] += v
                 sh[m] += w
                 n[m] += 1
+    return rows
+
+
+def _fit_from(sc, sh, n, fallback=None):
+    """A month's own ratio with 90 shared days and 50 mm of CHIRPS, else the
+    pooled ratio with the same minimums, else `fallback`'s month (the fit
+    over all the listed ranges together), else None; clamped to 0.25–4."""
     pc, ph, pn = sum(sc), sum(sh), sum(n)
     pooled = pc / ph if pn >= FIT_MIN_DAYS and ph >= FIT_MIN_MM else None
     out: list = [None] * 13
     for m in range(1, 13):
         f = sc[m] / sh[m] if n[m] >= FIT_MIN_DAYS and sh[m] >= FIT_MIN_MM else pooled
-        out[m] = None if f is None else min(FACTOR_MAX, max(FACTOR_MIN, f))
+        if f is None:
+            out[m] = fallback[m] if fallback is not None else None
+        else:
+            out[m] = min(FACTOR_MAX, max(FACTOR_MIN, f))
     return out
 
 
-def corrected_chirps(h: Series, factors, o: int, apply: bool):
+def fit_chirps_factors(c: Series, h: Series, left_out_days: set[int], left_out_years: set[int], ranges=None) -> ChirpsFactors:
+    """§2.4b: factor(m) = Σ catchment / Σ CHIRPS over the shared days of
+    calendar month m, with the minimum sample, the pooled fallback and the
+    clamp. With listed fit ranges, one set per range fitted only on its
+    water years; a month short in its range takes the range's pooled factor,
+    and with too little for that, that month's factor over all the listed
+    ranges together (years outside every range are in no fit)."""
+    rows = _fit_sums(c, h, left_out_days, left_out_years, ranges)
+    if ranges is None:
+        return ChirpsFactors([_fit_from(*rows[0])], None)
+    together = _fit_from(*[[sum(r[j][m] for r in rows) for m in range(13)] for j in range(3)])
+    out = ChirpsFactors([_fit_from(*r, fallback=together) for r in rows], ranges)
+    # Coverage: months that fell back to all the ranges together (the range has neither its own nor a pooled factor).
+    out.record_months = sum(
+        1 for (sc, sh, n), fs in zip(rows, out.sets) if not (sum(n) >= FIT_MIN_DAYS and sum(sh) >= FIT_MIN_MM)
+        for m in range(1, 13) if not (n[m] >= FIT_MIN_DAYS and sh[m] >= FIT_MIN_MM) and fs[m] is not None
+    )
+    out.pooled_months = sum(
+        1 for sc, sh, n in rows if sum(n) >= FIT_MIN_DAYS and sum(sh) >= FIT_MIN_MM
+        for m in range(1, 13) if not (n[m] >= FIT_MIN_DAYS and sh[m] >= FIT_MIN_MM)
+    )
+    return out
+
+
+def corrected_chirps(h: Series, factors: ChirpsFactors, o: int, apply: bool):
     w = h.get(o)
     if w is None:
         return None
-    f = factors[cal_month(o)] if apply else None
+    f = factors.at(o) if apply else None
     return w * f if f is not None else w
 
 
@@ -387,7 +487,8 @@ def prepare_rain(settings: dict, series: dict) -> dict:
         else set()
     )
     base_left_out = flagged_out | missing_days
-    det_factors = fit_chirps_factors(c, h, base_left_out, low_years)
+    ranges = fit_ranges(settings)
+    det_factors = fit_chirps_factors(c, h, base_left_out, low_years, ranges)
     blocked = missing_days | (keep_dry if mode == "missing" else set())
     # §2.4d (engine ≥ 1.84.0, issue #523 A2, provisional): a flagged zero day
     # set aside as missing (CHIRPS-dry ones included) reads as blank for the
@@ -397,7 +498,7 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     window_days = {o for w in windows for o in w["days"]}
     # A reading after an outage is left out of the fit in either mode; in
     # 'spread' mode its day is set aside (CHIRPS, then forecast, fill it).
-    factors = fit_chirps_factors(c, h, base_left_out | window_days | set(outage_readings), low_years)
+    factors = fit_chirps_factors(c, h, base_left_out | window_days | set(outage_readings), low_years, ranges)
 
     set_aside = ((flagged_days - kept_dry - chirps_dry) if mode == "missing" else set()) | missing_days
     set_aside -= window_days - missing_days
@@ -439,6 +540,15 @@ def prepare_rain(settings: dict, series: dict) -> dict:
             return v, 4
         return None, None
 
+    # Coverage of the listed fit ranges: CHIRPS days of the record in a water year no range holds (they take the
+    # nearest range's factors).
+    outside = 0
+    if ranges is not None and h:
+        outside = sum(
+            1 for i, v in enumerate(h.values)
+            if v is not None and not any(a <= water_year(h.start + i) <= b for a, b in ranges)
+        )
+
     # §2.1: the run follows the rain record: the first (last) day with a
     # catchment reading (set aside or not), CHIRPS or forecast rain.
     cands = []
@@ -454,11 +564,15 @@ def prepare_rain(settings: dict, series: dict) -> dict:
         "accumulation_windows": len(windows),
         "accumulation_readings_set_aside": len(outage_readings),
         "low_vs_chirps_years": len(low_years),
+        "chirps_fit_ranges": len(ranges) if ranges is not None and h else 0,
+        "chirps_fit_range_pooled_months": getattr(factors, "pooled_months", 0),
+        "chirps_fit_range_record_months": getattr(factors, "record_months", 0),
+        "chirps_fit_outside_range_days": outside,
     }
     return {
         "diag": diag,
         "pick": pick,
-        "factors": factors if bias_on else [None] * 13,
+        "factors": factors if bias_on else factors.off(),
         "fit_factors": factors,
         # The days §2.4b leaves out for accumulations: window days and readings set aside after an outage.
         "fit_window_days": window_days | set(outage_readings),
@@ -818,8 +932,6 @@ def unsupported(doc: dict) -> list[str]:
         out.append("areal rainfall correction")
     if s.get("ewrRules"):
         out.append("Reserve rule tables")
-    if isinstance(s.get("chirpsFitPeriod"), list):
-        out.append("CHIRPS fit ranges")
     zr = s.get("zeroRainRuns") or {}
     if zr.get("keepDry") or zr.get("keepReadings") or zr.get("addAccumulations"):
         out.append("keep-dry / keep-readings / listed accumulations")
@@ -1185,7 +1297,7 @@ def unit_chirps_level(own_c: Series, map_mm, period, ref, fac, has_bias: bool, d
         return None
     if choice == "bias" and has_bias and map_mm is not None:
         def fb(o):
-            fm = fac[cal_month(o)]
+            fm = fac.at(o)
             return fm if fm is not None else 1.0
 
         biased_mean = unit_chirps_mean(own_c, period, fb, diag)
@@ -1202,7 +1314,7 @@ def unit_chirps_level(own_c: Series, map_mm, period, ref, fac, has_bias: bool, d
         diag["unit_chirps_bias"] += 1
 
         def biased(v, o):
-            fm = fac[cal_month(o)]
+            fm = fac.at(o)
             return v * fm if fm is not None else v
 
         return kinded(biased, "shape")
@@ -1317,7 +1429,7 @@ def unit_rain_forcing(ur: dict, settings: dict, series: dict, rain: dict, days: 
         has_catchment = rain["has_catchment"]
         gauge_level = rain["gauge_level"]
     fac = rain["factors"]
-    has_bias = any(f is not None for f in fac[1:])
+    has_bias = fac.any()
     ref = reference_factors(ur, settings, series, rain, units, diag)
     # Issue #500 item 5: a CHIRPS-GEFS forecast is levelled like the unit's CHIRPS.
     gefs = forecast_source == "chirps_gefs"
@@ -1775,8 +1887,8 @@ def station_catchment_rain(st: Stations, rain: dict, farms: list[dict]) -> dict:
     return {
         "diag": {k: 0 for k in rain["diag"]},
         "pick": pick,
-        "factors": [None] * 13,
-        "fit_factors": [None] * 13,
+        "factors": ChirpsFactors([[None] * 13]),
+        "fit_factors": ChirpsFactors([[None] * 13]),
         # A §2.4h reference gauge of the catchment rain leaves the station's accumulation windows out.
         "fit_window_days": rec.prep["fit_window_days"],
         "gauge_level": None if st_map is None else st_map * r,
@@ -2146,8 +2258,8 @@ def run(doc: dict) -> dict:
     # §2.10n: the exchange series is written when the catchment's X2, or any applied location's, is not 0.
     if g["x2"] != 0 or (per_unit and any(p["x2"] != 0 for p in location_params(settings, model["nodes"], units).values())):
         put(None, "exchange", exch)
-    if rain["chirps"] and rain["bias_on"] and any(f is not None for f in rain["fit_factors"][1:]):
-        put(None, "chirps_factor", [NAN if rain["fit_factors"][cal_month(o)] is None else rain["fit_factors"][cal_month(o)] for o in days])
+    if rain["chirps"] and rain["bias_on"] and rain["fit_factors"].any():
+        put(None, "chirps_factor", [NAN if rain["fit_factors"].at(o) is None else rain["fit_factors"].at(o) for o in days])
         put(
             None,
             "rain_chirps_corrected",
