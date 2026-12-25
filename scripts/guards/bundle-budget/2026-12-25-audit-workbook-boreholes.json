@@ -1,0 +1,4 @@
+{
+	"addKb": 4,
+	"why": "The audit workbook carries boreholes as formulas (engine verify/audit.ts and the frontend writer, loaded with the run export): a local build measured the total at 2615 KB, 2611 KB before it"
+}
