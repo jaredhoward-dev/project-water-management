@@ -106,7 +106,14 @@ sides share.
   the line to put back) or isn't the pinned one, and a `packageManager` below
   the fixed pnpm; the root `postinstall` (`scripts/guards/tarball_pins.mjs`)
   hashes the installed files on every `pnpm install`, CI's included, and
-  fails the install when they differ. Dependabot can't see a URL dependency,
+  fails the install when they differ. It finds them through each workspace's
+  link and through pnpm's virtual store (`node_modules/.pnpm`), so a URL
+  tarball only another package depends on is checked too. An install that
+  leaves the package out (`pnpm install --prod`, `--filter` on a workspace
+  that doesn't use it) passes with one line saying it is not installed; a
+  dangling link, an empty store directory, or a package pnpm recorded as
+  installed that isn't on disk fails with what to run (`pnpm install
+  --frozen-lockfile` again, then without the `node_modules` directories). Dependabot can't see a URL dependency,
   so bump it by hand: the new URL in `frontend/package.json` and
   `e2e/package.json`, a plain `pnpm install` (it fails at the postinstall, on
   the missing pin, after writing the lockfile), `pnpm gen:tarball-pins`, and
