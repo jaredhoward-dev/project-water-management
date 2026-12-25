@@ -3399,14 +3399,20 @@ Still open:
       range, the range's pooled factor then the fit over all the ranges
       together for a short month, years outside every range in no fit and
       filled from the nearer range; in 43 of 200 random networks and 105
-      of 200 dense ones, with 14 probes and 14 mutants, agreeing with
+      of 200 dense ones, with 23 probes and 21 mutants, agreeing with
       `runModel` (no engine change). The points the docs left open (how
       near a range is, the all-ranges factor when that fit is short too,
       the accumulation check reading the day's own range, and a run
       ignoring a range the API would refuse, the whole record when none is
       left) were settled from its outputs and written into §2.4b.
-      `unsupported()` does not refuse `settings.gapRain`, so an input that
-      uses it is not skipped: check it when the next slice is taken.
+      `unsupported()` now refuses `settings.gapRain` (gap-filling products).
+      **Open, found by a wider sample (dense seed 3021,
+      `generate.random_input(3021, True)`):** the summary's
+      `allocations.limitBound` differs for one unit (water year 2001: 179
+      volume-bound days in the Python, 32 in the engine; every daily column
+      agrees), with or without a listed fit range. Not yet known whether
+      the engine departs from §2.12a or the Python reads it wrongly; CI's
+      sweep (seeds 1–200) does not reach it.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
       (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
       areal correction (§2.4g), the CHIRPS
