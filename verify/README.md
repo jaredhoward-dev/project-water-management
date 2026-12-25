@@ -672,8 +672,13 @@ of a seed is unchanged), with probes and mutants:
   `rain_source_gap_days`. **Still refused, by name**
   (`rain_source_unsupported`): a fitted period (`'fit'`), a named
   reanalysis fallback, the quantile map, a gauge that reports to CHIRPS
-  (it needs a named fallback), a list the API would refuse (what a run
-  does with one isn't settled here), and periods beside the catchment's
+  (it needs a named fallback), a list the API would refuse (api.md
+  `rainSource`: more than 100 periods, a key it doesn't list, a provenance
+  that isn't exactly its four valid fields, a `gaugeInChirps` that isn't a
+  boolean, and a `fitReference`, `fallback` or `quantileMap` key that is
+  there at all, `null` included, since the API documents each as absent or
+  an object; what a run does with such a list isn't settled here, so none
+  is compared), and periods beside the catchment's
   rainfall station, a station that is the catchment gauge, §2.4h's gauge
   MAP (rule 2) or reference gauge (both read a period's series days as
   gauge rain: written, but the cases could not tell it from the fallback,

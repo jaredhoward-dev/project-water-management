@@ -257,11 +257,33 @@ class Generator(unittest.TestCase):
         self.assertEqual(of({**p, "factors": [1] * 11}), refuse)
         self.assertEqual(of({**p, "factors": [1] * 11 + [4.5]}), refuse)
         self.assertEqual(of({**p, "factors": [1] * 11 + [0.2]}), refuse)
-        self.assertEqual(of({**p, "provenance": None}), refuse)
         self.assertEqual(of({**p, "reason": " "}), refuse)
         self.assertEqual(of({**p, "series": "rain_chirps_mm"}), refuse)
         self.assertEqual(of({**p, "start": "2010-13-01"}), refuse)
         self.assertEqual(of(7), refuse)
+        # A key that is there counts whatever its value: the API documents each as absent or an object.
+        self.assertEqual(of({**p, "fitReference": None}), ["rain-source periods with fitted factors ('fit')"])
+        self.assertEqual(of({**p, "fallback": None}), ["rain-source periods with a named reanalysis fallback"])
+        self.assertEqual(of({**p, "quantileMap": None}), ["rain-source periods with a quantile map"])
+        self.assertEqual(of({**p, "gaugeInChirps": False}), [])
+        for v in (0, 1, None, "", "true"):
+            self.assertEqual(of({**p, "gaugeInChirps": v}), ["rain-source periods the API would refuse (gaugeInChirps not a boolean)"], repr(v))
+        self.assertEqual(of({**p, "note": "invented"}), ["rain-source periods the API would refuse (an unknown key)"])
+        bad_prov = ["rain-source periods the API would refuse (provenance)"]
+        for pv in (
+            None, [], "invented", {}, {**prov, "by": "invented"}, {k: v for k, v in prov.items() if k != "method"},
+            {**prov, "source": ""}, {**prov, "source": 7}, {**prov, "method": "x" * 201}, {**prov, "source": " s "},
+            {**prov, "fittedFrom": "2001-13-01"}, {**prov, "fittedTo": 2002}, {**prov, "fittedFrom": "2003-01-01"},
+        ):
+            self.assertEqual(of({**p, "provenance": pv}), bad_prov, repr(pv))
+        self.assertEqual(of({k: v for k, v in p.items() if k != "provenance"}), bad_prov)
+        self.assertEqual(of({**p, "provenance": {**prov, "method": "x" * 200, "fittedTo": prov["fittedFrom"]}}), [])
+
+        def year(k):
+            return {**p, "start": f"{1900 + k}-01-01", "end": f"{1900 + k}-12-31"}
+
+        self.assertEqual(of(*[year(k) for k in range(100)]), [])
+        self.assertEqual(of(*[year(k) for k in range(101)]), ["rain-source periods the API would refuse (more than 100)"])
         self.assertEqual(of(p, settings={"rainStations": {"catchment": {"stationId": "a"}}}), ["rain-source periods under the catchment's rainfall station"])
         self.assertEqual(of(p, stations={"a": {"isCatchmentGauge": True}}), ["rain-source periods with a rainfall station that is the catchment gauge"])
         self.assertEqual(of(p, stations={"a": {"isCatchmentGauge": False}}), [])
