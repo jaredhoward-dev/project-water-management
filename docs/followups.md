@@ -3406,13 +3406,24 @@ Still open:
       ignoring a range the API would refuse, the whole record when none is
       left) were settled from its outputs and written into §2.4b.
       `unsupported()` now refuses `settings.gapRain` (gap-filling products).
-      **Open, found by a wider sample (dense seed 3021,
+      **Done (2026-12-25), found by a wider sample (dense seed 3021,
       `generate.random_input(3021, True)`):** the summary's
-      `allocations.limitBound` differs for one unit (water year 2001: 179
+      `allocations.limitBound` differed for one unit (water year 2001: 179
       volume-bound days in the Python, 32 in the engine; every daily column
-      agrees), with or without a listed fit range. Not yet known whether
-      the engine departs from §2.12a or the Python reads it wrongly; CI's
-      sweep (seeds 1–200) does not reach it.
+      agreed). The engine departed from §2.12a, the Python read it rightly:
+      the summary (`run.ts` `capYears`) summed the year's use again from the
+      supplied and groundwater columns instead of reading the room the run
+      applied, came 2.4 × 10⁻⁹ m³ short of the budget the run's own counter
+      had used up exactly, and so read the 147 short days after it inside
+      the months of use as "room not taken" (the run's own `allocations`
+      self-check failed on it). Fixed in the engine: the summary reads the
+      run's room and left columns (§2.12a now says so; pinned in
+      `allocations/mode.test.ts` on that network, committed as
+      `packages/engine/fixtures/limit-bound-summing-noise.input.json`). The
+      daily series were always right. The seed is now a named regression
+      case of the cross-check (`verify/diff.py` `REGRESSIONS`,
+      `regress-dense-3021`), so CI's agreement sweep reaches it whatever
+      seeds it takes; `model.py` is unchanged.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
       (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
       areal correction (§2.4g), the CHIRPS
