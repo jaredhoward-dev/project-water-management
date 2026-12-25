@@ -42,6 +42,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: the diff below reads the PR's base commit, which a
+          # depth-limited clone of the merge ref need not hold
+          # (docs/testing.md § Git history in CI; check_workflows.mjs, rule
+          # `history`).
           fetch-depth: 0
       - id: diff
         name: Anything besides docs changed?
@@ -58,7 +62,14 @@ jobs:
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only "$BASE" HEAD | grep -qvE '^(docs/|\.claude/)|\.md$'; then
+          # A diff git could not make (a base it can't read) is not "docs
+          # only": it runs the full suite. Piped straight into grep, a failed
+          # diff printed nothing and read as code=false.
+          if ! files=$(git diff --name-only "$BASE" HEAD); then
+            echo "::warning::git could not diff $BASE with HEAD; running the full suite."
+            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if printf '%s\n' "$files" | grep -qvE '^(docs/|\.claude/)|\.md$'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"

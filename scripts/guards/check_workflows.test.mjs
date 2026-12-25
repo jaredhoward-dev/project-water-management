@@ -19,6 +19,8 @@ import {
 	unshaPushSteps
 } from './check_workflows.mjs';
 
+import { HISTORY_SCRIPTS, PARENT_ONLY_SCRIPTS, historyProblems } from './check_workflows.mjs';
+
 const SHA = 'de0fac2e4500dabe0009e67214ff5f5447ce83dd';
 
 const good = `name: x
@@ -30,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@${SHA} # v6.0.2
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/local
       - run: node scripts/release/preflight.mjs backend
   deploy:
@@ -159,6 +163,81 @@ ${setup}      - run: pnpm install
 	assert.deepEqual(pnpmVersionSteps(wf('').split('\n')), []);
 	// A later step's `version:` is not the setup step's.
 	assert.deepEqual(pnpmVersionSteps(wf('      - uses: actions/setup-node@x\n        with:\n          version: 1\n').split('\n')), []);
+});
+
+// ── history: a job that reads git history has it ───────────────────────────
+const historyJob = ({ depth, fetch = '', run }) =>
+	`on: push\npermissions:\n  contents: read\njobs:\n  look:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@${SHA} # v6.0.2\n        with:\n          persist-credentials: false\n${depth === undefined ? '' : `          fetch-depth: ${depth}\n`}${fetch}      - run: ${run}\n`;
+const DEPTH_FETCH = "      - run: git fetch --no-tags --depth=2 origin 'refs/tags/backend@*:refs/tags/backend@*'\n";
+
+test('history: a history-reading step needs fetch-depth: 0', () => {
+	const walkers = [
+		'git log -1 --format=%H',
+		'git merge-base HEAD origin/main',
+		'git describe --tags',
+		'git rev-list --count HEAD',
+		'git ls-tree HEAD^1:backend/migrations',
+		'git show HEAD~2:package.json',
+		'git diff --name-only "$BASE" HEAD',
+		'git diff origin/main...HEAD',
+		'pnpm -C backend exec vitest run --changed origin/main',
+		'trufflehog git file://. --since-commit "$PR_BASE"',
+		'node scripts/guards/check_compliance_drift.mjs',
+		'pnpm check:compliance',
+		'pnpm test:changed',
+		'node scripts/release/preflight.mjs backend',
+		'node scripts/release/preflight.mjs web',
+		'python3 -I scripts/ci/secret_scan_report.py'
+	];
+	for (const run of walkers) {
+		assert.deepEqual(rules(historyJob({ depth: 0, run })), [], `${run} with full history`);
+		assert.deepEqual(rules(historyJob({ run })), ['history'], `${run} on the default depth`);
+		assert.deepEqual(rules(historyJob({ depth: 2, run })), ['history'], `${run} at depth 2`);
+		// Full history, then a depth-limited fetch that can move the boundary.
+		assert.deepEqual(rules(historyJob({ depth: 0, fetch: DEPTH_FETCH, run })), ['history'], `${run} beside a depth-limited fetch`);
+	}
+	const [finding] = checkWorkflow('.github/workflows/x.yml', historyJob({ run: 'git merge-base HEAD origin/main' })).filter((f) => f.rule === 'history');
+	assert.match(finding.message, /job look runs git merge-base, which reads git history, on a checkout of depth 1/);
+	assert.equal(finding.line, historyJob({ run: 'x' }).split('\n').findIndex((l) => l.includes('- run: x')) + 1);
+});
+
+test('history: steps that read no history pass at any depth', () => {
+	for (const run of ['git diff --exit-code', 'git status --porcelain', 'git rev-parse HEAD', 'git ls-files -z', 'node scripts/release/preflight.mjs environment', 'pnpm test']) {
+		assert.deepEqual(rules(historyJob({ run })), [], run);
+		assert.deepEqual(rules(historyJob({ depth: 1, fetch: DEPTH_FETCH, run })), [], `${run} beside a depth-limited fetch`);
+	}
+	// A commented-out line is not a step.
+	assert.deepEqual(rules(historyJob({ run: 'pnpm test' }) + '      # - run: git log\n'), []);
+	// No checkout, no clone to judge.
+	assert.deepEqual(historyProblems('x', ['    steps:', '      - run: git log']), []);
+});
+
+test('history: the migration-order guard needs its parent (depth 2) and may sit beside a depth-limited fetch', () => {
+	const run = 'node scripts/guards/check_migration_order.mjs';
+	assert.deepEqual(rules(historyJob({ depth: 2, fetch: DEPTH_FETCH, run })), []);
+	assert.deepEqual(rules(historyJob({ depth: 0, run })), []);
+	assert.deepEqual(rules(historyJob({ run })), ['history']);
+	assert.deepEqual(rules(historyJob({ depth: 1, run: 'pnpm check:migrations' })), ['history']);
+	// A second checkout that names no depth is a depth-1 clone over the first.
+	const twice = historyJob({ depth: 0, run: 'git log' }).replace('      - run:', `      - uses: actions/checkout@${SHA} # v6.0.2\n      - run:`);
+	assert.deepEqual(rules(twice), ['history']);
+});
+
+test('history: every script on the lists exists, and the repo workflows that read history say fetch-depth: 0', () => {
+	for (const f of ['scripts/guards/check_compliance_drift.mjs', 'scripts/test-changed.mjs', 'scripts/release/preflight.mjs', 'scripts/ci/secret_scan_report.py', 'scripts/guards/check_migration_order.mjs']) {
+		assert.ok(readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').length > 0, f);
+	}
+	assert.equal(HISTORY_SCRIPTS.length + PARENT_ONLY_SCRIPTS.length, 5);
+	const dir = new URL('../../.github/workflows/', import.meta.url);
+	const readers = [];
+	for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
+		for (const job of jobsOf(readFileSync(new URL(f, dir), 'utf8'))) {
+			assert.deepEqual(historyProblems(job.id, job.lines), [], `${f} ${job.id}`);
+			if (job.lines.some((l) => /^\s+fetch-depth:\s*0\b/.test(l))) readers.push(`${f}:${job.id}`);
+		}
+	}
+	// The inventory in docs/testing.md § Git history in CI lists exactly these.
+	assert.deepEqual(readers.sort(), ['ci.yml:changes', 'claude.yml:claude', 'compliance-drift.yml:compliance-drift', 'deploy-backend.yml:preflight', 'deploy-frontend.yml:preflight', 'secret-scan.yml:scan']);
 });
 
 test('the repo workflows pass the guard (real positive control)', () => {
