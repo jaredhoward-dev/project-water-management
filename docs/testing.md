@@ -566,7 +566,7 @@ now take their sums from `restrictedCutOver`.
 | `runoff/simulate.ts:167` (`simulateRunoff`: `forcing.rainMm[t]`, `forcing.petMm[t]`, once per land unit) | each unit's GR4J trace; a capture day takes a branch (`t === opts.captureAt`) no earlier run took |
 | `run.ts` `restrictedCutOver` (its own function since 2026-12-25, engine-audit.md V2) | the drought restriction summary's cut and days by level, per unit |
 | `run.ts:2391` | the land-cover reduction volumes per unit and class |
-| `run.ts:3606`, `run.ts:3626` | each farm's gross demand on a daily A-pan, and its demand factors |
+| `run.ts:3616`, `run.ts:3635` | each farm's gross demand on a daily A-pan, and its demand factors |
 | `network/ewrSplit.ts:144` | each unit's runoff volume for the EWR split |
 | `network/curtailment.ts:116`, `network/curtailment.ts:199` | a farm's consumptive share; the days an EWR site was not met |
 | `reserve/riverMeasures.ts:79` | the days a site's EWR failed while units were served |

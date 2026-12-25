@@ -5081,9 +5081,16 @@ key there would let any read-only principal forge any user's session.
   repository's GHCR package instead of being rebuilt (issue #987). It is not
   a cache: the build reads the `sha256` digest in
   `backend/renderer-deps/image.json`, which only a reviewed PR moves, and
-  only for the inputs that image was built from. Only `renderer-deps.yml`
-  may push the package, from `main`, with the run's own token (workflow
-  guard rule `packages`; `check:pins` holds the pin's shape). What that
+  only for the inputs that image was built from. Of the workflows on `main`, only `renderer-deps.yml`
+  may push the package, with the run's own token (workflow
+  guard rule `packages`; `check:pins` holds the pin's shape). The guard
+  constrains what is merged, no more: someone who can push a branch to this
+  repository can run a changed workflow there with `packages: write` and
+  push a tag. A build still reads only the pinned digest, and nothing
+  checks by machine that the pinned digest was built from the pinned inputs:
+  the pin PR's reviewer compares it with the `main` run's summary. A pinned
+  image that can't be read fails the build; it does not fall back to
+  building the stage. What that
   leaves, and why not ECR: [deployment.md § Reports](./deployment.md#reports),
   the prebuilt deps image.
 - **CI's dependency cache is not trusted by release builds.** Every job in

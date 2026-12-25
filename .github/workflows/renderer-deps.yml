@@ -12,7 +12,9 @@ name: Renderer deps image
 # reads the image by digest and skips the stage (the run summary gives the
 # command; docs/deployment.md § Reports).
 #
-# Who may push the package: this workflow only, on `main` only.
+# Who may push the package, of the workflows on `main`: this one only. (A
+# branch pushed to this repository can still run its own changed workflow
+# with `packages: write`; that is why a build reads a reviewed digest, below.)
 # `pnpm check:workflows` (rule `packages`) refuses `packages: write` in any
 # other workflow, any trigger here but push and workflow_dispatch, and a
 # publish job without the `refs/heads/main` condition. A pull request from a
