@@ -46,7 +46,7 @@ returns. It imports the engine by path and the example catchments from
 ```bash
 pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 316 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
-VERIFY_SHARD=2/3 pnpm test:verify                  # one of CI's 3 shards: every 3rd mutant from the 2nd (shard 1 also runs the agreement sweep)
+VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
 python3 verify/diff.py --no-examples --probes apan-daily --random 10 --dense 10 --workers 2   # a targeted run: the probes named by these substrings and a few networks
 python3 verify/diff.py --no-examples --probes apan-daily --random 12 --dense 12 --mutants "A-pan"   # a targeted self-test: only the mutants whose description contains the text
@@ -58,7 +58,7 @@ job (`--probes ''` keeps no probe).
 
 It needs Python 3.14 and the repo's `pnpm install` (for `tsx`); no database,
 no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
-3 shards.
+5 shards.
 
 **Where the time goes, and the workers.** Nearly all of it is Python: each
 case is `model.py`'s run plus `diff.compare` over every column and day
@@ -77,8 +77,11 @@ or mutants (`agreement: random 50/200 ok, 1m12s`, `mutants: 75/189 run, 75
 caught, 3m29s`), so a long run shows it is alive and where it is.
 `VERIFY_SHARD=k/K` (default `1/1`) splits the mutants K ways: shard k runs
 every K-th mutant from the k-th on the same cases, and only shard 1 runs the
-agreement sweep (its coverage check needs every case). CI's 3 shards
-together run each mutant once.
+agreement sweep (its coverage check needs every case). CI's 5 shards
+together run each mutant once. A shard's time grows with every probe and
+mutant and varies about twofold between runners, so the job gains a shard
+when the slowest nears 15 minutes of its 25-minute limit (3 until
+2026-12-25).
 
 ## What phase 1 covers
 

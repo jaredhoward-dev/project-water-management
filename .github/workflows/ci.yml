@@ -736,15 +736,20 @@ jobs:
   # catchments, the probes, 200 random and 200 dense networks (every
   # phase-2a feature in most), with its mutation self-test. Stdlib Python;
   # tsx from the pnpm install runs the engine side. Serial on one core it took
-  # about an hour (2026-10-29), nearly all of it the mutants. Now 3 shards
+  # about an hour (2026-10-29), nearly all of it the mutants. Now 5 shards
   # (VERIFY_SHARD): shard 1 runs the whole agreement sweep, and each shard
-  # every 3rd mutant; inside a shard the engine runs, the sweep and the
+  # every 5th mutant; inside a shard the engine runs, the sweep and the
   # mutants use the runner's 4 cores (VERIFY_WORKERS defaults to the cores,
   # at most 4; seeds are fixed, so neither count changes a result), with a
   # progress line per batch. The gate's `needs: verify` covers every shard.
-  # The timeout is about twice a shard's expected time.
+  # The timeout is about twice a shard's expected time: the same shard takes
+  # 10 to 20 minutes from one runner to the next, and at 3 shards a slow one
+  # passed 25 once the probes and mutants of 2026-12-25 were added. The time
+  # grows with every probe and mutant, so add a shard (here and in
+  # VERIFY_SHARD below) when the slowest nears 15 minutes; don't raise the
+  # timeout.
   verify:
-    name: Engine cross-check (Python) ${{ matrix.shard }}/3
+    name: Engine cross-check (Python) ${{ matrix.shard }}/5
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -753,7 +758,7 @@ jobs:
       # Every shard reports, so one red shard doesn't hide the others.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -781,7 +786,7 @@ jobs:
         env:
           VERIFY_TEST_RANDOM: '200'
           VERIFY_TEST_DENSE: '200'
-          VERIFY_SHARD: ${{ matrix.shard }}/3
+          VERIFY_SHARD: ${{ matrix.shard }}/5
         run: pnpm test:verify
 
   # Credential-free Terraform checks (fmt, validate, plan-only `terraform
