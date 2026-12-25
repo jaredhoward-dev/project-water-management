@@ -40,21 +40,33 @@ export interface UnitEwrMet {
 /** -0 → 0. */
 const nz = (x: number) => (x === 0 ? 0 : x);
 
+/**
+ * One unit's sums over days 0 … days − 1. Its own function with the series as
+ * parameters (tallyWindow's pattern in ./reliability.ts, engine-audit.md V1
+ * and V2): as a day loop inside the per-unit callback, reading the unit
+ * object's arrays, V8 could give a unit another unit's sums (issue #973).
+ * Don't fold it back into unitEwrMet.
+ */
+function unitEwrOver(required: ArrayLike<number>, shortfall: ArrayLike<number>, outflow: ArrayLike<number>, days: number) {
+	let req = 0;
+	let met = 0;
+	let out = 0;
+	let notMet = 0;
+	for (let t = 0; t < days; t++) {
+		const z = required[t]!;
+		const aa = shortfall[t]!;
+		req += z;
+		met += Math.max(0, z + Math.min(aa, 0));
+		out += outflow[t]!;
+		if (aa < 0) notMet++;
+	}
+	return { req, met, out, notMet };
+}
+
 /** Each unit's figures over days 0 … days − 1, in the order given. */
 export function unitEwrMet(units: readonly UnitEwrInput[], days: number): UnitEwrMet[] {
 	return units.map((u) => {
-		let req = 0;
-		let met = 0;
-		let out = 0;
-		let notMet = 0;
-		for (let t = 0; t < days; t++) {
-			const z = u.required[t]!;
-			const aa = u.shortfall[t]!;
-			req += z;
-			met += Math.max(0, z + Math.min(aa, 0));
-			out += u.outflow[t]!;
-			if (aa < 0) notMet++;
-		}
+		const { req, met, out, notMet } = unitEwrOver(u.required, u.shortfall, u.outflow, days);
 		return { nodeId: u.nodeId, name: u.name, kind: u.kind, requiredM3: nz(req), metM3: nz(Math.min(met, req)), outflowM3: nz(out), daysNotMet: notMet };
 	});
 }

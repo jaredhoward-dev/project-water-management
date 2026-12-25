@@ -3127,6 +3127,62 @@ export function checkDroughtRestriction(input: ModelInput, out: ModelOutput): st
 	return null;
 }
 
+/** One unit's Σ Z, Σ MIN(U, Z), Σ U and days short over the run, with Σ|x| for the tolerance. Its own function, the series as parameters (engine-audit.md V1, V2). */
+function unitEwrTally(Z: number[], AA: number[], U: number[], days: number) {
+	let req = 0;
+	let met = 0;
+	let out = 0;
+	let notMet = 0;
+	let abs = 0;
+	for (let t = 0; t < days; t++) {
+		const z = Z[t]!;
+		const aa = AA[t]!;
+		req += z;
+		met += Math.max(0, z + Math.min(aa, 0));
+		out += U[t]!;
+		if (aa < 0) notMet++;
+		abs += Math.abs(z) + Math.abs(U[t]!);
+	}
+	return { req, met: Math.min(met, req), out, notMet, abs };
+}
+
+/**
+ * Each unit's EWR met (summary.unitEwr, engine ≥ 1.116.0, ../network/unitEwr.ts,
+ * docs/model.md §2.11c), redone from the run's own daily columns (engine ≥
+ * 1.126.1, issue #973, engine-audit.md V2): one row per farm and water user,
+ * each under its own id and kind, whose required, met and outflow volumes and
+ * days not met are Σ Z, Σ MIN(U, Z), Σ U and the days AA < 0 of that unit's
+ * `ewr_cumulative`, `ewr_shortfall` and `outflow`. A V8 miscompile gave a
+ * unit another unit's volumes under its own id; this is what catches that in
+ * a saved run. Sums add in the same order as the code under test, so they
+ * agree to the bit on a sound run; the tolerance is float noise, 1e-9 of
+ * Σ|x|. A run saved before 1.116.0 has no unitEwr: nothing to check.
+ */
+export function checkUnitEwr(input: ModelInput, out: ModelOutput): string | null {
+	const rows = out.summary.unitEwr;
+	if (!rows) return null;
+	const get = seriesMap(out);
+	const units = input.model.nodes.filter((n) => n.kind === 'farm' || n.kind === 'user');
+	if (rows.length !== units.length) return `unit EWR lists ${rows.length} farms and water users, the model has ${units.length}`;
+	const seen = new Set<string>();
+	for (const r of rows) {
+		const w = `unit EWR ${r.nodeId}`;
+		const node = units.find((n) => n.id === r.nodeId);
+		if (!node || seen.has(r.nodeId)) return `${w}: not a farm or water user of the model, or listed twice`;
+		seen.add(r.nodeId);
+		if (r.kind !== node.kind) return `${w}: listed as kind ${r.kind}, the model has it as kind ${node.kind}`;
+		const Z = get.get(`${r.nodeId}|ewr_cumulative`);
+		const AA = get.get(`${r.nodeId}|ewr_shortfall`);
+		const U = get.get(`${r.nodeId}|outflow`);
+		if (!Z || !AA || !U) return `${w}: the run has no series to check it against`;
+		const k = unitEwrTally(Z, AA, U, out.days);
+		const close = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * k.abs + 1e-9;
+		if (!close(r.requiredM3, k.req) || !close(r.metM3, k.met) || !close(r.outflowM3, k.out) || r.daysNotMet !== k.notMet)
+			return `${w}: required / met / outflow / days not met ${r.requiredM3} / ${r.metM3} / ${r.outflowM3} / ${r.daysNotMet}, its own daily series give ${k.req} / ${k.met} / ${k.out} / ${k.notMet}`;
+	}
+	return null;
+}
+
 /** Every per-run invariant. */
 export function checkInvariants(input: ModelInput, out: ModelOutput): string | null {
 	return (
@@ -3136,6 +3192,7 @@ export function checkInvariants(input: ModelInput, out: ModelOutput): string | n
 		checkRunoffBalance(input, out) ??
 		checkTransferLimits(input, out) ??
 		checkReportTotals(input, out) ??
+		checkUnitEwr(input, out) ??
 		checkEwrAttribution(input, out) ??
 		checkGroundwater(input, out) ??
 		checkLandCover(input, out) ??

@@ -94,7 +94,8 @@ export const ERRATUM_REACH: Readonly<Record<string, Reach>> = {
 	'ER-43': 'outlook',
 	'ER-44': 'ensemble',
 	'ER-45': 'run',
-	'ER-46': 'evidence'
+	'ER-46': 'evidence',
+	'ER-47': 'run'
 };
 
 /** An erratum's reach; `run` (the widest) for one the map doesn't name, and always for a `fit` erratum. */

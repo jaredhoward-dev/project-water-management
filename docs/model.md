@@ -12762,6 +12762,16 @@ the pragmatic EWR's split (Z); a Reserve rule table's requirement at a site
 ([ui.md § EWR](./ui.md#ewr), *On the map*). New output only: no other figure
 changes. Runs before 1.116.0 have no field.
 
+**Checked on every saved run (engine ≥ 1.126.1, issue #973).** `checkUnitEwr`
+(§6 Verification, part of the `reports` self-check) redoes each unit's four
+figures from its own `ewr_cumulative`, `ewr_shortfall` and `outflow` columns.
+It was added after a V8 miscompile gave a unit another unit's volumes under
+its own id, rarely and only under JIT and memory timing ([engine-audit.md
+V2](./engine-audit.md#findings); ER-47 in
+[engine-errata.md](./engine-errata.md) flags the runs of 1.116.0 … 1.126.0).
+`unitEwrMet`'s day loop therefore lives in its own function, `unitEwrOver`,
+which takes the series as parameters. Keep it that way.
+
 ### 2.12 Allocations: modelled use vs registered volume (roadmap WP-3.10)
 
 Not part of the workbook. `compareAllocations`
@@ -15153,6 +15163,7 @@ text:
 | `checkReliability` | Engine ≥ 0.32.0 (§2.11a, in `testing/invariants.ts`): every reliability and stress ratio is in [0, 1]; each farm's volumetric reliability equals the curtailment table's I ÷ H; time-based reliability is 1 exactly when no demand day in the window fell short; the months add up to the whole; each stress class matches its ratio. `checkDoubledCropAreas` also asserts that no farm's time-based, volumetric or annual reliability rises. |
 | `checkWaterAccount` | Engine ≥ 0.32.0 (§2.11b): the account closes to 10⁻¹⁰ of Σ\|terms\| in every water year and over the run, the years add up to the run, each year opens with the last year's closing storage, and 0 ≤ EWR met ≤ required. |
 | `checkSupplyAssurance` | Engine ≥ 1.34.0 (§2.11a, issue #192), per saved run: `summary.supplyAssurance` lists every farm and water user once, with its kind; each one's Σ demand, Σ supplied, demand days, met days and ratios over the reporting window, overall and per water-year month, are those of its own `demand` and `supplied` columns; and every cell of each node's stress grid, and of the system's (every node together), is Σ supplied ÷ Σ demand of those columns; and the water account's EWR rows (each site's required, met and days not met, per water year and over the run) follow from the site's own requirement (`ewr` at the outlet, `ewr_cumulative` at a gauge, a rule-table site's `ewr_rule` where it has one) and shortfall (`ewr_shortfall`, or `ewr_charge_shortfall` for a rule-table site). Read from the output's series, not from the code that built the summary; to 10⁻⁹ of Σ\|x\| (a sound run agrees to the bit). It is the guard for [engine-audit.md V1](./engine-audit.md#findings), a V8 miscompile that gave a node another node's sums under its own id. |
+| `checkUnitEwr` | Engine ≥ 1.126.1 (§2.11c, issue #973, engine-audit.md V2), per saved run, under the `reports` id: `summary.unitEwr` lists every farm and water user once, with its kind; each one's required, met and outflow volumes and days not met are Σ Z, Σ MIN(U, Z), Σ U and the days AA < 0 of its own `ewr_cumulative`, `ewr_shortfall` and `outflow` columns (float noise: 1e-9 of Σ\|x\|). It catches a unit carrying another unit's volumes under its own id, as a V8 miscompile left it. A run saved before 1.116.0 has no `unitEwr`: nothing to check. |
 | `checkAll` | `runModel`, all of the above, and determinism (a second run is identical). |
 
 **An independent cross-check (`verify/`, [verify/README.md](../verify/README.md)).**
