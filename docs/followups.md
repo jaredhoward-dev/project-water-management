@@ -3186,14 +3186,17 @@ Still open:
   Network rings it. Durable fix: a dashed line layer in `mapStyle.ts` keyed on
   a `marker` property `overlayData` passes from `zoneFills`. Trigger: a
   hydrologist reading the map alone (the key closed) misses a borrowed unit.
-- **The fit's refusal doesn't point at a row.** Parameters from shows
-  `locationFitPlan`'s refusal (a borrowing cycle, a location left with no
-  unit draining through it) above the table, naming the locations but not
-  which units' choices to change. Durable fix: the engine's plan returns the
-  units involved (the borrowed units of the locations on the cycle, or of the
-  emptied group) beside the message, and the table marks those rows
-  `aria-invalid`. Trigger: a catchment with more than a handful of borrowed
-  units, where finding the culprits by hand is slow.
+- ✅ **The fit's refusal points at its rows** (2026-12-25). `locationFitPlan`
+  throws a `FitPlanRefusal` (an `Error` with the same message) carrying which
+  refusal it is, its locations and `unitIds`: on a borrowing cycle, for each
+  location on it the units the next one borrows that drain to it; for a
+  location left with no unit, or none draining through it, the units of its
+  own zone borrowed elsewhere. Parameters from marks those rows (the select
+  `aria-invalid`, described by the refusal, with a line in words under it),
+  the refusal counts them and a button in it opens the fold and focuses the
+  first (`unitParams.ts` `unitParamsPlanRefusal`, `UnitParamsTable.svelte`).
+  No model output changed, so no engine version bump. The button's focus
+  move has no test (server-rendered component tests only).
 
 ## Verification
 
