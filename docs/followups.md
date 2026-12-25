@@ -3513,7 +3513,11 @@ Still open:
       catchment's station, a station that is the catchment gauge, a
       gauge MAP (rule 2) or a reference gauge (§2.4h: both read a period's
       series days, which no case yet tells from the fallback) or a
-      scenario op. Open beside it: `model.py` applies a
+      scenario op. CI's sweep then found the run window two days long on
+      dense seed 144 (`model.py` let the gauge's readings inside a period
+      hold it; the engine follows §2.1): fixed in `model.py`, with two
+      probes, three mutants and the seed as a named regression, and §2.4e
+      now says what holds the window. Open beside it: `model.py` applies a
       `unitRain.gaugeMapMm` without `gaugeMapSource`, which `runModel`
       ignores with a warning (an input the API refuses; `unsupported()`
       should name it). The harness's structural checks (named

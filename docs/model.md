@@ -2372,7 +2372,12 @@ the days inside the period are left to the period's series.
 
 **The run window** extends to the alternative series' first and last day
 inside a period, so a gauge that runs past the primary record drives the
-run over the period.
+run over the period. Only rain the run can use holds the window (§2.1):
+the primary series' readings inside a period are never used, so they don't
+(a primary record that ends inside a period, past the alternative series,
+CHIRPS and the forecast, leaves the run ending on the last of those); nor
+do the alternative series' days outside its periods, or a value below 0 in
+it.
 
 **Output.** `summary.rainSource` (null without periods) lists each period
 with its factors applied (calendar months), their origin (fixed with

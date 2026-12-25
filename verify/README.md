@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 328 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 331 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -84,7 +84,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-328 mutants, each running the cases in order until its first disagreement
+331 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -667,7 +667,7 @@ of a seed is unchanged), with probes and mutants:
   accumulation window overlapping one is dropped; the run window extends
   to the alternative series' first and last day inside a period; a unit's
   own gauge and a rainfall station are checked without the periods. Probes `rain-source-periods` and
-  `rain-source-periods-ends-before`; 12 mutants; coverage counts
+  `rain-source-periods-ends-before`; 15 mutants; coverage counts
   `rain_source_periods`, `rain_source_series_days` and
   `rain_source_gap_days`. **Still refused, by name**
   (`rain_source_unsupported`): a fitted period (`'fit'`), a named
@@ -683,9 +683,10 @@ of a seed is unchanged), with probes and mutants:
   MAP (rule 2) or reference gauge (both read a period's series days as
   gauge rain: written, but the cases could not tell it from the fallback,
   so it is out until a probe with a unit's own CHIRPS shows it), a scenario
-  op or unreliable periods on the alternative gauge. No mutant yet for
-  "inside a period" in the run window rule (an alternative series running
-  past its periods; no case has one outside the record).
+  op or unreliable periods on the alternative gauge. The run window
+  under a period has probes of its own, `rain-source-window-alt-past-period`
+  and `rain-source-window-gauge-past-alt`, and three more mutants (§
+  Findings).
 
 ## Phase 2b (not covered yet)
 
@@ -759,11 +760,11 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (328
-mutants; phase 2b's 103 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (331
+mutants; phase 2b's 106 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
 land cover's 9, development during a run's 19, drought restrictions' 27,
-CHIRPS fit ranges' 21 and rain-source periods' 12). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+CHIRPS fit ranges' 21 and rain-source periods' 15). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the
@@ -1221,10 +1222,31 @@ warning, and `model.py` applied rule 2. That is an input the API refuses
 (a gauge MAP needs its source), not a §2.4e point; the probe no longer
 sets a gauge MAP (periods beside one are out of scope for now). `model.py` still runs such a setting where the engine drops it,
 and `unsupported()` doesn't refuse it (not fixed here; the generator
-always sets the source). Not settled here, so still refused or not
-probed: what a run does with a period list the API would refuse, and
-whether a negative value at the alternative series' first or last day
-inside a period moves the run window (`model.py` counts any finite value).
+always sets the source). Not settled here, so still refused: what a run
+does with a period list the API would refuse.
+
+**The run window under a period** (a harness bug, found by CI's dense seed
+144 on 2026-12-25, the first of 536 cases to reach it; seeds 1–12 had been
+too thin): `model.py` ended the run on 27 May 2006, the engine on 25 May.
+The gauge's record ends on 27 May inside a period that runs to 30 July; the
+alternative series ended in November 2005 and the forecast on 25 May, so
+the last two days hold only gauge readings the period never uses. §2.1
+ends the run on the last day with rain the model can use, and §2.4e says
+the primary reading inside a period is never used, so the engine is right:
+`model.py` had kept counting the gauge's days inside a period for the
+window. Fixed in `model.py`; the same reading of §2.1 settles the point
+left open above (a value below 0 in the alternative series, no reading,
+doesn't hold the window either), and the engine's output on the two new
+probes agrees: `rain-source-window-alt-past-period` ends on 31 July 2015,
+the alternative series' last day inside the period, not its last day
+(10 August), and `rain-source-window-gauge-past-alt` on 9 August, before
+the series' −1 mm on the 10th and the gauge's readings to 30 September.
+Both are now written into §2.4e. Three mutants (the window following the
+alternative series outside its periods, the gauge's readings inside a
+period, a negative value of the alternative series) are each caught, and
+the seed is a named regression (`regress-dense-144`). After the fix the
+four rain-source probes, random and dense seeds 1–60 and the two named
+regressions (126 cases) agree on every column.
 
 `unsupported()` did not name `settings.gapRain` (§2.4b *Gap-filling
 product*), which `model.py` doesn't model, so an input with it would have

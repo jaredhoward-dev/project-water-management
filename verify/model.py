@@ -704,15 +704,18 @@ def prepare_rain(settings: dict, series: dict) -> dict:
             if v is not None and not any(a <= water_year(h.start + i) <= b for a, b in ranges)
         )
 
-    # §2.1: the run follows the rain record: the first (last) day with a
-    # catchment reading (set aside or not), CHIRPS or forecast rain.
+    # §2.1: the run follows the rain record: the first (last) day with rain
+    # the model can use: a catchment reading (set aside or not), CHIRPS or
+    # forecast rain. §2.4e: the gauge's reading inside a rain-source period
+    # is never used, so it doesn't hold the window (dense seed 144).
     cands = []
     for s in (c, h, fc):
-        firsts = [s.start + i for i, v in enumerate(s.values) if v is not None and math.isfinite(v)]
+        firsts = [s.start + i for i, v in enumerate(s.values) if v is not None and math.isfinite(v) and not (s is c and (s.start + i) in replaced)]
         if firsts:
             cands.append((firsts[0], firsts[-1]))
-    # §2.4e: the window extends to the alternative series' first and last day inside a period.
-    inside = [alt.start + i for i, v in enumerate(alt.values) if (alt.start + i) in replaced and v is not None and math.isfinite(v)]
+    # §2.4e: the window extends to the alternative series' first and last reading inside a period (a value below 0
+    # is no reading of it).
+    inside = [alt.start + i for i, v in enumerate(alt.values) if (alt.start + i) in replaced and v is not None and math.isfinite(v) and v >= 0]
     if inside:
         cands.append((inside[0], inside[-1]))
     first = min(a for a, _ in cands) if cands else None

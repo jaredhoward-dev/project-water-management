@@ -279,6 +279,9 @@ REGRESSIONS: list[tuple[str, int, str]] = [
     # § Verification): the engine summed the year's use again and found 2.4e-9 m³ "left" of a volume
     # the run's own room column had at 0.
     ("dense", 3021, "limitBound after the year's volume is used up to the last bit"),
+    # The run window ended two days late (docs/model.md §2.1, §2.4e): the gauge's last readings fall inside a
+    # rain-source period, past the alternative series and the forecast, and verify/model.py let them hold the window.
+    ("dense", 144, "the run window under a rain-source period the gauge runs past the alternative series in"),
 ]
 
 
