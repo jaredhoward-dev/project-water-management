@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 293 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 309 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/3 pnpm test:verify                  # one of CI's 3 shards: every 3rd mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -64,7 +64,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-293 mutants, each running the cases in order until its first disagreement
+309 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -601,6 +601,30 @@ of a seed is unchanged), with probes and mutants:
   had run a `dams` rule with an empty or repeated `damNodeIds` (the
   generator draws both) where the engine applies no rule; no engine change.
 
+- **CHIRPS fit ranges** (§2.4b *Fit period and per-range factors*, engine ≥
+  0.29.0; `generate.py` `add_chirps_fit_ranges`, 30 % of the random networks
+  with CHIRPS and 70 % of the dense ones: 43 and 105 of seeds 1–200; `model.py` `fit_ranges`, `fit_range_of_year`, `fit_chirps_factors`
+  and `ChirpsFactors`): with `settings.chirpsFitPeriod` a list, one set of
+  factors per range, fitted only on its water years, with the same days and
+  years left out, minimum sample and clamp as the whole-record fit; a month
+  short in its range takes the range's pooled factor, and a range too short
+  for that the month's factor over all the listed ranges together; a year
+  no range holds is in no fit, and its gaps take the nearer range's factors
+  (the later on a tie, the first or last outside them); the accumulation
+  check, a unit's CHIRPS without a MAP (§2.4h) and the `chirps_factor` and
+  `rain_chirps_corrected` columns read the day's own range; a range that
+  breaks the rules (backwards or fractional years, no reason, a year shared
+  with a range listed before it) ignored on its own, and a list with none
+  left fitted over the whole record. Probes `chirps-fit-ranges-nearest`,
+  `-record`, `-record-pooled`, `-short`, `-off-record`, `-accumulation`
+  and eight `-invalid-*`; 14 mutants. What §2.4b left open (how near a range is, what
+  "the factor over all the listed ranges" is when that fit is short too,
+  which factors the accumulation check reads, and what a run does with a
+  list the API would refuse) was settled from `runModel` and written into
+  §2.4b; no engine change. Coverage counts
+  `chirps_fit_ranges`, `chirps_fit_range_pooled_months`,
+  `chirps_fit_range_record_months` and `chirps_fit_outside_range_days`.
+
 ## Phase 2b (not covered yet)
 
 `model.unsupported()` names each of these, and the generator never produces
@@ -621,7 +645,7 @@ docs/followups.md § Verification ("`verify/` phase 2b").
   restriction with its EWR trigger (§2.9g; the project's rule is covered,
   § What phase 2b covers so far);
 - rain-source periods (§2.4e), the areal rainfall correction (§2.4g),
-  CHIRPS fit ranges (§2.4b), the CHIRPS quantile
+  the CHIRPS quantile
   map (CR-23), keep-dry periods and the keep-dry guard, listed and kept
   accumulations, non-default data-quality limits (§2.10a) and the
   outlook-only settings.
@@ -668,10 +692,11 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (293
-mutants; phase 2b's 70 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (309
+mutants; phase 2b's 84 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
-land cover's 9, development during a run's 19 and drought restrictions' 27). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+land cover's 9, development during a run's 19, drought restrictions' 27 and
+CHIRPS fit ranges' 14). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the
@@ -1052,3 +1077,33 @@ networks:
   the engine's 39.3 m³, after the rule's 349.5 m³ out) and the unit used
   25 851 m³ of a 25 805 m³ volume. Fixed in `model.py`; probe
   `transfer-out-of-catchment-cap-river` and a mutant. No engine change.
+
+CHIRPS fit ranges, 2026-12-25 (engine 1.126.0; § What phase 2b covers so
+far): the 14 `chirps-fit-ranges-*` probes, 12 random and 12 dense networks
+(seeds 1–12) and 40 of each from seed 1000 (41 of those 80 with listed
+ranges) agree on every compared column. No engine behaviour departs from
+§2.4b. What §2.4b left open, each settled from `runModel`'s output and now
+written into it:
+
+- **How near a range is** to a year outside it: years to the range's
+  nearest end, the later range on a tie, whatever the order of the list
+  (probe `chirps-fit-ranges-nearest`).
+- **"The factor for that month over all the listed ranges together"** when
+  that fit is short too: the all-ranges fit's own month factor with its 90
+  days and 50 mm, else its pooled factor, else none (probes `-record`,
+  `-record-pooled`, `-short`, `-off-record`: a range no year of the record
+  falls in still fills the years nearest to it, with those factors).
+- **The accumulation check** (§2.4d) reads CHIRPS × the day's own range's
+  factors (probe `-accumulation`: a 50 mm reading that is an accumulation
+  at its range's 3 × and would not be at the whole record's 1.8 ×).
+- **A list the API would refuse** (api.md: a `400`) handed straight to a
+  run: `model.py` first refused the run, and the engine ran all four
+  probes. It ignores a bad range on its own with a warning (years backwards
+  or fractional, a reason of nothing or spaces, a year shared with a range
+  listed before it, so the first listed of two overlapping ranges is used)
+  and, with none left, fits the whole record (the eight `-invalid-*`
+  probes).
+
+The random networks draw only usable lists. A unit's own gauge and a
+rainfall station run their §2.4c–d checks with the same setting; no probe
+pins that on its own (the dense networks reach it).
