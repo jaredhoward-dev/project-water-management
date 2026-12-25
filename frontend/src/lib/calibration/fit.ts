@@ -67,6 +67,27 @@ export const BOUNDS_LABEL: Record<FitBounds, string> = {
 	prior: 'Regional prior (p10–p90)'
 };
 
+/**
+ * A fit record's bounds in words, as its "Bounds" row says them (Where the parameters came from, and run
+ * comparison's Fit and validation): one wording for both, and every value named, so a new box fails the
+ * typecheck here instead of reading as "wide" (a fit held to the regional prior's box once did in comparison).
+ * A value this build doesn't know (a record a later engine wrote) is shown as stored.
+ */
+export function fitBoundsText(b: FitBounds): string {
+	switch (b) {
+		case 'wide':
+			return 'wide';
+		case 'typical':
+			return 'typical (Perrin et al. 80 %)';
+		case 'prior':
+			return 'the regional prior’s p10–p90';
+		default: {
+			const unknown: never = b;
+			return String(unknown);
+		}
+	}
+}
+
 /** The hint shown under the "Bounds" select. */
 export const boundsHint = (b: CalibrationBounds): string =>
 	b === 'typical'

@@ -362,7 +362,8 @@ bottom:
    by side: the fit (model, time, objective, seed; the time day first in UTC, "GR4J fit of 24 Sep 2026
    10:05 UTC", as the run's own provenance says it: the engine's `describeFitRecord` takes the stored
    `fittedAt` and the screen's formatter, `fittedAtText`, issue #521), the bounds it searched
-   (wide or typical, model.md §2.10b), its in-sample score, its split-sample,
+   (wide, typical or the regional prior's p10–p90 box, in the words the run's own fit record
+   uses, `fitBoundsText`; model.md §2.10b), its in-sample score, its split-sample,
    wet-year and independent-record scores ("not run" when that test wasn't),
    whether (and what) the WR2012 MAR penalty pulled towards, whether the
    parameters were edited since the fit, and whether that run's own forcing
