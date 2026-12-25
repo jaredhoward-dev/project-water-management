@@ -3189,9 +3189,10 @@ Still open:
 - ✅ **The fit's refusal points at its rows** (2026-12-25). `locationFitPlan`
   throws a `FitPlanRefusal` (an `Error` with the same message) carrying which
   refusal it is, its locations and `unitIds`: on a borrowing cycle, for each
-  location on it the units the next one borrows that drain to it; for a
-  location left with no unit, or none draining through it, the units of its
-  own zone borrowed elsewhere. Parameters from marks those rows (the select
+  location on it that waits for the next only because of borrowing, the
+  units the next one borrows that drain to it (never none); for a location
+  left with no unit, or none draining through it, the units of its own zone
+  borrowed elsewhere. Parameters from marks those rows (the select
   `aria-invalid`, described by the refusal, with a line in words under it),
   the refusal counts them and a button in it opens the fold and focuses the
   first (`unitParams.ts` `unitParamsPlanRefusal`, `UnitParamsTable.svelte`).
