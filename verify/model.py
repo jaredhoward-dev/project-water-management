@@ -481,12 +481,36 @@ def _iso_day(v):
         return None
 
 
+RAIN_SOURCE_MAX = 100
+RAIN_SOURCE_KEYS = ("start", "end", "series", "factors", "provenance", "fitReference", "fallback", "gaugeInChirps", "quantileMap", "reason")
+RAIN_SOURCE_PROVENANCE_KEYS = ("source", "fittedFrom", "fittedTo", "method")
+
+
+def rain_source_provenance_ok(pv) -> bool:
+    """A fixed-factor period's provenance as api.md states it: exactly
+    { source, fittedFrom, fittedTo, method }, source and method of 1–200
+    characters, the dates YYYY-MM-DD with from ≤ to. api.md doesn't say
+    whether an extra key or surrounding spaces are refused, so verify/
+    takes neither (refused here, not compared)."""
+    if not isinstance(pv, dict) or sorted(pv) != sorted(RAIN_SOURCE_PROVENANCE_KEYS):
+        return False
+    for k in ("source", "method"):
+        v = pv[k]
+        if not isinstance(v, str) or not 1 <= len(v) <= 200 or v != v.strip():
+            return False
+    a, b = _iso_day(pv["fittedFrom"]), _iso_day(pv["fittedTo"])
+    return a is not None and b is not None and a <= b
+
+
 def rain_source_unsupported(doc: dict) -> list[str]:
     """What an input's rain-source periods (§2.4e) use beyond the part
     verify/ models: fixed factors on the alternative series, its gaps going
     to CHIRPS × the §2.4b factors, then the forecast. A fitted period, a
     named reanalysis fallback, the quantile map, a gauge that reports to
-    CHIRPS (which needs a named fallback), a list the API would refuse, and
+    CHIRPS (which needs a named fallback), a list the API would refuse
+    (api.md: over 100 periods, an unknown key, a provenance that isn't its
+    four valid fields, a `fitReference`, `fallback` or `quantileMap` key
+    there at all, null included, a `gaugeInChirps` that isn't a boolean), and
     periods beside the catchment's station, §2.4h's gauge MAP (rule 2) or
     reference gauge, a scenario op or unreliable periods on the alternative
     gauge are refused by name."""
@@ -495,28 +519,38 @@ def rain_source_unsupported(doc: dict) -> list[str]:
     out = []
     if not isinstance(raw, list):
         return ["rain-source periods the API would refuse"]
+    # api.md (settings.rainSource): a list of 0–100 periods, each with only the keys below; a key that is there
+    # counts whatever its value (null too), since "absent" is the only other form the API documents.
+    if len(raw) > RAIN_SOURCE_MAX:
+        out.append("rain-source periods the API would refuse (more than 100)")
     spans = []
     for p in raw:
         if not isinstance(p, dict):
             out.append("rain-source periods the API would refuse")
             continue
-        if p.get("factors") == "fit" or p.get("fitReference") is not None:
+        if any(k not in RAIN_SOURCE_KEYS for k in p):
+            out.append("rain-source periods the API would refuse (an unknown key)")
+        if p.get("factors") == "fit" or "fitReference" in p:
             out.append("rain-source periods with fitted factors ('fit')")
-        if p.get("fallback") is not None:
+        if "fallback" in p:
             out.append("rain-source periods with a named reanalysis fallback")
-        if p.get("quantileMap") is not None:
+        if "quantileMap" in p:
             out.append("rain-source periods with a quantile map")
-        if p.get("gaugeInChirps"):
+        if "gaugeInChirps" in p and not isinstance(p["gaugeInChirps"], bool):
+            out.append("rain-source periods the API would refuse (gaugeInChirps not a boolean)")
+        elif p.get("gaugeInChirps"):
             out.append("rain-source periods whose gauge reports to CHIRPS")
         f = p.get("factors")
         a, b = _iso_day(p.get("start")), _iso_day(p.get("end"))
         reason = p.get("reason")
+        if f != "fit" and not rain_source_provenance_ok(p.get("provenance")):
+            out.append("rain-source periods the API would refuse (provenance)")
         ok = (
             p.get("series") == RAIN_SOURCE_SERIES
             and a is not None and b is not None and a <= b
             and isinstance(reason, str) and 1 <= len(reason.strip()) <= 500
             and (f == "fit" or (
-                isinstance(f, list) and len(f) == 12 and isinstance(p.get("provenance"), dict)
+                isinstance(f, list) and len(f) == 12
                 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and FACTOR_MIN <= x <= FACTOR_MAX for x in f)
             ))
             and not any(a <= b2 and a2 <= b for a2, b2 in spans)
