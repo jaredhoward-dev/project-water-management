@@ -578,7 +578,7 @@ now take their sums from `restrictedCutOver`.
 | `calibrate/priorTarget.ts:91` | the area-weighted mean rain of a calibration location's units |
 | `network/yield.ts:172`, `network/yield.ts:353`, `network/yield.ts:379` | a dam's demand by month, failure days and inflow in the yield search |
 
-Line numbers are as of engine 1.126.1 (`run.ts`'s as of 2026-12-25). `simulateRunoff`'s loop stressed
+Line numbers are as of engine 1.126.2 (`run.ts`'s as of 2026-12-25). `simulateRunoff`'s loop stressed
 alone (600 rounds a flag) never went wrong, and in 2 880 stressed full runs
 nothing but `summary.unitEwr` differed.
 
