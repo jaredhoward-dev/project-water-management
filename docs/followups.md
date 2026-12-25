@@ -3393,13 +3393,26 @@ Still open:
       user's fixed restriction % and a new dam's first filling; the
       scenario-only EWR trigger and snapshot resumes stay out), agreeing
       with `runModel`; the points the docs left open written into §2.7i.
+      **Done (2026-12-25, engine 1.126.0):** CHIRPS fit ranges (§2.4b
+      *Fit period and per-range factors*): one set of factors per listed
+      range, the range's pooled factor then the fit over all the ranges
+      together for a short month, years outside every range in no fit and
+      filled from the nearer range; in 43 of 200 random networks and 105
+      of 200 dense ones, with 14 probes and 14 mutants, agreeing with
+      `runModel` (no engine change). The points the docs left open (how
+      near a range is, the all-ranges factor when that fit is short too,
+      the accumulation check reading the day's own range, and a run
+      ignoring a range the API would refuse, the whole record when none is
+      left) were settled from its outputs and written into §2.4b.
+      `unsupported()` does not refuse `settings.gapRain`, so an input that
+      uses it is not skipped: check it when the next slice is taken.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
       (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
-      areal correction (§2.4g), CHIRPS fit ranges (§2.4b), the CHIRPS
+      areal correction (§2.4g), the CHIRPS
       quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d), the
       non-default data-quality limits (§2.10a), scenario ops other than
       `climate.delta`, the outlook-only settings and the pinned factors.
-      Suggested next slice: rain-source periods and CHIRPS fit ranges. **Trigger:** the
+      Suggested next slice: rain-source periods. **Trigger:** the
       next engine change to any of these features (its PR adds that feature
       to `verify/` first, so the change lands against an independent
       reading), #258 merging (drought restrictions), or before the first
