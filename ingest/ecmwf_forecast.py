@@ -150,11 +150,14 @@ CHUNKS = (1, 1, 55, 62)
 MAX_DAILY_MM = 2000.0
 # Float slack on top of the packing's quanta when a day falls (mm).
 ROUND_OFF_SLACK_MM = 1e-4
-# A run starts a step only with this much of the Lambda's time left (51
-# requests at one a second, plus decoding, about 120 s, and one request that
-# hangs for the client's whole timeout, 120 s more: polite.py, "The time
-# bound"), and finishes an issue (the statistics and ~1,500 chunk writes) only
-# with FINISH_RESERVE_S left.
+# A run starts a step only with this much of the Lambda's time left: 51
+# requests at one a second, plus decoding, about 120 s, and one request's
+# timeout, 120 s more, so a step that starts normally ends. That is a
+# planning number, not the safety: the client itself starts no request, a
+# mid-step one and the other copy's included, with under one timeout plus
+# polite.MIN_FINISH_S left (polite.py, "The time bound"), and the step then
+# ends as RetryLater with the steps already saved. An issue is finished (the
+# statistics and ~1,500 chunk writes) only with FINISH_RESERVE_S left.
 STEP_RESERVE_S = 240.0
 FINISH_RESERVE_S = 300.0
 # The members a live issue must have in every step; fixtures have fewer.
@@ -838,11 +841,12 @@ def handle(event, context=None, *, mirror, live: bool, opener=None, metrics, tod
         kw["sleep"] = sleep
     if clock is not None:
         kw["clock"] = clock
-    # A retry is waited out only while the wait and one more request still
-    # leave a step's reserve (polite.py, "The time bound"), which itself holds
-    # one more request, to the next copy (Source turns to it at once,
-    # unasked): a copy that hangs ends the run as RetryLater, never as a
-    # Lambda timeout holding the lease.
+    # The client's budget (polite.py, "The time bound"): a retry is waited out
+    # only while the wait and one more request still leave a step's reserve,
+    # and no request starts, to the next copy included (Source turns to it at
+    # once, unasked), with under one timeout plus MIN_FINISH_S left. A copy
+    # that hangs ends the run as RetryLater, never as a Lambda timeout
+    # holding the lease.
     client = polite.PoliteClient(contact=contact, min_interval=1.0 if live else 0.0, budget=polite.Budget(context, STEP_RESERVE_S), **kw)
     out = Outcome()
 

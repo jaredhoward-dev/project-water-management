@@ -704,8 +704,8 @@ class DailyRunWaits(unittest.TestCase):
         self.assertGreater(len(self.sleeps), 10)
 
     def test_a_turn_that_comes_late_reads_the_listing_and_leaves_the_month_for_tomorrow(self):
-        # Slot freed at ~720 s: under DOWNLOAD_RESERVE_S left, so no download starts, but the run isn't lost.
-        self.held(until=self.START + 720)
+        # Slot freed at ~700 s: under DOWNLOAD_RESERVE_S left, so no download starts, but the run isn't lost.
+        self.held(until=self.START + 700)
         out = self.run_daily()
         self.assertNotIn("busy", out)
         self.assertEqual(out["listing"], "read")

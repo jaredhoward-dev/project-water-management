@@ -107,8 +107,11 @@ PRODUCTS = ("rnl", "sat")
 #: The time a daily run keeps for its own work: it stops waiting for CHC's
 #: slot this long before its deadline (lease.hold_host_waiting). Most days the
 #: work is one conditional request for the listing (a 304) and a state write,
-#: seconds; 120 s leaves room for S3's round trips. The rest of Lambda's 900 s
-#: (infra/ingest.tf ingest_timeout_s) is spent waiting, ~760 s, which outlasts
+#: seconds, but it can hang for the client's whole 120 s timeout, and the
+#: client starts no request with under that plus polite.MIN_FINISH_S left
+#: (150 s; polite.py, "The time bound"): 180 s holds it, a 15 s look at the
+#: slot and S3's round trips (test_time_bounds.py). The rest of Lambda's 900 s
+#: (infra/ingest.tf ingest_timeout_s) is spent waiting, ~720 s, which outlasts
 #: one per-feed CHIRPS fetch (524, 660 and 707 s back to back on 2026-11-01;
 #: backend/src/feeds/hostSlot.ts HOST_SLOT_PASS_WORK_MS says the same for the
 #: fetcher's passes), and the reservation keeps the next fetch from taking the
@@ -118,7 +121,7 @@ PRODUCTS = ("rnl", "sat")
 #: most on the one day a month that has a file to fetch. A fetch that took
 #: the slot just before the run started (up to ~885 s) can still outlast the
 #: wait: that day's run is then busy and the next one catches up.
-DAILY_RUN_WORK_S = 120.0
+DAILY_RUN_WORK_S = 180.0
 MODES = ("monthly", "backfill")
 _MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 

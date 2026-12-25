@@ -42,14 +42,20 @@
 - **The time bound (one rule, every product).** No attempt may start unless
   the invocation can outlast it and still end cleanly: an attempt can hang
   for one `timeout`, and the job then needs time to write what it fetched
-  and release its lease. Two halves keep that true:
+  and release its lease. Three checks keep that true:
   1. *Every retry*, whatever caused it (429/503, a short body, a connection
      that can't be opened), asks `may_retry` for the wait **plus one request
      `timeout`**. A host that answered a 429 or cut a body short can hang on
      the next attempt as well, so the wait alone is not what a retry costs.
-  2. *The first attempt* is the job's to gate (`Budget.allows(0)`: at least
-     `reserve_s` left), so a job's reserve must hold one `timeout` plus
-     `MIN_FINISH_S`. A client given its `budget` refuses to be built with a
+  2. *No request starts*, a first attempt included, with under one `timeout`
+     plus `MIN_FINISH_S` left (`Budget.fits`): `get` raises `RetryLater`
+     without asking. This is the floor under whatever a job asks between its
+     own gates (each request of an ECMWF step, the other copy's, the CDS
+     result download; cdsjob.LiveCds._call keeps the same floor for the CDS
+     API's 60 s calls).
+  3. *The job's own gate comes first* (`Budget.allows(0)`: at least
+     `reserve_s` left, a clean stop), so a job's reserve must hold one
+     `timeout` plus `MIN_FINISH_S`. A client given its `budget` refuses to be built with a
      smaller reserve (`ValueError`), and test_time_bounds.py checks every
      product's numbers against infra/ingest.tf's Lambda timeout.
   A job that runs in the Lambda gives its client its `budget`; without one
@@ -188,6 +194,14 @@ class Budget:
         left = self.remaining_s()
         return left is None or left - wait_s >= self.reserve_s
 
+    def fits(self, attempt_s: float) -> bool:
+        """Whether one request that can hang for `attempt_s` may start now:
+        the time left holds it and MIN_FINISH_S. Lower than any reserve
+        (least_reserve), so a job's own gate stops it first; this is the
+        floor under every request a job makes between its gates."""
+        left = self.remaining_s()
+        return left is None or left >= attempt_s + MIN_FINISH_S
+
 
 class HttpError(Exception):
     def __init__(self, url: str, status: int):
@@ -320,6 +334,10 @@ class PoliteClient:
             headers["If-None-Match"] = etag
         if last_modified:
             headers["If-Modified-Since"] = last_modified
+        # The time bound's floor: no request, a first attempt included, starts
+        # without room to hang for one timeout and still end cleanly.
+        if self.budget is not None and not self.budget.fits(self.timeout):
+            raise RetryLater(f"{url} was not asked: under {self.timeout + MIN_FINISH_S:.0f} s of this invocation is left, and a request can hang for {self.timeout:.0f} s")
         attempt = 0
         while True:
             self._pace()

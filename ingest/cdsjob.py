@@ -182,6 +182,10 @@ def write_state(mirror, product: str, st: dict) -> None:
 # --- the CDS client ------------------------------------------------------------------------
 
 
+#: The CDS API session's timeout, per call (ecmwf-datastores-client's `timeout`).
+CDS_TIMEOUT_S = 60
+
+
 class LiveCds:
     """The CDS through ecmwf-datastores-client, with our User-Agent, no
     client-side retry loop, at most one call a second, and a 401/403 raised as
@@ -200,10 +204,11 @@ class LiveCds:
                 kw["headers"] = {**(kw.get("headers") or {}), "User-Agent": ua}
                 return super().request(method, url, **kw)
 
-        self.client = Client(url=url, key=key, progress=False, maximum_tries=1, retry_after=1, sleep_max=1, timeout=60, session=_Session())
+        self.client = Client(url=url, key=key, progress=False, maximum_tries=1, retry_after=1, sleep_max=1, timeout=CDS_TIMEOUT_S, session=_Session())
         # `budget` (the run's Budget): the result download waits out a 429/503, a short body or a host it
         # can't reach only while the wait and one more request still leave the reserve (polite.py, "The time bound").
         self.http = http or polite.PoliteClient(contact=contact, budget=budget)
+        self.budget = budget
         self.sleep = sleep
         self.clock = clock
         self.request_month = request_month
@@ -212,6 +217,11 @@ class LiveCds:
     def _call(self, what: str, fn):
         import requests
 
+        # The time bound (polite.py): no call to the CDS API starts without
+        # room to hang for its whole timeout and still end cleanly. Every
+        # call goes through here (test_time_bounds.py reads the source).
+        if self.budget is not None and not self.budget.fits(CDS_TIMEOUT_S):
+            raise polite.RetryLater(f"{CDS_URL} ({what}) was not asked: under {CDS_TIMEOUT_S + polite.MIN_FINISH_S:.0f} s of this invocation is left, and a call can hang for {CDS_TIMEOUT_S} s")
         if self._last is not None and (wait := self._last + 1.0 - self.clock()) > 0:
             self.sleep(wait)
         self._last = self.clock()
@@ -254,6 +264,7 @@ class LiveCds:
         results = self._call("results", lambda: self.client.get_results(request_id))
         if isinstance(results, KeyError):
             raise CdsError(f"request {request_id} has no results (404)")
+        # get_results may have taken its whole timeout: the client looks at the time left again before the download starts.
         res = self.http.get(results.location, dest=dest)
         if res.size is not None and res.size != results.content_length:
             raise CdsError(f"request {request_id}: downloaded {res.size} bytes of {results.content_length}")

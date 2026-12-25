@@ -116,6 +116,12 @@ class EveryProductsNumbers(unittest.TestCase):
                 with self.subTest(module=stem):
                     self.assertNotIn("may_retry", src)
 
+    def test_a_daily_chirps_run_keeps_time_for_its_listing_request(self):
+        # It stops waiting for CHC's slot DAILY_RUN_WORK_S before its deadline, one look (15 s) late at worst.
+        import lease
+
+        self.assertGreaterEqual(lambda_handler.DAILY_RUN_WORK_S - lease.HOST_SLOT_POLL_S, polite.least_reserve(TIMEOUT))
+
     def test_the_lambdas_timeout_is_read_from_infra(self):
         self.assertGreaterEqual(lambda_timeout_s(), 2 * polite.least_reserve(TIMEOUT))
 
@@ -308,6 +314,238 @@ class ImergNearTheDeadline(unittest.TestCase):
                 event = {"product": product, "mode": "recent" if product == "imerg_late" else "update"}
                 out = lambda_handler.handler(event, Deadline(t, reserve - 1), opener=fake, metrics=cloudwatch.LocalSink(), today=lambda: TODAY, clock=t.clock, sleep=t.sleep)
                 self.assertEqual((out["stopped"], fake.subsets), ("deadline", 0))
+
+
+class EcmwfNearTheDeadline(unittest.TestCase):
+    """Every ECMWF request is gated, the other copy's and a mid-step one
+    included: before, Source.get asked the second copy with no look at the
+    time left, and a step's requests were gated once, at its start."""
+
+    ISSUE_DAY = dt.date(2026, 10, 27)
+
+    def setUp(self):
+        import zarrstore
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.mirror = zarrstore.LocalMirror(Path(self.tmp.name) / "mirror")
+
+    def go(self, t: FakeTime, ctx: Deadline, opener):
+        with unittest.mock.patch.object(ecmwf_forecast.log, "warning"), unittest.mock.patch.object(polite.log, "warning"), self.assertRaises(polite.RetryLater):
+            ecmwf_forecast.handle({"product": "ecmwf", "mode": "daily"}, ctx, mirror=self.mirror, live=False, opener=opener, metrics=cloudwatch.LocalSink(), today=self.ISSUE_DAY, clock=t.clock, sleep=t.sleep)
+
+    def ended_cleanly(self, ctx: Deadline, started_with: list[float]):
+        import lease
+
+        self.assertGreaterEqual(ctx.left(), polite.MIN_FINISH_S)  # before the deadline, with the time to end
+        self.assertGreaterEqual(min(started_with), polite.least_reserve(TIMEOUT))  # no request started without room to hang
+        with lease.hold(self.mirror, ecmwf_forecast.PRODUCT):  # the lease was released
+            pass
+
+    def test_both_copies_hanging_from_exactly_the_step_reserve(self):
+        t = FakeTime()
+        ctx = Deadline(t, ecmwf_forecast.STEP_RESERVE_S)
+        started: list[float] = []
+
+        def hangs(req, timeout=None):
+            started.append(ctx.left())
+            t.now += timeout
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        self.go(t, ctx, hangs)
+        self.assertEqual(len(started), 1)  # the other copy was not asked: its request could not fit
+        self.ended_cleanly(ctx, started)
+
+    def test_a_request_that_hangs_mid_step(self):
+        import ecmwf_fixturehttp
+
+        t = FakeTime()
+        ctx = Deadline(t, 600.0)
+        inner = ecmwf_fixturehttp.EcmwfFixtureOpener()
+        started: list[float] = []
+        served: list[str] = []
+
+        def opener(req, timeout=None):
+            started.append(ctx.left())
+            if len(served) < 2:  # the probe of the issue's last step, then the first step's index
+                served.append(req.full_url)
+                res = inner(req, timeout=timeout)
+                if len(served) == 2:
+                    t.now = ctx.ends - 140.0  # that index was slow: 140 s are left, mid-step
+                return res
+            t.now += timeout  # every request after it hangs, on either copy
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        self.go(t, ctx, opener)
+        self.assertEqual(len(started), 2)  # the step's next request was never started, on either copy
+        self.ended_cleanly(ctx, started)
+
+
+class CdsNearTheDeadline(unittest.TestCase):
+    """cdsjob.LiveCds (ERA5-Land, AgERA5, C3S): every call to the CDS API
+    (its session's 60 s timeout) is gated, and the result download is gated
+    after `get_results`, not before it."""
+
+    class _Api:
+        """ecmwf-datastores-client's Client, each call taking `takes` fake seconds."""
+
+        def __init__(self, t: FakeTime, takes: float):
+            self.t, self.takes, self.calls = t, takes, []
+
+        def _spend(self, what):
+            self.calls.append(what)
+            self.t.now += self.takes
+
+        def get_remote(self, rid):
+            self._spend("get_remote")
+            return type("Remote", (), {"status": "successful", "collection_id": "d", "request": {}})()
+
+        def get_jobs(self, **kw):
+            self._spend("get_jobs")
+            return type("Jobs", (), {"request_ids": ["r1"]})()
+
+        def submit(self, dataset, request):
+            self._spend("submit")
+            return type("Remote", (), {"request_id": "r1"})()
+
+        def get_results(self, rid):
+            self._spend("get_results")
+            return type("Results", (), {"location": "https://x/result.nc", "content_length": 4})()
+
+    def live(self, total: float, takes: float = 0.0, reserve: float = 180.0):
+        import cdsjob
+
+        t = FakeTime()
+        ctx = Deadline(t, total)
+        budget = polite.Budget(ctx, reserve)
+        started: list[float] = []
+
+        def hangs(req, timeout=None):
+            started.append(ctx.left())
+            t.now += timeout
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        live = cdsjob.LiveCds.__new__(cdsjob.LiveCds)
+        live.client = self._Api(t, takes)
+        live.http, _ = client(hangs, t, budget=budget)
+        live.sleep, live.clock, live._last, live.request_month, live.budget = t.sleep, t.clock, None, (lambda request: None), budget
+        return live, t, ctx, started
+
+    def test_no_api_call_starts_without_its_timeout_and_the_time_to_end(self):
+        import cdsjob
+
+        calls = {
+            "status": lambda live: live.status("r1"),
+            "find": lambda live: live.find("d", (2024, 3)),
+            "submit": lambda live: live.submit("d", {}),
+            "download": lambda live: live.download("r1", os.devnull),
+        }
+        for name, call in calls.items():
+            with self.subTest(call=name):
+                live, t, ctx, _ = self.live(cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S - 1)
+                with self.assertRaises(polite.RetryLater):
+                    call(live)
+                self.assertEqual(live.client.calls, [])
+                # Control: with a few seconds more (find paces its three calls a second apart), the call is made.
+                live, t, ctx, _ = self.live(cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 5)
+                live.http = unittest.mock.Mock(get=lambda url, dest=None: type("R", (), {"size": None})())
+                live.request_month = lambda request: (2024, 3)  # find's job is ours: it ends at the first one
+                call(live)
+                self.assertGreater(len(live.client.calls), 0)
+
+    def test_find_stops_between_its_calls(self):
+        # Each call takes its whole 60 s: the list, then one job, and the next no longer fits.
+        live, t, ctx, _ = self.live(200.0, takes=60.0)
+        with self.assertRaises(polite.RetryLater):
+            live.find("d", (2024, 3))
+        self.assertEqual(live.client.calls, ["get_jobs", "get_remote"])
+        self.assertGreaterEqual(ctx.left(), polite.MIN_FINISH_S)
+
+    def test_the_download_is_gated_after_get_results(self):
+        # 181 s left, over the job's 180 s reserve: get_results takes its whole 60 s, and the
+        # download that could hang 120 s more (leaving 1 s) is not started.
+        with tempfile.TemporaryDirectory() as tmp:
+            live, t, ctx, started = self.live(181.0, takes=60.0)
+            with self.assertRaises(polite.RetryLater):
+                live.download("r1", str(Path(tmp) / "result.nc"))
+            self.assertEqual((live.client.calls, started), (["get_results"], []))
+            self.assertGreaterEqual(ctx.left(), polite.MIN_FINISH_S)
+            self.assertFalse((Path(tmp) / "result.nc").exists())  # nothing half-written
+
+
+class EveryHttpCallIsBehindAGate(unittest.TestCase):
+    """Structure, read from the sources. It catches: a module that starts
+    making HTTP calls of its own (urlopen, a requests session, http.client),
+    a Lambda job that builds a PoliteClient without `budget=`, a call to the
+    CDS client outside LiveCds._call, and either gate being removed. It does
+    not catch: boto3's calls (S3, Secrets Manager, CloudWatch: botocore's own
+    timeouts), a library that makes requests behind an attribute read, or an
+    HTTP library this list of names doesn't know."""
+
+    #: Who may name an HTTP opener, and why that is inside the rule (or where the README says it is not).
+    HTTP_MODULES = {
+        "polite": "the gated client itself",
+        "imerg": "wraps urlopen as the PoliteClient's opener (the Earthdata token header); every call goes through the client",
+        "cdsjob": "the CDS client's requests session; every call goes through LiveCds._call",
+        "earthdata": "Earthdata Login's token API, its own 30 s timeout: outside the rule (ingest/README.md, the time bound)",
+    }
+    #: Command line tools: no Lambda context, so no budget (max_retries alone bounds them).
+    COMMAND_LINE = {"apan_grid", "verify_copy"}
+
+    def test_only_the_known_modules_name_an_http_opener(self):
+        names = re.compile(r"urlopen|build_opener|requests\.(Session|get|post|request)\b|HTTPS?Connection|urllib3|httpx|aiohttp")
+        found = {stem for stem, src in job_sources().items() if names.search(src)}
+        self.assertEqual(found, set(self.HTTP_MODULES))
+
+    def test_every_lambda_job_builds_its_client_with_a_budget(self):
+        import ast
+
+        built = 0
+        for stem, src in job_sources().items():
+            if stem == "polite" or stem in self.COMMAND_LINE:
+                continue
+            for node in ast.walk(ast.parse(src)):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "PoliteClient":
+                    built += 1
+                    with self.subTest(module=stem, line=node.lineno):
+                        self.assertIn("budget", {k.arg for k in node.keywords})
+        self.assertGreaterEqual(built, 6)  # control: the scan finds the clients
+
+    def test_the_client_gates_every_first_attempt(self):
+        import inspect
+
+        src = inspect.getsource(polite.PoliteClient.get)
+        self.assertLess(src.index("self.budget.fits(self.timeout)"), src.index("while True"))
+
+    def test_every_call_to_the_cds_client_goes_through_the_gated_call(self):
+        import ast
+        import inspect
+
+        import cdsjob
+
+        self.assertIn("fits(CDS_TIMEOUT_S)", inspect.getsource(cdsjob.LiveCds._call))
+        tree = ast.parse(inspect.getsource(cdsjob))
+        cls = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "LiveCds")
+
+        def uses_client(node) -> bool:
+            return any(isinstance(n, ast.Attribute) and n.attr == "client" and isinstance(n.value, ast.Name) and n.value.id == "self" for n in ast.walk(node))
+
+        gated = 0
+        for fn in (n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name != "__init__"):
+            inside = set()
+            for call in ast.walk(fn):
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "_call":
+                    for arg in call.args:
+                        if isinstance(arg, ast.Lambda):
+                            inside |= {id(n) for n in ast.walk(arg)}
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Attribute) and uses_client(n) and n.attr == "client":
+                    with self.subTest(method=fn.name, line=n.lineno):
+                        self.assertIn(id(n), inside, "self.client used outside a lambda handed to self._call")
+                    gated += 1
+        self.assertGreaterEqual(gated, 5)  # control: submit, status, find's two, download
+        # And the client is built with the timeout the gate counts.
+        self.assertIn("timeout=CDS_TIMEOUT_S", inspect.getsource(cdsjob.LiveCds.__init__))
 
 
 if __name__ == "__main__":

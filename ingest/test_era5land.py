@@ -437,7 +437,7 @@ class Refusal(Base):
         import requests
 
         live = e5.LiveCds.__new__(e5.LiveCds)
-        live.sleep, live.clock, live._last = (lambda s: None), (lambda: 0.0), None
+        live.sleep, live.clock, live._last, live.budget = (lambda s: None), (lambda: 0.0), None, None
 
         def raising(status):
             resp = requests.Response()
