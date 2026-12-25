@@ -3477,6 +3477,27 @@ Still open:
       case of the cross-check (`verify/diff.py` `REGRESSIONS`,
       `regress-dense-3021`), so CI's agreement sweep reaches it whatever
       seeds it takes; `model.py` is unchanged.
+      **Follow-ups done (2026-12-25, same day):** (1) one tolerance for the
+      bound days, ε = 10⁻⁹ of the year's registered volume (1 m³ at least),
+      for "took all its room" as for "left against the limit": the first
+      was 10⁻⁹ of the room, so a sliver of volume a few 10⁻⁹ m³ wide that
+      the source couldn't take read as room not taken. The engine
+      (`limitBoundKind`), the self-check (which calls it) and
+      `verify/model.py` `note_limit` apply it, §2.12a states it. It can
+      change `limitBound` on such a day, so it needs an engine version;
+      no committed fixture has one (`mode.test.ts` replays the old rule day
+      by day on the cap fixtures, `allocations/limitBoundReplay.ts`).
+      (2) The regression test pins both water years of the fixture (2002:
+      71 days, 9 volume, 62 months; the old sum gave 63 and 1). (3) Why the
+      engine's own soak never met it, though it runs `checkAllocations` on
+      every seed: its volumes are drawn blind to the demand, so few caps
+      run out mid-year, and the old re-summed use only left the run's
+      counter by more than 10⁻⁹ m³ where a unit took water in two steps a
+      day (river abstractions beside the dam side) from about 10⁵ m³ or
+      more over months. `fuzz/capRunsOut.test.ts` now sizes a cap from each
+      random network's own use (40 seeds, ~4 s, unit project): 144 sources
+      run out and go short on 27 442 days, one of them with the old drift,
+      and the self-check passes on all.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
       (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
       areal correction (§2.4g), the CHIRPS

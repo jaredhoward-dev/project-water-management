@@ -12,7 +12,8 @@ import { applyScenario } from '../scenario';
 import { checkResume } from '../testing/warmstartInvariants';
 import type { AllocationEntry } from './compare';
 import { checkAllocations } from '../verify/checks';
-import { ALLOCATION_SERIES, dailyLimits, fullAllocationFactors, limitBoundKind, inForceOver, matchAllocations, outsideMonths, planAllocations, rateShortfall, registeredOver, uncappedSpans, usableAllocations, waterYearList, yearBudgets } from './mode';
+import { replayLimitBound } from './limitBoundReplay';
+import { ALLOCATION_SERIES, dailyLimits, fullAllocationFactors, limitBoundKind, limitBoundTolerance, inForceOver, matchAllocations, outsideMonths, planAllocations, rateShortfall, registeredOver, uncappedSpans, usableAllocations, waterYearList, yearBudgets } from './mode';
 
 const col = (out: ModelOutput, nodeId: string | null, key: string) => out.series.find((x) => x.nodeId === nodeId && x.key === key)?.values;
 
@@ -816,6 +817,59 @@ describe("allocationMode 'cap': the days the licence limit bound (engine 1.40.0)
 		for (let t = from + 1; t <= to; t++) expect([t, room[t], W[t]! > 1]).toEqual([t, 0, true]);
 		expect(source(out, farm).limitBound!.find((y) => y.waterYear === 2001)).toEqual({ waterYear: 2001, days: 179, volumeDays: 179, rateDays: 0, monthsDays: 0 });
 		expect(to - from + 1).toBe(179);
+		// Every water year the run has, on every capped source (engine < 1.126.2 was wrong for 2002 too: 63 days,
+		// 1 of them a volume day).
+		expect(source(out, farm).limitBound).toEqual([
+			{ waterYear: 2001, days: 179, volumeDays: 179, rateDays: 0, monthsDays: 0 },
+			{ waterYear: 2002, days: 71, volumeDays: 9, rateDays: 0, monthsDays: 62 }
+		]);
+		const replay = replayLimitBound(x, out);
+		// The replay reads the columns as the summary does, on every capped source.
+		expect(replay.length).toBeGreaterThan(1);
+		for (const r of replay) expect([r.nodeId, r.waterSource, r.now]).toEqual([r.nodeId, r.waterSource, source(out, r.nodeId, r.waterSource).limitBound]);
+		const old = replay.find((r) => r.nodeId === farm && r.waterSource === 'surface')!;
+		// What engine < 1.126.2 reported, from the use summed again.
+		expect(old.resummed).toMatchObject([{ waterYear: 2001, days: 32 }, { waterYear: 2002, days: 63, volumeDays: 1, rateDays: 0, monthsDays: 62 }]);
+		expect(old.maxDriftM3).toBeGreaterThan(1e-9);
+		expect(old.maxDriftM3).toBeLessThan(1e-8);
+	});
+
+	it('one tolerance, 10⁻⁹ of the year’s volume: a sliver of room the source could not take is no room (engine 1.126.3)', () => {
+		expect(limitBoundTolerance(1e6)).toBe(1e-3);
+		expect(limitBoundTolerance(0.5)).toBe(1e-9);
+		// 5e-9 m³ left of 1 000 000 m³ on a day the river gave nothing: the volume ran out (not taken before 1.126.3).
+		expect(limitBoundKind(5e-9, Infinity, false, 0, 150, 150, 1e6)).toBe('volumeDays');
+		expect(limitBoundKind(5e-9, 40, false, 0, 150, 150, 1e6)).toBe('volumeDays');
+		// Up to the tolerance, and no further: 1 litre of 1 000 000 m³ is none, 2 litres are room not taken.
+		expect(limitBoundKind(1e-3, Infinity, false, 0, 150, 150, 1e6)).toBe('volumeDays');
+		expect(limitBoundKind(2e-3, Infinity, false, 0, 150, 150, 1e6)).toBeNull();
+		// A small budget keeps the 10⁻⁹ m³ floor.
+		expect(limitBoundKind(5e-9, Infinity, false, 0, 0.4, 0.4, 0.5)).toBeNull();
+		expect(limitBoundKind(1e-9, Infinity, false, 0, 0.4, 0.4, 0.5)).toBe('volumeDays');
+		// Room in plain sight and not taken still doesn't count, and a rate that held the day does.
+		expect(limitBoundKind(500, 40, false, 39, 150, 111, 1e6)).toBeNull();
+		expect(limitBoundKind(500, 40, false, 40, 150, 110, 1e6)).toBe('rateDays');
+	});
+
+	it('the 1.126.3 tolerance moves no figure of the cap fixtures (the rule before, replayed day by day)', () => {
+		const perDay = Math.max(...col(base, 'a', 'supplied')!) / 2;
+		const noise = JSON.parse(readFileSync(new URL('../../fixtures/limit-bound-summing-noise.input.json', import.meta.url), 'utf8')) as ModelInput;
+		const cases: ModelInput[] = [
+			noise,
+			withAllocations([{ id: 's', nodeId: 'a', waterSource: 'surface', volumeM3PerYear: meanA / 2 }], 'cap'),
+			withAllocations([{ id: 's', nodeId: 'a', waterSource: 'surface', volumeM3PerYear: meanA / 2, months: summer, maxRateM3s: perDay / 86_400 }], 'cap'),
+			withAllocations([{ id: 's', nodeId: 'a', waterSource: 'surface', volumeM3PerYear: meanA * 2, maxRateM3s: perDay / 86_400 }, { id: 'g', nodeId: 'b', waterSource: 'surface', volumeM3PerYear: meanA / 10, months: [11] }], 'cap')
+		];
+		let years = 0;
+		for (const x of cases) {
+			const out = runModel(x);
+			for (const r of replayLimitBound(x, out)) {
+				expect([r.nodeId, r.waterSource, r.before]).toEqual([r.nodeId, r.waterSource, r.now]);
+				years += r.now.length;
+			}
+		}
+		// The comparison saw bound days, in several years.
+		expect(years).toBeGreaterThan(5);
 	});
 
 	it('stores what is left of the year’s volume beside the room when the licence states conditions', () => {

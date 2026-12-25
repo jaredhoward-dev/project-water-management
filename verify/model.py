@@ -4449,9 +4449,11 @@ def note_limit(lb, nid, wy, room, src, use, r_, dem, short, o, ald):
     if not r_:
         return
     rm, left, limit, budget = r_
-    if not (use >= rm - 1e-9 * max(rm, 1.0) and short > 1e-9 * max(dem, 1.0)):
+    # One tolerance for the volumes: 1e-9 of the year's budget, of 1 m³ at least.
+    eps = 1e-9 * max(budget, 1.0)
+    if not (use >= rm - eps and short > 1e-9 * max(dem, 1.0)):
         return
-    if left <= limit + 1e-9 * max(budget, 1.0):
+    if left <= limit + eps:
         kind = "volumeDays"
     else:
         lst = ald[nid][src]
