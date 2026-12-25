@@ -460,12 +460,18 @@ provenance, `ingest/verify_copy.py`):
       reader and writes as `pnpm import:dws`, recorded in `reference_load`
       (258); the `dws-coverage` read-only check says which stations are
       covered ([deployment.md § DWS gauge records](./deployment.md#dws-gauge-records)).
-- [ ] **Table datasets' originals and upstream versions** (R3-D). Migration
-      248 records provenance for every `reference_load` kind, but only tile
-      archives fill it: `load-reference.yml` takes no inputs for a table
-      load's originals (`originals/<kind>/`) or upstream version. Add
-      optional workflow inputs and pass them to the load. Trigger: the next
-      refresh of any table dataset (deployment.md § Refreshing a dataset).
+- [x] **Table datasets' originals and upstream versions** (R3-D). Done
+      2026-12-25: `load-reference.yml` takes optional `originals` (a folder
+      under `originals/<kind>/`) and `upstream_version` inputs, checked in
+      the check job and again by the migrate Lambda, and a table load
+      records them in migration 248's columns on its `reference_load` row
+      ([deployment.md § Refreshing a dataset](./deployment.md#refreshing-a-dataset)).
+      Still open, for the next refresh that wants it: the row records the
+      folder's name only. Listing and hashing its files, or refusing an
+      empty folder, needs the migrate role to read `originals/<kind>/*`
+      (`infra/map_data.tf` `migrate_reference` grants `reference/*` only,
+      and `guardrails_map.tftest.hcl` holds it there), an IAM decision for
+      the operator.
 - [ ] **Retire per-feed fetching, stage 2** (R3-C built stage 1: with
       both flags on the new values Terraform removes the queues, and the
       worker and API refuse live requests; [deployment.md § The

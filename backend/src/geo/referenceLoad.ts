@@ -7,7 +7,8 @@
 // operator uploads one prepared file to the private reference bucket
 // (infra/map_data.tf) and runs .github/workflows/load-reference.yml (the
 // `production` environment, OIDC), which invokes the Lambda with
-// `{ load: { kind, key, sha256, dataset, source?, minOrder?, station? } }`.
+// `{ load: { kind, key, sha256, dataset, source?, minOrder?, station?,
+// originals?, upstreamVersion? } }`.
 //
 // Only kinds whose licence docs/maps.md § Sources marks allowed load
 // (decision D-B in #326); the rest are refused here, by name, with the
@@ -44,7 +45,17 @@ import { replaceRivers, riverRecords } from './loadRivers.js';
 import { GEONAMES_SOURCE } from './gazetteer.js';
 import { placeRecords, placesSummary, replacePlaces } from './loadGazetteer.js';
 import { LYNCH_MAP, rainMapFromJson, replaceRainMapDataset, WAAS_MAP } from './rainMap.js';
-import { parseTileProvenance, recordReferenceOrigin, recordTileProvenance, referenceLoadOf, TILE_ARCHIVES, type ReferenceLoadRecord } from './referenceOrigin.js';
+import {
+	parseTileProvenance,
+	recordReferenceOrigin,
+	recordTileProvenance,
+	referenceLoadOf,
+	tableOriginalsProblem,
+	TILE_ARCHIVES,
+	upstreamVersionProblem,
+	type ReferenceLoadRecord,
+	type ReferenceOrigin
+} from './referenceOrigin.js';
 import { replaceWaterbodies, WATERBODIES_SOURCE, waterbodyRecords } from '../dams/observed/loadWaterbodies.js';
 import { donorsFromJson, GR4J_DONORS, replaceDonorDataset } from './gr4jDonors.js';
 import { QUATERNARY_SOURCE, quaternaryRecords, replaceDataset as replaceQuaternaries } from './loadQuaternaries.js';
@@ -289,6 +300,16 @@ export interface LoadRequest {
 	minOrder: number;
 	/** DWS: the river gauge, when the file doesn't name exactly one (it must agree with the one the file names); null for every other kind. */
 	station: string | null;
+	/**
+	 * A table load: where its original downloads are kept in the reference
+	 * bucket, originals/<kind>/ or a folder under it (recorded in
+	 * reference_load.originals; not read or checked to exist, since the migrate
+	 * role reads reference/* only). Null: none recorded. Tiles: always null (the
+	 * provenance file lists its own).
+	 */
+	originals: string | null;
+	/** A table load: the upstream's version of the data, as the operator read it (reference_load.upstream_version). Null: none recorded. Tiles: always null. */
+	upstreamVersion: string | null;
 }
 
 export type LoadErrorCode = 'refused' | 'not_found' | 'too_large' | 'checksum_mismatch' | 'unreadable' | 'empty' | 'load_failed';
@@ -358,7 +379,21 @@ export function parseLoadRequest(raw: unknown): LoadRequest {
 	const station = r.station === undefined || r.station === null || r.station === '' ? null : r.station;
 	if (station !== null && kind !== 'dws') throw refused('station is for the dws kind only');
 	if (station !== null && (typeof station !== 'string' || !DWS_RIVER_GAUGE.test(station))) throw refused('station must be a DWS river gauge code (an H code, e.g. A2H012)');
-	return { kind: kind as AllowedKind, key, sha256, dataset, source, minOrder: minOrder as number, station };
+	// A table load's provenance (248's columns; referenceOrigin.ts). The workflow's check job tested the same shapes; this is the boundary that counts.
+	const originals = r.originals === undefined || r.originals === null || r.originals === '' ? null : r.originals;
+	const upstreamVersion = r.upstreamVersion === undefined || r.upstreamVersion === null || r.upstreamVersion === '' ? null : r.upstreamVersion;
+	if (kind === 'tiles' && (originals !== null || upstreamVersion !== null)) {
+		throw refused('tiles takes no originals or upstreamVersion: the provenance file carries the archive’s own');
+	}
+	if (originals !== null) {
+		const problem = tableOriginalsProblem(kind, originals);
+		if (problem) throw refused(problem);
+	}
+	if (upstreamVersion !== null) {
+		const problem = upstreamVersionProblem(upstreamVersion);
+		if (problem) throw refused(problem);
+	}
+	return { kind: kind as AllowedKind, key, sha256, dataset, source, minOrder: minOrder as number, station, originals: originals as string | null, upstreamVersion: upstreamVersion as string | null };
 }
 
 /** The A-pan grid kind a label is listed under (evaporation's kindDatasets), with its entry; null for any other label. */
@@ -430,7 +465,7 @@ export interface LoadResult {
 export async function loadReferenceText(client: pg.ClientBase, req: LoadRequest, text: string, log: (line: string) => void = () => {}): Promise<LoadResult> {
 	const name = req.key.split('/').pop()!;
 	// Recorded with the data, in the replace's transaction (referenceOrigin.ts).
-	const origin = { key: req.key, sha256: req.sha256 };
+	const origin: ReferenceOrigin = { key: req.key, sha256: req.sha256, upstreamVersion: req.upstreamVersion, originalsPrefix: req.originals };
 	// Read before the replace: load-reference.yml's concurrency group runs one load at a time.
 	const replaced = await referenceLoadOf(client, req.kind, req.dataset);
 	let doc: unknown;
@@ -695,7 +730,7 @@ async function loadDws(
 	client: pg.ClientBase,
 	req: LoadRequest,
 	text: string,
-	origin: { key: string; sha256: string },
+	origin: ReferenceOrigin,
 	replaced: ReferenceLoadRecord | null,
 	log: (line: string) => void
 ): Promise<LoadResult> {

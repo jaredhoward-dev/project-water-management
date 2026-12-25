@@ -11,6 +11,14 @@
 // by code across datasets, so a replace also forgets any other dataset of its
 // kind it left with no row (forgetEmptiedOrigins).
 //
+// A table load may also say where its original downloads are kept and which
+// upstream version it is (load-reference.yml's `originals` and
+// `upstream_version` inputs, checked by tableOriginalsProblem and
+// upstreamVersionProblem): recordReferenceOrigin writes them into 248's
+// columns on the same row, the originals as one `{ prefix }` entry (a folder
+// under originals/<kind>/, not hashed: the migrate role can't read
+// originals/, infra/map_data.tf). Without them the row is as before, both null.
+//
 // Tile archives (248). The tiles bucket serves four archives (TILE_ARCHIVES);
 // backend/scripts/tiles-upload.ts hashes each one it uploads, keeps the
 // original downloads under originals/<archive>/ in the reference bucket, and
@@ -34,6 +42,43 @@ export type ReferenceLoadKind = 'land-cover' | 'evaporation' | 'rivers' | 'gazet
 export interface ReferenceOrigin {
 	key: string;
 	sha256: string;
+	/** A table load's upstream version, as the operator gave it (upstreamVersionProblem's shape); absent or null: not recorded. */
+	upstreamVersion?: string | null;
+	/** Where a table load's original downloads are kept: a folder under originals/<kind>/ (tableOriginalsProblem's shape); absent or null: not recorded. */
+	originalsPrefix?: string | null;
+}
+
+/** A table load's originals, as reference_load.originals holds them: one folder in the reference bucket (a tile archive's entries are files, OriginalFile). */
+export interface OriginalsFolder {
+	/** originals/<kind>/ or a folder under it, ending in a slash. */
+	prefix: string;
+}
+
+/** The longest originals folder a load may name. */
+export const MAX_ORIGINALS_PREFIX = 200;
+
+/**
+ * What is wrong with a table load's originals folder, or null: it must be
+ * originals/<kind>/ for the load's own kind, or up to four folders under it,
+ * ending in a slash, at most 200 characters. So no scheme, no bucket, no
+ * `..`, no other kind's folder. Fixed text, never the input.
+ * scripts/release/map-data-gates.mjs loadProblems checks the same shape
+ * before the approval (referenceLoad.test.ts holds the two together).
+ */
+export function tableOriginalsProblem(kind: string, value: unknown): string | null {
+	const shape = new RegExp(`^originals/${kind}/(?:[A-Za-z0-9][A-Za-z0-9._-]{0,99}/){0,4}$`);
+	if (typeof value !== 'string' || value.length > MAX_ORIGINALS_PREFIX || value.includes('..') || !shape.test(value)) {
+		return `originals must be originals/${kind}/ or a folder under it, ending in a slash, at most ${MAX_ORIGINALS_PREFIX} characters`;
+	}
+	return null;
+}
+
+/** What is wrong with a load's upstream version, or null: one line of 1 to 100 printable ASCII characters, no space at either end. Fixed text, never the input. */
+export function upstreamVersionProblem(value: unknown): string | null {
+	if (typeof value !== 'string' || !/^[\x21-\x7e](?:[\x20-\x7e]{0,98}[\x21-\x7e])?$/.test(value)) {
+		return 'upstreamVersion must be 1 to 100 printable ASCII characters on one line, with no space at either end';
+	}
+	return null;
 }
 
 /** A dataset's recorded file, with when it was loaded. */
@@ -45,7 +90,16 @@ export interface ReferenceLoadRecord extends ReferenceOrigin {
 export async function recordReferenceOrigin(client: pg.ClientBase, kind: ReferenceLoadKind, dataset: string, origin: ReferenceOrigin | null): Promise<void> {
 	await client.query('DELETE FROM reference_load WHERE kind = $1 AND dataset = $2', [kind, dataset]);
 	if (origin) {
-		await client.query('INSERT INTO reference_load (kind, dataset, source_key, source_sha256) VALUES ($1, $2, $3, $4)', [kind, dataset, origin.key, origin.sha256]);
+		// Null is unknown, never empty (248): a load that gave neither leaves both columns null, as before the inputs existed.
+		const originals: OriginalsFolder[] | null = origin.originalsPrefix ? [{ prefix: origin.originalsPrefix }] : null;
+		await client.query('INSERT INTO reference_load (kind, dataset, source_key, source_sha256, upstream_version, originals) VALUES ($1, $2, $3, $4, $5, $6)', [
+			kind,
+			dataset,
+			origin.key,
+			origin.sha256,
+			origin.upstreamVersion || null,
+			originals ? JSON.stringify(originals) : null
+		]);
 	}
 }
 

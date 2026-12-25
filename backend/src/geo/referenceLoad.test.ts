@@ -46,16 +46,93 @@ const object =
 	(bytes: Uint8Array, contentLength = bytes.byteLength): ReadObject =>
 	async () => ({ contentLength, bytes: async () => bytes });
 
+describe('a table load’s originals folder and upstream version (reference_load’s provenance, 248)', () => {
+	const SECRET = 'AKIAEXAMPLESECRET';
+	it('both are optional, pass through as given, and empty or absent is null', () => {
+		expect(parseLoadRequest({ ...ok, originals: 'originals/land-cover/2021-v200/', upstreamVersion: 'v200 (2021)' })).toMatchObject({ originals: 'originals/land-cover/2021-v200/', upstreamVersion: 'v200 (2021)' });
+		expect(parseLoadRequest({ ...ok, originals: 'originals/land-cover/' })).toMatchObject({ originals: 'originals/land-cover/', upstreamVersion: null });
+		expect(parseLoadRequest({ ...ok, originals: '', upstreamVersion: null })).toMatchObject({ originals: null, upstreamVersion: null });
+		expect(parseLoadRequest({ ...ok, upstreamVersion: 'x'.repeat(100) }).upstreamVersion).toHaveLength(100);
+	});
+
+	// The same cases through the workflow's check job (map-data-gates.mjs loadProblems), so the two can't drift.
+	const env = (load: Record<string, unknown>) => ({
+		LOAD_KIND: 'land-cover',
+		LOAD_KEY: ok.key,
+		LOAD_SHA256: ok.sha256,
+		LOAD_DATASET: ok.dataset,
+		LOAD_SOURCE: '',
+		LOAD_MIN_ORDER: '1',
+		LOAD_ORIGINALS: typeof load.originals === 'string' ? load.originals : '',
+		LOAD_UPSTREAM_VERSION: typeof load.upstreamVersion === 'string' ? load.upstreamVersion : ''
+	});
+	const gates = async () => ((await import(GATES)) as { loadProblems: (env: Record<string, string>, hasText: () => boolean) => string[] }).loadProblems;
+
+	it.each([
+		['another kind’s folder', { originals: 'originals/rivers/' }],
+		['no closing slash', { originals: `originals/land-cover/${SECRET}` }],
+		['a file', { originals: `originals/land-cover/${SECRET}.zip` }],
+		['the reference folder', { originals: `reference/land-cover/${SECRET}/` }],
+		['a scheme and bucket', { originals: `s3://${SECRET}/originals/land-cover/` }],
+		['a URL', { originals: `https://${SECRET}/originals/land-cover/` }],
+		['a leading slash', { originals: `/originals/land-cover/${SECRET}/` }],
+		['a climb out', { originals: `originals/land-cover/../${SECRET}/` }],
+		['two dots inside a name', { originals: `originals/land-cover/a..${SECRET}/` }],
+		['a hidden folder', { originals: `originals/land-cover/.${SECRET}/` }],
+		['a space', { originals: `originals/land-cover/${SECRET} x/` }],
+		['a line break', { originals: `originals/land-cover/${SECRET}/\n` }],
+		['five folders down', { originals: `originals/land-cover/a/b/c/d/${SECRET}/` }],
+		['over 200 characters', { originals: `originals/land-cover/${`${'a'.repeat(99)}/`.repeat(2)}` }],
+		['a version over two lines', { upstreamVersion: `1\n${SECRET}` }],
+		['a version with a control character', { upstreamVersion: `${SECRET}\u0000` }],
+		['a version with a space in front', { upstreamVersion: ` ${SECRET}` }],
+		['a version with a space behind', { upstreamVersion: `${SECRET} ` }],
+		['a version outside ASCII', { upstreamVersion: `${SECRET}\u00e9` }],
+		['a version of 101 characters', { upstreamVersion: 'x'.repeat(101) }]
+	])('refuses %s with fixed text, here and in the workflow’s check', async (_, patch) => {
+		const e = thrown(() => parseLoadRequest({ ...ok, ...patch }));
+		expect(e.code).toBe('refused');
+		expect(e.publicReason).toMatch('originals' in patch ? /^originals must be originals\/land-cover\/ or a folder under it/ : /^upstreamVersion must be 1 to 100 printable ASCII characters/);
+		expect(e.publicReason).not.toContain(SECRET);
+		const problems = (await gates())(env(patch), () => false);
+		expect(problems).toHaveLength(1);
+		expect(problems[0]).not.toContain(SECRET);
+	});
+
+	it.each([
+		['not a string', { originals: 7 }],
+		['a list', { originals: ['originals/land-cover/'] }],
+		['a version that is not a string', { upstreamVersion: { v: 1 } }]
+	])('refuses %s', (_, patch) => {
+		expect(thrown(() => parseLoadRequest({ ...ok, ...patch })).code).toBe('refused');
+	});
+
+	it('what the Lambda takes, the workflow’s check takes too (positive control)', async () => {
+		for (const patch of [{ originals: 'originals/land-cover/' }, { originals: 'originals/land-cover/a/b/c/d/' }, { upstreamVersion: 'v200 (2021), DOI 10.5281/zenodo.0000000' }]) {
+			expect(() => parseLoadRequest({ ...ok, ...patch })).not.toThrow();
+			expect((await gates())(env(patch), () => false)).toEqual([]);
+		}
+	});
+
+	it('tiles takes neither: the provenance file carries the archive’s own', () => {
+		const tiles = { kind: 'tiles', key: 'reference/tiles/terrain.provenance.json', sha256: 'a'.repeat(64), dataset: 'terrain' };
+		expect(parseLoadRequest(tiles)).toMatchObject({ originals: null, upstreamVersion: null });
+		for (const patch of [{ originals: 'originals/tiles/' }, { upstreamVersion: '0.0.13' }]) {
+			expect(thrown(() => parseLoadRequest({ ...tiles, ...patch })).publicReason).toBe('tiles takes no originals or upstreamVersion: the provenance file carries the archive’s own');
+		}
+	});
+});
+
 describe('which kinds load', () => {
 	it('the allowed kinds parse (positive control for the refusals)', () => {
-		expect(parseLoadRequest(ok)).toEqual({ ...ok, source: null, minOrder: 1, station: null });
-		expect(parseLoadRequest({ ...rivers, minOrder: 3 })).toEqual({ ...rivers, minOrder: 3, station: null });
+		expect(parseLoadRequest(ok)).toEqual({ ...ok, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
+		expect(parseLoadRequest({ ...rivers, minOrder: 3 })).toEqual({ ...rivers, minOrder: 3, station: null, originals: null, upstreamVersion: null });
 		const evaporation = { kind: 'evaporation', key: 'reference/evaporation/dpet-1991-2020.json.gz', sha256: 'c'.repeat(64), dataset: 'dPET-1991-2020' };
-		expect(parseLoadRequest(evaporation)).toEqual({ ...evaporation, source: null, minOrder: 1, station: null });
+		expect(parseLoadRequest(evaporation)).toEqual({ ...evaporation, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
 		const gazetteer = { kind: 'gazetteer', key: 'reference/gazetteer/za-2026-10.txt.gz', sha256: 'd'.repeat(64), dataset: 'GeoNames-ZA-2026-10' };
-		expect(parseLoadRequest(gazetteer)).toEqual({ ...gazetteer, source: null, minOrder: 1, station: null });
+		expect(parseLoadRequest(gazetteer)).toEqual({ ...gazetteer, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
 		const mapGrid = { kind: 'map-grid', key: 'reference/map-grid/waas-swcape.json.gz', sha256: 'e'.repeat(64), dataset: 'WAAS-SWCape-2007' };
-		expect(parseLoadRequest(mapGrid)).toEqual({ ...mapGrid, source: null, minOrder: 1, station: null });
+		expect(parseLoadRequest(mapGrid)).toEqual({ ...mapGrid, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
 	});
 
 	describe('MAP grids load dataset by dataset', () => {
@@ -122,7 +199,7 @@ describe('which kinds load', () => {
 		const atlas = { kind: 'evaporation', key: 'reference/evaporation/atlas-apan-2007.json.gz', sha256: 'c'.repeat(64), dataset: 'Atlas-Apan-2007' };
 
 		it('the WRC Atlas’s A-pan equivalent is allowed, its lines recorded and saying modelled', () => {
-			expect(parseLoadRequest(atlas)).toEqual({ ...atlas, source: null, minOrder: 1, station: null });
+			expect(parseLoadRequest(atlas)).toEqual({ ...atlas, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
 			const spec: ReferenceKind = REFERENCE_KINDS.evaporation;
 			const named = spec.status === 'allowed' ? spec.kindDatasets?.apan?.['Atlas-Apan-2007'] : undefined;
 			expect(named).toMatchObject({ status: 'allowed', source: expect.stringMatching(/^Modelled A-pan equivalent \(WRC Atlas, Schulze and Maharaj\)/) });
@@ -160,7 +237,7 @@ describe('which kinds load', () => {
 		const dws = { kind: 'dws', key: 'reference/dws/reply-01.txt.gz', sha256: 'f'.repeat(64), dataset: 'dws-reply-01', source: 'SYNTHETIC-REPLY-0001' };
 
 		it('takes a saved HyData.aspx page or DWS’s text reply, gzipped or not, with the record’s reference as its source', () => {
-			expect(parseLoadRequest(dws)).toEqual({ ...dws, minOrder: 1, station: null });
+			expect(parseLoadRequest(dws)).toEqual({ ...dws, minOrder: 1, station: null, originals: null, upstreamVersion: null });
 			for (const key of ['reference/dws/page.html', 'reference/dws/page.htm.gz', 'reference/dws/HyData.aspx', 'reference/dws/reply.txt']) {
 				expect(parseLoadRequest({ ...dws, key }).key).toBe(key);
 			}

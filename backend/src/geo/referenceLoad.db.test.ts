@@ -336,6 +336,27 @@ describe('rivers', () => {
 		expect((err as LoadError).code).toBe('empty');
 		expect(await asOwner('SELECT count(*)::int AS n FROM river_reference WHERE dataset = $1', [RV])).toEqual(before);
 	});
+
+	it('a load that names its originals folder and upstream version records them with the file (248’s columns); one that names neither leaves both null', async () => {
+		const provenance = () =>
+			asOwner('SELECT source_key, upstream_version, originals, upstream_url, upstream_etag, upstream_last_modified, licence FROM reference_load WHERE kind = $1 AND dataset = $2', ['rivers', RV]);
+		const rivers = { kind: 'rivers', key: 'reference/rivers/net.geojson', dataset: RV, source: 'Test source line' };
+		const none = { upstream_url: null, upstream_etag: null, upstream_last_modified: null, licence: null };
+		await load({ ...rivers, originals: 'originals/rivers/v1.0/', upstreamVersion: 'v1.0' }, network);
+		expect(await provenance()).toEqual([{ source_key: 'reference/rivers/net.geojson', upstream_version: 'v1.0', originals: [{ prefix: 'originals/rivers/v1.0/' }], ...none }]);
+		// What the app may read of it: the version, never the folder.
+		expect(await asOwner(`SELECT upstream_version FROM app_reference_provenance() WHERE kind = 'rivers' AND dataset = $1`, [RV])).toEqual([{ upstream_version: 'v1.0' }]);
+		// Either alone; the other stays null (unknown, never empty).
+		await load({ ...rivers, upstreamVersion: 'v1.1' }, network);
+		expect(await provenance()).toMatchObject([{ upstream_version: 'v1.1', originals: null }]);
+		await load({ ...rivers, originals: 'originals/rivers/' }, network);
+		expect(await provenance()).toMatchObject([{ upstream_version: null, originals: [{ prefix: 'originals/rivers/' }] }]);
+		// A load without them is as it was before the inputs existed, and carries nothing over from the last one.
+		await load(rivers, network);
+		expect(await provenance()).toEqual([{ source_key: 'reference/rivers/net.geojson', upstream_version: null, originals: null, ...none }]);
+		// Refused before anything is written: the last record stands.
+		expect(() => parseLoadRequest({ ...rivers, sha256: sha(network), originals: 'originals/land-cover/' })).toThrow(/originals must be originals\/rivers\//);
+	});
 });
 
 describe('gazetteer', () => {
