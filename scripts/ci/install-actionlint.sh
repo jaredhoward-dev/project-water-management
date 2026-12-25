@@ -65,7 +65,10 @@ if ! tar -xzf "$work/$asset" -C "$dest" actionlint; then
 	echo "::error::install-actionlint: $asset holds no actionlint binary." >&2
 	exit 3
 fi
-installed=$("$dest/actionlint" -version | head -1)
+# All of it, then the first line: piping into `head -1` closes the pipe while
+# the binary is still printing, and pipefail turns that SIGPIPE into exit 141.
+installed=$("$dest/actionlint" -version)
+installed=${installed%%$'\n'*}
 if [ "$installed" != "$version" ] && [ "$installed" != "v$version" ]; then
 	echo "::error::install-actionlint: the binary reports version $installed, not the pinned $version." >&2
 	exit 3
