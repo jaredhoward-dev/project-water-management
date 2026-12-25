@@ -32,10 +32,16 @@
   around it, or the bare error from reading the status line), and a DNS
   lookup that answers "try again" (EAI_AGAIN), back off like a body that
   ended early: paced, counted in the same `max_retries`, `truncated_backoff`
-  doubling, and only while `max_wait` and `may_retry(wait)` allow; then a
+  doubling, and only while `max_wait` and `may_retry` allow; then a
   plain `RetryLater` whose message and `__cause__` name the error, each
   attempt logged (warning). One reset on connect ended an IMERG Final run
-  with an unhandled `URLError` (2026-12-10). Not retried, raised as before:
+  with an unhandled `URLError` (2026-12-10). Here `may_retry` is asked for
+  the wait **plus one request `timeout`**: a host that hangs holds the retry
+  for that long too, so a retry the wait alone allowed could outlive the
+  invocation (a 429 or a short body came from a host that answers, and is
+  asked for the wait only). A job that runs in the Lambda gives its client a
+  `may_retry`; without one (a command line run) nothing bounds the retries
+  but `max_retries`. Not retried, raised as before:
   a certificate that fails verification (never retried, never accepted), any
   other TLS error (a protocol or cipher mismatch is ours to fix), a name
   that doesn't resolve, and every other `URLError`/`OSError`.
@@ -314,7 +320,8 @@ class PoliteClient:
                 wait = self.truncated_backoff * 2 ** (attempt - 1)
                 if wait > self.max_wait:
                     raise RetryLater(f"{url} could not be reached ({cause}); the next wait, {wait:.0f} s, is over {self.max_wait:.0f} s") from e
-                if self.may_retry is not None and not self.may_retry(wait):
-                    raise RetryLater(f"{url} could not be reached ({cause}); no time left in this invocation to wait {wait:.0f} s") from e
+                # The retry costs the wait and, from a host that hangs, up to one more timeout.
+                if self.may_retry is not None and not self.may_retry(wait + self.timeout):
+                    raise RetryLater(f"{url} could not be reached ({cause}); no time left in this invocation to wait {wait:.0f} s and ask again (up to {self.timeout:.0f} s)") from e
                 self.sleep(wait)
                 continue
