@@ -10025,8 +10025,9 @@ calibration's line points at *How the shown run fits* for NSE and PBIAS.
   through it), e.g. "Fit automatically can’t run: the units above "Upper
   weir" borrow …"; any other exception is a bug and throws. The refusal
   carries the units whose choices are behind it (the engine's
-  `FitPlanRefusal.unitIds`: on a cycle, for each location on it the units
-  the next one borrows that drain to it; for an emptied location, the units
+  `FitPlanRefusal.unitIds`: on a cycle, for each location on it that waits
+  for the next only because of borrowing, the units the next one borrows
+  that drain to it; for an emptied location, the units
   of its own zone borrowed elsewhere), and their rows are marked: the
   select is `aria-invalid` with the refusal in its `aria-describedby`, a
   line under it reads "This choice is part of why Fit automatically can’t

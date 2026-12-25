@@ -597,8 +597,10 @@ export class FitPlanRefusal extends Error {
 	/**
 	 * The land units whose settings.unitParamsFrom choice makes the refusal,
 	 * node-id order; changing one of them (a cycle) or giving one back (an
-	 * emptied location) is the way out. A cycle: for each location on it, the
-	 * units borrowed by the location it waits for that drain to it. 'empty'
+	 * emptied location) is the way out. A cycle: for each location on it that
+	 * waits for the next only because of borrowing (no unit of the next one's
+	 * own zone drains to it), the units the next one borrows that drain to it;
+	 * never none (cycleRefusal). 'empty'
 	 * and 'beside': the units of the location's own zone that are borrowed
 	 * elsewhere. Empty when no choice is behind it ('none'; a location no unit
 	 * drains to).
@@ -690,8 +692,15 @@ export function locationFitPlan(input: ModelInput): ZoneFitPlanStep[] {
 }
 
 /**
- * The refusal of a borrowing cycle, naming the locations on it and carrying the units whose choices close it: for
- * each location on the cycle, the units the next one borrows that drain to it.
+ * The refusal of a borrowing cycle, naming the locations on it and carrying the units whose choices close it. Each
+ * location on the cycle waits for the next because a unit of the next one's group drains to it. Where one of those
+ * units is the next one's own (not borrowed), the wait stands whatever is borrowed, so that step carries no unit;
+ * where they are all borrowed, the borrowing is the step, and it carries them.
+ *
+ * A cycle always carries a unit. A unit of a location's own zone that drains to another location passes its own
+ * location first, so a step made by an own unit goes from a location to one strictly upstream of it; a cycle of
+ * such steps alone would put a location upstream of itself, which a network that drains one way can't. So a step of
+ * the cycle is made by borrowing alone, and it has a borrowed unit, or it wouldn't be a step.
  */
 function cycleRefusal(
 	left: readonly ResolvedLocation[],
@@ -710,8 +719,13 @@ function cycleRefusal(
 		cur = next;
 	}
 	const on = seen.slice(Math.max(0, seen.indexOf(cur))).map((k) => byKey.get(k)!);
-	// Each location waits for the next (the last for the first): the next one's borrowed units above it are why.
-	const units = on.flatMap((l, i) => on[(i + 1) % on.length]!.borrowed.filter((u) => drainsTo(u, l.nodeId)));
+	// Each location waits for the next (the last for the first). The next one's borrowed units above it are why,
+	// unless a unit of the next one's own is above it too: then no choice undoes that wait.
+	const units = on.flatMap((l, i) => {
+		const next = on[(i + 1) % on.length]!;
+		const lent = new Set(next.borrowed);
+		return next.units.some((u) => !lent.has(u) && drainsTo(u, l.nodeId)) ? [] : next.borrowed.filter((u) => drainsTo(u, l.nodeId));
+	});
 	const cycle = on.map((l) => l.name);
 	const text =
 		cycle.length === 2
