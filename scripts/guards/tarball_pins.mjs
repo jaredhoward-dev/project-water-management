@@ -3,15 +3,14 @@
 //
 // SheetJS comes from its CDN as a URL tarball (docs/STACK.md), so no registry
 // vouches for its bytes. pnpm-lock.yaml's `integrity:` used to be the only
-// pin, and it is a weak one:
+// pin, and by itself it is a weak one:
 //
-//   - a resolve that doesn't fetch the tarball can write the entry back with
-//     no `integrity:` at all. Dependabot's npm PRs did on every lockfile
-//     rewrite (`pnpm update … --lockfile-only --no-save -r`, then `pnpm
-//     install --lockfile-only`), pnpm 11.1 does for the same commands on this
-//     workspace, and a first `--lockfile-only` resolve with the tarball's
-//     metadata already cached writes none. pnpm then installs whatever the
-//     URL serves: a frozen install doesn't ask for a hash the lockfile lacks;
+//   - pnpm up to 10.34.9 wrote a re-resolved tarball entry back with no
+//     `integrity:` when the store already held the tarball (pnpm/pnpm#14351;
+//     `pnpm update xlsx --lockfile-only` does it on this workspace under
+//     10.33.2). Dependabot's npm PRs lost the hash on every lockfile rewrite,
+//     and pnpm before 10.34.1 then installs whatever the URL serves: a
+//     frozen install doesn't ask for a hash the lockfile lacks;
 //   - with a warm store (every ci.yml job restores one) pnpm links what the
 //     store holds and never re-reads the tarball (docs/security.md, "CI's
 //     dependency cache is not trusted by release builds").
@@ -22,17 +21,20 @@
 //   integrity  the tarball's sha512, as pnpm writes it in the lockfile
 //   tree       a sha512 over the files the tarball unpacks to (treeDigest)
 //
-// and it is checked twice:
+// and three things hold it:
 //
+//   - `packageManager` pins a pnpm that keeps the hash when it rewrites the
+//     lockfile and refuses to install an entry without one (10.34.10);
+//   - `pnpm check:pins` (check_playwright_pins.mjs): every URL tarball in the
+//     lockfile has a pin and carries the pinned `integrity:` (a missing one
+//     fails with the line to put back), pnpm stays at or above that version,
+//     and this script is still wired as `postinstall` with no workflow
+//     installing under --ignore-scripts;
 //   - here, as the root package's `postinstall`: every `pnpm install` (each
 //     CI job's and each local one) hashes the installed copy of every URL
 //     tarball the lockfile names and fails the install when one differs from
 //     its `tree`, or has no pin. This reads the bytes on disk, so it holds
-//     with or without the lockfile's hash, cold or from a cached store.
-//   - in `pnpm check:pins` (check_playwright_pins.mjs): every URL tarball in
-//     the lockfile has a pin, a lockfile `integrity:` that is present equals
-//     the pinned one, and this script is still wired as `postinstall` with no
-//     workflow installing under --ignore-scripts.
+//     cold or from a cached store.
 //
 //   node scripts/guards/tarball_pins.mjs           verify (the postinstall)
 //   node scripts/guards/tarball_pins.mjs --write   rewrite the pin file from
@@ -52,7 +54,7 @@ import { fileURLToPath } from 'node:url';
 
 export const PINS_FILE = 'scripts/guards/tarball-pins.json';
 export const POSTINSTALL = 'node scripts/guards/tarball_pins.mjs';
-const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
+export const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
 
 /** Every file under `dir`, as sorted POSIX paths relative to it. */
 function files(dir, prefix = '') {

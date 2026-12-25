@@ -41,16 +41,18 @@ dependency has something watching it.
 5. **Lockfile updates.** Recent Dependabot npm PRs change `pnpm-lock.yaml`
    in Dependabot's own commit (no separate sync workflow is needed; flag one
    whose lockfile is stale or whose `pnpm install --frozen-lockfile` fails).
-   Dependabot's rewrite drops the `integrity:` hash of the SheetJS tarball
-   entry. That is expected and needs no fix (issue #1026): the pin is
-   `scripts/guards/tarball-pins.json`, and the root `postinstall`
-   (`scripts/guards/tarball_pins.mjs`) checks the installed files against it
-   on every install. Check instead that `pnpm check:pins` passes, that the
-   pin file names exactly the URL in `frontend/package.json` and
-   `e2e/package.json`, and that no workflow installs with `--ignore-scripts`.
-   A failing postinstall ("the installed files … are not the pinned ones") is
-   a finding, never something to fix by rewriting the pin: the URL served
-   another tarball or the store holds a changed copy.
+   The SheetJS tarball entry must keep its `integrity:` hash through
+   Dependabot's rewrite. It was dropped on every npm PR until `packageManager`
+   moved to pnpm 10.34.10 (pnpm/pnpm#14351, issue #1026); if one drops it
+   again, `pnpm check:pins` fails with "Lockfile tarball pins" (in CI,
+   "Workflow lint + guards") and prints the `resolution:` line to put back,
+   read from `scripts/guards/tarball-pins.json`: restore that line, change
+   nothing else in the lockfile, run `pnpm install --frozen-lockfile` and
+   `pnpm check:pins`, and report which pnpm Dependabot ran. Check too that
+   the pin file names exactly the URL in `frontend/package.json` and
+   `e2e/package.json`. A failing postinstall ("the installed files … are not
+   the pinned ones") is a finding, never something to fix by rewriting the
+   pin: the URL served another tarball or the store holds a changed copy.
 6. **Action pinning.** `pnpm check:workflows` passes (SHA pins, OIDC only,
    production gating).
 7. **Overrides.** Each entry under `overrides` in `pnpm-workspace.yaml` has a

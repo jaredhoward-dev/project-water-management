@@ -98,16 +98,19 @@ sides share.
   code imports it), pinned as a URL dependency on its official CDN tarball
   (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`). Its pin is
   `scripts/guards/tarball-pins.json` (the tarball's sha512 and a sha512 over
-  the files it unpacks to), not the `integrity` in `pnpm-lock.yaml`, which
-  Dependabot's lockfile rewrites drop and which nothing has to put back
-  (issue #1026): the root `postinstall` (`scripts/guards/tarball_pins.mjs`)
-  hashes the installed files on every `pnpm install`, CI's included, and fails
-  the install when they differ, and `pnpm check:pins` fails a lockfile hash
-  that isn't the pinned one. Dependabot can't see a URL dependency, so bump it
-  by hand: the new URL in `frontend/package.json` and `e2e/package.json`, a
-  plain `pnpm install` (it fails at the postinstall, on the old pin, after
-  writing the lockfile), `pnpm gen:tarball-pins`, and compare the new
-  `integrity` with a second source before committing. OSV can't read its version either, so `osv-scanner.toml` records the xlsx advisories 0.20.3 already fixes (with an expiry): update it with the pin. Dev port `7777`. `frontend/.env.production` sets
+  the files it unpacks to), which no tool rewrites; `pnpm-lock.yaml` carries
+  the same `integrity`. Dependabot's lockfile rewrites used to drop that hash
+  (pnpm/pnpm#14351, fixed in pnpm 10.34.10, which `packageManager` pins; it
+  also refuses to install a URL tarball whose lockfile entry has none, issue
+  #1026). `pnpm check:pins` fails a lockfile hash that is missing (printing
+  the line to put back) or isn't the pinned one, and a `packageManager` below
+  the fixed pnpm; the root `postinstall` (`scripts/guards/tarball_pins.mjs`)
+  hashes the installed files on every `pnpm install`, CI's included, and
+  fails the install when they differ. Dependabot can't see a URL dependency,
+  so bump it by hand: the new URL in `frontend/package.json` and
+  `e2e/package.json`, a plain `pnpm install` (it fails at the postinstall, on
+  the missing pin, after writing the lockfile), `pnpm gen:tarball-pins`, and
+  compare the new `integrity` with a second source before committing. OSV can't read its version either, so `osv-scanner.toml` records the xlsx advisories 0.20.3 already fixes (with an expiry): update it with the pin. Dev port `7777`. `frontend/.env.production` sets
   `PUBLIC_API_URL=/api`.
 - **e2e/**: Playwright, fully local. It uses an isolated
   `water_e2e` database and its own servers on `:3101` (API) and `:7801` (site),
@@ -164,7 +167,7 @@ sides share.
   ([deployment.md](./deployment.md), [plan.md Phase 6](./plan.md#phase-6-deploy-to-aws)).
 
 pnpm monorepo with four workspaces (`frontend`, `backend`, `packages/*`, `e2e`).
-Node 24 (`.tool-versions`), pnpm 10 (`packageManager: pnpm@10.33.2`).
+Node 24 (`.tool-versions`), pnpm 10 (`packageManager: pnpm@10.34.10`).
 
 ## Commands (run from repo root)
 
@@ -294,7 +297,7 @@ pnpm gen:bundle-budget <slug> <kb> "<why>"  # raise the total ceiling: one new e
 pnpm check:compliance       # advisory: privacy-doc drift vs origin/main
 pnpm check:terms            # no client-identifying term in any tracked file (needs the terms list in ../infra-secrets; else a no-op)
 pnpm check:migrations       # every migration this branch adds sorts after origin/main's highest (git fetch first; data-model.md § Migrations)
-pnpm check:pins             # the Playwright pins agree (backend, e2e, the renderer image's tag and npm lock), and the renderer image's base digest and apt versions + snapshot are pinned, the ingest image's arm64 Lambda base by digest and its pip install by hash, bin/tiles-dev.sh's GDAL image and docker-compose.yml's images (Postgres, Mailpit, MinIO) by digest, and every URL tarball in pnpm-lock.yaml (SheetJS) has a pin in scripts/guards/tarball-pins.json that the root postinstall checks the installed files against (a lockfile integrity, when present, must equal it) (when Dependabot drops it, the failure prints the line to put back); bump them together as backend/renderer.Dockerfile's header says
+pnpm check:pins             # the Playwright pins agree (backend, e2e, the renderer image's tag and npm lock), and the renderer image's base digest and apt versions + snapshot are pinned, the ingest image's arm64 Lambda base by digest and its pip install by hash, bin/tiles-dev.sh's GDAL image and docker-compose.yml's images (Postgres, Mailpit, MinIO) by digest, and every URL tarball in pnpm-lock.yaml (SheetJS) carries the integrity scripts/guards/tarball-pins.json pins (a missing one fails with the line to put back), with packageManager on a pnpm that keeps it (>= 10.34.10) and the root postinstall, which checks the installed files against the pin, still wired (when Dependabot drops it, the failure prints the line to put back); bump them together as backend/renderer.Dockerfile's header says
 pnpm check:renderer-image   # build the report renderer's container image and smoke-test it as Lambda runs it (docker; ~3.5 GB)
 pnpm check:apt-snapshot     # how old the renderer image's apt snapshot (APT_SNAPSHOT) is; a weekly workflow opens an issue past 90 days
                              # check:pins also refuses any workflow `services:` image (serviceImageProblems): one is pulled from its registry on every run, which Docker Hub and ECR Public refused (issues #492, #521); CI starts docker-compose.yml's services through scripts/ci/service-image.sh, so a Dependabot compose bump moves CI with it

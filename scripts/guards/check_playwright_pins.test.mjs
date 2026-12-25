@@ -178,24 +178,37 @@ const lockWith = (resolution, url = TARBALL) => `packages:\n  xlsx@${url}:\n    
 const PINNED = lockWith(`integrity: ${HASH}, tarball: ${TARBALL}`);
 const STRIPPED = lockWith(`tarball: ${TARBALL}`);
 
-test('a URL tarball in pnpm-lock.yaml needs a pin in the pin file', () => {
-	// Positive controls: pinned with the lockfile's hash, pinned after Dependabot dropped it, and a registry package.
+test('a URL tarball in pnpm-lock.yaml needs a pin and the pinned integrity', () => {
+	// Positive controls: the pinned form passes, and so does a registry package (no tarball).
 	assert.deepEqual(lockfileTarballProblems(PINNED, 'pnpm-lock.yaml', PINS), []);
-	assert.deepEqual(lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', PINS), []);
 	assert.deepEqual(lockfileTarballProblems('  nodemailer@10.0.11:\n    resolution: {integrity: sha512-abc==}\n', 'pnpm-lock.yaml', {}), []);
+	assert.equal(lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', PINS).length, 1);
 	for (const lock of [PINNED, STRIPPED]) {
 		const [problem, ...rest] = lockfileTarballProblems(lock, 'pnpm-lock.yaml', {});
 		assert.deepEqual(rest, []);
 		assert.ok(problem.startsWith(`pnpm-lock.yaml:3: ${TARBALL} has no pin in scripts/guards/tarball-pins.json`), problem);
 		assert.match(problem, /compare the hash with another source/);
+		assert.doesNotMatch(problem, /sha512-/, 'no hash is offered for a URL nobody pinned');
 	}
 });
 
-test('a hash missing from the lockfile never passes on an unusable pin', () => {
-	for (const pin of [{}, { integrity: HASH }, { tree: OTHER_HASH }, { integrity: 'sha512-short', tree: OTHER_HASH }, { integrity: HASH, tree: '' }]) {
+test("a dropped tarball hash: the message names the entry and gives the pin file's line, which fixes it", () => {
+	const [problem, ...rest] = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', PINS);
+	assert.deepEqual(rest, []);
+	assert.ok(problem.startsWith(`pnpm-lock.yaml:3: ${TARBALL} has no integrity hash`), problem);
+	assert.match(problem, /scripts\/guards\/tarball-pins\.json/);
+	assert.match(problem, /pnpm install --frozen-lockfile/);
+	const line = problem.split('\n').find((l) => l.startsWith('    resolution:'));
+	const lines = STRIPPED.split('\n');
+	lines[2] = line;
+	assert.equal(lines.join('\n'), PINNED);
+});
+
+test('a hash missing from the lockfile never passes, whatever the pin holds', () => {
+	for (const pin of [{}, { integrity: HASH }, { tree: OTHER_HASH }, { integrity: 'sha512-short', tree: OTHER_HASH }, { integrity: HASH, tree: '' }, PINS[TARBALL]]) {
 		const problems = lockfileTarballProblems(STRIPPED, 'pnpm-lock.yaml', { [TARBALL]: pin });
 		assert.ok(problems.length >= 1, JSON.stringify(pin));
-		assert.match(problems[0], /has no sha512 `(integrity|tree)`/);
+		assert.match(problems[0], /has no sha512 `(integrity|tree)`|has no integrity hash/);
 	}
 });
 
@@ -211,35 +224,49 @@ test("a lockfile integrity that isn't the pinned one fails, and a stale pin does
 	assert.equal(lockfileTarballProblems(lockWith(`tarball: ${other}`, other), 'pnpm-lock.yaml', PINS).length, 2);
 });
 
-test('the tarball verifier must stay wired: the root postinstall, and no install under --ignore-scripts', () => {
-	const pkg = (scripts) => JSON.stringify({ scripts });
+test('what enforces the pin stays wired: the pnpm version, the root postinstall, no install under --ignore-scripts', () => {
+	const pkg = (scripts, packageManager = 'pnpm@10.34.10') => JSON.stringify({ scripts, packageManager });
 	const install = (run) => [{ where: '.github/workflows/ci.yml', text: `jobs:\n  a:\n    steps:\n      - run: ${run}\n` }];
-	assert.deepEqual(tarballVerifierProblems(pkg({ postinstall: 'node scripts/guards/tarball_pins.mjs' }), install('pnpm install --frozen-lockfile')), []);
+	const wired = { postinstall: 'node scripts/guards/tarball_pins.mjs' };
+	assert.deepEqual(tarballVerifierProblems(pkg(wired), install('pnpm install --frozen-lockfile')), []);
 	assert.deepEqual(tarballVerifierProblems(pkg({ postinstall: 'node a.mjs && node scripts/guards/tarball_pins.mjs' }), []), []);
 	for (const scripts of [{}, { postinstall: 'node a.mjs' }, { postinstall: 'node scripts/guards/tarball_pins.mjs --write' }, { prepare: 'node scripts/guards/tarball_pins.mjs' }]) {
 		const problems = tarballVerifierProblems(pkg(scripts), []);
 		assert.equal(problems.length, 1, JSON.stringify(scripts));
 		assert.match(problems[0], /root postinstall must run/);
 	}
-	const ok = pkg({ postinstall: 'node scripts/guards/tarball_pins.mjs' });
+	// pnpm: the versions that drop the hash on a lockfile rewrite fail, the fixed ones pass.
+	for (const ok of ['10.34.10', '10.34.11', '10.35.0', '11.28.8', '11.29.1', '12.0.0', '12.30.1', '13.0.0']) assert.deepEqual(tarballVerifierProblems(pkg(wired, `pnpm@${ok}`), []), [], ok);
+	for (const bad of ['9.15.9', '10.33.2', '10.34.9', '11.1.2', '11.28.7']) {
+		const problems = tarballVerifierProblems(pkg(wired, `pnpm@${bad}`), []);
+		assert.equal(problems.length, 1, bad);
+		assert.match(problems[0], /pnpm\/pnpm#14351/);
+	}
+	assert.match(tarballVerifierProblems(pkg(wired, 'pnpm@10'), [])[0], /exact version/);
+	assert.match(tarballVerifierProblems(JSON.stringify({ scripts: wired }), [])[0], /exact version/);
 	for (const run of ['pnpm install --frozen-lockfile --ignore-scripts', 'pnpm i --ignore-scripts', 'pnpm config set ignore-scripts=true']) {
-		const problems = tarballVerifierProblems(ok, install(run));
+		const problems = tarballVerifierProblems(pkg(wired), install(run));
 		assert.equal(problems.length, 1, run);
 		assert.ok(problems[0].startsWith('.github/workflows/ci.yml:4: '), problems[0]);
 	}
-	assert.deepEqual(tarballVerifierProblems(ok, [{ where: 'w.yml', text: '      # never pnpm install --ignore-scripts here\n' }]), []);
+	assert.deepEqual(tarballVerifierProblems(pkg(wired), [{ where: 'w.yml', text: '      # never pnpm install --ignore-scripts here\n' }]), []);
 });
 
-test("the repo's URL tarballs are pinned and the verifier is wired (real positive control)", () => {
+test("the repo's URL tarballs carry their pinned integrity and the enforcement is wired (real positive control)", () => {
 	const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 	const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
 	assert.match(lock, /tarball: https:/, 'the lockfile has a URL tarball for this guard to check');
 	const pins = readPinsFile(root);
 	assert.deepEqual(lockfileTarballProblems(lock, 'pnpm-lock.yaml', pins), []);
-	// Dependabot's rewrite (the hash dropped from every URL tarball) still passes: the pin file carries it.
+	// The rewrite that drops the hash from every URL tarball fails, and the line it prints restores the lockfile.
 	const stripped = lock.replace(/\{integrity: sha512-[^,}]+, (tarball: https?:)/g, '{$1');
 	assert.notEqual(stripped, lock);
-	assert.deepEqual(lockfileTarballProblems(stripped, 'pnpm-lock.yaml', pins), []);
+	const problems = lockfileTarballProblems(stripped, 'pnpm-lock.yaml', pins);
+	assert.equal(problems.length, 1);
+	const at = Number(problems[0].match(/^pnpm-lock\.yaml:(\d+):/)[1]);
+	const lines = stripped.split('\n');
+	lines[at - 1] = problems[0].split('\n').find((l) => l.startsWith('    resolution:'));
+	assert.equal(lines.join('\n'), lock);
 	const workflowDir = join(root, '.github', 'workflows');
 	const workflows = readdirSync(workflowDir).map((f) => ({ where: f, text: readFileSync(join(workflowDir, f), 'utf8') }));
 	assert.deepEqual(tarballVerifierProblems(readFileSync(join(root, 'package.json'), 'utf8'), workflows), []);
