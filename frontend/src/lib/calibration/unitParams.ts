@@ -9,6 +9,7 @@
 import {
 	calibrationLocationError,
 	calibrationRestOf,
+	FitPlanRefusal,
 	GR4J_PARAMS,
 	locationFitPlan,
 	normalizeCalibrationLocations,
@@ -151,19 +152,36 @@ export function unitParamsLine(rows: readonly UnitParamsRow[]): string {
 	return `${borrowing.length} units borrow another location’s parameters`;
 }
 
+/** Why Fit automatically would refuse the choices, and the rows to mark for it. */
+export interface UnitParamsRefusal {
+	/** "Fit automatically can’t run: …." */
+	message: string;
+	/** The land units whose choice to change (the engine's FitPlanRefusal.unitIds), node-id order; none when no choice is behind it. */
+	unitIds: string[];
+}
+
 /**
  * Why Fit automatically would refuse these settings (the engine's fit plan, locationFitPlan): a borrowing cycle, or
- * a location left with no unit draining through it; null when it would fit, or when no location is ticked (the page
- * says that itself).
+ * a location left with no unit draining through it, with the units whose Parameters from to change; null when it
+ * would fit, or when no location is ticked (the page says that itself).
  */
-export function unitParamsPlanError(nodes: readonly NetworkNode[], settings: UnitParamsSettings, assignments: Record<string, string> | null | undefined): string | null {
+export function unitParamsPlanRefusal(nodes: readonly NetworkNode[], settings: UnitParamsSettings, assignments: Record<string, string> | null | undefined): UnitParamsRefusal | null {
 	if (!locationChoices(nodes, settings).length) return null;
 	try {
 		locationFitPlan({ model: { nodes: [...nodes] }, settings: located(nodes, settings, assignments) } as unknown as ModelInput);
 		return null;
 	} catch (e) {
-		// The plan's refusals are plain Errors (locationFitPlan); anything else is a bug, not a refusal: let it throw.
-		if (!(e instanceof Error) || e.constructor !== Error) throw e;
-		return `Fit automatically can’t run: ${e.message}.`;
+		// The plan's refusals are FitPlanRefusals (locationFitPlan); anything else is a bug, not a refusal: let it throw.
+		if (!(e instanceof FitPlanRefusal)) throw e;
+		return { message: `Fit automatically can’t run: ${e.message}.`, unitIds: [...e.unitIds] };
 	}
+}
+
+/**
+ * The line after the refusal that says how many rows are marked for it: "1 choice behind this is marked in the
+ * table." / "3 choices behind this are marked in the table."; null when none is.
+ */
+export function unitParamsMarkedLine(marked: number): string | null {
+	if (marked <= 0) return null;
+	return marked === 1 ? '1 choice behind this is marked in the table.' : `${marked} choices behind this are marked in the table.`;
 }
