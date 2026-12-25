@@ -103,15 +103,16 @@ echo "SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database W
 
 ## Memory
 
-Vitest starts a worker a core by default. On a many-core laptop that is many
+Vitest starts a worker a core by default (one fewer than the cores:
+`getDefaultMaxWorkers` in vitest 5.1). On a many-core laptop that is many
 Node processes at once, and the backend's unit project ran past a per-job
 memory cap and was OOM-killed (20 workers; it passed with 4). The backend
-`unit` project and the engine's `unit` project and fuzz shards therefore cap
-themselves at `min(4, cores − 1)` workers (`backend/vitest.config.ts`,
-`packages/engine/vitest.config.ts`): on CI's 4-core runners that is 3,
-vitest's own default, so CI is unchanged. A run killed with exit 137 or 143
-and no failing test printed is a memory limit, not the code; pass
-`--maxWorkers=2` to go lower.
+`unit` project, the engine's `unit` project and fuzz shards and the
+frontend's two projects therefore cap themselves at `min(4, cores − 1)`
+workers (`backend/vitest.config.ts`, `packages/engine/vitest.config.ts`,
+`frontend/vitest.config.ts`). A run killed with exit 137 or 143 and no
+failing test printed is a memory limit, not the code; pass `--maxWorkers=2`
+to go lower.
 
 Measured on a 16-core, 14 GB laptop under `heavy`'s 6 GB cap (2026-12-25,
 Node 24.15, the cgroup's `memory.peak`):
@@ -120,12 +121,43 @@ Node 24.15, the cgroup's `memory.peak`):
 |---|---|---|---|
 | engine `unit` alone, vitest's default | 15 | 6 GB (the cap) | OOM-killed after 17 s |
 | `pnpm test:engine` (`unit`, then `fuzz`) | 4 | 3.2 GB | passed, 4 min 40 s |
-| `pnpm test` (engine, then frontend beside backend, e2e's helpers) | 4 + (15 + 4) | 4.3 GB | passed, 7 min 20 s |
+| frontend alone, vitest's default | 15 | 2.4 GB | passed, 40 s (the first run, cold transforms) |
+| frontend alone | 8 | 2.5 GB | passed, 34 s |
+| frontend alone | 4 | 1.7 GB | passed, 49 s |
+| `pnpm test`, frontend uncapped (engine, then frontend beside backend, e2e's helpers) | 4 + (15 + 4) | 4.3 GB | passed, 7 min 20 s |
+| `pnpm test`, frontend capped | 4 + (4 + 4) | 3.7 GB | passed, 7 min 21 s |
 
-An engine worker reaches about 0.85 GB. The root `pnpm test` runs the engine
-first (the others depend on it), then the frontend and backend side by side;
-the frontend has no cap of its own (15 workers there), and that is where the
-4.3 GB peak falls.
+An engine worker reaches about 0.85 GB; a frontend worker stays under
+0.6 GB (its tests run in the node environment, with no DOM, and most of
+their time is imports), which is why 15 of them fit where 15 of the engine's
+did not, and why 8 use no less than 15. The root `pnpm test` runs the engine
+first (the others depend on it), then the frontend and backend side by side.
+With the frontend uncapped the 4.3 GB peak fell in that side-by-side stretch;
+capped, the whole run peaks at 3.7 GB, which leaves 2.3 GB (38 %) under the
+6 GB cap for the suites to grow into. The frontend's cap costs it about 10 s
+alone on this machine, which the root run does not see (7 min 21 s against
+7 min 20 s): the backend, beside it, takes longer (168 s against 76 s).
+
+**In CI nothing changed.** Every job that runs these suites (`test`,
+`test-west`, and the Coverage workflow's `unit`) is `runs-on: ubuntu-latest`,
+and for a public repository GitHub documents that label as 4 cores and 16 GB
+([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners);
+a private repository's get 2). On 4 cores the formula gives 3, and vitest's
+own default is also 3 (cores − 1), so the engine, the backend and the
+frontend run with the workers they had before the caps, and no job is
+slower. That rests on the runner label, GitHub's table and vitest's source:
+no step prints the core count or the worker count, so a run's log neither
+confirms nor contradicts it (main's run 51738553359, 2026-12-25: engine
+542 s, backend 313 s, frontend 195 s in the `test-west` job, 16 GB of
+memory for at most 3 + 3 workers at once). Were a job ever moved to a
+runner with more cores, the cap would hold it to 4 workers where the default
+would give more: pass `--maxWorkers` there, or have the configs read an
+environment variable, before changing the formula.
+
+`pnpm test:coverage` runs the same configs, so the weekly Coverage workflow
+is unchanged too (3 workers before and after). Its `unit` job took 23, 38
+and 28 minutes in its last three green runs (2026-12-21 and twice on
+2026-12-25) against a 90-minute limit.
 
 ## Performance budgets
 

@@ -27,9 +27,10 @@ const coverageSlowdown = coverageFactor();
 // `heavy`'s 6 GB memory cap: measured 2026-12-25 on 16 cores (Node 24.15,
 // cgroup memory.peak), 15 workers were OOM-killed at 6 GB 17 s in; 4 workers
 // peaked at 3.2 GB (a worker up to ~0.85 GB) and the whole `pnpm test:engine`
-// took 4 min 40 s. The root `pnpm test` then peaks at 4.3 GB (while the
-// frontend and backend run side by side). `--maxWorkers=<n>` on the command
-// line still overrides it. docs/testing.md § Memory.
+// took 4 min 40 s. The root `pnpm test` then peaked at 4.3 GB (while the
+// frontend and backend ran side by side), and at 3.7 GB once the frontend
+// took the same cap (frontend/vitest.config.ts). `--maxWorkers=<n>` on the
+// command line still overrides it. docs/testing.md § Memory.
 const workerCap = Math.max(1, Math.min(4, availableParallelism() - 1));
 
 export default defineConfig({
