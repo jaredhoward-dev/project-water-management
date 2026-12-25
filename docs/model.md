@@ -13328,7 +13328,18 @@ not that the limit alone caused the shortfall: a day the river or dam had
 exactly the room left counts too, and outside the months every short day
 does. What is left is compared with the limit within 10⁻⁹ of the year's
 budget (or of 1 m³ for a smaller budget), so a volume used up to summing
-noise counts as volume. The days are
+noise counts as volume. The room and what is left are the ones the day's
+supply was held to, the `allocation_room_*` and `allocation_left_*` columns
+(without conditions the room is what is left), never a figure summed again
+from the use columns: a year whose volume the run took to the last bit has
+a room of exactly 0 from then on, and every short day after it is a volume
+day. (Engine < 1.126.2 summed the year's use again from the supplied and
+groundwater columns for the summary, in another order than the run's own
+counter; where that sum came a few 10⁻⁹ m³ short of the budget, the days
+after the volume ran out read as "room not taken" and went uncounted, except
+those outside the months of use, where the limit is 0. Found by `verify/`'s
+dense seed 3021: 32 days counted of 179; the run's daily columns were
+right, and its `allocations` self-check failed.) The days are
 the run's own: a run resumed inside a water year counts that year's days
 from the snapshot on (its `capReached` counts the use before it, as the cap
 does), and the whole run, a forecast tail included, is counted.

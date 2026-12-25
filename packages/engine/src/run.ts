@@ -2838,7 +2838,14 @@ function runAllocations(
  * A capped source's water years (RunAllocationSource): `capReached`, the
  * years its use reached its budget (within float noise), and `limitBound`
  * (engine ≥ 1.40.0), the days per year the licence limit bound, split by
- * which limit set the room (limitBoundKind). A run resumed inside a water
+ * which limit set the room (limitBoundKind), read from what the run applied:
+ * what was left of the year's volume is the run's own allocation_left column,
+ * or its room column for a source without conditions (the room is then what
+ * is left), as ./verify/checks.ts checkAllocations redoes it. Summed again
+ * here from the use columns it could come a few 1e-9 m³ short of a budget
+ * the run's own counter had used up exactly, and the short days after it read
+ * as room not taken (engine < 1.126.2, verify/ dense seed 3021: 32 days of
+ * 179). A run resumed inside a water
  * year (`before`, the snapshot's use so far that year) counts the year's use
  * before the snapshot too, as the cap did. Only capped days count (engine ≥
  * 1.70.0: a day no allocation of the source is in force on has an Infinity
@@ -2866,6 +2873,9 @@ function capYears(
 	// Infinity, and its use doesn't count); NaN for a year with none, which can't reach a cap.
 	let b = NaN;
 	let bound: AllocationLimitBound | null = null;
+	// What the run held the day's supply to (simulate.ts allocationRoom): `left` only for a source with licence conditions.
+	const left = r.allocationLeft?.[source] ?? null;
+	const room = r.allocationRoom?.[source] ?? null;
 	const close = () => {
 		if (wy === wy && b >= 0 && used >= b * (1 - 1e-9)) capReached.push({ waterYear: wy, budgetM3: b, usedM3: used });
 		if (bound?.days) limitBound.push(bound);
@@ -2887,7 +2897,7 @@ function capYears(
 		b = budget[t]!;
 		let use = source === 'surface' ? r.supplied[t]! - r.groundwater[t]! : r.groundwater[t]! + r.groundwaterToDam[t]!;
 		if (source === 'surface') for (const x of external) use += x[t]!;
-		const kind = limitBoundKind(Math.max(0, b - used), limit ? limit[t]! : Infinity, outside?.[t] === 1, use, r.demand[t]!, r.deficit[t]!, b);
+		const kind = limitBoundKind(left ? left[t]! : room ? room[t]! : Math.max(0, b - used), limit ? limit[t]! : Infinity, outside?.[t] === 1, use, r.demand[t]!, r.deficit[t]!, b);
 		if (kind) {
 			bound!.days++;
 			bound![kind]++;

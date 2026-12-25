@@ -37,7 +37,7 @@ returns. It imports the engine by path and the example catchments from
 | `run_engine.ts` | `run <in> <out> …` runs `runModel` on each input; `examples <dir>` writes the three example catchments' inputs (`pnpm seed:examples`' data, without the automatic fit) |
 | `generate.py` | This harness's own seeded random-network generator (stdlib `random`; not the engine's fuzz generator, which is never read). Synthetic data only. `dense=True` puts every phase-2a feature in most networks (each in about a third otherwise) |
 | `probes.py` | Hand-built inputs, each pinning a point the docs left open (§ Findings), and a few coverage probes for rules the random networks rarely reach |
-| `diff.py` | Runs both sides on the examples, the probes and N random and dense networks and prints, per column, the largest absolute and relative difference, the known differences and a coverage count |
+| `diff.py` | Runs both sides on the examples, the probes, N random and dense networks and the named regression networks (`REGRESSIONS`: a seed a wider sample found the two sides apart on) and prints, per column, the largest absolute and relative difference, the known differences and a coverage count |
 | `test_verify.py` | The guard: agreement, the mutation self-test and the generator's scope |
 | `mutants.py` | The mutation self-test's mutants (`MUTANTS`), apart so `test_verify.py` and `diff.py --mutants` both read them without importing each other |
 
@@ -50,11 +50,20 @@ VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
 python3 verify/diff.py --no-examples --probes apan-daily --random 10 --dense 10 --workers 2   # a targeted run: the probes named by these substrings and a few networks
 python3 verify/diff.py --no-examples --probes apan-daily --random 12 --dense 12 --mutants "A-pan"   # a targeted self-test: only the mutants whose description contains the text
+python3 verify/diff.py --no-examples --probes regress-dense-3021 --random 0   # one named regression network alone (seconds)
 ```
 
 A change to one feature needs only the targeted runs above (its probes, a
 dozen random and dense networks, its own mutants); the whole guard is CI's
 job (`--probes ''` keeps no probe).
+
+**Named regression networks.** A disagreement found on a seed outside CI's
+sweep (seeds 1–200 of each kind) is kept as a named case in `diff.py`'s
+`REGRESSIONS` (`regress-<kind>-<seed>`, e.g. `regress-dense-3021`), so the
+agreement test reaches it on every run without widening the sweep: one case
+each, about a second, in shard 1 only. The mutation self-test leaves them
+out (a rule gets its own probe and mutant instead), so they add nothing to
+the mutants' time. `--probes` filters them by name like the probes.
 
 It needs Python 3.14 and the repo's `pnpm install` (for `tsx`); no database,
 no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
@@ -845,6 +854,21 @@ engine 1.57.0** (erratum ER-12; the harness now allows no known case):
   full demand, off-take water included (§2.7d), and §2.12a now states
   `limitBound`'s noise floor (a deficit of 10⁻⁹ m³ or less on a demand under
   1 m³ doesn't count), which `model.py` follows.
+
+- **The summary's `limitBound` summed the year's use again** (engine
+  1.40.0–1.126.1; §2.12a). Dense seed 3021 (outside CI's seeds 1–200, found
+  by a wider sample): one farm used up its surface volume on 5 April 2002
+  and went short on each of the 179 days to 30 September, its room column
+  at exactly 0. The Python counted 179 volume days, the engine 32, every
+  daily column agreeing. The engine's summary didn't read the room the run
+  had applied: it summed the year's use again from the supplied and
+  groundwater columns, came 2.4 × 10⁻⁹ m³ short of the budget, and so found
+  a "room" the farm hadn't taken on every later day inside the months of
+  use (the May days, outside them, have a limit of 0 and counted). Fixed in
+  the engine (the summary reads the run's own room and left columns, as its
+  `allocations` self-check always did, which failed on this run); §2.12a
+  says so. `model.py` was right and is unchanged. The seed is the first
+  named regression network (`regress-dense-3021`, § Running it).
 
 Two more disagreements were the harness's own, fixed here: Python kept the
 factor of the year a forecast tail starts in on the tail's days in the next

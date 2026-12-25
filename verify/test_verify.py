@@ -91,6 +91,10 @@ class CrossCheck(unittest.TestCase):
             self.skipTest(f"the agreement sweep runs in shard 1/{SHARDS}")
         r = diff.evaluate(self.cases, model, workers=self.workers, progress=diff.Progress("agreement", self.cases))
         self.assertEqual(r["failures"], [], "\n".join(r["failures"][:20]))
+        # Every named regression network was one of the cases.
+        names = {c[0] for c in self.cases}
+        for kind, k, what in diff.REGRESSIONS:
+            self.assertIn(f"regress-{kind}-{k}", names, what)
         # The cases reach the paths the mutants target.
         cov = r["coverage"]
         for k in (
@@ -138,7 +142,8 @@ class CrossCheck(unittest.TestCase):
                 return int(name.split("-")[1]) < self.seed + MUTANT_RANDOM
             if name.startswith("dense-"):
                 return int(name.split("-")[1]) < self.seed + MUTANT_DENSE
-            return True
+            # The named regression networks (diff.REGRESSIONS) are the agreement test's only.
+            return not name.startswith("regress-")
 
         cases = [c for c in self.cases if mutant_case(c[0])]
         mine = MUTANTS[SHARD - 1 :: SHARDS]

@@ -2,6 +2,7 @@
 // invented outlook catchment (two farms on vines into one outlet). Random
 // networks with allocations in every mode are in the engine fuzz
 // (../testing/fuzz.ts randomAllocations) and the warm-start invariants.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { monthOfEpochDay, toEpochDay, waterYearOf } from '../calendar';
 import { testCatchment } from '../outlook/testCatchment';
@@ -794,6 +795,27 @@ describe("allocationMode 'cap': the days the licence limit bound (engine 1.40.0)
 		// Every year that reached the cap and then went short has bound days.
 		for (const r of src.capReached!) expect(src.limitBound!.some((y) => y.waterYear === r.waterYear), String(r.waterYear)).toBe(true);
 		expect(col(out, 'a', ALLOCATION_SERIES.surfaceLeft.key)).toBeUndefined();
+	});
+
+	it('reads the room the run applied, not one summed again from the use (verify/ dense seed 3021)', () => {
+		// A synthetic network (verify/generate.py's dense seed 3021): farm 0 uses up its surface volume on 5 April
+		// 2002, then goes short on every day to 30 September with the room column at exactly 0. Summed again from
+		// supplied − groundwater, the year's use came 2.4e-9 m³ short of the budget, so a "room" of 2.4e-9 m³ was
+		// never "all taken" and only 32 of the 179 days counted (the 5 April and May, outside the months, limit 0).
+		const x = JSON.parse(readFileSync(new URL('../../fixtures/limit-bound-summing-noise.input.json', import.meta.url), 'utf8')) as ModelInput;
+		const farm = x.model.nodes.find((n) => n.name === 'farm 0')!.id;
+		const out = runModel(x);
+		// The self-check redoes the days from the run's own columns: it failed on this run before.
+		expect(checkAllocations(x, out)).toBeNull();
+		const d0 = toEpochDay(out.startDate);
+		const room = col(out, farm, ALLOCATION_SERIES.surfaceRoom.key)!;
+		const W = col(out, farm, 'deficit')!;
+		// Every day of water year 2001 from the one that took the last of the volume: short, nothing left.
+		const from = toEpochDay('2002-04-05') - d0;
+		const to = toEpochDay('2002-09-30') - d0;
+		for (let t = from + 1; t <= to; t++) expect([t, room[t], W[t]! > 1]).toEqual([t, 0, true]);
+		expect(source(out, farm).limitBound!.find((y) => y.waterYear === 2001)).toEqual({ waterYear: 2001, days: 179, volumeDays: 179, rateDays: 0, monthsDays: 0 });
+		expect(to - from + 1).toBe(179);
 	});
 
 	it('stores what is left of the year’s volume beside the room when the licence states conditions', () => {
