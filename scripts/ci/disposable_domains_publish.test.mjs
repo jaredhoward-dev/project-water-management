@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { FILE, branchFor, failureReason, listOf, pullRequestLink } from './disposable_domains_publish.mjs';
+import { FILE, branchFor, commitMarker, declinedIn, failureBody, failureReason, listOf, pullRequestLink } from './disposable_domains_publish.mjs';
 
 const SCRIPT = new URL('./disposable_domains_publish.mjs', import.meta.url).pathname;
 const COMMIT = 'ab12cd3' + '0'.repeat(33);
@@ -31,7 +31,7 @@ if (state.failOn && line.startsWith(state.failOn)) {
 }
 const out = (v) => process.stdout.write(v === null || v === undefined ? '' : String(v) + '\\n');
 if (cmd === 'gh') {
-	if (line === 'gh issue list') out(at('--state') === 'open' ? state.openIssue : state.declined);
+	if (line === 'gh issue list') out(at('--state') === 'open' ? state.openIssue : JSON.stringify(state.closed ?? []));
 	else if (line === 'gh issue create') out('https://github.com/example/repo/issues/77');
 	else if (line === 'gh pr list') out(state.pr);
 } else if (args[0] === 'ls-remote') {
@@ -170,12 +170,58 @@ test('a pull request is already open on the branch: said in the issue; with no i
 	assert.match(r.find('gh issue edit 77')[0].body ?? '', /Pull request #12 is open/);
 });
 
-test('an upstream commit a person turned down (issue closed as not planned) is not pushed or reported again', () => {
-	const r = run({ declined: 40 });
+test('a waiting issue for this commit closed as not planned: not pushed or reported again', () => {
+	const r = run({ closed: [{ number: 40, stateReason: 'NOT_PLANNED', body: `text\n\n${commitMarker(COMMIT)}\n` }] });
 	assert.equal(r.status, 0, r.stderr);
-	assert.ok(r.find('gh issue list --state closed')[0].args.includes(`"${BRANCH}" in:body`));
+	assert.ok(!r.find('gh issue list --state closed')[0].args.includes('--search'), 'read from the issues themselves, not a text search');
 	assert.equal(r.calls.filter((c) => c.cmd === 'git').length, 0);
 	assert.equal(r.find('gh issue create').length, 0);
+	assert.match(r.stdout, /turned down in issue #40/);
+});
+
+test('the waiting issue carries the marker for its commit, so closing it as not planned is what declines', () => {
+	const r = run({});
+	const body = r.find('gh issue edit 77')[0].body ?? '';
+	assert.equal(declinedIn([{ number: 77, stateReason: 'NOT_PLANNED', body }], COMMIT), 77);
+});
+
+test('a failure issue that names the branch, closed as not planned, declines nothing: the refresh is pushed and reported', () => {
+	// The "holds another list" report as the script writes it; the person deleted the branch and closed it.
+	const failed = run({ heads: [BRANCH], branchFile: vendored('2026-12-01', ['a.example', 'z.example']) });
+	assert.equal(failed.status, 1);
+	const body = failed.find('gh issue create')[0].body ?? '';
+	assert.ok(body.includes(BRANCH), 'the failure names the branch');
+	const r = run({ closed: [{ number: 41, stateReason: 'NOT_PLANNED', body }] });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.find('git push').length, 1);
+	assert.equal(r.find('gh issue create').length, 1);
+});
+
+test('not a decline: closed as completed, another commit\'s waiting issue, an older-branches list, the marker inside other text', () => {
+	const other = 'f'.repeat(40);
+	const closed = [
+		{ number: 1, stateReason: 'COMPLETED', body: `${commitMarker(COMMIT)}\n` },
+		{ number: 2, stateReason: 'NOT_PLANNED', body: `## Older refresh branches\n\n- \`${BRANCH}\`\n\n${commitMarker(other)}\n` },
+		{ number: 3, stateReason: 'NOT_PLANNED', body: `quoted: ${commitMarker(COMMIT)} in a sentence, ${BRANCH}` },
+		{ number: 4, stateReason: 'NOT_PLANNED', body: failureBody({ what: `\`${BRANCH}\` is already on origin`, reason: COMMIT, runUrl: '', today: '2027-01-01' }) }
+	];
+	assert.equal(declinedIn(closed, COMMIT), null);
+	const r = run({ closed });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.find('git push').length, 1);
+	assert.equal(r.find('gh issue create').length, 1);
+});
+
+test('unchanged on a run pinned to another ref: the waiting issue stays open, and the log says why', () => {
+	for (const REF of ['9cf2bee345b0276e1b65cee7484beb51e5c715b1', 'some-tag']) {
+		const r = run({ openIssue: 5 }, { CHANGED: 'false', REF });
+		assert.equal(r.status, 0, r.stderr);
+		assert.deepEqual(r.lines, ['gh issue list']);
+		assert.match(r.stdout, /issue #5 stays open/);
+	}
+	// The scheduled run, and a hand run left at the default, do close it.
+	const r = run({ openIssue: 5 }, { CHANGED: 'false', REF: 'main' });
+	assert.deepEqual(r.lines, ['gh issue list', 'gh issue close']);
 });
 
 test('the refresh failed: red, and the reason is in a new issue', () => {

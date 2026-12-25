@@ -13,7 +13,9 @@
 //                     one, else a new one), and this exits 1: the run is red
 //                     and there is a notice.
 //   list unchanged    no branch, no new issue; an open issue is closed, since
-//                     main now holds upstream's newest list.
+//                     main now holds upstream's newest list. Only when the
+//                     run read upstream's default branch (REF): one pinned
+//                     to another ref proves nothing, and leaves it open.
 //   list changed      chore/disposable-domains-<sha7>:
 //                       not on origin    commit the file, push (never forced)
 //                       on origin, same list
@@ -27,8 +29,10 @@
 //                     of other upstream commits are listed for deletion. With
 //                     a pull request already open on the branch and no issue,
 //                     nothing is opened.
-//                     An issue closed as not planned that names the branch
-//                     means a person turned that upstream commit down:
+//                     A waiting issue for this commit (it carries a
+//                     `refresh-commit` marker line; a failure report never
+//                     does) closed as not planned means a person turned
+//                     that upstream commit down:
 //                     nothing is pushed or opened until upstream moves.
 //
 // Anything that fails on the way (a refused push, `gh`) is reported the same
@@ -36,7 +40,7 @@
 // fenced block, cut short, without backticks.
 //
 // Environment: REFRESH_OUTCOME (the refresh step's outcome), CHANGED, COMMIT,
-// OLD_COUNT, NEW_COUNT (its outputs), BODY_FILE (the pull request's text it
+// OLD_COUNT, NEW_COUNT (its outputs), REF (the upstream ref it read), BODY_FILE (the pull request's text it
 // wrote), REFRESH_LOG (its output), REPO (owner/name), GH_TOKEN, and
 // optionally BASE (default main), RUN_URL, TODAY. Runs `git` and `gh` from
 // PATH, in the checkout.
@@ -53,8 +57,31 @@ import { fileURLToPath } from 'node:url';
 export const FILE = 'backend/src/auth/disposableDomains.ts';
 export const LABEL = 'disposable-domains';
 export const BRANCH_PREFIX = 'chore/disposable-domains-';
+// Upstream's default branch, the refresh's own default --ref.
+export const UPSTREAM_DEFAULT = 'main';
 const BOT_NAME = 'github-actions[bot]';
 const BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com';
+
+/**
+ * The line only a waiting issue's text carries, naming the upstream commit it
+ * offers. Declining a commit is read from this line and nothing else.
+ * @param {string} commit the full sha
+ */
+export const commitMarker = (commit) => `<!-- refresh-commit: ${commit} -->`;
+
+/**
+ * The closed issue that turned this upstream commit down, or null: a waiting
+ * issue for exactly this commit (its marker), closed as not planned. A
+ * failure report or a list of older branches that names the branch is not one.
+ * @param {{ number?: unknown, stateReason?: unknown, body?: unknown }[]} closed
+ * @param {string} commit
+ * @returns {number | null}
+ */
+export function declinedIn(closed, commit) {
+	const marker = commitMarker(commit);
+	const hit = closed.find((i) => i.stateReason === 'NOT_PLANNED' && typeof i.body === 'string' && i.body.split('\n').some((l) => l.trim() === marker));
+	return hit && typeof hit.number === 'number' ? hit.number : null;
+}
 
 /** @param {string} commit */
 export const branchFor = (commit) => `${BRANCH_PREFIX}${commit.slice(0, 7)}`;
@@ -118,6 +145,8 @@ ${next}
 ${prText.trimEnd()}
 ${staleText}
 Not wanted (upstream's change looks wrong)? Close this issue as not planned, and delete the branch if you like: later runs skip this upstream commit and report the next one.
+
+${commitMarker(commit)}
 `;
 }
 
@@ -214,6 +243,13 @@ export function publish(env) {
 
 		if (env.CHANGED !== 'true') {
 			const existing = openIssue();
+			// Only a look at upstream's default branch says main is up to date: a run pinned to
+			// another ref (the commit already vendored, say) leaves a waiting issue alone.
+			const ref = env.REF || UPSTREAM_DEFAULT;
+			if (existing && ref !== UPSTREAM_DEFAULT) {
+				console.log(`Nothing to refresh at the ref given (${/^[A-Za-z0-9._\/-]{1,100}$/.test(ref) ? ref : 'unreadable'}); issue #${existing} stays open, since only a run on upstream's \`${UPSTREAM_DEFAULT}\` shows that \`${base}\` holds its newest list.`);
+				return 0;
+			}
 			if (existing) gh('issue', 'close', String(existing), '--comment', `\`${base}\` holds upstream's newest list as of ${today}; closing automatically.`);
 			console.log(`Nothing to refresh${existing ? `; closed issue #${existing}` : ''}.`);
 			return 0;
@@ -226,9 +262,17 @@ export function publish(env) {
 		const prText = readFileSync(env.BODY_FILE, 'utf8');
 		const branch = branchFor(commit);
 
-		// An issue closed as not planned that names this branch: a person turned this upstream commit down.
-		const declined = gh('issue', 'list', '--state', 'closed', '--label', LABEL, '--search', `"${branch}" in:body`, '--json', 'number,stateReason', '--jq', '[.[] | select(.stateReason == "NOT_PLANNED")][0].number // empty');
-		if (/^\d+$/.test(declined)) {
+		// A waiting issue for exactly this commit, closed as not planned: a person turned it down.
+		const closedJson = gh('issue', 'list', '--state', 'closed', '--label', LABEL, '--limit', '200', '--json', 'number,stateReason,body');
+		/** @type {unknown} */
+		let closed;
+		try {
+			closed = JSON.parse(closedJson === '' ? '[]' : closedJson);
+		} catch {
+			throw new Failure('`gh issue list` answered no JSON', failureReason(closedJson.slice(0, 300)));
+		}
+		const declined = declinedIn(Array.isArray(closed) ? closed : [], commit);
+		if (declined !== null) {
 			console.log(`Upstream ${commit.slice(0, 7)} was turned down in issue #${declined} (closed as not planned); nothing pushed, nothing opened.`);
 			return 0;
 		}

@@ -1819,12 +1819,15 @@ refreshed in a PR.
   Actions to create and approve pull requests" is off and the workflow
   doesn't depend on it, and a PR opened by a person gets CI, which one
   opened with `GITHUB_TOKEN` would not. The operator opens the PR from the
-  link, reviews and merges, which closes the issue; closing the issue as
+  link, reviews and merges, which closes the issue; closing that issue as
   not planned instead turns that upstream commit down, and later runs skip
-  it. A rerun finds the branch already on origin with the same list and
+  it (read from a `refresh-commit` marker line only that issue carries, so
+  closing a failure report declines nothing). A rerun finds the branch already on origin with the same list and
   reports it in the same issue (nothing is force-pushed); refresh branches
   of older upstream commits are listed there for deletion. Nothing moved:
-  no branch and no issue, and an open issue is closed. A refusal (read
+  no branch and no issue, and an open issue is closed, unless the run was
+  pinned to a `ref` other than upstream's `main`, which doesn't show that
+  our `main` holds the newest list. A refusal (read
   upstream's history, then rerun with a larger `max_change`), an
   unreachable upstream or a refused push fails the run and is written to
   the issue. Fallback: the committed copy, which keeps working when

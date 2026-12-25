@@ -16,7 +16,7 @@ name: Disposable domains refresh
 # in; a person's pull request gets CI like any other, and merging it closes
 # the issue. A branch already on origin with the same list is reported, not
 # pushed again; nothing is ever force-pushed. Nothing moved: no branch, no
-# issue, and an open issue is closed. A refusal, an unreachable upstream or a
+# issue, and an open issue is closed (not by a run pinned to another `ref`). A refusal, an unreachable upstream or a
 # refused push fails the run AND is written to the issue.
 #
 # The refresh and the pull request's text: scripts/guards/disposable_domains.mjs.
@@ -82,6 +82,8 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
+          # The upstream ref the refresh read: only its default says main is up to date.
+          REF: ${{ inputs.ref || 'main' }}
           CHANGED: ${{ steps.refresh.outputs.changed }}
           COMMIT: ${{ steps.refresh.outputs.commit }}
           OLD_COUNT: ${{ steps.refresh.outputs.old_count }}
