@@ -589,7 +589,12 @@ nothing but `summary.unitEwr` differed.
   legacy shards), about four model runs per case. One vitest file runs in one
   worker, so it is split into 4 shard files (`fuzz/gr4j.1–4.test.ts`, through
   `fuzz/shard.ts`); the pinned regression seeds stay in
-  `run.invariants.test.ts`. Soak with
+  `run.invariants.test.ts`. Its allocation volumes are drawn blind to the
+  demand, so few caps run out mid-year: `fuzz/capRunsOut.test.ts` (unit
+  project, 40 seeds, two runs each, about 4 s) sizes a cap from each random
+  network's own use, so the volume runs out and the unit goes short, and
+  holds the `allocations` self-check and the summary's bound days there
+  (engine-errata.md ER-48). Soak with
   `FUZZ_CASES=20000 pnpm -C packages/engine exec vitest run src/fuzz`
   (2026-09-26, engine 1.0.0: 20 000 cases clean with `FUZZ_MAX_FAILURES=100`).
   The web release runs it at 1 600 cases (`scripts/release/engine-build.mjs`,
