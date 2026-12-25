@@ -230,6 +230,30 @@ class Generator(unittest.TestCase):
         self.assertEqual(of(rg(2012, 2015), rg(2009, 2012)), [(2012, 2015)])
         self.assertEqual(of(rg(2012, 2009), rg(2016, 2019), rg(2009, 2012, "")), [(2016, 2019)])
         self.assertEqual(of(rg(2009, 2009), rg(2010, 2010)), [(2009, 2009), (2010, 2010)])
+        # The API's limits (api.md): years 1800–2200, a reason of 1–500 characters trimmed, no other field, 100 ranges.
+        self.assertIsNone(of(rg(1700, 1750)))
+        self.assertIsNone(of(rg(1799, 1900)))
+        self.assertIsNone(of(rg(2009, 2201)))
+        self.assertEqual(of(rg(1800, 2200)), [(1800, 2200)])
+        self.assertIsNone(of(rg(2009, 2012, "x" * 501)))
+        self.assertEqual(of(rg(2009, 2012, "  " + "x" * 500 + "  ")), [(2009, 2012)])
+        self.assertIsNone(of(rg(2009, 2012, 7)))
+        self.assertIsNone(of({**rg(2009, 2012), "note": "invented"}))
+        self.assertIsNone(of(7))
+        self.assertIsNone(of(rg(2009.5, 2012)))
+        self.assertIsNone(model.fit_ranges({"chirpsFitPeriod": "ranges"}))
+        self.assertIsNone(of(*([rg(2012, 2009)] * 100 + [rg(2009, 2012)])))
+        self.assertEqual(of(*([rg(2012, 2009)] * 99 + [rg(2009, 2012)])), [(2009, 2012)])
+        # The overlap test reads only the usable ranges before it: a refused range holds no year.
+        self.assertEqual(of(rg(2009, 2012, ""), rg(2012, 2015)), [(2012, 2015)])
+
+    def test_gap_filling_products_are_refused(self):
+        # settings.gapRain (§2.4b *Gap-filling product*) isn't modelled: an input with it is skipped, not compared.
+        self.assertEqual(model.unsupported({"settings": {"gapRain": {"product": "era5l", "imergLate": False}}, "model": {}}), ["gap-filling rain products"])
+        self.assertEqual(model.unsupported({"settings": {"gapRain": None}, "model": {}}), [])
+        for seed in range(1, 200):
+            for dense in (False, True):
+                self.assertNotIn("gapRain", generate.random_input(seed, dense)["settings"], f"seed {seed}")
 
     def test_chirps_fit_range_of_a_year(self):
         # The range that holds the year; between two, the nearer, the later on a tie; outside, the first or last.

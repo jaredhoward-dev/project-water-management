@@ -165,7 +165,19 @@ def chirps_fit_ranges(kind: str = "nearest") -> dict:
       the one listed second is ignored, so the other's factors fill every
       year.
     - `mixed`: a backwards range, 2016–2019 and a range without a reason:
-      2016–2019 alone is used."""
+      2016–2019 alone is used.
+    - `year-low`, `year-high`, `long-reason`, `reason-not-text`,
+      `unknown-field`, `not-an-object`, `unknown-mode`: more lists with no
+      usable range, each by one of the API's limits (api.md: years
+      1800–2200, a reason of 1–500 characters, no other field): 1700–1750;
+      2009–2201; a reason of 501 characters; a reason that is the number 7;
+      a range with a `note` beside its three fields; an entry that is a
+      number; the setting a word that isn't `all`. The whole record is
+      fitted.
+    - `reason-500`: 2009–2012 with a reason of exactly 500 characters (and
+      spaces round it), which is usable.
+    - `over-100`: 100 backwards ranges, then 2009–2012: only the first 100
+      entries are read, so none is usable and the whole record is fitted."""
     start = dt.date(2008, 10, 1)
     end = dt.date(2021, 11, 15) if kind in ("record", "record-pooled", "short") else dt.date(2021, 9, 30)
     days = (end - start).days + 1
@@ -197,6 +209,15 @@ def chirps_fit_ranges(kind: str = "nearest") -> dict:
         "blank-reason": [rg(2009, 2012, "  ")],
         "fractional": [rg(2009.5, 2012)],
         "mixed": [rg(2012, 2009), rg(2016, 2019), rg(2009, 2012, "")],
+        "year-low": [rg(1700, 1750)],
+        "year-high": [rg(2009, 2201)],
+        "long-reason": [rg(2009, 2012, "x" * 501)],
+        "reason-500": [rg(2009, 2012, "  " + "x" * 500 + "  ")],
+        "reason-not-text": [rg(2009, 2012, 7)],
+        "unknown-field": [{**rg(2009, 2012), "note": "invented"}],
+        "not-an-object": [7],
+        "unknown-mode": "ranges",
+        "over-100": [rg(2012, 2009)] * 100 + [rg(2009, 2012)],
     }[kind]
     nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
     series = {
@@ -2584,6 +2605,15 @@ PROBES = {
     "chirps-fit-ranges-invalid-fractional": chirps_fit_ranges("fractional"),
     "chirps-fit-ranges-invalid-overlap-later-first": chirps_fit_ranges("overlap-later-first"),
     "chirps-fit-ranges-invalid-mixed": chirps_fit_ranges("mixed"),
+    "chirps-fit-ranges-invalid-year-low": chirps_fit_ranges("year-low"),
+    "chirps-fit-ranges-invalid-year-high": chirps_fit_ranges("year-high"),
+    "chirps-fit-ranges-invalid-long-reason": chirps_fit_ranges("long-reason"),
+    "chirps-fit-ranges-invalid-reason-not-text": chirps_fit_ranges("reason-not-text"),
+    "chirps-fit-ranges-invalid-unknown-field": chirps_fit_ranges("unknown-field"),
+    "chirps-fit-ranges-invalid-not-an-object": chirps_fit_ranges("not-an-object"),
+    "chirps-fit-ranges-invalid-unknown-mode": chirps_fit_ranges("unknown-mode"),
+    "chirps-fit-ranges-invalid-over-100": chirps_fit_ranges("over-100"),
+    "chirps-fit-ranges-reason-500": chirps_fit_ranges("reason-500"),
     "zero-catchment-area": zero_catchment_area(),
     "binding-site-tie": binding_site_tie(),
     "scaled-no-demand-tail-year": scaled_no_demand_tail_year(),

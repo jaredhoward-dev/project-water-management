@@ -1392,13 +1392,23 @@ ranges on; its probes `chirps-fit-ranges-*` pin each):
   per-unit rain (§2.4h) and the `rain_chirps_corrected` and `chirps_factor`
   columns, which are written when any range has a factor for any month.
 - **A range that breaks the rules is ignored, on its own, and the run
-  warns**: one whose years run backwards or aren't whole numbers, one with
-  no reason (or only spaces), and one that shares a year with a range
-  listed before it (so of two overlapping ranges the one listed first is
-  used). The ranges left are used as listed. With none left (an empty list
-  too) the run warns and fits the whole record, as `'all'`. The API refuses
-  such a list before it is saved (api.md); this is what a run does with one
-  handed to it directly.
+  warns.** A usable range is exactly one the API accepts
+  ([api.md](./api.md), `chirpsFitPeriod`): whole-number years from 1800 to
+  2200, the first not after the last; a reason that is text of 1–500
+  characters once the spaces round it are trimmed; no field beside
+  `fromWaterYear`, `toWaterYear` and `reason`; and among the first 100
+  entries of the list (the rest are not read). Any other entry is ignored:
+  years that run backwards, aren't whole numbers or fall outside 1800–2200,
+  no reason (or only spaces, or a number in its place), a reason of 501
+  characters, an extra field, an entry that isn't an object. So is a range
+  that shares a year with a usable range listed before it (of two
+  overlapping ranges the one listed first is used; an ignored range holds
+  no year). The ranges left are used whatever their order. With none left
+  (an empty list too), or a setting that is neither `'all'` nor a list, the
+  run warns and fits the whole record, as `'all'`. The API refuses such a
+  list before it is saved; this is what a run does with one handed to it
+  directly (verify/ probes `chirps-fit-ranges-invalid-*` and
+  `chirps-fit-ranges-reason-500`).
 
 **When to split.** A break alone doesn't say which record changed.
 
