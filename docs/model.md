@@ -11888,7 +11888,15 @@ no land unit, or none draining through it (all borrowed, or beside it), so
 its fit could not move its own score (this covers the issue's "own zone has
 no units left"); and a **cycle** of borrowing ("the units above *G* borrow
 *H*'s parameters and the units above *H* borrow *G*'s, so neither can be
-fitted first: change one unit's Parameters from"). A cycle is not refused on
+fitted first: change one unit's Parameters from"). Each refusal is a
+`FitPlanRefusal`, an `Error` with the same message that also says which it
+is (`kind`), the locations it is about and `unitIds`, the land units whose
+Parameters from to change: on a cycle, for each location on it the units
+the location it waits for borrows that drain to it (a location that waits
+for one upstream of it adds none); for a location with no unit, or none
+draining through it, the units of its own zone borrowed elsewhere (none
+when no unit drains to it at all). The Calibration page marks those rows
+(ui.md § Settings & calibration). A cycle is not refused on
 save, since a run doesn't care. Each step notes when its record has fewer
 than 2 complete water years (95 % of a water year's days observed, outside
 the exclusions) or no dry → wet test (`zoneCoverageNotes`), and what it
