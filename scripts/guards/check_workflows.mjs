@@ -97,6 +97,22 @@
 //              packageManager itself and fails the step on two versions
 //              (ERR_PNPM_BAD_PM_VERSION), which broke the weekly audit (and
 //              a since-removed Dependabot workflow) until 2026-10-05.
+//   history    a job that reads git history has the history. A step that
+//              walks it or compares against another commit (`git log`,
+//              `merge-base`, `describe`, `rev-list`, `blame`, `HEAD^`/`HEAD~`,
+//              a `git diff` naming a revision, `vitest --changed`,
+//              trufflehog's `--since-commit`, or one of HISTORY_SCRIPTS: the
+//              compliance-drift detector, test:changed, the backend/web
+//              release preflight, the secret-scan report) needs a checkout
+//              with `fetch-depth: 0` and no depth-limited `git fetch` in the
+//              job. A depth-limited clone silently lacks the base, and a
+//              depth-limited fetch of a ref on a descendant moves the shallow
+//              boundary onto the commit under test, which hides its parents
+//              (run 48382921436; docs/testing.md § Git history in CI). The
+//              one script that may run beside a depth-limited fetch is in
+//              PARENT_ONLY_SCRIPTS: it reads HEAD's first parent from the
+//              commit object, which no boundary changes, and needs
+//              `fetch-depth: 2` (or 0) so that parent's objects are there.
 //
 // Line-based on purpose (no YAML dependency at the root): the workflows are
 // ours and 2-space indented, and the tests pin the shapes it reads.
@@ -519,6 +535,72 @@ export function setupNodeWithImplicitCache(lines) {
 }
 
 /**
+ * Scripts that walk history or diff against a base they did not fetch
+ * themselves (rule `history`): each needs the whole history in the clone.
+ * `preflight.mjs environment` reads no git, so only its release modes count.
+ */
+export const HISTORY_SCRIPTS = Object.freeze([
+	{ what: 'the compliance-drift detector', re: /check_compliance_drift\.mjs|\bcheck:compliance\b/ },
+	{ what: 'test:changed', re: /test-changed\.mjs|\btest:changed\b/ },
+	{ what: 'the release preflight', re: /release\/preflight\.mjs\s+(backend|web)\b/ },
+	{ what: 'the secret-scan report', re: /secret_scan_report\.py/ }
+]);
+
+/**
+ * Scripts that need only HEAD's first parent and read it from the commit
+ * object (scripts/guards/check_migration_order.mjs, `firstParent`), so a
+ * moved shallow boundary can't hide it: `fetch-depth: 2` is enough, and a
+ * depth-limited fetch beside them is allowed.
+ */
+export const PARENT_ONLY_SCRIPTS = Object.freeze([{ what: 'the migration-order guard', re: /check_migration_order\.mjs|\bcheck:migrations\b/ }]);
+
+const HISTORY_COMMANDS = [
+	{ what: 'git log', re: /\bgit\s+(-\S+\s+)*log\b/ },
+	{ what: 'git merge-base', re: /\bgit\s+(-\S+\s+)*merge-base\b/ },
+	{ what: 'git describe', re: /\bgit\s+(-\S+\s+)*describe\b/ },
+	{ what: 'git rev-list', re: /\bgit\s+(-\S+\s+)*rev-list\b/ },
+	{ what: 'git blame', re: /\bgit\s+(-\S+\s+)*blame\b/ },
+	{ what: 'a HEAD^ or HEAD~ expression', re: /\bHEAD[\^~]/ },
+	// A diff of the working tree alone (`git diff --exit-code`) names no revision and needs no history.
+	{ what: 'git diff against another commit', re: /\bgit\s+(-\S+\s+)*diff\b.*(\$|\bHEAD\b|\borigin\/|\.\.|\b[0-9a-f]{40}\b)/ },
+	{ what: 'vitest --changed', re: /\bvitest\b.*--changed\b/ },
+	{ what: "trufflehog's --since-commit", re: /--since-commit\b/ }
+];
+const DEPTH_LIMITED_FETCH = /\bgit\s+(-\S+\s+)*(fetch|pull|clone)\b.*--(depth|deepen|shallow-since|shallow-exclude)\b/;
+
+/**
+ * What is wrong with one job's use of git history (rule `history`; the
+ * header says why). `lines` are the job's lines; a job with no
+ * actions/checkout step has no clone and is not judged.
+ * @param {string} id @param {string[]} lines
+ * @returns {{ line: number, message: string }[]} `line` is 0-based within `lines`
+ */
+export function historyProblems(id, lines) {
+	const code = lines.map((l) => (/^\s*#/.test(l) ? '' : l));
+	if (!code.some((l) => /uses:\s*actions\/checkout@/.test(l))) return [];
+	// The shallowest checkout decides; a checkout that names no depth is depth 1.
+	const depths = code.flatMap((l) => l.match(/^\s+fetch-depth:\s*['"]?(\d+)['"]?\s*(#.*)?$/)?.[1] ?? []).map(Number);
+	const checkouts = code.filter((l) => /uses:\s*actions\/checkout@/.test(l)).length;
+	const full = depths.length >= checkouts && depths.every((d) => d === 0);
+	const depth = full ? 0 : depths.length < checkouts ? 1 : Math.min(...depths.filter((d) => d > 0));
+	const limitedAt = code.findIndex((l) => DEPTH_LIMITED_FETCH.test(l));
+	/** @type {{ line: number, message: string }[]} */
+	const out = [];
+	code.forEach((l, i) => {
+		if (!l) return;
+		const need = [...HISTORY_SCRIPTS, ...HISTORY_COMMANDS].find((n) => n.re.test(l));
+		if (need) {
+			if (!full) out.push({ line: i, message: `job ${id} runs ${need.what}, which reads git history, on a checkout of depth ${depth}; give every checkout in the job \`fetch-depth: 0\`` });
+			else if (limitedAt >= 0) out.push({ line: i, message: `job ${id} runs ${need.what}, which reads git history, beside a depth-limited git fetch; that fetch can move the shallow boundary onto the commit under test and hide its parents. Fetch without --depth` });
+			return;
+		}
+		const parentOnly = PARENT_ONLY_SCRIPTS.find((n) => n.re.test(l));
+		if (parentOnly && depth === 1) out.push({ line: i, message: `job ${id} runs ${parentOnly.what}, which reads HEAD's first parent, on a checkout of depth 1; it needs \`fetch-depth: 2\` (or 0)` });
+	});
+	return out;
+}
+
+/**
  * @param {string} file e.g. `.github/workflows/ci.yml`
  * @param {string} text
  * @param {{ packageManager?: string }} [repo] the root package.json's `packageManager`, when it has one
@@ -604,6 +686,10 @@ export function checkWorkflow(file, text, repo = {}) {
 		for (const line of setupNodeWithImplicitCache(lines)) {
 			out.push({ file, line, rule: 'no-cache', message: 'actions/setup-node in a deploy workflow without `package-manager-cache: false`; setup-node restores a pnpm cache by itself when package.json names a packageManager' });
 		}
+	}
+
+	for (const job of jobsOf(text)) {
+		for (const p of historyProblems(job.id, job.lines)) out.push({ file, line: job.startLine + 1 + p.line, rule: 'history', message: p.message });
 	}
 
 	if (file.endsWith('/dependabot-auto-merge.yml')) {

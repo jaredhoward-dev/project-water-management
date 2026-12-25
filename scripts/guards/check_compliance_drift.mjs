@@ -21,13 +21,16 @@
 //                   docs/security.md did not change.
 //
 // Mode: COMPLIANCE_DRIFT_MODE=warn (default: print, never fail) or fail.
-// Base: BASE_SHA (the PR base, or the push's `before`), else origin/main.
+// Base: the merge-base of HEAD and BASE_SHA (the PR base, or the push's
+// `before`), else of HEAD and origin/main; resolveBase() below says what it
+// does when the clone can't give one (exit 2, never a silent empty diff).
 //
 // Run:   pnpm check:compliance
 // CI:    .github/workflows/compliance-drift.yml (advisory).
 // Tests: node --test scripts/guards/check_compliance_drift.test.mjs
 
 import { execFileSync } from 'node:child_process';
+import { firstParent } from './check_migration_order.mjs';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -160,32 +163,114 @@ export function collectFindings({ files, diffFor }) {
 	return findings;
 }
 
-/** @param {string[]} args */
-const git = (args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+/** @param {string[]} args @param {string} [cwd] */
+const git = (args, cwd = process.cwd()) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+/** `git` that answers undefined instead of throwing. @param {string[]} args @param {string} cwd */
+const quiet = (args, cwd) => {
+	try {
+		return git(args, cwd).trim();
+	} catch {
+		return undefined;
+	}
+};
 
-function resolveBase() {
-	const base = process.env.BASE_SHA;
-	if (base && !/^0+$/.test(base)) {
-		try {
-			git(['cat-file', '-e', `${base}^{commit}`]);
-			return base;
-		} catch {
-			console.log(`::notice::BASE_SHA ${base} is not in this clone; diffing against origin/main instead`);
+/** The detector could not find what to compare with: not a verdict on the diff (exit 2). */
+export class NoBaseError extends Error {}
+
+/**
+ * The commit to diff HEAD against, and a note when it is not the one asked for.
+ *
+ * The diff is "what HEAD adds since it left the base", so the base is the
+ * merge-base of HEAD and BASE_SHA (the PR's base tip or the push's `before`;
+ * origin/main without one), found here and then diffed with two dots. It is
+ * never left to `git diff base...HEAD`: in a clone that lacks the history
+ * between the two (a shallow one, or one whose shallow boundary a later
+ * depth-limited fetch moved onto HEAD, docs/testing.md § Git history in CI)
+ * git has no merge-base to give, and an empty or wrong diff would read as
+ * "no drift". Three cases need no walk, or can't use one:
+ *
+ *   - the named base is HEAD's first parent as the commit object records it
+ *     (a push of one commit, a PR's merge ref): it is the base, shallow
+ *     boundary or not;
+ *   - HEAD is already inside the named base (a push whose `before` is missing
+ *     fell back to origin/main, which is HEAD): in CI the base is HEAD's first
+ *     parent, since diffing HEAD with itself checks nothing;
+ *   - no merge-base, or no base at all: a NoBaseError that says what is
+ *     checked out, whether the clone is shallow, and the fix.
+ *
+ * @param {string} [cwd] @param {NodeJS.ProcessEnv} [env]
+ * @returns {{ base: string, note?: string }}
+ */
+export function resolveBase(cwd = process.cwd(), env = process.env) {
+	const ci = env.GITHUB_ACTIONS === 'true';
+	const head = quiet(['rev-parse', 'HEAD'], cwd);
+	if (!head) throw new NoBaseError('check:compliance: not in a git checkout with a commit, so there is nothing to diff.');
+	const shallow = quiet(['rev-parse', '--is-shallow-repository'], cwd) === 'true';
+	const state = `HEAD is ${head}; the clone is ${shallow ? 'shallow' : 'complete'}${ci ? `; event ${env.GITHUB_EVENT_NAME ?? 'unknown'}` : ''}`;
+	const fix = ci
+		? 'the checkout needs fetch-depth: 0 and no depth-limited git fetch after it (compliance-drift.yml)'
+		: 'run git fetch origin (git fetch --unshallow origin in a shallow clone), or name the base with BASE_SHA=<commit>';
+	const has = (rev) => quiet(['cat-file', '-e', `${rev}^{commit}`], cwd) !== undefined;
+	const parent = firstParent(head, cwd);
+	/** In CI, when the named base can't serve: the commit before the one under test. */
+	const parentBase = (why) => {
+		if (!parent) throw new NoBaseError(`check:compliance: ${why}, and HEAD is a root commit, so there is no base to diff against (${state}).`);
+		if (!has(parent)) throw new NoBaseError(`check:compliance: ${why}, and HEAD's parent ${parent} is not in this clone (${state}). To fix: ${fix}.`);
+		return { base: parent, note: `${why}; diffing against HEAD's first parent ${parent} instead` };
+	};
+
+	const asked = env.BASE_SHA && !/^0+$/.test(env.BASE_SHA) ? env.BASE_SHA : undefined;
+	let named;
+	let missing;
+	if (asked && has(asked)) named = quiet(['rev-parse', `${asked}^{commit}`], cwd);
+	else {
+		if (asked) missing = `BASE_SHA ${asked} is not in this clone`;
+		named = quiet(['rev-parse', '--verify', '--quiet', 'origin/main^{commit}'], cwd);
+		if (!named) {
+			const why = `${missing ? `${missing} and ` : ''}there is no origin/main here`;
+			if (ci) return parentBase(why);
+			throw new NoBaseError(`check:compliance: ${why}, so there is no base to diff against (${state}). To fix: ${fix}.`);
 		}
 	}
-	return git(['merge-base', 'HEAD', 'origin/main']).trim();
+	const label = missing ? 'origin/main' : asked ? `BASE_SHA ${asked}` : 'origin/main';
+	// The commit object's own parent line: true whatever the shallow boundary hides.
+	if (named === parent) return { base: named, note: missing && `${missing}; diffing against origin/main instead` };
+	const fork = quiet(['merge-base', head, named], cwd);
+	if (!fork) {
+		throw new NoBaseError(
+			`check:compliance: git finds no common ancestor of HEAD and ${label} (${named}), so what HEAD changed can't be worked out (${state}). ` +
+				`${shallow ? 'A shallow clone hides the history that joins them. ' : ''}To fix: ${fix}.`
+		);
+	}
+	if (fork === head) {
+		const why = `${missing ? `${missing}; ` : ''}HEAD is already part of ${label}`;
+		if (ci) return parentBase(why);
+		return { base: fork, note: `${why}, so there is nothing committed to compare (working changes are not read)` };
+	}
+	return { base: fork, note: missing && `${missing}; diffing against origin/main instead` };
 }
 
 function main() {
 	const mode = process.env.COMPLIANCE_DRIFT_MODE ?? 'warn';
-	const base = resolveBase();
-	const files = git(['diff', '--name-only', `${base}...HEAD`]).split('\n').filter(Boolean);
-	const findings = collectFindings({ files, diffFor: (f) => git(['diff', `${base}...HEAD`, '--', f]) });
+	const ci = process.env.GITHUB_ACTIONS === 'true';
+	let resolved;
+	try {
+		resolved = resolveBase();
+	} catch (e) {
+		if (!(e instanceof NoBaseError)) throw e;
+		// Exit 2 in warn mode too: an advisory that could not look must not read as "no drift".
+		console.error(ci ? `::error::${e.message}` : e.message);
+		process.exit(2);
+	}
+	const { base, note } = resolved;
+	if (note) console.log(ci ? `::notice::${note}` : `check:compliance: ${note}`);
+	const files = git(['diff', '--name-only', base, 'HEAD']).split('\n').filter(Boolean);
+	const findings = collectFindings({ files, diffFor: (f) => git(['diff', base, 'HEAD', '--', f]) });
 	const level = mode === 'fail' ? 'error' : 'warning';
 	for (const f of findings) console.log(`::${level} file=${f.file}::[${f.rule}] ${f.detail}`);
 	const summary = findings.length
 		? `${findings.length} compliance-drift finding(s) across ${files.length} changed files (mode: ${mode}).`
-		: `No compliance drift across ${files.length} changed files.`;
+		: `No compliance drift across ${files.length} changed files (${base.slice(0, 12)}..HEAD).`;
 	console.log(summary);
 	if (process.env.GITHUB_STEP_SUMMARY) {
 		const body = ['## Compliance drift (advisory)', '', summary, '', ...findings.map((f) => `- \`${f.file}\` **${f.rule}**: ${f.detail}`), ''];

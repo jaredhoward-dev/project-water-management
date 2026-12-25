@@ -43,6 +43,66 @@ that head and confirm the E2E shards, `Backend DB tests` and `Engine
 cross-check` jobs are `success`. A guard that fails `CI gate` on a ready PR
 whose heavy jobs were skipped as a draft is proposed, not built.
 
+## Git history in CI
+
+`actions/checkout` makes a **depth-1 clone** unless the job says otherwise, so
+a job has one commit and nothing behind it. Two things then go wrong for any
+step that reads history, and neither is loud by default:
+
+- **The base isn't there.** `git merge-base HEAD origin/main`, `git diff
+  A...B`, `git log`, `git describe` and `vitest --changed` need commits the
+  clone never fetched. Some fail with git's raw error; a script that catches
+  the failure and falls back can report "nothing changed" and pass.
+- **A later fetch hides what was there.** A depth-limited `git fetch` of a tag
+  or ref that sits on a *descendant* of the checked-out commit (or on the
+  commit itself, at depth 1) moves the clone's shallow boundary onto the
+  commit under test. Its parent's objects are still in the clone, but
+  `HEAD^`, `HEAD~n`, `git log`, `merge-base` and `A...B` now see a commit with
+  no parents. Run 48382921436 (push to `main`, 2026-12-09) failed this way:
+  a release was tagged on the next commit seconds after the push, and the
+  job's depth-2 fetch of the release tags cut `HEAD^1` off.
+
+The rules, held by `pnpm check:workflows` (rule `history`,
+`scripts/guards/check_workflows.mjs`):
+
+1. A job that walks history or diffs against another commit checks out with
+   `fetch-depth: 0` and runs no depth-limited `git fetch`.
+2. A script that needs only the commit before the one under test reads it
+   from the commit object (`git cat-file commit HEAD`, `firstParent` in
+   `check_migration_order.mjs`), which a shallow boundary doesn't change, and
+   its job checks out with `fetch-depth: 2` so the parent's objects are there.
+3. A script that can't find its base says so and exits 2, with what is checked
+   out, whether the clone is shallow and the fix. It never falls back to an
+   empty diff.
+
+Every place CI reads history, and whether it has it under each event the
+workflow runs on (checked 2026-12-25; a test in `check_workflows.test.mjs`
+fails when a job gains or loses `fetch-depth: 0`, so this table is revisited):
+
+| Workflow, job | Clone | Reads | Needs | Met? |
+|---|---|---|---|---|
+| `ci.yml` `changes` (pull_request, push, workflow_dispatch) | depth 0, no later fetch | `git diff --name-only <PR base sha> HEAD`, on a PR only (a push or manual run is always `code=true`) | the PR's base commit; it is an ancestor of the merge ref, so a full clone has it | yes. A base that is missing, or a diff git can't make, runs the full suite (fixed 2026-12-25: a failed diff was piped into `grep` and read as docs-only) |
+| `ci.yml` `workflow-lint` (same events) | depth 2, then `git fetch --depth=2` of the `backend@*` tags | `check_migration_order.mjs`: HEAD's first parent's migrations, and the newest release tag's tree | HEAD, its first parent, the tags' trees | yes, since 2026-12-25: the parent is read from the commit object. On a manual run of a branch the base is that branch's previous commit, so only its last commit is judged; the PR's run is the gate |
+| `compliance-drift.yml` (pull_request, push to `main`) | depth 0, no later fetch | `check_compliance_drift.mjs`: the diff from the merge-base of HEAD and `BASE_SHA` (PR base, or the push's `before`) | both commits and the history that joins them | yes. Fixed 2026-12-25: when `before` was missing it fell back to the merge-base with `origin/main`, which on a push to `main` is HEAD, and reported no drift across 0 files; it now diffs against HEAD's first parent, and exits 2 when no base can be found |
+| `secret-scan.yml` `scan` (called by `ci.yml` on pull_request, push, workflow_dispatch, and by the weekly sweep) | depth 0, no later fetch | trufflehog `--since-commit <base> --branch <head>` on a PR or push, the whole history otherwise; `secret_scan_report.py` looks up reviewed commits | both ends of the range; every reviewed commit | yes. A push whose `before` is missing scans the whole history (the wide direction); the report fails on a reviewed commit that isn't in the clone and says when the clone is shallow |
+| `deploy-backend.yml`, `deploy-frontend.yml` `preflight` (release, workflow_dispatch) | depth 0 (all branches and tags), no later fetch | `preflight.mjs backend\|web`: `git rev-list -n 1 refs/tags/<tag>`, `git merge-base --is-ancestor <sha> origin/main`, `git ls-tree` of two release tags for a rollback | the tag, `origin/main` and the history between; the other tag's tree | yes. Each failure is a preflight error that stops the deploy (a commit git can't place on `main` is refused, never assumed). What a release ships since the last one is read from GitHub's API (`gh release`), not from git |
+| `claude.yml` (issue and PR comments) | depth 0 | the assistant may run `git log`, `git diff`, `git blame` | whatever it asks about | yes |
+| `billing-admin.yml`, `load-reference.yml` `preflight` (workflow_dispatch) | depth 1 | `preflight.mjs environment`: GitHub's API only | none | yes |
+| `disposable-domains.yml` (schedule, workflow_dispatch) | depth 1, then `git fetch --depth=1` of its own bot branch | `git show FETCH_HEAD:<file>` (one tree), then a commit and a push | no history | yes |
+| build jobs (`deploy-*.yml` `build`), `engine-build.mjs` | depth 1 at the preflight's SHA | `git rev-parse HEAD` | no history | yes |
+| e2e shards and the shard timings (`e2e/support/shard-list.ts`, `shard-timings.ts`) | depth 1 | the committed `e2e/shard-timings.json`; `pnpm gen:e2e:timings` reads a CI artifact through `gh`, locally | no history | yes |
+| every other job (`test`, DB tests, `terraform.yml`, `coverage.yml`, `fresh-clone.yml`, `security.yml`, `supply-chain-scan.yml`, `scorecard.yml`, `audit.yml`, `renderer-*.yml`) | depth 1 | `git ls-files` at most (`check_root_scripts.mjs`, `check_env_isolation.mjs`, `bin/check-infra.sh`) | no history | yes |
+
+CI runs neither `pnpm test:changed` nor `vitest --changed`; the rule would
+refuse either on a depth-limited clone. Locally, `pnpm test:changed` (the
+merge-base with `origin/main`) and `pnpm check:compliance` exit 2 with the fix
+when git has no merge-base to give (no `origin/main`, or a shallow clone);
+`test:changed` used to fall back to the uncommitted changes alone. The
+pre-commit terms guard and `infra/scripts/plan-env-check.mjs` read a release
+tag's files (`git show <tag>:<path>`), which needs the tag and no history;
+the first treats any doubt as "not released", the second fetches the tag
+whole when it is missing.
+
 ## Several checkouts at once
 
 Every checkout of the repo gets its own databases, so sessions in different
