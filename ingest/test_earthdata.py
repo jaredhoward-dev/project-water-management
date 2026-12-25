@@ -507,5 +507,101 @@ class TimeBound(unittest.TestCase):
                 self.assertEqual(edl.calls, [])
 
 
+class _EdlOrigin(__import__("http.server").server.BaseHTTPRequestHandler):
+    """Earthdata Login's token API on loopback: real sockets, synthetic tokens only."""
+
+    protocol_version = "HTTP/1.1"
+    listed: list = []
+    refuse = False
+
+    def _send(self, status, doc, chunked=False):
+        body = json.dumps(doc).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n" % len(body) + body + b"\r\n0\r\n\r\n")
+        else:
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def _answer(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path = self.path.split("?")[0]
+        if type(self).refuse or self.headers.get("Authorization") != BASIC:
+            self._send(401, {"error": "invalid_credentials"})
+        elif self.command == "GET" and path == "/api/users/tokens":
+            self._send(200, [{"access_token": t, "expiration_date": "01/01/2099"} for t in type(self).listed])
+        elif self.command == "GET" and path == "/api/users/tokens-chunked":
+            self._send(200, [{"access_token": t} for t in type(self).listed], chunked=True)
+        elif self.command == "POST" and path == "/api/users/token":
+            self._send(200, {"access_token": jwt(60, "made"), "token_type": "Bearer", "expiration_date": "12/11/2024"})
+        elif self.command == "POST" and path == "/api/users/revoke_token":
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self._send(404, {"error": "not_found"})
+
+    do_GET = do_POST = _answer
+
+    def log_message(self, *a):
+        pass
+
+
+class RealSocketsThatComplete(unittest.TestCase):
+    """THE GUARD FOR EdlClient.call's read (polite.read_chunks, always with a
+    deadline): whole answers over a real socket. FakeEdl's in-memory answers
+    have no socket to close, and on 2026-12-25 every real token call would
+    have failed as EdlError (the socket's timeout set after http.client had
+    closed it with the answer's last bytes). Keep these tests real; see
+    test_polite.RealSocketsThatComplete."""
+
+    def setUp(self):
+        from test_polite import DIRECT, loopback
+
+        class Origin(_EdlOrigin):
+            listed = []
+            refuse = False
+
+        self.origin = Origin
+        base = loopback(self, Origin)
+        for name, value in (("EDL", base), ("EDL_HOST", "127.0.0.1")):
+            p = unittest.mock.patch.object(earthdata, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.direct = DIRECT
+
+    def client(self, budget=True):
+        class Lambda:
+            def get_remaining_time_in_millis(self):
+                return 900_000
+
+        return earthdata.EdlClient(earthdata.Login(USER, PASSWORD), "ops@example.com", opener=self.direct, min_interval=0.0, budget=polite.Budget(Lambda(), imerg.REQUEST_RESERVE_S) if budget else None)
+
+    def test_each_call_reads_its_whole_answer(self):
+        self.origin.listed = [jwt(40, "held")]
+        for budget in (True, False):  # a Lambda run and a command line run: the call sets a deadline either way
+            with self.subTest(budget=budget):
+                c = self.client(budget)
+                self.assertEqual(c.list_tokens(), [{"access_token": jwt(40, "held"), "expiration_date": "01/01/2099"}])
+                self.assertEqual(c.create_token()["access_token"], jwt(60, "made"))
+                c.revoke_token(jwt(40, "held"))  # an empty answer (Content-Length: 0)
+                self.assertEqual(c.call("GET", "/api/users/tokens-chunked"), (200, [{"access_token": jwt(40, "held")}]))
+                self.assertEqual(c.call("GET", "/api/users/nothing"), (404, {"error": "not_found"}))  # an error's body, read from the HTTPError
+
+    def test_resolve_gets_a_token_end_to_end(self):
+        self.origin.listed = [jwt(3, "ending")]
+        cred = earthdata.resolve(LOGIN_SECRET, "ops@example.com", NOW, opener=self.direct, sleep=lambda s: None, budget=self.client().budget)
+        self.assertEqual((cred.token, cred.mode), (jwt(60, "made"), "login"))
+
+    def test_a_refused_login_is_still_a_refusal(self):
+        self.origin.refuse = True
+        with self.assertRaises(earthdata.LoginRefused):
+            self.client().list_tokens()
+
+
 if __name__ == "__main__":
     unittest.main()

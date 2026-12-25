@@ -540,6 +540,19 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         chunks = inspect.getsource(polite.read_chunks)
         self.assertLess(chunks.index("raise AttemptDeadline"), chunks.index("chunk = read(size)"))  # looked at before every read
         self.assertIn("sock.settimeout(min(timeout, left))", chunks)  # and the read in flight ends there too
+        # The socket is looked up before each read, inside the loop: http.client closes it with a body's last bytes,
+        # and one kept from before the first read is a closed socket by the last turn (OSError 9 on every whole body).
+        self.assertLess(chunks.index("while True"), chunks.index("sock = _socket_of(res)"))
+        self.assertEqual(chunks.count("_socket_of(res)"), 1)
+        self.assertIn("fileno() < 0", inspect.getsource(polite._socket_of))
+        # Reading the source can't show that a real body completes: these loopback tests are the guard for the loop.
+        import test_earthdata
+        import test_polite
+
+        for module in (test_polite, test_earthdata):
+            names = [n for n in dir(module.RealSocketsThatComplete) if n.startswith("test_")]
+            self.assertGreaterEqual(len(names), 3, module.__name__)
+            self.assertIn("ThreadingHTTPServer", inspect.getsource(test_polite.loopback))
         self.assertIn('"read1"', chunks)
 
     def test_the_attempts_deadline_follows_every_products_reserve(self):

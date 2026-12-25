@@ -229,12 +229,23 @@ class AttemptDeadline(Exception):
 
 
 def _socket_of(res):
-    """The socket under an http.client response (`res.fp` is the buffered
-    reader socket.makefile gave, its `raw` a socket.SocketIO), or None for
-    anything else (the tests' in-memory responses). Private attributes of
-    the standard library: test_polite.py reads a body from a real loopback
-    server to prove they are still there on the Python we run."""
-    return getattr(getattr(getattr(res, "fp", None), "raw", None), "_sock", None)
+    """The open socket under an http.client response (`res.fp` is the
+    buffered reader socket.makefile gave, its `raw` a socket.SocketIO), or
+    None: for anything else (the tests' in-memory responses), and once the
+    response has closed it. http.client closes `res.fp` (sets it to None)
+    the moment it hands over a body's last bytes, and that closes the socket
+    itself, since urllib dropped its own reference when it returned the
+    response; so the answer changes during a read loop and is asked for
+    before every read, never kept. Private attributes of the standard
+    library: test_polite.RealSocketsThatComplete reads whole bodies from a
+    loopback server to prove this on the Python we run."""
+    fp = getattr(res, "fp", None)
+    if fp is None or getattr(fp, "closed", False):
+        return None
+    sock = getattr(getattr(fp, "raw", None), "_sock", None)
+    if sock is None or sock.fileno() < 0:  # closed under us: nothing to set a timeout on
+        return None
+    return sock
 
 
 def read_chunks(res, deadline: float | None, clock: Callable[[], float], timeout: float, size: int = 1 << 20):
@@ -244,14 +255,24 @@ def read_chunks(res, deadline: float | None, clock: Callable[[], float], timeout
     it, so no read, the one in flight included, outlasts the deadline; a
     read that times out raises TimeoutError as ever. `read1` returns what one
     read of the socket gave: `read(size)` would wait inside http.client until
-    a slow body had filled `size`."""
+    a slow body had filled `size`.
+
+    The socket is looked up before each read (_socket_of) and only an open
+    one is touched: after a body's last bytes http.client has closed it, and
+    the read that follows (which returns b"" without the socket) is what ends
+    the loop, for a Content-Length body, a chunked one and an empty one
+    alike. Setting the timeout on the socket found before the first read
+    raised `OSError: [Errno 9] Bad file descriptor` at the end of every whole
+    body (2026-12-25, caught in review). No OSError is caught here or classed
+    as a body error because of it: with the socket left alone none is
+    expected, and a real fault (a socket or a disk) must stay visible."""
     read = getattr(res, "read1", None) or res.read
-    sock = _socket_of(res) if deadline is not None else None
     while True:
         if deadline is not None:
             left = deadline - clock()
             if left <= 0:
                 raise AttemptDeadline()
+            sock = _socket_of(res)
             if sock is not None:
                 sock.settimeout(min(timeout, left))
         chunk = read(size)
