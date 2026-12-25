@@ -13309,12 +13309,16 @@ own seasonal shape), and the conditions in words are never applied.
 to its rate all season or dry outside its months, so each capped source also
 carries, per water year, the days the limit bound (`limitBound`: `days`,
 split into `volumeDays`, `rateDays` and `monthsDays`, only years with such a
-day). A day counts when the source took all its room (use ≥ room − 10⁻⁹ of
-it, or of 1 m³ for a smaller room) and the unit still went short (deficit >
+day). Volumes are compared within one tolerance, ε = 10⁻⁹ of the year's
+registered volume (the budget; of 1 m³ for a smaller budget): less than ε is
+no water, 1 litre on a licence of 1 million m³. A day counts when the source
+took all its room (use ≥ room − ε; a room of ε or less is therefore always
+taken, whether or not the river or dam had that sliver to give) and the unit
+still went short (deficit >
 10⁻⁹ of its demand, or of 1 m³ for a demand under 1 m³: a deficit of 10⁻⁹ m³
 or less is float noise), so a day with no demand, or one the river or dam
 couldn't fill anyway without the room being used, doesn't count. The day goes to `volumeDays` when what was
-left of the year's volume was no more than the limit (a year whose volume is
+left of the year's volume was no more than the limit + ε (a year whose volume is
 used up counts as volume in every month), else to `monthsDays` on a day
 outside the months of use (some allocation of the source in force, none of
 them for this month: `outsideMonths`), else to `rateDays` (a stated rate of
@@ -13326,9 +13330,19 @@ limit). A source without conditions has no such column (its room is what is
 left). The count says which limit set the room on a day the unit went short,
 not that the limit alone caused the shortfall: a day the river or dam had
 exactly the room left counts too, and outside the months every short day
-does. What is left is compared with the limit within 10⁻⁹ of the year's
-budget (or of 1 m³ for a smaller budget), so a volume used up to summing
-noise counts as volume. The room and what is left are the ones the day's
+does. The tolerance is on the scale of the year's volume because the run's
+own counter is: taking "all that is left" adds budget − used to used, which
+can land one rounding step (about 10⁻¹⁶ of the budget) short of the budget,
+and that sliver is then the room on every later day; a daily limit under ε
+(a rate that would deliver less than 4 × 10⁻⁷ of the volume in a year) reads
+as a limit of 0. The engine (`limitBoundKind`), its `allocations` self-check
+and `verify/model.py` (`note_limit`) apply the same ε. (Engine < 1.126.3
+judged "took all its room" within 10⁻⁹ of the room itself, of 1 m³ at least,
+and only "left against the limit" within ε: a sliver of volume between
+10⁻⁹ m³ and ε that the source couldn't take, on a dry day say, read as room
+not taken, and the short day went uncounted. No committed fixture has such a
+day: `allocations/mode.test.ts` compares the two rules day by day on the
+cap fixtures.) The room and what is left are the ones the day's
 supply was held to, the `allocation_room_*` and `allocation_left_*` columns
 (without conditions the room is what is left), never a figure summed again
 from the use columns: a year whose volume the run took to the last bit has
