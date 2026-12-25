@@ -3,11 +3,13 @@
 // `node --stress-compaction`, must give the same summary.unitEwr, and the
 // same output, as an unstressed child on the same Node binary.
 //
-// Under Node 24's V8, unitEwrMet's day loop sat inside its per-unit callback
-// and read the unit object's arrays (V1's shape): now and then a unit's EWR
-// required, met and outflow came out as other sums under its own id, with
-// every daily series right. network/unitEwr.ts keeps the loop in its own
-// function with the series as parameters (unitEwrOver).
+// Under Node 24's V8 with that flag, while unitEwrMet's day loop and the
+// row it returns sat together in its per-unit callback, now and then the
+// first unit's EWR required, met and outflow came out as the next unit's
+// under its own id, with its own day count and every daily series right.
+// The mechanism is not known (not V1's: the loop's own sums were right).
+// network/unitEwr.ts keeps the loop in its own function (unitEwrOver), an
+// empirical workaround: 0 of 720 stressed runs against about 20 of 720.
 //
 // In the `perf` project, not `pnpm test`, for assurance-jit.perf.test.ts's
 // reasons: the fault depends on JIT and GC timing, so the stress is

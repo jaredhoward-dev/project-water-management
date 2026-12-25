@@ -469,8 +469,8 @@ export const ENGINE_ERRATA: readonly Erratum[] = [
 		"firstAffected": "1.116.0",
 		"fixedIn": "1.126.1",
 		"severity": "Medium",
-		"appliesWhen": "Rarely (the rarity is here, not in the severity: when it hits, the volumes are another unit's), when the JavaScript engine's optimising compiler and memory manager timed a run a certain way (reproduced under a memory stress setting; four one-off failures on busy test machines are thought to be the same fault, though none named the figure), on a run with two or more farms or water users",
-		"summary": "A V8 miscompile could give a farm or water user another one's EWR required, met and outflow volumes in the per-unit EWR met figures (the EWR page's map card) under its own name; its daily series and every other summary were right, and the run's self-checks didn't look at those figures. Re-running the run gives the right figures",
+		"appliesWhen": "Rarely (the rarity is here, not in the severity: when it hits, the volumes are another unit's), under memory-management timing in the JavaScript engine that has been reproduced only under a memory stress setting (four one-off failures on busy test machines are thought to be the same fault, though none named the figure), on a run with two or more farms or water users",
+		"summary": "A fault in the JavaScript engine, whose mechanism is not established, could give a farm or water user another one's EWR required, met and outflow volumes in the per-unit EWR met figures (the EWR page's map card) under its own name; its count of days not met, its daily series and every other summary were right, and the run's self-checks didn't look at those figures. Re-running the run gives the right figures",
 		"source": "engine-audit.md V2; model.md §2.11c"
 	}
 ];
