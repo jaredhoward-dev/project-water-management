@@ -464,10 +464,10 @@ class Refusal(Base):
 
 class Busy(Base):
     def test_a_429_is_not_waited_out_past_the_lambdas_time(self):
-        # 70 s left: enough to start a request (the 60 s reserve), not to sleep polite's 30 s backoff too.
+        # 200 s left: enough to start a request (the 180 s reserve), not to sleep polite's 30 s backoff and ask again.
         class Context:
             def get_remaining_time_in_millis(self):
-                return 70_000
+                return 200_000
 
         slept: list[float] = []
         fake = imerg_fixture.FakeEarthdata(latest=TODAY - dt.timedelta(days=1), refuse={"opendap.earthdata.nasa.gov": 429})

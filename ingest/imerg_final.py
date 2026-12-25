@@ -130,8 +130,9 @@ RECORD_START = dt.date(1998, 1, 1)
 GRID = grid.for_product(PRODUCT)
 #: Granules a CMR page asks for: 32 days or more even where a day lists both V07 and V08.
 PAGE_SIZE = 64
-#: Don't start a request with less than this left of the Lambda's time: a month's write and the manifest still have to fit.
-REQUEST_RESERVE_S = 90.0
+#: Don't start a request with less than this left of the Lambda's time: one request that hangs for the client's whole
+#: timeout (120 s), then 90 s for a month's write and the manifest (polite.py, "The time bound"; at 90 s alone a hung request outlived the invocation).
+REQUEST_RESERVE_S = 210.0
 #: The most days one event may ask for (`maxDays`); a run without it is bounded by the Lambda's time alone.
 MAX_DAYS_LIMIT = 20_000
 #: Fixtures mode's fake lists Final V07 for these days only, so a local run is a minute, not a day (the gap before is
@@ -482,9 +483,9 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             client = polite.PoliteClient(
                 contact=os.environ.get("INGEST_CONTACT"),
                 min_interval=1.0 if live else 0.0,
-                # A 429 or 503 is waited out only while the wait still leaves the reserve: past that it raises
-                # RetryLater, the run writes what it fetched, and the next run continues (never a Lambda timeout).
-                may_retry=budget.allows,
+                # A retry is waited out only while the wait and one more request still leave the reserve (polite.py,
+                # "The time bound"): past that it raises RetryLater, the run writes what it fetched, and the next run continues.
+                budget=budget,
                 opener=opener,
                 **({"sleep": sleep} if sleep else {}),
                 **({"clock": clock} if clock else {}),

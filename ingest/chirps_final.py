@@ -177,21 +177,11 @@ def needs_copy(entry: ListingEntry, held: dict | None) -> str | None:
 # --- pacing and the time budget ------------------------------------------------
 
 
-class Budget:
-    """The Lambda's time left (context.get_remaining_time_in_millis), or unlimited without a context."""
+class Budget(polite.Budget):
+    """polite.Budget (the Lambda's time left, and the rule its reserve must keep), holding back a whole download by default."""
 
     def __init__(self, context=None, reserve_s: float = DOWNLOAD_RESERVE_S):
-        self.context = context
-        self.reserve_s = reserve_s
-
-    def remaining_s(self) -> float | None:
-        if self.context is None:
-            return None
-        return self.context.get_remaining_time_in_millis() / 1000.0
-
-    def allows(self, wait_s: float) -> bool:
-        left = self.remaining_s()
-        return left is None or left - wait_s >= self.reserve_s
+        super().__init__(context, reserve_s)
 
 
 class Pacer:

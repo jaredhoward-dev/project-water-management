@@ -128,8 +128,12 @@ LAT_I0 = round((GRID.origin["lat"] - IMERG_LAT0) / GRID.step)  # 545
 RECENT_DAYS = 10
 #: Days older than this are dropped: CHIRPS preliminary (2–7 days behind) and then its finals cover them.
 KEEP_DAYS = 30
-#: Don't start a request with less than this left of the Lambda's time (a subset is ~0.2 MB).
-REQUEST_RESERVE_S = 60.0
+#: Don't start a request with less than this left of the Lambda's time: one
+#: request that hangs for the client's whole timeout (120 s; a subset is
+#: ~0.2 MB and takes seconds), then a minute to write the days fetched and the
+#: manifest. At 60 s, under the timeout, one hung request outlived the
+#: invocation (polite.py, "The time bound").
+REQUEST_RESERVE_S = 180.0
 
 CMR_SEARCH = "https://cmr.earthdata.nasa.gov/search/granules.umm_json"
 OPENDAP_PREFIX = "https://opendap.earthdata.nasa.gov/"
@@ -696,8 +700,8 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             client = polite.PoliteClient(
                 contact=os.environ.get("INGEST_CONTACT"),
                 min_interval=1.0 if live else 0.0,
-                # A 429 or 503 is waited out only while the wait still leaves the reserve (never a Lambda timeout).
-                may_retry=budget.allows,
+                # A retry is waited out only while the wait and one more request still leave the reserve (polite.py, "The time bound").
+                budget=budget,
                 opener=opener,
                 **({"sleep": sleep} if sleep else {}),
                 **({"clock": clock} if clock else {}),

@@ -2132,7 +2132,12 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
   `mirror_ingest_throttled` line (product, URL, status, attempt, the
   `Retry-After` or `absent`, the wait, whether it retries). One that
   outlasts them ends the run as below. The Python ingest does the same
-  (`ingest/polite.py`).
+  (`ingest/polite.py`): every retry, of a 429/503, a short body or a
+  connection that can't be opened, is made only while the wait plus one
+  request's 120 s timeout still leaves the job's reserve of the Lambda's
+  time, and each reserve holds one such request at least, so a host that
+  hangs ends a run as `RetryLater`, never as a Lambda timeout
+  ([ingest/README.md](../ingest/README.md), the time bound).
 
   In the per-feed fetch, an HTTP 429 or 503 is a `FeedThrottledError` (a
   `FeedUnavailableError`, `throttled` in the fetcher's log): the fetch fails
