@@ -170,7 +170,7 @@ MUTANTS = [
     ("the rate limit is ignored", '        lim += a["rate"] * 86400\n', '        return math.inf\n'),
     (
         "every limit-bound day counts as the volume",
-        "if left <= limit + 1e-9 * max(budget, 1.0):",
+        "if left <= limit + eps:",
         "if True:",
     ),
     (
