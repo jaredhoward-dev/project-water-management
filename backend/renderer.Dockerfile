@@ -6,6 +6,10 @@
 #   docker buildx build --provenance=false --sbom=false --platform linux/amd64 --load \
 #     -f backend/renderer.Dockerfile -t water-management-renderer backend
 #
+# (plus the `--build-context deps=…` argument described at the `deps-export`
+# stage below, when backend/renderer-deps/image.json pins a prebuilt deps
+# image for the current inputs).
+#
 # Playwright's own image carries the Chromium build and the system libraries
 # that playwright-core drives: the same browser build e2e and the local worker
 # use, so a server-side PDF matches the one printed in e2e. The AWS Lambda
@@ -31,6 +35,11 @@
 # a digest left on the old version fails `pnpm check:renderer-image`
 # (infra/scripts/smoke-renderer-image.sh) whenever the new version brings a
 # new Chromium build, which the image then lacks. CI runs both on every PR.
+# Any such move changes the deps stage's inputs, so that PR's builds run the
+# stage from source; once it is on main, .github/workflows/renderer-deps.yml
+# publishes the stage's output for the new inputs and a second, small PR pins
+# its digest (`node scripts/guards/renderer_deps_image.mjs pin <digest>`; the
+# `deps-export` stage below, docs/deployment.md § Reports).
 # renderer-deps/package.json's `overrides` lift glob to 14.0.6, minimatch
 # to 11.0.10 and tar to 8.0.5, past their advisories (glob GHSA-3g3m-2fjr-6pw4,
 # GHSA-qxr8-q827-836c; minimatch GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4,
@@ -125,6 +134,26 @@ COPY renderer-deps/package.json renderer-deps/package-lock.json ./
 # deprecated arbitrary npm_config_ keys (npm warns on npm_config_nodedir).
 RUN npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")" \
 	npm ci --omit=dev --no-audit --no-fund
+
+# What the deps stage is for, as an image of its own (issue #987): only the
+# three packages the final stage copies, at the paths it copies them from.
+# .github/workflows/renderer-deps.yml builds this target on `main` and pushes
+# it to GHCR; backend/renderer-deps/image.json pins that image by digest for
+# the inputs it was built from (this file down to here, and renderer-deps'
+# package.json and lockfile). While the pin matches the inputs, every build
+# (CI's renderer-image job, a backend@ release, `pnpm check:renderer-image`)
+# passes `--build-context deps=docker-image://<image>@<digest>`, which stands
+# in for the `deps` stage above: the apt and npm steps never run, and the
+# build needs neither snapshot.ubuntu.com nor the npm registry. When the pin
+# is behind (a PR that moves the base image, APT_SNAPSHOT or the lockfile),
+# the build runs the deps stage itself, as it always did
+# (scripts/guards/renderer_deps_image.mjs; docs/deployment.md § Reports).
+# Nothing but COPY --from=deps belongs in this stage, and the final stage
+# reads nothing else from `deps`: the published image holds only these paths.
+FROM scratch AS deps-export
+COPY --from=deps /deps/node_modules/aws-lambda-ric /deps/node_modules/aws-lambda-ric
+COPY --from=deps /deps/node_modules/@aws/lambda-invoke-store /deps/node_modules/@aws/lambda-invoke-store
+COPY --from=deps /deps/node_modules/playwright-core /deps/node_modules/playwright-core
 
 FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 WORKDIR /var/task

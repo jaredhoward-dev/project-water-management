@@ -5340,6 +5340,21 @@ role and not before it.
       window counts from its send (`report.sent_at`). Tests:
       `reports/renderSlots.db.test.ts`, the handler unit tests,
       `lambda-worker.test.ts`.
+- [ ] **A release no longer needs snapshot.ubuntu.com once the deps image
+      is pinned (issue #987, 2026-12-25).** Built: the Dockerfile's
+      `deps-export` stage, `.github/workflows/renderer-deps.yml` (publishes
+      it to GHCR from `main`), the pin `backend/renderer-deps/image.json`
+      and `scripts/guards/renderer_deps_image.mjs`, which every build asks
+      (`check:pins` and the workflow guard's `packages` rule hold them;
+      deployment.md § Reports, the prebuilt deps image). The pin is unset,
+      so builds still run the deps stage. **Left, in order:** the
+      workflow's first run on `main`; the owner makes the GHCR package
+      public; a PR runs `renderer_deps_image.mjs pin <digest>`, whose
+      `renderer-image` job is the first build on the published image (that
+      a `--build-context` named like a stage replaces it, so the stage never
+      runs, was checked on a toy Dockerfile with buildx 0.39; the real
+      image has not been built that way yet). Tick this when that PR is
+      green.
 - [ ] **The renderer image has never run on Lambda.** CI and
       the gates cover the render path with the local Chromium (the worker's
       inline renderer, MinIO, Mailpit, e2e) and the renderer Lambda's

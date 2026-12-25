@@ -807,7 +807,7 @@ push run on `main` checks the merged result. Dependabot's PRs get the same run.
 | `ci.yml` `db-test` | `pnpm test:backend:db` against a Postgres 17 service container |
 | `ci.yml` `e2e-build`, `e2e`, `e2e-report` | Playwright (Chromium) in 14 shards: the site is built once and shared, each shard runs its time-balanced `--test-list` (from `e2e/shard-timings.json`) against its own Postgres, and the shards' blob reports merge into one HTML `playwright-report`, where the report job also checks every test ran on exactly one shard and uploads the `e2e-timings` artifact ([e2e/README.md § CI](../e2e/README.md#ci-14-shards)) |
 | `ci.yml` `workflow-lint` | actionlint (the release pinned in `scripts/ci/actionlint.pin`, [§ The actionlint pin](#the-actionlint-pin)), the workflow guard, the pin guards and the unit tests of every guard (`pnpm test:guards`) |
-| `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
+| `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires; on the prebuilt deps image when `backend/renderer-deps/image.json` pins one for the current inputs, § Reports), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
 | `ci.yml` `env-isolation` | committed env files point only at the local stack (`pnpm check:env`) |
 | `ci.yml` `terraform` → `terraform.yml` | `bin/check-infra.sh` (fmt, validate, plan-only `terraform test` with mocked providers; no AWS credentials) + a Trivy config scan of Terraform and the renderer Dockerfile (advisory: HIGH/CRITICAL findings go to the Security tab, never fail the job; accepted ones in [security.md § Accepted IaC findings](./security.md#accepted-iac-findings)) |
 | `ci.yml` `secret-scan` → `secret-scan.yml` | TruffleHog secret scan; a verified or unknown finding fails it, unverified ones only warn; runs on docs-only diffs too |
@@ -877,6 +877,9 @@ needs no repo setting; data-sources.md § disposable-email-domains),
 `fresh-clone.yml` (weekly `pnpm run setup && pnpm dev` on a
 clean checkout, also on PRs that touch setup; testing.md § Fresh clone), and
 weekly runs of `security.yml` and `scorecard.yml`.
+On `main` only, when the renderer image's deps stage changes:
+`renderer-deps.yml` publishes that stage's output to GHCR for builds to read
+by digest (§ Reports, the prebuilt deps image).
 Also present: `claude.yml` (Claude Code on issue and PR comments, for the
 operator only; the model may edit files and read git and GitHub, but runs no
 `pnpm` command, so it can't execute code it wrote, and its checkout keeps no
@@ -4056,6 +4059,88 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
   opens one issue (updated, never duplicated) once it is over 90 days old,
   with this procedure in the body, and closes it once a newer snapshot lands
   on `main`. `pnpm check:apt-snapshot` prints the age locally.
+- **The prebuilt deps image (issue #987).** The Dockerfile's `deps` stage
+  exists to produce three packages (the runtime client with the addon it
+  compiles, its invoke store and playwright-core). Building it needs
+  snapshot.ubuntu.com for the index and for every `.deb` the live archive
+  has dropped, and that server answers 500/502/503 for long stretches: on
+  2026-12-03 it failed `main`'s CI and then blocked the `backend@0.30.0`
+  release, and on 2026-12-10 it failed one PR's renderer-image job four
+  times, each for an image whose inputs had not changed. So the stage's
+  output is published once per set of inputs and read by digest after that:
+  - **What is published.** The Dockerfile's `deps-export` target: a
+    `FROM scratch` image holding only those three packages, at the paths
+    the final stage copies them from (a few MB, not the ~3.5 GB base).
+    `.github/workflows/renderer-deps.yml` builds it on `main` when an input
+    changes and pushes it to this repository's GHCR package
+    (`ghcr.io/jaredhoward-dev/project-water-management/renderer-deps`) as
+    `in-<inputs hash>`. The inputs are the Dockerfile from its first `FROM`
+    to the final stage's `FROM` (comments aside) and `renderer-deps/`'s
+    `package.json` and lockfile; `node scripts/guards/renderer_deps_image.mjs
+    inputs` prints the hash.
+  - **The pin.** `backend/renderer-deps/image.json` holds the image, the
+    inputs hash it was built from and its `sha256` digest (or `null` for
+    both: no image pinned). Every build asks `renderer_deps_image.mjs
+    build-arg`: when the pin's hash equals the current inputs', it gets
+    `--build-context=deps=docker-image://<image>@<digest>`, which stands in
+    for the `deps` stage, so the build runs no `apt-get` and no `npm ci`
+    and needs neither snapshot.ubuntu.com nor the npm registry. When the
+    pin is unset or behind, the build runs the `deps` stage itself, exactly
+    as before, and says so (a warning in Actions). That is CI's
+    `renderer-image` job, the release's build job and `pnpm
+    check:renderer-image` alike, so the smoke test always runs on the image
+    the same inputs would give a release.
+  - **Moving it.** A PR that changes an input (Dependabot's `docker` PR,
+    `pnpm gen:renderer-apt`, a `renderer-deps` lockfile change) builds the
+    stage from source in CI, which is the one time that has to work against
+    the snapshot. After it merges, `renderer-deps.yml` publishes the image
+    for the new inputs and its run summary prints the command; run it on a
+    branch and open a PR:
+
+    ```bash
+    node scripts/guards/renderer_deps_image.mjs pin sha256:<digest from the run summary>
+    pnpm check:pins
+    ```
+
+    That PR's `renderer-image` job builds on the pinned image and
+    smoke-tests the result. A release cut between the two PRs still works:
+    it builds the stage from source, as every release did before. If the
+    publishing run failed because the snapshot was down, run it again from
+    `main` (**Run workflow**); nothing waits on it.
+  - **Who can write it.** Only `renderer-deps.yml`, only from `main`: the
+    workflow guard's `packages` rule refuses `packages: write` in any other
+    workflow, any trigger there but `push` and `workflow_dispatch`, and a
+    publish job without `if: github.ref == 'refs/heads/main'`. A PR from a
+    fork or from Dependabot gets a read-only token whatever its workflow
+    asks for. The push uses the run's `GITHUB_TOKEN`: no AWS role and no
+    stored key. And a pushed image reaches no build by being pushed: builds
+    read the digest in the pin, a digest names content, and the pin moves
+    only through a reviewed PR whose reviewer compares it with the digest
+    in the `main` run's summary. `check:pins` holds the pin to this
+    package and a full digest, and holds the `deps-export` stage to
+    carrying every path the final stage copies. What this leaves: someone
+    who can push a branch to this repository can run a changed workflow
+    from it, and so push a tag to the package; they still can't make a
+    build use it without that reviewed pin.
+  - **Why this and not the other two options.** *Promoting CI's
+    smoke-tested image by commit* would have `main`'s CI push the whole
+    image (over 1 GB compressed) to the production ECR repository on every
+    commit, with an AWS role assumable outside the `production` approval,
+    which is the gate the deploy role's trust policy exists for; a release
+    of a commit whose CI run was skipped or re-run would find no image;
+    and PR builds would still rebuild from the snapshot, which is where
+    most of the failures were. *Vendoring the `.deb`s* means carrying and
+    verifying some 60 packages and their signatures ourselves. *A deps
+    base image in ECR* would need AWS credentials in the release's build
+    job, which has none on purpose, and in PR jobs, where forks and
+    Dependabot can have none; ECR Public is rate-limited for anonymous
+    pulls (#521). GHCR is public for a public repository, needs no
+    Terraform, and is served by the host the release already depends on.
+  - **Owner step, once.** A new GHCR package starts private, and builds
+    read it without a login. After `renderer-deps.yml`'s first run pushes
+    it (its last step fails until this is done): the repository's
+    **Packages** → `renderer-deps` → **Package settings** → **Change
+    visibility** → **Public**, then re-run the job, then open the pin PR.
 - **The image**: `deploy-backend.yml`'s build job (no AWS credentials) builds
   it, smoke-tests it as Lambda runs it (`infra/scripts/smoke-renderer-image.sh`:
   a uid with no passwd entry and a read-only filesystem; Chromium prints a PDF
