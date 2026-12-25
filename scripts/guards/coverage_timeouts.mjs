@@ -66,7 +66,7 @@ function openerOf(lines, from, indent) {
 export function timeouts(source) {
 	const lines = source.split('\n');
 	const names = factorNames(source);
-	const scaled = (expr) => [...names].some((n) => new RegExp(`(^|[^\\w$.])${n.replace(/\$/g, '\\$')}\\b`).test(expr) || expr.includes(`env.${n}`));
+	const scaled = (expr) => [...names].some((n) => new RegExp(`(^|[^\\w$.])${n.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}\\b`).test(expr) || expr.includes(`env.${n}`));
 	const found = [];
 	const add = (i, expr, shape, opener) => found.push({ line: i + 1, expr: expr.trim(), scaled: scaled(expr), literal: NUMBER_ONLY.test(expr.trim()), shape, call: /^\s*(\w+)/.exec(opener)[1] });
 	lines.forEach((line, i) => {
