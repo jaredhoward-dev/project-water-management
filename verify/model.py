@@ -284,23 +284,38 @@ class ChirpsFactors:
         return ChirpsFactors([[None] * 13], None)
 
 
+FIT_RANGE_YEAR_MIN, FIT_RANGE_YEAR_MAX = 1800, 2200
+FIT_RANGE_REASON_MAX = 500
+FIT_RANGES_MAX = 100
+
+
 def fit_ranges(settings: dict):
     """`settings.chirpsFitPeriod` (§2.4b *Fit period*): None for 'all' (one
     fit over every year), else the listed ranges as (fromWaterYear,
     toWaterYear), inclusive water years (each the calendar year its
-    1 October falls in). A range that breaks the rules is ignored, one by
-    one, with a warning: years that aren't whole numbers or run backwards,
-    a blank reason, or a year shared with a range listed before it. A list
-    with no usable range left (an empty one too) is the whole record, as
-    'all' (settled from runModel, probes `chirps-fit-ranges-invalid-*`)."""
+    1 October falls in). A usable range is what the API accepts (api.md):
+    whole years 1800–2200 in order, a reason of 1–500 characters once
+    trimmed, no other field, among the first 100 entries. Any other is
+    ignored, one by one, with a warning, and so is a range that shares a
+    year with a usable one listed before it. A list with no usable range
+    left (an empty one too), or a setting that is neither 'all' nor a list,
+    is the whole record, as 'all' (settled from runModel, probes
+    `chirps-fit-ranges-invalid-*`)."""
     fp = settings.get("chirpsFitPeriod")
     if not isinstance(fp, list):
         return None
     out: list = []
-    for r in fp:
+    for r in fp[:FIT_RANGES_MAX]:
+        if not isinstance(r, dict):
+            continue
+        if any(k not in ("fromWaterYear", "toWaterYear", "reason") for k in r):
+            continue
         a, b = r.get("fromWaterYear"), r.get("toWaterYear")
         ok = all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x == int(x) for x in (a, b))
-        if not ok or a > b or not str(r.get("reason") or "").strip():
+        if not ok or a > b or a < FIT_RANGE_YEAR_MIN or b > FIT_RANGE_YEAR_MAX:
+            continue
+        reason = r.get("reason").strip() if isinstance(r.get("reason"), str) else ""
+        if not reason or len(reason) > FIT_RANGE_REASON_MAX:
             continue
         if any(a <= b2 and a2 <= b for a2, b2 in out):
             continue
@@ -928,6 +943,8 @@ def unsupported(doc: dict) -> list[str]:
         out.append("CHIRPS quantile map")
     if s.get("rainSource"):
         out.append("rain-source periods")
+    if s.get("gapRain"):
+        out.append("gap-filling rain products")
     if s.get("arealRain"):
         out.append("areal rainfall correction")
     if s.get("ewrRules"):

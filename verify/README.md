@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 309 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 316 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/3 pnpm test:verify                  # one of CI's 3 shards: every 3rd mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -64,7 +64,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-309 mutants, each running the cases in order until its first disagreement
+316 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -613,11 +613,14 @@ of a seed is unchanged), with probes and mutants:
   (the later on a tie, the first or last outside them); the accumulation
   check, a unit's CHIRPS without a MAP (§2.4h) and the `chirps_factor` and
   `rain_chirps_corrected` columns read the day's own range; a range that
-  breaks the rules (backwards or fractional years, no reason, a year shared
-  with a range listed before it) ignored on its own, and a list with none
-  left fitted over the whole record. Probes `chirps-fit-ranges-nearest`,
-  `-record`, `-record-pooled`, `-short`, `-off-record`, `-accumulation`
-  and eight `-invalid-*`; 14 mutants. What §2.4b left open (how near a range is, what
+  breaks the rules (anything the API refuses: backwards or fractional
+  years, years outside 1800–2200, no reason or one over 500 characters or
+  not text, an extra field, an entry past the first 100; and a year shared
+  with a usable range listed before it) ignored on its own, and a list with
+  none left fitted over the whole record. Probes `chirps-fit-ranges-nearest`,
+  `-record`, `-record-pooled`, `-short`, `-off-record`, `-accumulation`,
+  `-reason-500` and sixteen `-invalid-*`; 21 mutants. What §2.4b left
+  open (how near a range is, what
   "the factor over all the listed ranges" is when that fit is short too,
   which factors the accumulation check reads, and what a run does with a
   list the API would refuse) was settled from `runModel` and written into
@@ -644,6 +647,8 @@ docs/followups.md § Verification ("`verify/` phase 2b").
   are covered as the node fields it writes), and a scenario's drought
   restriction with its EWR trigger (§2.9g; the project's rule is covered,
   § What phase 2b covers so far);
+- gap-filling rain products (`settings.gapRain`: ERA5-Land and IMERG Late
+  in CHIRPS' place, §2.4b *Gap-filling product*, engine ≥ 1.101.0);
 - rain-source periods (§2.4e), the areal rainfall correction (§2.4g),
   the CHIRPS quantile
   map (CR-23), keep-dry periods and the keep-dry guard, listed and kept
@@ -692,11 +697,11 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (309
-mutants; phase 2b's 84 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (316
+mutants; phase 2b's 91 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
 land cover's 9, development during a run's 19, drought restrictions' 27 and
-CHIRPS fit ranges' 14). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+CHIRPS fit ranges' 21). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the
@@ -1079,7 +1084,8 @@ networks:
   `transfer-out-of-catchment-cap-river` and a mutant. No engine change.
 
 CHIRPS fit ranges, 2026-12-25 (engine 1.126.0; § What phase 2b covers so
-far): the 14 `chirps-fit-ranges-*` probes, 12 random and 12 dense networks
+far): the 23 `chirps-fit-ranges-*` probes (14 at first, nine after a
+review), 12 random and 12 dense networks
 (seeds 1–12), 40 of each from seed 1000 and 100 of each from seed 2000
 (99 of those 280 running on listed ranges) agree on every compared column. No engine behaviour departs from
 §2.4b. What §2.4b left open, each settled from `runModel`'s output and now
@@ -1102,7 +1108,19 @@ written into it:
   or fractional, a reason of nothing or spaces, a year shared with a range
   listed before it, so the first listed of two overlapping ranges is used)
   and, with none left, fits the whole record (the eight `-invalid-*`
-  probes).
+  probes). A review then found the rule still short of the engine's: a
+  usable range is exactly one the API accepts, so years outside 1800–2200,
+  a reason over 500 characters or not text, an extra field, an entry that
+  isn't an object and every entry past the first 100 are ignored too, and
+  a setting that is neither `'all'` nor a list is the whole record.
+  `model.py` had used a range of 1700–1750 (no factor, raw CHIRPS) where
+  the engine fits the whole record. Eight more `-invalid-*` probes and
+  `-reason-500` (a reason of exactly 500 characters is usable) pin each
+  from `runModel`'s output; §2.4b now lists them, citing api.md.
+
+`unsupported()` did not name `settings.gapRain` (§2.4b *Gap-filling
+product*), which `model.py` doesn't model, so an input with it would have
+been compared without it. It is refused now; the generator never draws it.
 
 The random networks draw only usable lists. A unit's own gauge and a
 rainfall station run their §2.4c–d checks with the same setting; no probe
