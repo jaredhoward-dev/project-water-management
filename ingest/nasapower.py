@@ -461,15 +461,18 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             import power_fixture
 
             opener = power_fixture.FakePower(latest=day - dt.timedelta(days=LAG_DAYS))
+        budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
         client = polite.PoliteClient(
             contact=os.environ.get("INGEST_CONTACT"),
             min_interval=1.0 if live else 0.0,
+            # A 429/503, or a POWER that can't be reached, is waited out only while the wait still leaves the reserve (never a Lambda timeout).
+            may_retry=budget.allows,
             **({"opener": opener} if opener is not None else {}),
             **({"sleep": sleep} if sleep else {}),
             **({"clock": clock} if clock else {}),
         )
         try:
-            out = run_recent(mirror, client, day, ev["days"], chirps_final.Budget(context, REQUEST_RESERVE_S), stamp)
+            out = run_recent(mirror, client, day, ev["days"], budget, stamp)
         except Refused as e:
             mirror.write_json(refused_key(), {"v": 1, "day": day.isoformat(), "at": stamp(), "status": e.status, "host": urllib.parse.urlparse(e.url).hostname})
             log.error("%s: POWER answered HTTP %s; no more requests today (UTC)", PRODUCT, e.status)

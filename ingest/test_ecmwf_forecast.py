@@ -432,6 +432,40 @@ class Run(unittest.TestCase):
         self.assertIsNone(self.mirror.read_json("ecmwf/index.json"))
         self.assertIsNone(self.mirror.read_json("ecmwf/refused.json"))  # not a refusal: the next scheduled run asks again
 
+    def test_copies_that_hang_on_connect_end_the_run_inside_the_invocations_time(self):
+        """Both copies accept no connection and every request waits out the
+        client's whole timeout: unbounded, the probe would take 4 requests
+        and 210 s of backoff on each copy (about 1,380 s against the Lambda's
+        900 s), and the timeout would leave the lease held."""
+        import urllib.error
+
+        class Clock:
+            now = 0.0
+
+        class Left:
+            def get_remaining_time_in_millis(self):
+                return int((900.0 - Clock.now) * 1000)
+
+        asked: list[str] = []
+
+        def hangs(req, timeout=None):
+            asked.append(req.full_url)
+            Clock.now += timeout
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        def sleep(s):
+            Clock.now += s
+
+        with self.assertLogs("ingest", "WARNING"), self.assertRaises(polite.RetryLater):
+            ecmwf_forecast.handle({"product": "ecmwf", "mode": "daily"}, Left(), mirror=self.mirror, live=False, opener=hangs, metrics=cloudwatch.LocalSink(), today=TODAY, clock=lambda: Clock.now, sleep=sleep)
+        gcs, aws = ecmwf_forecast.MIRRORS
+        self.assertEqual({u.split("/")[2] for u in asked}, {gcs.split("/")[2], aws.split("/")[2]})  # both copies were tried
+        self.assertLessEqual(Clock.now, 900.0 - ecmwf_forecast.STEP_RESERVE_S)  # time left to release the lease and publish
+        self.assertLess(len(asked), 8)
+        with lease.hold(self.mirror, ecmwf_forecast.PRODUCT):  # the lease was released
+            pass
+        self.assertIsNone(self.mirror.read_json("ecmwf/refused.json"))
+
     def test_a_step_not_on_the_first_copy_yet_comes_from_the_next_and_the_run_goes_back(self):
         gcs, aws = ecmwf_forecast.MIRRORS
         opener, inner = self.copies(missing={gcs: {48}})

@@ -189,7 +189,7 @@ class LiveCds:
     `request_month` recognises the product's own requests among the account's
     jobs (`find`)."""
 
-    def __init__(self, key: str, contact: str | None = None, url: str = CDS_URL, http: polite.PoliteClient | None = None, sleep=time.sleep, clock=time.monotonic, request_month=None):
+    def __init__(self, key: str, contact: str | None = None, url: str = CDS_URL, http: polite.PoliteClient | None = None, sleep=time.sleep, clock=time.monotonic, request_month=None, may_retry=None):
         import requests
         from ecmwf.datastores import Client
 
@@ -201,7 +201,9 @@ class LiveCds:
                 return super().request(method, url, **kw)
 
         self.client = Client(url=url, key=key, progress=False, maximum_tries=1, retry_after=1, sleep_max=1, timeout=60, session=_Session())
-        self.http = http or polite.PoliteClient(contact=contact)
+        # `may_retry` (the run's Budget.allows): the result download waits out a 429/503, a short
+        # body or a host it can't reach only while the invocation's time allows (never a Lambda timeout).
+        self.http = http or polite.PoliteClient(contact=contact, may_retry=may_retry)
         self.sleep = sleep
         self.clock = clock
         self.request_month = request_month
@@ -483,6 +485,7 @@ def handle(spec: CdsProduct, event, context=None, s3_client=None, metrics=None, 
         return value
 
     try:
+        budget = chirps_final.Budget(context, spec.collect_reserve_s)
         if cds is None:
             if live:
                 cds = LazyLiveCds(
@@ -490,11 +493,12 @@ def handle(spec: CdsProduct, event, context=None, s3_client=None, metrics=None, 
                         read_cds_key(os.environ.get("CDS_KEY_SECRET_ARN", ""), secrets_client, spec.product, spec.runbook),
                         contact=os.environ.get("INGEST_CONTACT"),
                         request_month=spec.request_month,
+                        may_retry=budget.allows,
                     )
                 )
             else:
                 cds = spec.fake(os.environ.get("INGEST_FIXTURE_VARIANT") or None, today_d)
-        r = Run(cds=cds, budget=chirps_final.Budget(context, spec.collect_reserve_s), today=today_d, **({"clock": clock} if clock else {}))
+        r = Run(cds=cds, budget=budget, today=today_d, **({"clock": clock} if clock else {}))
         out = run(spec, mirror, ev["mode"], ev["month"], r)
     except lease.MirrorBusy as e:
         lag = publish()

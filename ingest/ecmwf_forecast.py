@@ -837,6 +837,13 @@ def handle(event, context=None, *, mirror, live: bool, opener=None, metrics, tod
     if clock is not None:
         kw["clock"] = clock
     client = polite.PoliteClient(contact=contact, min_interval=1.0 if live else 0.0, **kw)
+    # A 429/503 or a copy that can't be reached is waited out only while the
+    # invocation's time allows: after the retry, one request to the next copy
+    # (Source turns to it at once, unasked) must still leave a step's reserve,
+    # so a copy that hangs ends the run as RetryLater, never as a Lambda
+    # timeout holding the lease.
+    budget = _Budget(context)
+    client.may_retry = lambda wait: budget.allows(wait + client.timeout + STEP_RESERVE_S)
     out = Outcome()
 
     def publish(held):

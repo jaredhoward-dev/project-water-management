@@ -407,14 +407,35 @@ class ConnectFailures(unittest.TestCase):
 
         def may_retry(wait):
             asked.append(wait)
-            return wait <= 30
+            return wait <= 150
 
         server = FakeServer(reset(), reset(), FakeResponse(self.OK))
         c, t = client(server, may_retry=may_retry)
         with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater) as cm:
             c.get("https://x/f")
-        self.assertEqual((asked, t.slept, len(server.requests)), ([30.0, 60.0], [30.0], 2))  # the 60 s wait was never started
-        self.assertIn("no time left in this invocation to wait 60 s", str(cm.exception))
+        # Asked for the wait and one request timeout (120 s): the retry may hang that long too. The 60 s wait was never started.
+        self.assertEqual((asked, t.slept, len(server.requests)), ([150.0, 180.0], [30.0], 2))
+        self.assertIn("no time left in this invocation to wait 60 s and ask again (up to 120 s)", str(cm.exception))
+
+    def test_a_host_that_hangs_on_connect_ends_before_the_time_is_spent(self):
+        # 400 s of invocation left, 90 s kept for writing: every request hangs for the whole 120 s timeout.
+        t = FakeTime()
+        start, total, reserve = t.now, 400.0, 90.0
+        requests = []
+
+        def hangs(req, timeout=None):
+            requests.append(req)
+            t.now += timeout
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        def may_retry(wait):
+            return total - (t.now - start) - wait >= reserve
+
+        c, _ = client(hangs, t, may_retry=may_retry)
+        with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater):
+            c.get("https://x/f")
+        self.assertEqual((len(requests), t.slept), (2, [30.0]))  # a third request could have ended at 450 s
+        self.assertLessEqual(t.now - start, total - reserve)
 
     def test_a_backoff_over_max_wait_gives_up(self):
         server = FakeServer(reset(), FakeResponse(self.OK))
