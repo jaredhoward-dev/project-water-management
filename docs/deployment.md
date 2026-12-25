@@ -793,7 +793,11 @@ scorecard.dev and may run no `run:` step), and a workflow triggered by
 `pull_request_target` may never check out or fetch the PR's head (rule
 `prt-head`: `ref:`/`repository:` from `github.event.pull_request.head.*`,
 `github.head_ref` or `refs/pull/*`, `gh pr checkout`, or the head passed
-through an env var), since that trigger runs with this repo's token.
+through an env var), since that trigger runs with this repo's token. A job that
+reads git history (a walk, a diff against another commit, or one of the
+scripts that do) checks out with `fetch-depth: 0` and runs no depth-limited
+`git fetch` (rule `history`; [testing.md § Git history in
+CI](./testing.md#git-history-in-ci) has the inventory and the reason).
 
 ### What runs on every push to `main` and every pull request
 
