@@ -2071,7 +2071,7 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
     Still held at the wait's end, the pass skips the run
     (`stopped: "host_busy"`, logged, no lag datapoint that run). A backfill month raises `HostBusy`, which the state
     machine retries every 2 minutes for an hour; a daily `rnl`/`sat` run
-    reserves the next turn and waits the same way, until 180 s before its
+    reserves the next turn and waits the same way, until 160 s before its
     deadline (`lease.hold_host_waiting`, `DAILY_RUN_WORK_S`), then ends
     quietly, and ends at once while a backfill execution holds it. A backfill execution keeps the slot for its whole run
     (every month the same owner, kept through the pauses, released by the

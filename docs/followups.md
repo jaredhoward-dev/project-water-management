@@ -423,9 +423,9 @@ provenance, `ingest/verify_copy.py`):
       CHC's slot.** Done: a daily run that finds the slot held reserves the
       next turn (`reserved.json`, renewed every 15 s, never over another
       waiter's live reservation) and waits inside its own 900 s run until
-      180 s before its deadline (`ingest/lease.py` `hold_host_waiting`,
-      `lambda_handler.py` `DAILY_RUN_WORK_S`), which outlasts one per-feed
-      fetch (524–707 s seen); the next fetch yields the freed slot to it. It
+      160 s before its deadline (`ingest/lease.py` `hold_host_waiting`,
+      `lambda_handler.py` `DAILY_RUN_WORK_S`: a last look 740 s in), which
+      outlasts one per-feed fetch (524–707 s seen) by 33 s; the next fetch yields the freed slot to it. It
       doesn't wait out a backfill execution's hold. No Terraform change (an
       async retry or a second schedule would need one, and a 5-minute
       reservation would lapse before a second rule fired); it ships with the
