@@ -102,7 +102,9 @@ describe('a cap that runs out, on random networks', () => {
 		expect(ranOut).toBeGreaterThanOrEqual(70);
 		expect(ranOutShortDays).toBeGreaterThanOrEqual(10_000);
 		// And ER-48's: at least one source whose use summed again leaves the run's own counter by enough to change
-		// the days under the old reading (1 source, drift up to 5.6e-9 m³), so that fault fails this test.
+		// the days under the old reading and the old tolerance together (1 source, drift up to 5.6e-9 m³): with both put
+		// back this test fails (seed 18: 1 day counted of 92). The re-summed reading alone no longer does, since the
+		// one tolerance absorbs a drift that small; allocations/mode.test.ts's fixture is what holds that reading.
 		expect(maxDrift).toBeGreaterThan(1e-9);
 		expect(resummedDiffers).toBeGreaterThanOrEqual(1);
 		// The 1.126.2 tolerance itself moved no day on these networks (so no figure the old rule gave on the run's own room).
