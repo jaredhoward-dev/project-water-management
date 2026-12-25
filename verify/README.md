@@ -1080,8 +1080,8 @@ networks:
 
 CHIRPS fit ranges, 2026-12-25 (engine 1.126.0; § What phase 2b covers so
 far): the 14 `chirps-fit-ranges-*` probes, 12 random and 12 dense networks
-(seeds 1–12) and 40 of each from seed 1000 (41 of those 80 with listed
-ranges) agree on every compared column. No engine behaviour departs from
+(seeds 1–12), 40 of each from seed 1000 and 100 of each from seed 2000
+(99 of those 280 running on listed ranges) agree on every compared column. No engine behaviour departs from
 §2.4b. What §2.4b left open, each settled from `runModel`'s output and now
 written into it:
 
