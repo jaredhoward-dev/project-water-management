@@ -282,6 +282,34 @@ REGRESSIONS: list[tuple[str, int, str]] = [
 ]
 
 
+def regression_name(kind: str, k: int) -> str:
+    return f"regress-{kind}-{k}"
+
+
+def regression_inputs(probe_filter: list[str] | None = None) -> list[tuple[str, dict]]:
+    """(name, input) of each named regression network, those `probe_filter`
+    keeps (None keeps all). No engine run: test_verify.Structure checks the
+    list with it."""
+    out = []
+    for kind, k, _ in REGRESSIONS:
+        name = regression_name(kind, k)
+        if probe_filter is not None and not any(f in name for f in probe_filter):
+            continue
+        out.append((name, generate.random_input(k, dense=kind == "dense")))
+    return out
+
+
+def is_mutant_case(name: str, seed: int, n_random: int, n_dense: int) -> bool:
+    """Whether the mutation self-test runs a case: the examples, the probes
+    and the first n_random random and n_dense dense networks from `seed`.
+    The named regression networks are the agreement test's only."""
+    if name.startswith("random-"):
+        return int(name.split("-")[1]) < seed + n_random
+    if name.startswith("dense-"):
+        return int(name.split("-")[1]) < seed + n_dense
+    return not name.startswith("regress-")
+
+
 def build_cases(tmp: Path, n_random: int, seed: int, examples: bool, n_dense: int = 0, workers: int = 1,
                 probe_filter: list[str] | None = None) -> list[tuple[str, Path, Path]]:
     """Write every case's input, run the engine on all of them (`workers` tsx
@@ -311,12 +339,9 @@ def build_cases(tmp: Path, n_random: int, seed: int, examples: bool, n_dense: in
         p = tmp / f"dense-{seed + k}.input.json"
         p.write_text(json.dumps(doc))
         cases.append((f"dense-{seed + k}", p))
-    for kind, k, _ in REGRESSIONS:
-        name = f"regress-{kind}-{k}"
-        if probe_filter is not None and not any(f in name for f in probe_filter):
-            continue
+    for name, doc in regression_inputs(probe_filter):
         p = tmp / f"{name}.input.json"
-        p.write_text(json.dumps(generate.random_input(k, dense=kind == "dense")))
+        p.write_text(json.dumps(doc))
         cases.append((name, p))
     for name, p in cases:
         extra = model.unsupported(json.loads(p.read_text()))

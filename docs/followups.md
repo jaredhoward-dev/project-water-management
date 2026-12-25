@@ -3462,8 +3462,30 @@ Still open:
       case of the cross-check (`verify/diff.py` `REGRESSIONS`,
       `regress-dense-3021`), so CI's agreement sweep reaches it whatever
       seeds it takes; `model.py` is unchanged.
+      **Done (2026-12-25):** rain-source periods with fixed factors
+      (§2.4e): the alternative series × the calendar month's factor, its
+      gaps to CHIRPS × the §2.4b factors then the forecast, the replaced
+      days out of every fit and of the low-vs-CHIRPS years, zero runs and
+      accumulation windows inside a period and the run window; in the
+      generator, two probes and 12 mutants, agreeing with `runModel` (no
+      engine change). Settled from its outputs and written into §2.4e: a
+      negative value of the alternative series is a gap, and a flagged
+      zero run is still set aside on its days after a period.
+      `unsupported()` refuses the rest of §2.4e by name: fitted factors
+      (`'fit'`), the named reanalysis fallback, the quantile map, a gauge
+      in CHIRPS, a list the API would refuse, and periods beside the
+      catchment's station, a station that is the catchment gauge, a
+      gauge MAP (rule 2) or a reference gauge (§2.4h: both read a period's
+      series days, which no case yet tells from the fallback) or a
+      scenario op. Open beside it: `model.py` applies a
+      `unitRain.gaugeMapMm` without `gaugeMapSource`, which `runModel`
+      ignores with a warning (an input the API refuses; `unsupported()`
+      should name it). The harness's structural checks (named
+      regressions, mutants' texts, coverage keys) are now
+      `test_verify.Structure`, run without the engine.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
-      (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
+      (§2.4f), calibration (§2.10, §2.10b), the rest of rain-source periods
+      (§2.4e: `'fit'`, the reanalysis fallback, the quantile map), the
       areal correction (§2.4g), the CHIRPS
       quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d), the
       non-default data-quality limits (§2.10a), scenario ops other than

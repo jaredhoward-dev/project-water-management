@@ -2305,7 +2305,11 @@ catchment-rain kind that the engine reads nowhere else. The primary
 catchment reading inside a period is never used. A day the alternative
 series lacks (or a month without a factor) falls through to the period's
 **fallback**, then forecast rain, then nothing (0 mm, with the run's usual
-"no rainfall value" warning). A period's series (or its fallback) counts as the
+"no rainfall value" warning). A value below 0 in the alternative series is
+no reading: that day falls through like a blank one (and the data checks
+list it), where a negative reading of the primary series is a reading
+(§2.4b). The 12 fixed factors are listed Oct … Sep and a day takes its
+calendar month's. A period's series (or its fallback) counts as the
 project's rain everywhere a run asks whether it has any: `rain_final`, rain on
 the dams, the runoff coefficient, the missing-rain warning and calibration.
 Before engine 1.69.0 a project whose only rain was a period's series ran GR4J
@@ -2359,7 +2363,12 @@ overlapping a period are dropped as if it were listed missing. The data
 checks (§2.10a) still read the primary series as recorded, but the fits
 judge the low-vs-CHIRPS years without the replaced days (`withoutReplaced`
 in `rain.ts`), so a replaced era far below CHIRPS doesn't take the rest of
-its water years out of the fits too.
+its water years out of the fits too. Because the checks read the record as
+stored, a zero run that starts inside a period and goes on after it is
+flagged on its whole length (its wet-season days inside the period count
+towards the 60), and its days after the period are set aside and filled
+(or kept dry where CHIRPS reads at most the threshold) as §2.4c says; only
+the days inside the period are left to the period's series.
 
 **The run window** extends to the alternative series' first and last day
 inside a period, so a gauge that runs past the primary record drives the
