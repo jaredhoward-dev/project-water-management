@@ -1,0 +1,7 @@
+{
+	"https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz": {
+		"name": "xlsx",
+		"integrity": "sha512-oLDq3jw7AcLqKWH2AhCpVTZl8mf6X2YReP+Neh0SJUzV/BdZYjth94tG5toiMB1PPrYtxOCfaoUCkvtuH+3AJA==",
+		"tree": "sha512-ILFzRR1Cmyva8vl0/LLMBj5F4vPQ1l5sSkFB7TJ+P8kG48CpyAiOWShB7lT7lGNc9mU7QB52/1iPAt0NjVrtfg=="
+	}
+}

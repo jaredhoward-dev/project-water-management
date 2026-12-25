@@ -3170,8 +3170,18 @@ In short:
   OOXML (since 2026-09-26) and the in-browser importer reads with its own
   reader. The tests still use SheetJS CE 0.20.3 (a dev dependency), to
   compare the two readers cell by cell and the export with what SheetJS
-  wrote byte for byte, pinned in `frontend/package.json` to its official CDN tarball with the
-  integrity hash in `pnpm-lock.yaml`. Do not use the stale npm `xlsx` 0.18.5,
+  wrote byte for byte, pinned in `frontend/package.json` to its official CDN tarball. No registry
+  vouches for a URL tarball, and the lockfile's `integrity` is a weak pin for
+  one: Dependabot's lockfile rewrites drop it (issue #1026), a frozen install
+  doesn't ask for a hash the lockfile lacks, and an install from a warm store
+  never re-reads the tarball (below, "CI's dependency cache"). So the pin is
+  `scripts/guards/tarball-pins.json`, which no tool rewrites: the tarball's
+  sha512 and a sha512 over the files it unpacks to. The root `postinstall`
+  (`scripts/guards/tarball_pins.mjs`) hashes the installed files on every
+  `pnpm install`, local and CI, and fails the install when they differ or the
+  URL has no pin; `pnpm check:pins` fails an unpinned URL tarball, a lockfile
+  hash that isn't the pinned one, a root `postinstall` that no longer runs the
+  check, and a workflow that installs under `--ignore-scripts`. Do not use the stale npm `xlsx` 0.18.5,
   which has known advisories. Dependabot and `pnpm audit` don't track a URL
   dependency, so check the SheetJS release notes and bump it by hand.
 - **Outbound fetches and their answers are untrusted (data feeds, WP-2.10).**

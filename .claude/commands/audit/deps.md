@@ -15,8 +15,9 @@ dependency has something watching it.
   `playwright-core` must match the other pins, `pnpm check:pins`).
 - **Python**: `scripts/wbt-import/` and `brand/` (pip).
 - **Hand pins Dependabot can't see**: SheetJS `xlsx` as a CDN tarball URL in
-  `frontend/package.json`, with its advisories recorded in `osv-scanner.toml`
-  (`docs/STACK.md` § Stack, frontend).
+  `frontend/package.json` and `e2e/package.json`, pinned by hash in
+  `scripts/guards/tarball-pins.json`, with its advisories recorded in
+  `osv-scanner.toml` (`docs/STACK.md` § Stack, frontend).
 - **GitHub Actions**, SHA-pinned (`pnpm check:workflows` enforces it).
 - **Terraform providers** (`infra/`) and the docker-compose images.
 - The scheduled `audit.yml` runs `pnpm audit` weekly and files an issue; this
@@ -40,13 +41,16 @@ dependency has something watching it.
 5. **Lockfile updates.** Recent Dependabot npm PRs change `pnpm-lock.yaml`
    in Dependabot's own commit (no separate sync workflow is needed; flag one
    whose lockfile is stale or whose `pnpm install --frozen-lockfile` fails).
-   Known failure: Dependabot's rewrite drops the `integrity:` hash of the
-   SheetJS tarball entry, so `pnpm check:pins` fails with "Lockfile tarball
-   pins" (in CI, "Workflow lint + guards"). Fix by hand: put back the
-   `resolution:` line the failure prints (`main`'s hash for the same URL),
-   change nothing else in the lockfile, then run
-   `pnpm install --frozen-lockfile` and `pnpm check:pins`. Never take the hash
-   from what the CDN serves without comparing it with a known one.
+   Dependabot's rewrite drops the `integrity:` hash of the SheetJS tarball
+   entry. That is expected and needs no fix (issue #1026): the pin is
+   `scripts/guards/tarball-pins.json`, and the root `postinstall`
+   (`scripts/guards/tarball_pins.mjs`) checks the installed files against it
+   on every install. Check instead that `pnpm check:pins` passes, that the
+   pin file names exactly the URL in `frontend/package.json` and
+   `e2e/package.json`, and that no workflow installs with `--ignore-scripts`.
+   A failing postinstall ("the installed files … are not the pinned ones") is
+   a finding, never something to fix by rewriting the pin: the URL served
+   another tarball or the store holds a changed copy.
 6. **Action pinning.** `pnpm check:workflows` passes (SHA pins, OIDC only,
    production gating).
 7. **Overrides.** Each entry under `overrides` in `pnpm-workspace.yaml` has a
