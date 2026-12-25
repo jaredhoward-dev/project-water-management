@@ -171,7 +171,30 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
 	});
 
-	it('reproduce every supported farm of 60 random networks', () => {
+	/**
+	 * A random network with the features this workbook carries put on the farms it already audits, for this
+	 * test only: the generator stacks so many features on a farm that a supply rule on a farm with nothing the
+	 * workbook refuses is rare (60 plain networks reach river first and run of river once each, the trigger rule
+	 * and a pump beside a release rule never). By the farm's place among them: the trigger rule, river first
+	 * beside a pass-inflow release, the trigger rule beside a fixed release, river first alone; a farm without a
+	 * dam runs of river. The pump has a capacity on every other farm.
+	 */
+	function withCarriedFeatures(input: ModelInput, farms: readonly string[], seed: number): ModelInput {
+		const biased = structuredClone(input);
+		farms.forEach((id, k) => {
+			const n = biased.model.nodes.find((x) => x.id === id)!;
+			const pump = { pumpCapacityM3Day: (seed + k) % 2 ? null : 50 * (1 + ((seed + k) % 7)) };
+			if (!(n.damCapacityM3 > 0)) return void Object.assign(n, { supplyRule: 'runOfRiver' }, pump);
+			const variant = (seed + k) % 4;
+			if (variant === 0) Object.assign(n, { supplyRule: 'trigger', supplyTriggerPct: 0.9, supplyStopPct: 1 }, pump);
+			else if (variant === 1) Object.assign(n, { supplyRule: 'riverFirst', damReleaseRule: 'passInflow', damReleaseM3Day: null }, pump);
+			else if (variant === 2) Object.assign(n, { supplyRule: 'trigger', supplyTriggerPct: 0.5, supplyStopPct: 0.8, damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(20) }, pump);
+			else Object.assign(n, { supplyRule: 'riverFirst' }, pump);
+		});
+		return biased;
+	}
+
+	it('reproduce every supported farm of 60 random networks, plain and with the carried features put on them', () => {
 		let audited = 0;
 		let refused = 0;
 		// Farms audited with a release rule that released something (model.md §2.7a item 3), by rule.
@@ -180,9 +203,10 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		// (1 river first, 2 trigger, 3 run of river), and those of them with a release rule beside it.
 		const pumped = { 1: 0, 2: 0, 3: 0 };
 		let pumpedWithRelease = 0;
-		for (let seed = 1; seed <= 60; seed++) {
-			const input = randomInput(seed, { maxDays: 800 });
+		/** Audits every supported farm of one run; returns their ids. */
+		const audit = (input: ModelInput, where: string): string[] => {
 			const out = runModel(input);
+			const ids: string[] = [];
 			for (const n of input.model.nodes) {
 				if (n.kind !== 'farm') continue;
 				const r = farmAuditPlan(auditRun(input, out, n.id), n.id);
@@ -191,31 +215,44 @@ describe('farmAuditPlan + evaluateAudit', () => {
 					refused++;
 					continue;
 				}
-				expect(disagreement(input, out, n.id), `seed ${seed}`).toBeNull();
+				expect(disagreement(input, out, n.id), where).toBeNull();
 				audited++;
+				ids.push(n.id);
 				const x = out.series.find((s) => s.nodeId === n.id && s.key === 'dam_release');
-				expect(r.plan.columns.some((c) => c.key === 'dam_release'), `seed ${seed} ${n.id}`).toBe(!!x);
+				expect(r.plan.columns.some((c) => c.key === 'dam_release'), `${where} ${n.id}`).toBe(!!x);
 				if (x && x.values.some((v) => v > 0)) released[n.damReleaseRule as 'passInflow' | 'fixed']++;
 				const gr = out.series.find((s) => s.nodeId === n.id && s.key === 'river_abstraction');
 				const sup = supplyOf(n, []).supply;
-				expect(r.plan.columns.some((c) => c.key === 'river_abstraction'), `seed ${seed} ${n.id}`).toBe(!!gr);
-				expect(r.plan.columns.some((c) => c.key === 'on_river'), `seed ${seed} ${n.id}`).toBe(sup?.rule === 2);
+				expect(r.plan.columns.some((c) => c.key === 'river_abstraction'), `${where} ${n.id}`).toBe(!!gr);
+				expect(r.plan.columns.some((c) => c.key === 'on_river'), `${where} ${n.id}`).toBe(sup?.rule === 2);
 				if (gr && sup && gr.values.some((v) => v > 0)) {
 					pumped[sup.rule]++;
 					if (x) pumpedWithRelease++;
 				}
 			}
+			return ids;
+		};
+		let plain = 0;
+		for (let seed = 1; seed <= 60; seed++) {
+			const input = randomInput(seed, { maxDays: 800 });
+			const farms = audit(input, `seed ${seed}`);
+			plain += farms.length;
+			if (farms.length) audit(withCarriedFeatures(input, farms, seed), `seed ${seed} with the carried features`);
 		}
 		// Enough of both for the property to mean something.
-		expect(audited).toBeGreaterThan(40);
+		expect(plain).toBeGreaterThan(40);
+		expect(audited).toBeGreaterThan(2 * 40);
 		expect(refused).toBeGreaterThan(0);
 		// A release rule no longer refuses a farm: both rules are among the audited.
 		expect(released.passInflow).toBeGreaterThan(0);
 		expect(released.fixed).toBeGreaterThan(0);
-		// Nor does a river pump.
-		// (The hand-built farms below take each rule's branches; which rules these 60 networks reach is logged.)
-		expect(pumped[1]).toBeGreaterThan(0);
-		console.info(`audit: river pumps audited over 60 random networks: river first ${pumped[1]}, trigger ${pumped[2]}, run of river ${pumped[3]}, beside a release rule ${pumpedWithRelease}`);
+		// Nor does a river pump: under each supply rule, and beside a release rule, a pump that took water was audited.
+		const reached = `river first ${pumped[1]}, trigger ${pumped[2]}, run of river ${pumped[3]}, beside a release rule ${pumpedWithRelease}`;
+		expect(pumped[1], reached).toBeGreaterThan(0);
+		expect(pumped[2], reached).toBeGreaterThan(0);
+		expect(pumped[3], reached).toBeGreaterThan(0);
+		expect(pumpedWithRelease, reached).toBeGreaterThan(0);
+		console.info(`audit: farms audited ${audited} (${plain} plain), refused ${refused}; river pumps that took water: ${reached}`);
 	});
 
 	// The river pump (docs/model.md §2.7a): Gr as a formula, and G, P and U with it.
