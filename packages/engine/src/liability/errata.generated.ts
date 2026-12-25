@@ -472,5 +472,15 @@ export const ENGINE_ERRATA: readonly Erratum[] = [
 		"appliesWhen": "Rarely (the rarity is here, not in the severity: when it hits, the volumes are another unit's), under memory-management timing in the JavaScript engine that has been reproduced only under a memory stress setting (four one-off failures on busy test machines are thought to be the same fault, though none named the figure), on a run with two or more farms or water users",
 		"summary": "A fault in the JavaScript engine, whose mechanism is not established, could give a farm or water user another one's EWR required, met and outflow volumes in the per-unit EWR met figures (the EWR page's map card) under its own name; its count of days not met, its daily series and every other summary were right, and the run's self-checks didn't look at those figures. Re-running the run gives the right figures",
 		"source": "engine-audit.md V2; model.md §2.11c"
+	},
+	{
+		"id": "ER-48",
+		"keyedOn": "run",
+		"firstAffected": "1.40.0",
+		"fixedIn": "1.126.2",
+		"severity": "Low",
+		"appliesWhen": "A run with the allocation cap (allocationMode cap) in which a unit used up a source's registered volume for a water year and then went short",
+		"summary": "The summary's days the licence limit bound (allocations.limitBound: days, volumeDays) could leave out the short days after the volume ran out, except those outside the licence's months of use: the summary summed the year's use again and could come a few billionths of a m³ short of a volume the run had used up exactly, so the days read as room not taken (in one random network 32 days were counted of 179). The run's daily series, its room and left columns and capReached were right. What to do: re-run on the current engine; re-issue (supersede) an evidence pack that quotes the bound days",
+		"source": "model.md §2.12a (Which limit bound)"
 	}
 ];
