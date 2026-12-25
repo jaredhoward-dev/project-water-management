@@ -105,7 +105,7 @@ describe('a cap that runs out, on random networks', () => {
 		// the days under the old reading (1 source, drift up to 5.6e-9 m³), so that fault fails this test.
 		expect(maxDrift).toBeGreaterThan(1e-9);
 		expect(resummedDiffers).toBeGreaterThanOrEqual(1);
-		// The 1.126.3 tolerance itself moved no day on these networks (so no figure the old rule gave on the run's own room).
+		// The 1.126.2 tolerance itself moved no day on these networks (so no figure the old rule gave on the run's own room).
 		expect(ruleDiffers).toBe(0);
 	}, 120_000 * COVERAGE_SLOWDOWN);
 });

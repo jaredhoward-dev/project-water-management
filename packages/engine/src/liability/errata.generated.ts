@@ -480,7 +480,7 @@ export const ENGINE_ERRATA: readonly Erratum[] = [
 		"fixedIn": "1.126.2",
 		"severity": "Low",
 		"appliesWhen": "A run with the allocation cap (allocationMode cap) in which a unit used up a source's registered volume for a water year and then went short",
-		"summary": "The summary's days the licence limit bound (allocations.limitBound: days, volumeDays) could leave out the short days after the volume ran out, except those outside the licence's months of use: the summary summed the year's use again and could come a few billionths of a m³ short of a volume the run had used up exactly, so the days read as room not taken (in one random network 32 days were counted of 179). The run's daily series, its room and left columns and capReached were right. What to do: re-run on the current engine; re-issue (supersede) an evidence pack that quotes the bound days",
+		"summary": "The summary's days the licence limit bound (allocations.limitBound: days, volumeDays) could leave out the short days after the volume ran out, except those outside the licence's months of use: the summary summed the year's use again and could come a few billionths of a m³ short of a volume the run had used up exactly, so the days read as room not taken (in one random network 32 days were counted of 179). A day on which less than a billionth of the year's volume was left but not taken was not counted either (none seen in any fixture or random network). The run's daily series, its room and left columns and capReached were right. What to do: re-run on the current engine; re-issue (supersede) an evidence pack that quotes the bound days",
 		"source": "model.md §2.12a (Which limit bound)"
 	}
 ];

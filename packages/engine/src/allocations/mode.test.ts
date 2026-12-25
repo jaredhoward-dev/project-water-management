@@ -834,10 +834,10 @@ describe("allocationMode 'cap': the days the licence limit bound (engine 1.40.0)
 		expect(old.maxDriftM3).toBeLessThan(1e-8);
 	});
 
-	it('one tolerance, 10⁻⁹ of the year’s volume: a sliver of room the source could not take is no room (engine 1.126.3)', () => {
+	it('one tolerance, 10⁻⁹ of the year’s volume: a sliver of room the source could not take is no room (engine 1.126.2)', () => {
 		expect(limitBoundTolerance(1e6)).toBe(1e-3);
 		expect(limitBoundTolerance(0.5)).toBe(1e-9);
-		// 5e-9 m³ left of 1 000 000 m³ on a day the river gave nothing: the volume ran out (not taken before 1.126.3).
+		// 5e-9 m³ left of 1 000 000 m³ on a day the river gave nothing: the volume ran out (not taken before 1.126.2).
 		expect(limitBoundKind(5e-9, Infinity, false, 0, 150, 150, 1e6)).toBe('volumeDays');
 		expect(limitBoundKind(5e-9, 40, false, 0, 150, 150, 1e6)).toBe('volumeDays');
 		// Up to the tolerance, and no further: 1 litre of 1 000 000 m³ is none, 2 litres are room not taken.
@@ -851,7 +851,7 @@ describe("allocationMode 'cap': the days the licence limit bound (engine 1.40.0)
 		expect(limitBoundKind(500, 40, false, 40, 150, 110, 1e6)).toBe('rateDays');
 	});
 
-	it('the 1.126.3 tolerance moves no figure of the cap fixtures (the rule before, replayed day by day)', () => {
+	it('the 1.126.2 tolerance moves no figure of the cap fixtures (the rule before, replayed day by day)', () => {
 		const perDay = Math.max(...col(base, 'a', 'supplied')!) / 2;
 		const noise = JSON.parse(readFileSync(new URL('../../fixtures/limit-bound-summing-noise.input.json', import.meta.url), 'utf8')) as ModelInput;
 		const cases: ModelInput[] = [

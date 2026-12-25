@@ -13336,7 +13336,7 @@ can land one rounding step (about 10⁻¹⁶ of the budget) short of the budget,
 and that sliver is then the room on every later day; a daily limit under ε
 (a rate that would deliver less than 4 × 10⁻⁷ of the volume in a year) reads
 as a limit of 0. The engine (`limitBoundKind`), its `allocations` self-check
-and `verify/model.py` (`note_limit`) apply the same ε. (Engine < 1.126.3
+and `verify/model.py` (`note_limit`) apply the same ε. (Engine < 1.126.2
 judged "took all its room" within 10⁻⁹ of the room itself, of 1 m³ at least,
 and only "left against the limit" within ε: a sliver of volume between
 10⁻⁹ m³ and ε that the source couldn't take, on a dry day say, read as room

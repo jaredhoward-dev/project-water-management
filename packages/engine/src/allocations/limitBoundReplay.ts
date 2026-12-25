@@ -10,7 +10,7 @@ import { ALLOCATION_SERIES, dailyLimits, limitBoundKind, matchAllocations, outsi
 type Kind = ReturnType<typeof limitBoundKind>;
 
 /**
- * limitBoundKind as it was before engine 1.126.3: "took all its room" within
+ * limitBoundKind as it was before engine 1.126.2: "took all its room" within
  * 10⁻⁹ of the room (of 1 m³ at least), "left against the limit" within 10⁻⁹
  * of the budget. Kept only to compare with.
  */
@@ -26,9 +26,9 @@ export interface LimitBoundReplay {
 	waterSource: 'surface' | 'groundwater';
 	/** Today's rule on the room the run applied: what the summary must say. */
 	now: AllocationLimitBound[];
-	/** The rule before 1.126.3 on the room the run applied. */
+	/** The rule before 1.126.2 on the room the run applied. */
 	before: AllocationLimitBound[];
-	/** The rule before 1.126.3 on a room summed again from the use columns (engine < 1.126.2, ER-48). */
+	/** The rule before 1.126.2 on a room summed again from the use columns (engine < 1.126.2, ER-48). */
 	resummed: AllocationLimitBound[];
 	/** Days the run's own counter had nothing left (room 0 or within the tolerance) and the unit went short. */
 	ranOutShortDays: number;

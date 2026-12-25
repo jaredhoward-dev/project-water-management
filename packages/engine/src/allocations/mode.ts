@@ -603,7 +603,7 @@ export function planAllocations(
  * no more than the limit + ε, else the limit:
  * on a day `outside` the months of use (outsideMonths) 'monthsDays', else
  * the maximum rate ('rateDays', a rate of 0 included). null when it didn't bind.
- * (Before engine 1.126.3 the room counted as taken within 10⁻⁹ of the room
+ * (Before engine 1.126.2 the room counted as taken within 10⁻⁹ of the room
  * itself, of 1 m³ at least: a sliver of volume between 10⁻⁹ m³ and ε that the
  * source couldn't take, on a dry day say, read as room not taken.)
  * It says which limit set the room on a short day, not that the limit alone
