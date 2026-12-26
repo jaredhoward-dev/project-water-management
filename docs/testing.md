@@ -624,9 +624,14 @@ after a `pnpm install` inside that container. Don't hash model output with
 ## A run's output, pinned to the bit
 
 `packages/engine/src/outputBits.test.ts` (in `pnpm test`, about 2 s) hashes
-the float64 bits of every number `runModel` returns on seventeen runs (the
+the float64 bits of every number `runModel` returns on twenty runs (the
 invented catchment in each allocation mode and resumed from a snapshot, a
-capped fixture network, ten seeded random networks) and compares the hashes
+capped fixture network, ten seeded random networks, and three runs of one
+catchment built to enter the allocation paths the others miss: a full
+allocation with demand objects and no demand factor, a water year with no
+licence in force, a take at a river intake, a forecast tail, and that run
+resumed without a cap, plainly and as an outlook reads the snapshot; each of
+the three first asserts on its output that the path ran) and compares the hashes
 with `packages/engine/fixtures/output-bits.pins.json`, the series together
 and each summary field apart, so a failure names the field
 (`summary.allocations`). It is there for changes that must move no figure

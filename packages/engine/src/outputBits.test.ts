@@ -19,6 +19,24 @@
 // random networks. Not covered: the builders outside a run (forecast, farm
 // projection, outlook, rain quality, gap filling, recession analysis).
 //
+// Three of the runs are there for paths of the allocation code the others
+// do not enter (`reaching` below): a full allocation with demand objects and
+// no demand factor (mode.ts totalOver), a water year with no licence in
+// force (the factor's fill with 1), a forecast tail that starts inside a
+// water year (demandOver with a seed), a dam filled at a river intake
+// (compare.ts yearUseOver's at-intake branch), that run resumed inside a
+// water year without a cap (the pinned first year) and resumed as an outlook
+// reads the snapshot (factorBefore's figure, which a snapshot stores and
+// only such a resume uses; the snapshot itself is not hashed). Each of them
+// first asserts, on the run's output, that its path ran (`reached…`), so a
+// pin cannot stay green while its case stops reaching the path. A new path
+// that must not move gets a case and a `reached…` check the same way.
+//
+// The first seventeen cases' pins were written at 1ebc313ba, before the
+// sweep that moved the allocation loops; the three `reaching` cases' pins
+// were written by running this file on that same commit's engine, so they
+// too compare the moved loops with the code before the move.
+//
 // Linux x64 only: the same code gives last-bit different floats on macOS
 // arm64 (issue #553, ./testing/golden.ts), so the pins hold where they were
 // made, which is also what CI runs.
@@ -35,12 +53,16 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AllocationEntry } from './allocations/compare';
+import { INTAKE_SERIES } from './allocations/intake';
+import { ALLOCATION_SERIES } from './allocations/mode';
+import { toEpochDay } from './calendar';
 import { testCatchment } from './outlook/testCatchment';
-import type { ModelInput, ModelOutput } from './project';
+import type { DemandObject, ModelInput, ModelOutput } from './project';
 import { captureModelState, runModel, runModelFrom } from './run';
 import { randomInput } from './testing/fuzz';
 import { ENGINE_VERSION } from './version';
 import { Hasher } from './warmstart/plain';
+import { openSnapshot, withAllocationKnownBefore, type ModelStateSnapshot } from './warmstart/snapshot';
 
 const PINS = new URL('../fixtures/output-bits.pins.json', import.meta.url);
 const WRITE = process.env.OUTPUT_BITS === 'write';
@@ -110,13 +132,149 @@ const borehole = (x: ModelInput) => {
 };
 const capped = () => withAllocations([SURFACE, GROUNDWATER], 'cap', borehole);
 
-const cases: [string, () => ModelOutput][] = [
+// The paths the day-loop sweep reshaped that the cases above do not reach (allocations/mode.ts totalOver,
+// fullAllocationFactors' unlicensed-year fill, pinned first year and forecast-tail sum, factorBefore;
+// allocations/compare.ts yearUseOver's at-intake branch), in one invented catchment: a full allocation with no demand
+// factor anywhere; two demand objects on Farm A; Farm A's licences lapsed for the water year October 2004 to
+// September 2005; Farm B's dam beside the river, filled by a diversion, so its surface use is measured at the intake;
+// and a forecast tail from 1 April 2013 that runs past the next 1 October. Invented values throughout.
+const LAPSE_FROM = '2004-10-01';
+const LAPSE_TO = '2005-09-30';
+const TAIL_FROM = '2013-04-01';
+const TAIL_TO = '2014-03-31';
+const RESUME_ON = '2009-05-17';
+const object = (over: Pick<DemandObject, 'id' | 'name' | 'category' | 'priority' | 'returnPct'> & { m3Day: number; population?: number }): DemandObject => {
+	const { m3Day, ...rest } = over;
+	return { nodeId: 'a', sizing: 'monthly', monthlyM3Day: new Array(12).fill(m3Day), count: null, litresPerUnitDay: null, lossPct: 0, monthlyFactor: null, destination: 'internal', enabled: true, note: '', ...rest };
+};
+const reaching = (): ModelInput => {
+	const x = testCatchment({ recordWide: true, end: '2013-03-31' });
+	x.settings.allocationMode = 'fullAllocation';
+	x.model.nodes = x.model.nodes.map((n) => (n.id === 'b' ? { ...n, pctUpstreamToDam: 0, divertCapacityM3Day: 3_000 } : n));
+	x.model.demandObjects = [
+		object({ id: 'town', name: 'Village supply', category: 'municipal', priority: 'first', returnPct: 0.3, m3Day: 60, population: 900 }),
+		object({ id: 'stock', name: 'Stock watering', category: 'livestock', priority: 'shared', returnPct: 0, m3Day: 35 })
+	];
+	x.model.allocations = [
+		{ id: 'a1', nodeId: 'a', waterSource: 'surface', volumeM3PerYear: 400_000, validTo: '2004-09-30' },
+		{ id: 'a2', nodeId: 'a', waterSource: 'surface', volumeM3PerYear: 380_000, validFrom: '2005-10-01' },
+		{ id: 'a3', nodeId: 'a', waterSource: 'groundwater', volumeM3PerYear: 9_000, validFrom: '2005-10-01' },
+		{ id: 'b1', nodeId: 'b', waterSource: 'surface', volumeM3PerYear: 170_000 }
+	];
+	borehole(x);
+	const f0 = toEpochDay(TAIL_FROM);
+	const forecast = Array.from({ length: toEpochDay(TAIL_TO) - f0 + 1 }, (_, i) => {
+		const m = new Date((f0 + i) * 86_400_000).getUTCMonth() + 1;
+		return i % 4 === 0 ? (m >= 5 && m <= 9 ? 17 : 3) : 0;
+	});
+	x.series.rain_forecast_mm = { startDate: TAIL_FROM, values: forecast };
+	return x;
+};
+
+const valuesOf = (out: ModelOutput, nodeId: string, key: string) => out.series.find((s) => s.nodeId === nodeId && s.key === key)?.values;
+const dayOf = (out: ModelOutput, iso: string) => toEpochDay(iso) - toEpochDay(out.startDate);
+const FACTOR = ALLOCATION_SERIES.demandFactor.key;
+
+// Each `reached…` is true of a run's output only when the path it names ran: the pins then cover that path, and
+// a case edited so that it no longer does fails here and not silently.
+
+/** A full allocation, not a cap, scaled Farm A, which has demand objects and no demand factor: planAllocations took the objects' total from totalOver. */
+function reachedObjectsTotal(input: ModelInput, out: ModelOutput): void {
+	expect(input.model.nodes.every((n) => n.demandFactor == null && n.partDemandFactor == null && !n.demandFactorWindows?.length), 'no unit has a demand factor').toBe(true);
+	expect(out.summary.allocations?.mode).toBe('fullAllocation');
+	expect(valuesOf(out, 'a', ALLOCATION_SERIES.surfaceRoom.key), 'no cap: no allocation room series').toBeUndefined();
+	const factor = valuesOf(out, 'a', FACTOR);
+	expect(factor, "Farm A's demand factor series").toBeDefined();
+	expect(factor!.some((v) => v !== 1 && v > 0), 'a year of Farm A is scaled').toBe(true);
+	const objects = out.summary.farms.find((n) => n.nodeId === 'a')?.demandObjects;
+	expect(objects?.map((o) => o.id).sort(), "Farm A's demand objects ran").toEqual(['stock', 'town']);
+	expect(objects!.every((o) => o.avgDemandM3Day > 0)).toBe(true);
+}
+
+/** The lapsed water year keeps the modelled demand (factor exactly 1 on each of its days, and not on the days either side) and is not among the scaled years. */
+function reachedUnlicensedYear(out: ModelOutput): void {
+	const factor = valuesOf(out, 'a', FACTOR)!;
+	const from = dayOf(out, LAPSE_FROM);
+	const to = dayOf(out, LAPSE_TO);
+	expect(from, 'the lapse is inside the run').toBeGreaterThan(0);
+	expect(Array.from(factor.slice(from, to + 1)).every((v) => v === 1), 'factor 1 on every lapsed day').toBe(true);
+	expect(factor[from - 1]).not.toBe(1);
+	expect(factor[to + 1]).not.toBe(1);
+	const scaled = out.summary.allocations!.nodes.find((n) => n.nodeId === 'a')!.scaled!;
+	const all = out.summary.allocations!.nodes.find((n) => n.nodeId === 'b')!.scaled!;
+	expect(scaled.length, 'one water year of Farm A is not scaled').toBe(all.length - 1);
+	expect(all.map((y) => y.waterYear).filter((wy) => !scaled.some((y) => y.waterYear === wy))).toHaveLength(1);
+}
+
+/** The run has days after its record, the tail starts inside a water year with demand before it, and that year's tail days keep its historical days' factor: its row summed the tail's demand onto the historical days' (demandOver with a seed). */
+function reachedForecastTail(out: ModelOutput): void {
+	const factor = valuesOf(out, 'a', FACTOR)!;
+	const tail = dayOf(out, TAIL_FROM);
+	expect(out.summary.historyDays, 'the historical days end where the forecast starts').toBe(tail);
+	expect(factor.length, 'forecast days beyond the record').toBe(dayOf(out, TAIL_TO) + 1);
+	const yearEnd = dayOf(out, '2013-09-30');
+	expect(factor[tail - 1]).toBeGreaterThan(0);
+	expect(Array.from(factor.slice(tail, yearEnd + 1)).every((v) => v === factor[tail - 1]), 'the tail days of the year keep its factor').toBe(true);
+	expect(factor[yearEnd + 1], 'the tail goes on into the next water year').toBeDefined();
+	const rain = valuesOf(out, null as never, 'rain_final');
+	expect(rain, 'the final rain series').toBeDefined();
+	expect(Array.from(rain!.slice(tail)).some((v) => v > 0), 'the tail has forecast rain').toBe(true);
+}
+
+/** Farm B's surface use is measured at the intake, and its intake took water: compareAllocations summed it in yearUseOver's at-intake branch. */
+function reachedIntake(out: ModelOutput): void {
+	const surface = out.summary.allocations!.nodes.find((n) => n.nodeId === 'b')!.sources.find((s) => s.waterSource === 'surface')!;
+	expect(surface.measuredAt).toBe('intake');
+	expect(surface.meanModelledM3PerYear, 'a take at the intake').toBeGreaterThan(0);
+	const take = valuesOf(out, 'b', INTAKE_SERIES.take.key);
+	expect(take, "Farm B's intake take series").toBeDefined();
+	expect(Array.from(take!).reduce((s, v) => s + v, 0)).toBeGreaterThan(0);
+}
+
+function reachedByThePlainRun(out: ModelOutput): void {
+	reachedObjectsTotal(reaching(), out);
+	reachedUnlicensedYear(out);
+	reachedForecastTail(out);
+	reachedIntake(out);
+}
+
+/** The factors a snapshot holds for Farm A's water year in progress: the capture run's, and the one fitted on the days before the snapshot's. */
+function snapshotFactors(snapshot: ModelStateSnapshot, input: ModelInput): { factor: number | undefined; before: number | undefined } {
+	const i = input.model.nodes.findIndex((n) => n.id === 'a');
+	const node = openSnapshot(snapshot, input).nodes[i]!;
+	return { factor: node.allocationFactor, before: node.allocationFactorBefore };
+}
+
+/** Resumed inside a licensed water year under a full allocation (no cap): the first year's factor is the snapshot's, so fullAllocationFactors took its pinned branch. */
+function reachedPinnedFirst(out: ModelOutput): void {
+	const { factor } = snapshotFactors(captureModelState(reaching(), RESUME_ON), reaching());
+	expect(out.startDate).toBe(RESUME_ON);
+	expect(out.summary.allocations?.mode).toBe('fullAllocation');
+	expect(valuesOf(out, 'a', ALLOCATION_SERIES.surfaceRoom.key), 'no cap: no allocation room series').toBeUndefined();
+	expect(factor, 'the snapshot holds a factor').toBeGreaterThan(0);
+	expect(factor).not.toBe(1);
+	const got = valuesOf(out, 'a', FACTOR)!;
+	expect(Array.from(got.slice(0, dayOf(out, '2009-09-30') + 1)).every((v) => v === factor), 'the resumed days of the year keep the pinned factor').toBe(true);
+}
+
+/** Resumed from the snapshot as an outlook reads it: the first year's factor is factorBefore's figure, which is not the capture run's, so this run's output carries it. */
+function reachedFactorBefore(out: ModelOutput): void {
+	const { factor, before } = snapshotFactors(captureModelState(reaching(), RESUME_ON), reaching());
+	expect(before, 'the snapshot holds the factor fitted on the days before it').toBeGreaterThan(0);
+	expect(before).not.toBe(factor);
+	expect(valuesOf(out, 'a', FACTOR)![0]).toBe(before);
+}
+
+const cases: [name: string, run: () => ModelOutput, reached?: (out: ModelOutput) => void][] = [
 	['invented catchment', () => runModel(testCatchment())],
 	['invented catchment, record-wide statistics, allocations compared', () => runModel(withAllocations([SURFACE, GROUNDWATER], 'none', borehole))],
 	['invented catchment, capped, with a borehole', () => runModel(capped())],
 	['invented catchment, capped, resumed on 2006-10-01', () => runModelFrom(captureModelState(capped(), '2006-10-01'), capped())],
 	['invented catchment, capped, resumed on 2009-05-17', () => runModelFrom(captureModelState(capped(), '2009-05-17'), capped())],
 	['invented catchment, full allocation', () => runModel(withAllocations([SURFACE, GROUNDWATER], 'fullAllocation', borehole))],
+	['invented catchment, full allocation: demand objects, a lapsed licence year, a take at the intake, a forecast tail', () => runModel(reaching()), reachedByThePlainRun],
+	['the same, resumed on 2009-05-17 (not capped)', () => runModelFrom(captureModelState(reaching(), RESUME_ON), reaching()), reachedPinnedFirst],
+	['the same, resumed on 2009-05-17 knowing only the days before it', () => runModelFrom(withAllocationKnownBefore(captureModelState(reaching(), RESUME_ON), reaching()), reaching()), reachedFactorBefore],
 	['the capped network of limit-bound-summing-noise', () => runModel(JSON.parse(readFileSync(new URL('../fixtures/limit-bound-summing-noise.input.json', import.meta.url), 'utf8')) as ModelInput)],
 	// Seeds chosen for what they hold: 5 a drought restriction and land cover on 20 units, 8 and 26 caps that are reached
 	// (26 on groundwater), 18 a full allocation, 36 allocations compared on 25 units over 8 years, 11 and 13 the longest plain runs.
@@ -129,9 +287,12 @@ describe.skipIf(!(process.platform === 'linux' && process.arch === 'x64'))('the 
 	const pins = JSON.parse(readFileSync(PINS, 'utf8')) as Pins;
 	const written: Pins = { engineVersion: ENGINE_VERSION, platform: `${process.platform}/${process.arch}`, cases: {} };
 
-	for (const [name, run] of cases) {
+	for (const [name, run, reached] of cases) {
 		it(name, () => {
-			const got = fingerprint(run());
+			const out = run();
+			// Before the hashes, and in write mode too: a case that no longer reaches its path fails here.
+			reached?.(out);
+			const got = fingerprint(out);
 			written.cases[name] = got;
 			if (WRITE) return;
 			const want = pins.cases[name];
