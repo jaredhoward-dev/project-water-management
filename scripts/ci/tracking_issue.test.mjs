@@ -78,6 +78,29 @@ test('edit, comment and close name the issue and never open one', () => {
 	assert.deepEqual(close.args.slice(2, 5), ['5', '--comment', 'done']);
 });
 
+test('keep: opens the issue when none is open, else replaces its title and text and comments; never a second issue', () => {
+	const none = setup({});
+	assert.deepEqual(none.issue.keep('A title', 'The text\n', 'Still so.\n'), { issue: 77, opened: true });
+	assert.deepEqual(none.lines(), ['issue list', 'label create', 'issue create']);
+	const open = setup({ openIssue: 5 });
+	assert.deepEqual(open.issue.keep('A newer title', 'Newer text\n', 'Still so.\n'), { issue: 5, opened: false });
+	assert.deepEqual(open.lines(), ['issue list', 'issue edit', 'issue comment']);
+	const [, edit, comment] = open.calls();
+	assert.equal(edit.args[edit.args.indexOf('--title') + 1], 'A newer title');
+	assert.equal(edit.body, 'Newer text\n');
+	assert.equal(comment.body, 'Still so.\n');
+});
+
+test('settle: closes the open issue with the comment; does nothing when none is open', () => {
+	const open = setup({ openIssue: 5 });
+	assert.equal(open.issue.settle('done'), 5);
+	assert.deepEqual(open.lines(), ['issue list', 'issue close']);
+	assert.deepEqual(open.calls()[1].args.slice(2, 5), ['5', '--comment', 'done']);
+	const none = setup({});
+	assert.equal(none.issue.settle('done'), null);
+	assert.deepEqual(none.lines(), ['issue list']);
+});
+
 test('report: a comment on the open issue, else a new one; never a second issue', () => {
 	const open = setup({ openIssue: 5 });
 	open.issue.report('It failed', 'why\n');
