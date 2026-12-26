@@ -236,6 +236,18 @@ export function wr2012FlagLevel(deviationPct: number | null, f: Wr2012Flags): Wr
 	return 'ok';
 }
 
+/** Σ natural over days 0 … days − 1 and over the listed days: wr2012Report's day loops, in their own functions (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function sumOver(natural: ArrayLike<number>, days: number): number {
+	let total = 0;
+	for (let t = 0; t < days; t++) total += natural[t]!;
+	return total;
+}
+function sumAt(natural: ArrayLike<number>, idx: Iterable<number>): number {
+	let s = 0;
+	for (const t of idx) s += natural[t]!;
+	return s;
+}
+
 /**
  * Compare a run's simulated natural flow with the scaled WR2012 reference.
  * Returns null when there is no reference. Adds plain-language run warnings.
@@ -259,13 +271,11 @@ export function wr2012Report(input: Wr2012Input, warnings: string[]): Wr2012Repo
 	const scaledMar = ref.marMm3 * scale.factor;
 	const ratio = (sim: number) => (scaledMar > 0 ? sim / scaledMar : null);
 
-	let total = 0;
-	for (let t = 0; t < days; t++) total += natural[t]!;
+	const total = sumOver(natural, days);
 	const wholeMar = m3DayToMm3(total / days, DAYS_PER_YEAR);
 	let overlap: Wr2012Report['overlap'] = null;
 	if (ov) {
-		let s = 0;
-		for (const t of ov.idx) s += natural[t]!;
+		const s = sumAt(natural, ov.idx);
 		const mar = s / 1e6 / ov.years.length;
 		overlap = { years: ov.years, simulatedMarMm3: mar, ratio: ratio(mar) };
 	} else {

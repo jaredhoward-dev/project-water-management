@@ -23,15 +23,31 @@ const args = process.argv.slice(2);
 const baseArg = args.includes('--base') ? args[args.indexOf('--base') + 1] : null;
 
 const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
-const base = baseArg ?? (git('merge-base', 'HEAD', 'origin/main').stdout.trim() || 'HEAD');
+// Exit 2: the base could not be found, which is not "nothing changed". Falling
+// back to HEAD here once made a clone without origin/main (or a shallow one)
+// test only the uncommitted changes and say so in passing.
+const cannot = (message) => {
+	console.error(`test:changed: ${message}`);
+	process.exit(2);
+};
+if (args.includes('--base') && !baseArg) cannot('--base needs a revision (e.g. --base HEAD).');
+let base = baseArg;
+if (!base) {
+	const fork = git('merge-base', 'HEAD', 'origin/main');
+	base = fork.stdout.trim();
+	if (fork.status !== 0 || !base) {
+		const shallow = git('rev-parse', '--is-shallow-repository').stdout.trim() === 'true';
+		cannot(
+			`git finds no merge-base of HEAD and origin/main${shallow ? ' (this clone is shallow)' : ''}, so the changed files can't be listed. ` +
+				`Run git fetch origin${shallow ? ' --unshallow' : ''}, or name the base: pnpm test:changed -- --base <rev> (--base HEAD: only the uncommitted changes).`
+		);
+	}
+}
 
 const lines = (s) => s.split('\n').map((l) => l.trim()).filter(Boolean);
-const changed = [
-	...new Set([
-		...lines(git('diff', '--name-only', base).stdout),
-		...lines(git('ls-files', '--others', '--exclude-standard').stdout)
-	])
-];
+const diff = git('diff', '--name-only', base);
+if (diff.status !== 0) cannot(`git can't diff against ${base}: ${diff.stderr.trim().split('\n')[0]}`);
+const changed = [...new Set([...lines(diff.stdout), ...lines(git('ls-files', '--others', '--exclude-standard').stdout)])];
 
 if (!changed.length) {
 	console.log(`test:changed: nothing changed since ${base.slice(0, 12)}.`);

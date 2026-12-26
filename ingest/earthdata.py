@@ -42,6 +42,15 @@ take Basic auth at all (EDL's docs don't say); the message says so.
 
 EDL is not CHC: these calls never take the CHC request slot (lease.hold_host).
 They are paced at one a second and send the ingest User-Agent.
+
+**Inside the time bound** (polite.py, "The time bound"): a Lambda run gives
+the client its `budget`, and no call starts with under one `timeout` (30 s)
+plus polite.MIN_FINISH_S of the invocation left; it raises polite.RetryLater
+without asking (the run ends as it does when the data host can't be asked:
+an errored invocation, the next one continues). The answer's body is read
+against a deadline one `timeout` from the call's start (polite.read_chunks),
+so a body that trickles in can't hold a call longer. There are no retries
+here to weigh.
 """
 
 from __future__ import annotations
@@ -197,7 +206,9 @@ class EdlClient:
         min_interval: float = 1.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        budget: polite.Budget | None = None,
     ):
+        self.budget = budget
         self._auth = "Basic " + base64.b64encode(f"{login.username}:{login.password}".encode()).decode("ascii")
         self.user_agent = polite.user_agent(contact)
         self.opener = opener or urllib.request.urlopen
@@ -224,15 +235,23 @@ class EdlClient:
         url = EDL + path + ("?" + urllib.parse.urlencode(query) if query else "")
         req = urllib.request.Request(url, data=b"" if method == "POST" else None, method=method, headers={"User-Agent": self.user_agent, "Accept": "application/json"})
         req.add_unredirected_header("Authorization", self._auth)
+        # The time bound's floor (polite.py): no call starts without room to
+        # hang for its timeout and still end cleanly. Checked after pacing,
+        # which is time spent too.
         self._pace()
+        if self.budget is not None and not self.budget.fits(self.timeout):
+            raise polite.RetryLater(
+                f"Earthdata Login {method} {path} was not asked: under {self.timeout + polite.MIN_FINISH_S:.0f} s of this invocation is left, and the call can hang for {self.timeout:.0f} s"
+            )
         self.requests += 1
+        deadline = self.clock() + self.timeout
         try:
             with self.opener(req, timeout=self.timeout) as res:
                 landed = res.geturl() if hasattr(res, "geturl") else url
                 if urllib.parse.urlparse(landed).hostname != EDL_HOST:
                     raise EdlError(f"Earthdata Login {method} {path} redirected off {EDL_HOST}")
                 status = getattr(res, "status", 200)
-                body = res.read()
+                body = b"".join(polite.read_chunks(res, deadline, self.clock, self.timeout))
         except urllib.error.HTTPError as e:
             status = e.code
             try:
@@ -330,11 +349,21 @@ def obtain(login: Login, client: EdlClient, now: dt.datetime, refresh_days: int 
     return Credential(created["access_token"], "login", _expiry_of(created))
 
 
-def resolve(secret_value: str | None, contact: str | None = None, now: dt.datetime | None = None, opener: Callable | None = None, sleep: Callable[[float], None] | None = None) -> Credential:
-    """The secret's value to the token this run uses (see the module header)."""
+def resolve(
+    secret_value: str | None,
+    contact: str | None = None,
+    now: dt.datetime | None = None,
+    opener: Callable | None = None,
+    sleep: Callable[[float], None] | None = None,
+    budget: polite.Budget | None = None,
+    clock: Callable[[], float] | None = None,
+) -> Credential:
+    """The secret's value to the token this run uses (see the module header).
+    `budget`: the invocation's time left, which gates every token API call
+    (a Lambda run always gives it; test_time_bounds.py checks the callers)."""
     now = now or dt.datetime.now(dt.UTC)
     parsed = parse_secret(secret_value)
     if isinstance(parsed, str):
         return Credential(parsed, "token", jwt_expiry(parsed))
-    client = EdlClient(parsed, contact, opener=opener, **({"sleep": sleep} if sleep else {}))
+    client = EdlClient(parsed, contact, opener=opener, budget=budget, **({"sleep": sleep} if sleep else {}), **({"clock": clock} if clock else {}))
     return obtain(parsed, client, now)

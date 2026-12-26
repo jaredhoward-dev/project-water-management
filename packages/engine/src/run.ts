@@ -2198,6 +2198,30 @@ export function fillPlanOutletEwr(
 }
 
 /**
+ * The demand cut over the days a restriction level was in force, the count of
+ * those days, and the days at each level, for one unit or user. Its own
+ * function, the series as parameters: restrictionSummary's per-unit callbacks
+ * build their rows from what it returns. With the day loop and the row's
+ * object literal together in a per-unit callback, V8's Maglev OSR code has
+ * given a row another row's float figures (issue #973, engine-audit.md V2);
+ * this is unitEwr.ts's unitEwrOver again. Don't fold it back into the
+ * callbacks. The sums add in the same order as before, so the figures are
+ * the same to the bit.
+ */
+function restrictedCutOver(level: ArrayLike<number>, demand: ArrayLike<number>, restricted: ArrayLike<number>, days: number, levels: number) {
+	let cut = 0;
+	let k = 0;
+	const byLevel = new Array<number>(levels).fill(0);
+	for (let t = 0; t < days; t++) {
+		byLevel[level[t]!]!++;
+		if (level[t] === 0) continue;
+		cut += demand[t]! - restricted[t]!;
+		k++;
+	}
+	return { cut, k, byLevel };
+}
+
+/**
  * RunSummary.droughtRestriction (engine ≥ 1.54.0, docs/model.md §2.7i): the
  * days at each level per water year and over the run, the days the level was
  * decided, and per unit (node-id order) its mean demand before and after the
@@ -2239,15 +2263,7 @@ function restrictionSummary(
 		.sort((a, b) => cmpStr(a.node.id, b.node.id))
 		.map(({ node, r, ul }) => {
 			// The cut on the days a level was in force only: the run means dilute it with every unrestricted day.
-			let cut = 0;
-			let k = 0;
-			const byLevel = new Array<number>(n).fill(0);
-			for (let t = 0; t < days; t++) {
-				byLevel[ul[t]!]!++;
-				if (ul[t] === 0) continue;
-				cut += r.demand[t]! - r.restrictedDemand![t]!;
-				k++;
-			}
+			const { cut, k, byLevel } = restrictedCutOver(ul, r.demand, r.restrictedDemand!, days, n);
 			return {
 				nodeId: node.id,
 				name: node.name,
@@ -2266,15 +2282,7 @@ function restrictionSummary(
 				.filter((x) => x.c > 0 && x.r.restrictedDemand)
 				.sort((a, b) => cmpStr(a.node.id, b.node.id))
 				.map(({ node, r, c }) => {
-					let cut = 0;
-					let k = 0;
-					const byLevel = new Array<number>(n).fill(0);
-					for (let t = 0; t < days; t++) {
-						byLevel[ulv[t]!]!++;
-						if (ulv[t] === 0) continue;
-						cut += r.demand[t]! - r.restrictedDemand![t]!;
-						k++;
-					}
+					const { cut, k, byLevel } = restrictedCutOver(ulv, r.demand, r.restrictedDemand!, days, n);
 					return {
 						nodeId: node.id,
 						name: node.name,
@@ -2362,6 +2370,28 @@ function storageResetOf(
 
 // ---------------------------------------------------------------------------
 
+/** One cover class's reduction volume on one farm over the run: landCoverSummary's day loop, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function coverVolumeOver(runoff: ArrayLike<number>, reduction: ArrayLike<number>, q: number, lowFlow: number, mar: number, days: number): number {
+	let vol = 0;
+	for (let t = 0; t < days; t++) {
+		const i0 = runoff[t]! + reduction[t]!;
+		const low = Math.min(i0, Math.max(q, 0));
+		vol += lowFlow * low + mar * (i0 - low);
+	}
+	return vol;
+}
+
+/** The natural flow and the land cover's reduction summed over the run, for landCoverSummary (the same rule). */
+function naturalAndReductionOver(natural: ArrayLike<number>, total: ArrayLike<number>, days: number) {
+	let sumNat = 0;
+	let sumRed = 0;
+	for (let t = 0; t < days; t++) {
+		sumNat += natural[t]!;
+		sumRed += total[t]!;
+	}
+	return { sumNat, sumRed };
+}
+
 /**
  * The land-cover summary (WP-1.35): the low-flow threshold, the mean and
  * relative reduction, and per class its condensed area, mean reduction and
@@ -2379,24 +2409,14 @@ function landCoverSummary(input: ModelInput, natural: Float64Array, total: Float
 		const r = sim.nodes[i]!;
 		const q = qLow * plan.nodes[i]!.share;
 		for (const [cls, w] of Object.entries(u.byClass) as [LandCoverClass, { mar: number; lowFlow: number }][]) {
-			let vol = 0;
-			for (let t = 0; t < days; t++) {
-				const i0 = r.runoff[t]! + r.landCoverReduction[t]!;
-				const low = Math.min(i0, Math.max(q, 0));
-				vol += w.lowFlow * low + w.mar * (i0 - low);
-			}
+			const vol = coverVolumeOver(r.runoff, r.landCoverReduction, q, w.lowFlow, w.mar, days);
 			const c = byClass.get(cls) ?? { condensedKm2: 0, volume: 0 };
 			c.condensedKm2 += u.condensedKm2[cls] ?? 0;
 			c.volume += vol;
 			byClass.set(cls, c);
 		}
 	});
-	let sumNat = 0;
-	let sumRed = 0;
-	for (let t = 0; t < days; t++) {
-		sumNat += natural[t]!;
-		sumRed += total[t]!;
-	}
+	const { sumNat, sumRed } = naturalAndReductionOver(natural, total, days);
 	return {
 		lowFlowThresholdM3Day: qLow,
 		reductionM3Day: days ? sumRed / days : 0,
@@ -2830,7 +2850,14 @@ function runAllocations(
  * A capped source's water years (RunAllocationSource): `capReached`, the
  * years its use reached its budget (within float noise), and `limitBound`
  * (engine ≥ 1.40.0), the days per year the licence limit bound, split by
- * which limit set the room (limitBoundKind). A run resumed inside a water
+ * which limit set the room (limitBoundKind), read from what the run applied:
+ * what was left of the year's volume is the run's own allocation_left column,
+ * or its room column for a source without conditions (the room is then what
+ * is left), as ./verify/checks.ts checkAllocations redoes it. Summed again
+ * here from the use columns it could come a few 1e-9 m³ short of a budget
+ * the run's own counter had used up exactly, and the short days after it read
+ * as room not taken (engine < 1.126.2, verify/ dense seed 3021: 32 days of
+ * 179). A run resumed inside a water
  * year (`before`, the snapshot's use so far that year) counts the year's use
  * before the snapshot too, as the cap did. Only capped days count (engine ≥
  * 1.70.0: a day no allocation of the source is in force on has an Infinity
@@ -2858,6 +2885,9 @@ function capYears(
 	// Infinity, and its use doesn't count); NaN for a year with none, which can't reach a cap.
 	let b = NaN;
 	let bound: AllocationLimitBound | null = null;
+	// What the run held the day's supply to (simulate.ts allocationRoom): `left` only for a source with licence conditions.
+	const left = r.allocationLeft?.[source] ?? null;
+	const room = r.allocationRoom?.[source] ?? null;
 	const close = () => {
 		if (wy === wy && b >= 0 && used >= b * (1 - 1e-9)) capReached.push({ waterYear: wy, budgetM3: b, usedM3: used });
 		if (bound?.days) limitBound.push(bound);
@@ -2879,7 +2909,7 @@ function capYears(
 		b = budget[t]!;
 		let use = source === 'surface' ? r.supplied[t]! - r.groundwater[t]! : r.groundwater[t]! + r.groundwaterToDam[t]!;
 		if (source === 'surface') for (const x of external) use += x[t]!;
-		const kind = limitBoundKind(Math.max(0, b - used), limit ? limit[t]! : Infinity, outside?.[t] === 1, use, r.demand[t]!, r.deficit[t]!, b);
+		const kind = limitBoundKind(left ? left[t]! : room ? room[t]! : Math.max(0, b - used), limit ? limit[t]! : Infinity, outside?.[t] === 1, use, r.demand[t]!, r.deficit[t]!, b);
 		if (kind) {
 			bound!.days++;
 			bound![kind]++;

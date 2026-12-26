@@ -51,6 +51,14 @@ class RequestsFailed(RuntimeError):
     """A month's request failed MAX_ATTEMPTS times: the operator looks (ingest/README.md)."""
 
 
+class OutOfTime(polite.RetryLater):
+    """The invocation's time left is under what the next call to the CDS needs
+    (its timeout plus polite.MIN_FINISH_S): the call was not made. Nothing is
+    wrong upstream, so the run ends cleanly with `"stopped": "deadline"`
+    (`_run`) and the next scheduled run goes on from the state object. A
+    RetryLater still (polite.py, "The time bound"), for a caller outside a run."""
+
+
 class CdsError(RuntimeError):
     """The CDS answered something other than a refusal that this run can't use (a 5xx, a 429)."""
 
@@ -182,6 +190,10 @@ def write_state(mirror, product: str, st: dict) -> None:
 # --- the CDS client ------------------------------------------------------------------------
 
 
+#: The CDS API session's timeout, per call (ecmwf-datastores-client's `timeout`).
+CDS_TIMEOUT_S = 60
+
+
 class LiveCds:
     """The CDS through ecmwf-datastores-client, with our User-Agent, no
     client-side retry loop, at most one call a second, and a 401/403 raised as
@@ -189,7 +201,7 @@ class LiveCds:
     `request_month` recognises the product's own requests among the account's
     jobs (`find`)."""
 
-    def __init__(self, key: str, contact: str | None = None, url: str = CDS_URL, http: polite.PoliteClient | None = None, sleep=time.sleep, clock=time.monotonic, request_month=None, may_retry=None):
+    def __init__(self, key: str, contact: str | None = None, url: str = CDS_URL, http: polite.PoliteClient | None = None, sleep=time.sleep, clock=time.monotonic, request_month=None, budget: polite.Budget | None = None):
         import requests
         from ecmwf.datastores import Client
 
@@ -200,10 +212,11 @@ class LiveCds:
                 kw["headers"] = {**(kw.get("headers") or {}), "User-Agent": ua}
                 return super().request(method, url, **kw)
 
-        self.client = Client(url=url, key=key, progress=False, maximum_tries=1, retry_after=1, sleep_max=1, timeout=60, session=_Session())
-        # `may_retry` (the run's Budget.allows): the result download waits out a 429/503, a short
-        # body or a host it can't reach only while the invocation's time allows (never a Lambda timeout).
-        self.http = http or polite.PoliteClient(contact=contact, may_retry=may_retry)
+        self.client = Client(url=url, key=key, progress=False, maximum_tries=1, retry_after=1, sleep_max=1, timeout=CDS_TIMEOUT_S, session=_Session())
+        # `budget` (the run's Budget): the result download waits out a 429/503, a short body or a host it
+        # can't reach only while the wait and one more request still leave the reserve (polite.py, "The time bound").
+        self.http = http or polite.PoliteClient(contact=contact, budget=budget)
+        self.budget = budget
         self.sleep = sleep
         self.clock = clock
         self.request_month = request_month
@@ -212,6 +225,11 @@ class LiveCds:
     def _call(self, what: str, fn):
         import requests
 
+        # The time bound (polite.py): no call to the CDS API starts without
+        # room to hang for its whole timeout and still end cleanly. Every
+        # call goes through here (test_time_bounds.py reads the source).
+        if self.budget is not None and not self.budget.fits(CDS_TIMEOUT_S):
+            raise OutOfTime(f"{CDS_URL} ({what}) was not asked: under {CDS_TIMEOUT_S + polite.MIN_FINISH_S:.0f} s of this invocation is left, and a call can hang for {CDS_TIMEOUT_S} s")
         if self._last is not None and (wait := self._last + 1.0 - self.clock()) > 0:
             self.sleep(wait)
         self._last = self.clock()
@@ -254,6 +272,11 @@ class LiveCds:
         results = self._call("results", lambda: self.client.get_results(request_id))
         if isinstance(results, KeyError):
             raise CdsError(f"request {request_id} has no results (404)")
+        # get_results may have taken its whole timeout: the time left is looked at again before the download
+        # starts. The client would refuse it too (a plain RetryLater); this says it was only the time.
+        timeout = getattr(self.http, "timeout", None)
+        if self.budget is not None and isinstance(timeout, (int, float)) and not self.budget.fits(timeout):
+            raise OutOfTime(f"{results.location} was not asked: under {polite.least_reserve(timeout):.0f} s of this invocation is left, and a request can hang for {timeout:.0f} s")
         res = self.http.get(results.location, dest=dest)
         if res.size is not None and res.size != results.content_length:
             raise CdsError(f"request {request_id}: downloaded {res.size} bytes of {results.content_length}")
@@ -329,6 +352,15 @@ def _run(spec: CdsProduct, mirror, mode, month, r: Run) -> dict:
     held = _held_months(spec, manifest.read(mirror, product))
     now = r.clock()
     out = {"collected": [], "submitted": [], "failed": [], "inFlight": 0, "gaveUp": []}
+    # Set when a call to the CDS was not made for want of time (OutOfTime):
+    # no further call is tried, the state is written as it stands (every
+    # request id kept, no intent left without a submit) and the run ends
+    # cleanly; the next scheduled run goes on from there.
+    stopped = None
+
+    def out_of_time(err: OutOfTime, doing: str) -> str:
+        log.info("%s: stopped before %s, too little time left (%s); the next run continues", product, doing, err)
+        return "deadline"
 
     # A held month the state has no entry for (state lost, or a copy written
     # elsewhere): rebuild its recheck from the manifest.
@@ -342,7 +374,11 @@ def _run(spec: CdsProduct, mirror, mode, month, r: Run) -> dict:
     for key in sorted(k for k, e in months.items() if e["requestId"]):
         e = months[key]
         ym = parse_month(key)
-        status = r.cds.status(e["requestId"])
+        try:
+            status = r.cds.status(e["requestId"])
+        except OutOfTime as err:
+            stopped = out_of_time(err, f"asking after the {key} request")
+            break
         if status in ("accepted", "running"):
             continue
         if status == "successful":
@@ -351,7 +387,11 @@ def _run(spec: CdsProduct, mirror, mode, month, r: Run) -> dict:
                 continue
             with tempfile.TemporaryDirectory(prefix=f"{product}-", dir=r.workdir) as tmp:
                 path = Path(tmp) / f"{product}-{key}.download"
-                r.cds.download(e["requestId"], str(path))
+                try:
+                    r.cds.download(e["requestId"], str(path))
+                except OutOfTime as err:
+                    stopped = out_of_time(err, f"downloading {key}")  # its request id stays: the next run collects it
+                    break
                 res = spec.ingest_month(mirror, ym, path, r.now)
             log.info("%s: %s %s (%s), revision %s", product, res["outcome"], key, e["purpose"], res["revision"])
             res["purpose"] = e["purpose"]
@@ -395,6 +435,8 @@ def _run(spec: CdsProduct, mirror, mode, month, r: Run) -> dict:
     # 3. Submit while slots are free: at most one request per month in flight.
     in_flight = sum(1 for e in months.values() if e["requestId"])
     for ym, purpose in wanted:
+        if stopped:
+            break
         key = month_str(ym)
         e = months.setdefault(key, dict(ENTRY))
         if e["requestId"]:
@@ -409,14 +451,26 @@ def _run(spec: CdsProduct, mirror, mode, month, r: Run) -> dict:
         rid = None
         if e["submittedAt"] or not existed:
             # An intent a crash interrupted, or the state was lost: is our request already queued?
-            rid = r.cds.find(spec.dataset, ym)
+            try:
+                rid = r.cds.find(spec.dataset, ym)
+            except OutOfTime as err:
+                stopped = out_of_time(err, f"looking for a queued {key} request")
+                break
             if rid:
                 log.info("%s: adopting the CDS request %s already queued for %s", product, rid, key)
         if rid is None:
+            before = (e["submittedAt"], e["purpose"])
             e.update(submittedAt=_iso(now), purpose=purpose)
             write_state(mirror, product, st)  # the intent, before the submit
             try:
                 rid = r.cds.submit(spec.dataset, spec.month_request(ym))
+            except OutOfTime as err:
+                # Not asked, so nothing is queued: take the intent back (an
+                # earlier, interrupted one stays), or the next run would search the account's jobs for it.
+                e.update(submittedAt=before[0], purpose=before[1])
+                write_state(mirror, product, st)
+                stopped = out_of_time(err, f"submitting {key}")
+                break
             except CdsError as err:
                 e["attempts"] += 1
                 e.update(submittedAt=None, lastError=str(err), retryAt=_iso(now + spec.backoff_seconds(e["attempts"])))
@@ -430,6 +484,8 @@ def _run(spec: CdsProduct, mirror, mode, month, r: Run) -> dict:
         write_state(mirror, product, st)
 
     out["inFlight"] = in_flight
+    if stopped:
+        out["stopped"] = stopped
     write_state(mirror, product, st)
     if out["gaveUp"]:
         raise RequestsFailed(f"{product}: the requests for {', '.join(out['gaveUp'])} failed {spec.max_attempts} times; clear their entries in {state_key(product)} to try again (ingest/README.md)")
@@ -493,7 +549,7 @@ def handle(spec: CdsProduct, event, context=None, s3_client=None, metrics=None, 
                         read_cds_key(os.environ.get("CDS_KEY_SECRET_ARN", ""), secrets_client, spec.product, spec.runbook),
                         contact=os.environ.get("INGEST_CONTACT"),
                         request_month=spec.request_month,
-                        may_retry=budget.allows,
+                        budget=budget,
                     )
                 )
             else:

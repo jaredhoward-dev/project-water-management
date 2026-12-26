@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,6 +46,8 @@ class BrokenResponse(FakeResponse):
         if chunk:
             return chunk
         raise self.error
+
+    read1 = read  # the client reads one socket read at a time (polite.read_chunks)
 
 
 class FakeServer:
@@ -222,7 +225,7 @@ class Refusals(unittest.TestCase):
         c, t = client(server, may_retry=lambda wait: asked.append(wait) or False)
         with self.assertLogs("ingest", level="WARNING"), self.assertRaises(polite.RetryLater) as e:
             c.get("https://x/f")
-        self.assertEqual(asked, [200.0])
+        self.assertEqual(asked, [320.0])  # the wait and one request timeout (120 s): the attempt after it may hang (test_time_bounds.py)
         self.assertEqual(t.slept, [])
         self.assertEqual(len(server.requests), 1)
         self.assertIn("no time left", str(e.exception))
@@ -289,7 +292,7 @@ class Truncation(unittest.TestCase):
         c, t = client(server, default_backoff=60, may_retry=lambda wait: asked.append(wait) or False)
         with self.assertRaises(polite.TruncatedDownload):
             c.get("https://x/f")
-        self.assertEqual(asked, [60.0])
+        self.assertEqual(asked, [180.0])  # the 60 s backoff and one request timeout
         self.assertEqual(len(server.requests), 1)
         self.assertEqual(t.slept, [])
 
@@ -557,6 +560,407 @@ class PacingAcrossRetries(unittest.TestCase):
         # Not delta-seconds (a decimal, a negative) and not a date: unreadable, so the default backoff applies.
         for bad in ("1.5", "-5", "soon", ""):
             self.assertIsNone(polite.retry_after_seconds(bad, now), bad)
+
+
+class Left:
+    """A Lambda context on the fake clock: `total` seconds from when it was made."""
+
+    def __init__(self, t: FakeTime, total: float):
+        self.t, self.ends = t, t.now + total
+
+    def left(self) -> float:
+        return self.ends - self.t.now
+
+    def get_remaining_time_in_millis(self) -> int:
+        return int(self.left() * 1000)
+
+
+class _Sock:
+    """What polite._socket_of finds under an http.client response: its timeout can be set."""
+
+    def __init__(self):
+        self.timeout = None
+        self.set = []
+
+    def settimeout(self, s):
+        self.timeout = s
+        self.set.append(s)
+
+    def fileno(self):
+        return 3  # open
+
+
+class _Fp:
+    def __init__(self, sock):
+        self.raw = type("Raw", (), {"_sock": sock})()
+
+
+class SlowBody(FakeResponse):
+    """A body arriving `step` bytes every `every` seconds of the fake clock,
+    as a socket would hand it over: `read1` returns one piece, and a piece
+    that takes longer than the socket's timeout raises TimeoutError once
+    that timeout has passed. `read(n)` behaves as http.client's does on such
+    a body: it comes back only once n bytes (or the whole body) have arrived."""
+
+    def __init__(self, t: FakeTime, body: bytes, step: int, every: float, **hdrs):
+        super().__init__(body, Content_Length=str(len(body)), **hdrs)
+        self.t, self.step, self.every = t, step, every
+        self.sock = _Sock()
+        self.fp = _Fp(self.sock)
+
+    def read1(self, n=-1):
+        if self.tell() >= len(self.getvalue()):
+            return b""
+        limit = self.sock.timeout
+        if limit is not None and self.every > limit:
+            self.t.now += limit
+            raise TimeoutError("timed out")
+        self.t.now += self.every
+        return io.BytesIO.read(self, self.step if n < 0 else min(n, self.step))
+
+    def read(self, n=-1):
+        out = b""
+        while (n < 0 or len(out) < n) and (piece := self.read1(-1 if n < 0 else n - len(out))):
+            out += piece
+        return out
+
+
+class AttemptDeadlines(unittest.TestCase):
+    """A body that trickles in (each read under the 120 s socket timeout) ends
+    at the attempt's deadline, as a body that ended early; a healthy large
+    body that takes longer than one timeout is not cut."""
+
+    def run_get(self, total, reserve, body, step, every, dest=True, **kw):
+        t = FakeTime()
+        ctx = Left(t, total)
+        res = SlowBody(t, body, step, every)
+        server = FakeServer(res)
+        c, _ = client(server, t, budget=polite.Budget(ctx, reserve), **kw)
+        return c, t, ctx, res, server
+
+    def test_a_drip_ends_at_the_deadline_with_the_jobs_time_left(self):
+        # IMERG's numbers: 180 s held back, 400 s left. The reserve holds 60 s besides one request,
+        # so the body may arrive until 60 s are left: 340 s. Ten bytes every 100 s would take 28 hours.
+        for dest in (True, False):
+            with self.subTest(dest=dest), tempfile.TemporaryDirectory() as tmp:
+                c, t, ctx, res, server = self.run_get(400.0, 180.0, b"x" * 10_000, 10, 100.0)
+                with self.assertRaises(polite.TruncatedDownload) as e:
+                    c.get("https://x/f.nc", dest=f"{tmp}/f" if dest else None)
+                self.assertEqual(ctx.left(), 60.0)  # ended on the deadline: the read in flight was cut to the 40 s left to it
+                self.assertEqual(res.sock.set, [120.0, 120.0, 120.0, 40.0])
+                self.assertEqual((len(server.requests), t.slept), (1, []))  # no retry: it would not fit
+                self.assertIn("after 0 retries", str(e.exception))
+                self.assertEqual(sorted(Path(tmp).iterdir()), [])
+
+    def test_a_drip_whose_read_ends_past_the_deadline_is_cut_before_the_next_read(self):
+        # The same without a socket to set a timeout on (not http.client's response): the deadline is still looked at before every read.
+        t = FakeTime()
+        ctx = Left(t, 400.0)
+        res = SlowBody(t, b"x" * 10_000, 10, 100.0)
+        del res.fp
+        c, _ = client(FakeServer(res), t, budget=polite.Budget(ctx, 180.0))
+        with self.assertRaises(polite.TruncatedDownload) as e:
+            c.get("https://x/f.nc")
+        self.assertIn("still arriving at the attempt's deadline", str(e.exception))
+        self.assertEqual(ctx.left(), 0.0)  # four reads of 100 s: one read late, which is why the socket's timeout is cut (the test above)
+
+    def test_a_request_started_at_the_floor_has_one_timeout(self):
+        # 150 s left, the least a request starts with: one timeout for the body, MIN_FINISH_S left after it.
+        c, t, ctx, res, server = self.run_get(150.0, 180.0, b"x" * 10_000, 10, 50.0)
+        with self.assertRaises(polite.TruncatedDownload):
+            c.get("https://x/f.nc")
+        self.assertEqual(ctx.left(), polite.MIN_FINISH_S)
+        self.assertEqual(len(server.requests), 1)
+
+    def test_a_healthy_large_body_that_takes_longer_than_one_timeout_is_not_cut(self):
+        # CHIRPS's numbers: 360 s held back, a file arriving steadily for 320 s (nearly three timeouts) from 900 s left.
+        body = bytes(range(256)) * 256
+        with tempfile.TemporaryDirectory() as tmp:
+            c, t, ctx, res, server = self.run_get(900.0, 360.0, body, 1024, 5.0)
+            r = c.get("https://x/f.nc", dest=f"{tmp}/f.nc")
+            self.assertEqual((r.size, ctx.left()), (len(body), 580.0))
+            self.assertEqual(Path(f"{tmp}/f.nc").read_bytes(), body)
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["f.nc"])
+
+    def test_a_slow_file_started_at_the_reserve_keeps_what_the_reserve_holds_for_after_it(self):
+        # From exactly CHIRPS's 360 s: the body has one timeout, and 240 s stay for decoding and the writes.
+        c, t, ctx, res, server = self.run_get(360.0, 360.0, b"x" * 100_000, 1000, 5.0)
+        with self.assertRaises(polite.TruncatedDownload):
+            c.get("https://x/f.nc")
+        self.assertEqual(ctx.left(), 240.0)
+
+    def test_a_body_cut_at_its_deadline_is_not_asked_for_again(self):
+        # 700 s left on a reserve of 580: the body has until 460 s are left (240 s). A retry needs the reserve
+        # after its wait and one more timeout, and a deadline always ends inside the reserve: none is made.
+        c, t, ctx, res, server = self.run_get(700.0, 580.0, b"x" * 10_000, 10, 100.0)
+        with self.assertRaises(polite.TruncatedDownload):
+            c.get("https://x/f.nc")
+        self.assertEqual((len(server.requests), t.slept), (1, []))
+        self.assertEqual(ctx.left(), 460.0)  # the reserve less one timeout
+
+    def test_without_a_budget_there_is_no_deadline(self):
+        t = FakeTime()
+        res = SlowBody(t, b"x" * 50, 10, 100.0)
+        c, _ = client(FakeServer(res), t)
+        self.assertEqual(c.get("https://x/f").size, 50)
+        self.assertEqual(res.sock.set, [])  # a command line run: the socket keeps its timeout
+
+    def test_a_real_socket_is_cut_at_the_deadline(self):
+        # http.client's own response over loopback: proves polite._socket_of still finds the socket
+        # on this Python, and that a read in flight ends with the deadline. About a second of real time.
+        import http.server
+        import threading
+        import time
+
+        stop = threading.Event()
+
+        class Drip(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "1000")
+                self.end_headers()
+                try:
+                    for _ in range(40):  # 12 s unless stopped
+                        self.wfile.write(b"x")
+                        self.wfile.flush()
+                        if stop.wait(0.3):
+                            return
+                except OSError:
+                    pass  # the client hung up at its deadline, which is what the test is waiting for
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drip)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(stop.set)
+        url = f"http://127.0.0.1:{server.server_address[1]}/f"
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # never through a proxy from the environment
+        with direct(url, timeout=5) as res:
+            self.assertIsInstance(polite._socket_of(res), socket.socket)
+
+        class Ctx:
+            ends = time.monotonic() + 1.5 + polite.MIN_FINISH_S
+
+            def get_remaining_time_in_millis(self):
+                return int((self.ends - time.monotonic()) * 1000)
+
+        # A 1 s timeout and half a second over its floor left: the body's deadline is 1.5 s from the start; each read takes 0.3 s.
+        c = polite.PoliteClient(min_interval=0.0, max_retries=0, timeout=1.0, budget=polite.Budget(Ctx(), 1.0 + polite.MIN_FINISH_S), opener=direct)
+        began = time.monotonic()
+        with self.assertRaises(polite.TruncatedDownload):
+            c.get(url)
+        took = time.monotonic() - began
+        self.assertGreaterEqual(took, 1.2)
+        self.assertLess(took, 2.5)  # the server would go on for 12 s
+
+
+class NoPartialFile(unittest.TestCase):
+    """`dest` is the whole file or nothing: a failed or abandoned download
+    leaves neither a file at `dest` nor its part beside it, and never touches
+    a file that was there."""
+
+    def failures(self, t):
+        yield "always short", polite.TruncatedDownload, [FakeResponse(b"012", Content_Length="10") for _ in range(3)], {}
+        yield "broken mid-body", polite.TruncatedDownload, [BrokenResponse(b"0123", ConnectionResetError(104, "reset"), Content_Length="10") for _ in range(3)], {}
+        yield "short, then a 403", polite.StopRun, [FakeResponse(b"012", Content_Length="10"), 403], {}
+        yield "short, then a 404", polite.HttpError, [FakeResponse(b"012", Content_Length="10"), 404], {}
+        yield "short, then 503s", polite.RetryLater, [FakeResponse(b"012", Content_Length="10"), 503, 503], {}
+        yield "short, then no connection", polite.RetryLater, [FakeResponse(b"012", Content_Length="10"), reset(), reset()], {}
+        yield "short, then a bad certificate", ssl.SSLCertVerificationError, [FakeResponse(b"012", Content_Length="10"), bad_certificate()], {}
+        yield "short, no time to retry", polite.TruncatedDownload, [FakeResponse(b"012", Content_Length="10")], {"may_retry": lambda wait: False}
+        yield "an error that is not retried (a full disk)", OSError, [BrokenResponse(b"0123", OSError(28, "No space left on device"), Content_Length="10")], {}
+        yield "interrupted", KeyboardInterrupt, [BrokenResponse(b"0123", KeyboardInterrupt(), Content_Length="10")], {}
+        yield "a drip past its deadline", polite.TruncatedDownload, [SlowBody(t, b"x" * 1000, 10, 100.0)], {"budget": polite.Budget(Left(t, 400.0), 180.0)}
+
+    def test_no_failure_leaves_a_file(self):
+        import logging
+
+        logging.disable(logging.WARNING)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        kinds = 0
+        for existing in (None, b"the file that was there"):
+            for name, error, script, kw in self.failures(FakeTime()):
+                t = next(s.t for s in script if isinstance(s, SlowBody)) if name.startswith("a drip") else FakeTime()
+                with self.subTest(kind=name, existing=existing is not None), tempfile.TemporaryDirectory() as tmp:
+                    dest = Path(tmp) / "f.nc"
+                    if existing is not None:
+                        dest.write_bytes(existing)
+                    c, _ = client(FakeServer(*script), t, max_retries=2, default_backoff=10, **kw)
+                    with self.assertRaises(error):
+                        c.get("https://x/f.nc", dest=str(dest))
+                    self.assertEqual([p.name for p in Path(tmp).iterdir()], [] if existing is None else ["f.nc"])
+                    if existing is not None:
+                        self.assertEqual(dest.read_bytes(), existing)
+                    kinds += 1
+        self.assertEqual(kinds, 22)
+
+    def test_a_download_is_renamed_into_place_only_when_whole(self):
+        seen = []
+
+        class Watched(FakeResponse):
+            def read1(self, n=-1):
+                seen.append(sorted(p.name for p in Path(self.tmp).iterdir()))
+                return super().read1(n)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = Watched(b"0123456789", Content_Length="10")
+            res.tmp = tmp
+            c, _ = client(FakeServer(res))
+            r = c.get("https://x/f.nc", dest=f"{tmp}/f.nc")
+            self.assertEqual(r.size, 10)
+            self.assertEqual(set(map(tuple, seen)), {("f.nc.part",)})  # while the body arrives there is only the part
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["f.nc"])
+            self.assertEqual(Path(f"{tmp}/f.nc").read_bytes(), b"0123456789")
+
+    def test_a_304_leaves_the_file_that_was_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "f.nc"
+            dest.write_bytes(b"held")
+            c, _ = client(FakeServer(304))
+            self.assertTrue(c.get("https://x/f.nc", etag='"a"', dest=str(dest)).not_modified)
+            self.assertEqual((dest.read_bytes(), [p.name for p in Path(tmp).iterdir()]), (b"held", ["f.nc"]))
+
+    def test_a_part_left_by_a_killed_run_is_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(f"{tmp}/f.nc.part").write_bytes(b"stale bytes from a run that was killed, longer than the file")
+            c, _ = client(FakeServer(FakeResponse(b"0123456789", Content_Length="10")))
+            c.get("https://x/f.nc", dest=f"{tmp}/f.nc")
+            self.assertEqual(Path(f"{tmp}/f.nc").read_bytes(), b"0123456789")
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["f.nc"])
+
+
+BIG = bytes(range(256)) * 12_000  # 3 MiB: many socket reads, and more than one of read_chunks' 1 MiB
+
+
+class _Bodies(__import__("http.server").server.BaseHTTPRequestHandler):
+    """A loopback origin: whole bodies that *complete*, each way a server can frame one."""
+
+    protocol_version = "HTTP/1.1"
+    BODIES = {"/small": b"hello", "/big": BIG, "/empty": b""}
+
+    def do_GET(self):
+        if self.path == "/304":
+            self.send_response(304)
+            self.send_header("ETag", '"a"')
+            self.end_headers()
+        elif self.path == "/chunked":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for i in range(0, len(BIG), 700_000):
+                piece = BIG[i : i + 700_000]
+                self.wfile.write(b"%x\r\n" % len(piece) + piece + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+        elif self.path == "/keepalive":  # the server leaves the connection open after a whole body
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            self.wfile.write(b"hello")
+            self.close_connection = False
+        else:
+            body = self.BODIES[self.path]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("ETag", '"b"')
+            self.end_headers()
+            self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def loopback(test: unittest.TestCase, handler) -> str:
+    """A stdlib HTTP server on 127.0.0.1, an ephemeral port, in this process, until the test ends."""
+    import http.server
+    import threading
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
+#: urlopen itself, but never through a proxy named in the environment.
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+
+class _Lambda:
+    """A context with the Lambda's whole 900 s left."""
+
+    def get_remaining_time_in_millis(self) -> int:
+        return 900_000
+
+
+class RealSocketsThatComplete(unittest.TestCase):
+    """THE GUARD FOR polite.read_chunks: whole bodies over a real socket,
+    through http.client's own response, with a budget (so with a deadline).
+
+    The in-memory fakes above can't stand in for this: when http.client hands
+    over a body's last bytes it closes `res.fp`, and the socket closes with it
+    (urllib has already dropped its own reference). A read loop that touches
+    the socket after that (2026-12-25: `settimeout` before the read that would
+    have returned b"") dies with `OSError: [Errno 9] Bad file descriptor` on
+    every download that completes, which no fake showed and the one loopback
+    test then (a body that never completes) could not. Any change to the read
+    loop is exercised here against each framing; keep these tests real."""
+
+    def setUp(self):
+        self.base = loopback(self, _Bodies)
+
+    def client(self):
+        return polite.PoliteClient(contact="ops@example.com", min_interval=0.0, budget=polite.Budget(_Lambda(), 200.0), opener=DIRECT)
+
+    def test_every_framing_in_memory(self):
+        for path, body in (("/small", b"hello"), ("/big", BIG), ("/chunked", BIG), ("/empty", b""), ("/keepalive", b"hello")):
+            with self.subTest(path=path):
+                r = self.client().get(self.base + path)
+                self.assertEqual((r.status, r.size), (200, len(body)))
+                self.assertEqual(r.body, body)
+
+    def test_every_framing_to_a_file(self):
+        for path, body in (("/small", b"hello"), ("/big", BIG), ("/chunked", BIG), ("/empty", b""), ("/keepalive", b"hello")):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "f.nc"
+                r = self.client().get(self.base + path, dest=str(dest))
+                self.assertEqual((r.status, r.size, r.body), (200, len(body), None))
+                self.assertEqual(dest.read_bytes(), body)  # the rename, on a real filesystem, of a real completed body
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], ["f.nc"])  # no .part left
+
+    def test_a_304(self):
+        r = self.client().get(self.base + "/304", etag='"a"')
+        self.assertTrue(r.not_modified)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "f.nc"
+            dest.write_bytes(b"held")
+            self.assertTrue(self.client().get(self.base + "/304", etag='"a"', dest=str(dest)).not_modified)
+            self.assertEqual((dest.read_bytes(), [p.name for p in Path(tmp).iterdir()]), (b"held", ["f.nc"]))
+
+    def test_one_client_many_requests(self):
+        c = self.client()
+        for _ in range(3):
+            self.assertEqual(c.get(self.base + "/small").body, b"hello")
+        self.assertEqual(c.get(self.base + "/big").size, len(BIG))
+
+    def test_a_command_line_run_without_a_budget(self):
+        c = polite.PoliteClient(min_interval=0.0, opener=DIRECT)
+        self.assertEqual(c.get(self.base + "/big").body, BIG)
+        self.assertEqual(c.get(self.base + "/chunked").body, BIG)
+
+    def test_read_chunks_never_touches_a_closed_socket(self):
+        # The loop itself, on http.client's response: the socket is looked up before each read and left alone once closed.
+        import time
+
+        for path, body in (("/small", b"hello"), ("/chunked", BIG), ("/empty", b"")):
+            with self.subTest(path=path), DIRECT(self.base + path, timeout=5) as res:
+                self.assertEqual(b"".join(polite.read_chunks(res, time.monotonic() + 30, time.monotonic, 5.0)), body)
+                self.assertIsNone(polite._socket_of(res))  # http.client closed it with the last bytes
 
 
 if __name__ == "__main__":

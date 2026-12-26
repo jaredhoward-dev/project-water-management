@@ -128,8 +128,12 @@ LAT_I0 = round((GRID.origin["lat"] - IMERG_LAT0) / GRID.step)  # 545
 RECENT_DAYS = 10
 #: Days older than this are dropped: CHIRPS preliminary (2–7 days behind) and then its finals cover them.
 KEEP_DAYS = 30
-#: Don't start a request with less than this left of the Lambda's time (a subset is ~0.2 MB).
-REQUEST_RESERVE_S = 60.0
+#: Don't start a request with less than this left of the Lambda's time: one
+#: request that hangs for the client's whole timeout (120 s; a subset is
+#: ~0.2 MB and takes seconds), then a minute to write the days fetched and the
+#: manifest. At 60 s, under the timeout, one hung request outlived the
+#: invocation (polite.py, "The time bound").
+REQUEST_RESERVE_S = 180.0
 
 CMR_SEARCH = "https://cmr.earthdata.nasa.gov/search/granules.umm_json"
 OPENDAP_PREFIX = "https://opendap.earthdata.nasa.gov/"
@@ -568,6 +572,10 @@ def run_recent(mirror: zarrstore.Mirror, client: polite.PoliteClient, today: dt.
             held = held_days(m)
 
         first, last = today - dt.timedelta(days=days), today - dt.timedelta(days=1)
+        if not budget.allows(0.0):
+            # The search is a request too: under the reserve it is not asked (the client would refuse it as RetryLater).
+            log.info("%s: stopping before the search, too little time left; the next run continues", PRODUCT)
+            return {"copied": [], "dropped": [d.isoformat() for d in dropped], "stopped": "deadline", "listed": 0}
         res = _get(client, search_url(first, last))
         listed = parse_search(res.body or b"", first, last)
         todo = [g for d, g in sorted(listed.items(), reverse=True) if d not in held or held[d]["url"] != g.url]
@@ -617,12 +625,12 @@ def _record(mirror, m: dict, g: Granule, values: np.ndarray, r: polite.Response,
     return {"day": g.day.isoformat(), "version": g.version, "tag": g.tag, "outcome": outcome}
 
 
-def _live_token(secret: str, clock, sleep, edl_opener, publish_days, product: str = PRODUCT) -> str:
+def _live_token(secret: str, clock, sleep, edl_opener, publish_days, product: str = PRODUCT, budget: polite.Budget | None = None) -> str:
     """The token this run sends (earthdata.resolve: the bare token, or one got
     from the stored login), publishing its days left (0 on a refused login)."""
     now = dt.datetime.fromtimestamp(clock(), dt.UTC) if clock else dt.datetime.now(dt.UTC)
     try:
-        cred = earthdata.resolve(secret, os.environ.get("INGEST_CONTACT"), now, opener=edl_opener, sleep=sleep)
+        cred = earthdata.resolve(secret, os.environ.get("INGEST_CONTACT"), now, opener=edl_opener, sleep=sleep, budget=budget, clock=clock)
     except earthdata.LoginRefused:
         publish_days(0)
         raise
@@ -685,19 +693,20 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             if not arn:
                 raise RuntimeError("EARTHDATA_TOKEN_SECRET_ARN is not set (infra/imerg.tf)")
         try:
+            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
             if opener is None:
                 if live:
-                    opener = EarthdataOpener(_live_token(fetch_token(arn, secrets_client), clock, sleep, edl_opener, publish_token_days))
+                    # Earthdata Login's token calls are gated on the same budget (earthdata.EdlClient.call).
+                    opener = EarthdataOpener(_live_token(fetch_token(arn, secrets_client), clock, sleep, edl_opener, publish_token_days, budget=budget))
                 else:
                     import imerg_fixture
 
                     opener = imerg_fixture.FakeEarthdata(latest=day - dt.timedelta(days=1))
-            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
             client = polite.PoliteClient(
                 contact=os.environ.get("INGEST_CONTACT"),
                 min_interval=1.0 if live else 0.0,
-                # A 429 or 503 is waited out only while the wait still leaves the reserve (never a Lambda timeout).
-                may_retry=budget.allows,
+                # A retry is waited out only while the wait and one more request still leave the reserve (polite.py, "The time bound").
+                budget=budget,
                 opener=opener,
                 **({"sleep": sleep} if sleep else {}),
                 **({"clock": clock} if clock else {}),

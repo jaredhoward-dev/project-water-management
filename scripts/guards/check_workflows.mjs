@@ -44,6 +44,15 @@
 //              data mirror's ingest job), on the command's first line.
 //              Lambda accepts one image manifest, never the image index
 //              attestations or a multi-platform build produce.
+//   packages   `packages: write` (pushing to GHCR) is granted only by
+//              renderer-deps.yml, on a job whose `if:` is exactly
+//              `github.ref == 'refs/heads/main'`, in a workflow triggered by
+//              push and workflow_dispatch only, and that grants no other
+//              write scope (the pin's tracking issue is written by a second
+//              job, with `issues: write` alone). That workflow publishes the
+//              renderer image's deps stage, which release builds then read
+//              by the digest pinned in backend/renderer-deps/image.json
+//              (issue #987): nothing but main may write it.
 //   image-sha  a step that runs `docker push` names the commit it built from
 //              (`${{ needs.<job>.outputs.sha }}` or `${{ github.sha }}`), so
 //              its tag can carry it. The renderer's ECR tags are immutable
@@ -88,6 +97,22 @@
 //              packageManager itself and fails the step on two versions
 //              (ERR_PNPM_BAD_PM_VERSION), which broke the weekly audit (and
 //              a since-removed Dependabot workflow) until 2026-10-05.
+//   history    a job that reads git history has the history. A step that
+//              walks it or compares against another commit (`git log`,
+//              `merge-base`, `describe`, `rev-list`, `blame`, `HEAD^`/`HEAD~`,
+//              a `git diff` naming a revision, `vitest --changed`,
+//              trufflehog's `--since-commit`, or one of HISTORY_SCRIPTS: the
+//              compliance-drift detector, test:changed, the backend/web
+//              release preflight, the secret-scan report) needs a checkout
+//              with `fetch-depth: 0` and no depth-limited `git fetch` in the
+//              job. A depth-limited clone silently lacks the base, and a
+//              depth-limited fetch of a ref on a descendant moves the shallow
+//              boundary onto the commit under test, which hides its parents
+//              (run 48382921436; docs/testing.md § Git history in CI). The
+//              one script that may run beside a depth-limited fetch is in
+//              PARENT_ONLY_SCRIPTS: it reads HEAD's first parent from the
+//              commit object, which no boundary changes, and needs
+//              `fetch-depth: 2` (or 0) so that parent's objects are there.
 //
 // Line-based on purpose (no YAML dependency at the root): the workflows are
 // ours and 2-space indented, and the tests pin the shapes it reads.
@@ -382,6 +407,54 @@ export function autoMergeProblem(text) {
 	return null;
 }
 
+/** The one workflow that may push a package, and the job that does. */
+export const PACKAGES_WORKFLOW = 'renderer-deps.yml';
+const MAIN_ONLY_IF = /^ {4}if:\s*github\.ref == 'refs\/heads\/main'\s*$/;
+
+/**
+ * What is wrong with a workflow's `packages: write` grants (rule `packages`).
+ * The renderer's deps image is read by digest in release builds, so the
+ * package must only ever be written from main: the grant is allowed in
+ * PACKAGES_WORKFLOW alone, on a job (never the top level) whose `if:` is
+ * exactly `github.ref == 'refs/heads/main'`, in a workflow triggered by push
+ * and workflow_dispatch and nothing else, and the job grants no other write
+ * scope. (`write-all`, which includes it,
+ * is the perms and oidc-gate rules' to refuse.)
+ * @param {string} file
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function packagesWriteProblems(file, text) {
+	const grants = (lines) => lines.some((l) => !/^\s*#/.test(l) && (/^\s*packages:\s*['"]?write/.test(l) || /^\s*permissions:.*packages:\s*['"]?write/.test(l)));
+	const top = grants((topLevelPermissions(text) ?? '').split('\n'));
+	const jobs = jobsOf(text).filter((j) => grants(j.lines));
+	if (!top && !jobs.length) return [];
+	if (!file.endsWith(`/${PACKAGES_WORKFLOW}`)) {
+		return [`packages: write outside ${PACKAGES_WORKFLOW}; only that workflow, on main, may push the image release builds read by digest`];
+	}
+	const problems = [];
+	if (top) problems.push('top-level permissions grant packages: write; grant it on the publish job only');
+	for (const job of jobs) {
+		if (!job.lines.some((l) => MAIN_ONLY_IF.test(l))) problems.push(`job ${job.id} grants packages: write without \`if: github.ref == 'refs/heads/main'\`; a run from any other ref could push the image`);
+		const also = job.lines.flatMap((l) => (/^\s*#/.test(l) ? [] : [...l.matchAll(/\b([a-z-]+):\s*['"]?write\b/g)].map((m) => m[1]))).filter((scope) => scope !== 'packages');
+		if (also.length) problems.push(`job ${job.id} grants packages: write together with ${[...new Set(also)].join(', ')}: write; the token that can push the image does nothing else (the pin's issue is another job's)`);
+	}
+	const lines = text.split('\n');
+	const at = lines.findIndex((l) => /^['"]?on['"]?:/.test(l));
+	const events = [];
+	if (at >= 0) {
+		const inline = lines[at].replace(/^['"]?on['"]?:/, '').replace(/#.*$/, '').trim();
+		if (inline) events.push(...inline.replace(/[[\]'"]/g, '').split(/[\s,]+/).filter(Boolean));
+		for (let i = at + 1; i < lines.length && !/^\S/.test(lines[i]); i++) {
+			const m = lines[i].match(/^ {2}(?:- )?['"]?([\w-]+)['"]?:?\s*(?:$|#)/);
+			if (m) events.push(m[1]);
+		}
+	}
+	const extra = events.filter((e) => e !== 'push' && e !== 'workflow_dispatch');
+	if (!events.length || extra.length) problems.push(`${PACKAGES_WORKFLOW} may be triggered by push and workflow_dispatch only${extra.length ? `, not ${extra.join(', ')}` : ''}`);
+	return problems;
+}
+
 const COMMIT_SHA_REF = /\$\{\{\s*(needs\.[\w-]+\.outputs\.sha|github\.sha)\s*\}\}/;
 
 /**
@@ -462,6 +535,72 @@ export function setupNodeWithImplicitCache(lines) {
 }
 
 /**
+ * Scripts that walk history or diff against a base they did not fetch
+ * themselves (rule `history`): each needs the whole history in the clone.
+ * `preflight.mjs environment` reads no git, so only its release modes count.
+ */
+export const HISTORY_SCRIPTS = Object.freeze([
+	{ what: 'the compliance-drift detector', re: /check_compliance_drift\.mjs|\bcheck:compliance\b/ },
+	{ what: 'test:changed', re: /test-changed\.mjs|\btest:changed\b/ },
+	{ what: 'the release preflight', re: /release\/preflight\.mjs\s+(backend|web)\b/ },
+	{ what: 'the secret-scan report', re: /secret_scan_report\.py/ }
+]);
+
+/**
+ * Scripts that need only HEAD's first parent and read it from the commit
+ * object (scripts/guards/check_migration_order.mjs, `firstParent`), so a
+ * moved shallow boundary can't hide it: `fetch-depth: 2` is enough, and a
+ * depth-limited fetch beside them is allowed.
+ */
+export const PARENT_ONLY_SCRIPTS = Object.freeze([{ what: 'the migration-order guard', re: /check_migration_order\.mjs|\bcheck:migrations\b/ }]);
+
+const HISTORY_COMMANDS = [
+	{ what: 'git log', re: /\bgit\s+(-\S+\s+)*log\b/ },
+	{ what: 'git merge-base', re: /\bgit\s+(-\S+\s+)*merge-base\b/ },
+	{ what: 'git describe', re: /\bgit\s+(-\S+\s+)*describe\b/ },
+	{ what: 'git rev-list', re: /\bgit\s+(-\S+\s+)*rev-list\b/ },
+	{ what: 'git blame', re: /\bgit\s+(-\S+\s+)*blame\b/ },
+	{ what: 'a HEAD^ or HEAD~ expression', re: /\bHEAD[\^~]/ },
+	// A diff of the working tree alone (`git diff --exit-code`) names no revision and needs no history.
+	{ what: 'git diff against another commit', re: /\bgit\s+(-\S+\s+)*diff\b.*(\$|\bHEAD\b|\borigin\/|\.\.|\b[0-9a-f]{40}\b)/ },
+	{ what: 'vitest --changed', re: /\bvitest\b.*--changed\b/ },
+	{ what: "trufflehog's --since-commit", re: /--since-commit\b/ }
+];
+const DEPTH_LIMITED_FETCH = /\bgit\s+(-\S+\s+)*(fetch|pull|clone)\b.*--(depth|deepen|shallow-since|shallow-exclude)\b/;
+
+/**
+ * What is wrong with one job's use of git history (rule `history`; the
+ * header says why). `lines` are the job's lines; a job with no
+ * actions/checkout step has no clone and is not judged.
+ * @param {string} id @param {string[]} lines
+ * @returns {{ line: number, message: string }[]} `line` is 0-based within `lines`
+ */
+export function historyProblems(id, lines) {
+	const code = lines.map((l) => (/^\s*#/.test(l) ? '' : l));
+	if (!code.some((l) => /uses:\s*actions\/checkout@/.test(l))) return [];
+	// The shallowest checkout decides; a checkout that names no depth is depth 1.
+	const depths = code.flatMap((l) => l.match(/^\s+fetch-depth:\s*['"]?(\d+)['"]?\s*(#.*)?$/)?.[1] ?? []).map(Number);
+	const checkouts = code.filter((l) => /uses:\s*actions\/checkout@/.test(l)).length;
+	const full = depths.length >= checkouts && depths.every((d) => d === 0);
+	const depth = full ? 0 : depths.length < checkouts ? 1 : Math.min(...depths.filter((d) => d > 0));
+	const limitedAt = code.findIndex((l) => DEPTH_LIMITED_FETCH.test(l));
+	/** @type {{ line: number, message: string }[]} */
+	const out = [];
+	code.forEach((l, i) => {
+		if (!l) return;
+		const need = [...HISTORY_SCRIPTS, ...HISTORY_COMMANDS].find((n) => n.re.test(l));
+		if (need) {
+			if (!full) out.push({ line: i, message: `job ${id} runs ${need.what}, which reads git history, on a checkout of depth ${depth}; give every checkout in the job \`fetch-depth: 0\`` });
+			else if (limitedAt >= 0) out.push({ line: i, message: `job ${id} runs ${need.what}, which reads git history, beside a depth-limited git fetch; that fetch can move the shallow boundary onto the commit under test and hide its parents. Fetch without --depth` });
+			return;
+		}
+		const parentOnly = PARENT_ONLY_SCRIPTS.find((n) => n.re.test(l));
+		if (parentOnly && depth === 1) out.push({ line: i, message: `job ${id} runs ${parentOnly.what}, which reads HEAD's first parent, on a checkout of depth 1; it needs \`fetch-depth: 2\` (or 0)` });
+	});
+	return out;
+}
+
+/**
  * @param {string} file e.g. `.github/workflows/ci.yml`
  * @param {string} text
  * @param {{ packageManager?: string }} [repo] the root package.json's `packageManager`, when it has one
@@ -533,6 +672,8 @@ export function checkWorkflow(file, text, repo = {}) {
 		out.push({ file, line: job?.startLine, rule: 'preflight', message: `job ${id} is gated on environment: production without needing a job that runs scripts/release/preflight.mjs; a missing environment would be auto-created with no reviewer` });
 	}
 
+	for (const problem of packagesWriteProblems(file, text)) out.push({ file, rule: 'packages', message: problem });
+
 	for (const f of prTargetHeadCheckouts(text)) out.push({ file, line: f.line, rule: 'prt-head', message: f.message });
 
 	if (jobsOf(text).some((j) => isProductionGated(j.lines))) {
@@ -545,6 +686,10 @@ export function checkWorkflow(file, text, repo = {}) {
 		for (const line of setupNodeWithImplicitCache(lines)) {
 			out.push({ file, line, rule: 'no-cache', message: 'actions/setup-node in a deploy workflow without `package-manager-cache: false`; setup-node restores a pnpm cache by itself when package.json names a packageManager' });
 		}
+	}
+
+	for (const job of jobsOf(text)) {
+		for (const p of historyProblems(job.id, job.lines)) out.push({ file, line: job.startLine + 1 + p.line, rule: 'history', message: p.message });
 	}
 
 	if (file.endsWith('/dependabot-auto-merge.yml')) {

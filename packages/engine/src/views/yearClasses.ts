@@ -111,6 +111,21 @@ export function resolveYearClassMethod(method: YearClassMethod, n: number): 'ter
 	return method;
 }
 
+/** One water year's natural flow, days from … to − 1, and whether every day was finite: its own function, so classifyWaterYears builds each year's row in a frame with no day loop (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function yearOver(q: ArrayLike<number>, from: number, to: number) {
+	let sum = 0;
+	let finite = true;
+	for (let t = from; t < to; t++) {
+		const v = q[t]!;
+		if (!Number.isFinite(v)) {
+			finite = false;
+			break;
+		}
+		sum += v;
+	}
+	return { sum, finite };
+}
+
 /** Classify the complete water years of a natural-flow series by their annual totals. */
 export function classifyWaterYears(input: YearClassInput, options: { method?: YearClassMethod } = {}): WaterYearClasses {
 	const requested = options.method ?? 'auto';
@@ -122,16 +137,7 @@ export function classifyWaterYears(input: YearClassInput, options: { method?: Ye
 	const totals: { waterYear: number; days: number; naturalM3: number }[] = [];
 	const excluded: ExcludedWaterYear[] = [];
 	for (const y of complete) {
-		let sum = 0;
-		let finite = true;
-		for (let t = y.from; t < y.from + y.days; t++) {
-			const v = q[t]!;
-			if (!Number.isFinite(v)) {
-				finite = false;
-				break;
-			}
-			sum += v;
-		}
+		const { sum, finite } = yearOver(q, y.from, y.from + y.days);
 		if (finite) totals.push({ waterYear: y.waterYear, days: y.days, naturalM3: sum });
 		else excluded.push({ waterYear: y.waterYear, label: waterYearLabel(y.waterYear), reason: 'missingDays' });
 	}

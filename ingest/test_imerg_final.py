@@ -199,26 +199,29 @@ class Backfill(Base):
 
     def test_the_time_budget_stops_before_a_request_and_keeps_what_it_fetched(self):
         class Context:
-            def __init__(self, generous):
-                self.left = generous
+            """600 s left until the fake has served `subsets` OPeNDAP requests, then 30 s (the job and its client both ask)."""
+
+            def __init__(self, fake, subsets):
+                self.fake, self.subsets = fake, subsets
 
             def get_remaining_time_in_millis(self):
-                self.left -= 1
-                return 600_000 if self.left > 0 else 30_000
+                return 600_000 if len(opendap_days(self.fake)) < self.subsets else 30_000
 
-        out = self.run_job(self.fake(), context=Context(0))
+        fake = self.fake()
+        out = self.run_job(fake, context=Context(fake, 0))
         self.assertEqual((out["stopped"], out["copied"], out["requests"]), ("deadline", 0, 0))
         self.assertEqual(self.metrics.published[-1], ("imerg_final", (TODAY - D(1997, 12, 31)).days))
-        out = self.run_job(self.fake(), context=Context(8))
+        fake = self.fake()
+        out = self.run_job(fake, context=Context(fake, 5))
         self.assertEqual(out["stopped"], "deadline")
         self.assertGreater(out["copied"], 0)
         self.assertEqual(self.manifest()["finalThrough"], out["last"])
 
     def test_a_429_is_not_waited_out_past_the_lambdas_time(self):
-        # 100 s left: enough to start a request (the 90 s reserve), not to sleep polite's 30 s backoff and still write.
+        # 230 s left: enough to start a request (the 210 s reserve), not to sleep polite's 30 s backoff, ask again and still write.
         class Context:
             def get_remaining_time_in_millis(self):
-                return 100_000
+                return 230_000
 
         class Busy(imerg_fixture.FakeEarthdata):
             def _subset(self, url):
@@ -255,10 +258,10 @@ class Backfill(Base):
         self.assertEqual(sum("could not be reached (attempt 1 of 4): ConnectionResetError" in m for m in logs.output), 1)
 
     def test_resets_that_persist_end_the_run_as_retry_later_and_keep_what_it_fetched(self):
-        # 100 s left: a request may start (the 90 s reserve), the 30 s backoff may not, so the run ends at the first reset.
+        # 230 s left: a request may start (the 210 s reserve), the 30 s backoff and another request may not, so the run ends at the first reset.
         class Context:
             def get_remaining_time_in_millis(self):
-                return 100_000
+                return 230_000
 
         class Down(imerg_fixture.FakeEarthdata):
             def _subset(self, url):

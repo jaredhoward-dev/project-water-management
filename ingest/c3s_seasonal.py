@@ -627,6 +627,12 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
     held = held_keys(read_index(mirror))
     now = r.clock()
     out = {"collected": [], "submitted": [], "failed": [], "inFlight": 0, "gaveUp": [], "derived": []}
+    # As cdsjob._run: a call to the CDS not made for want of time (cdsjob.OutOfTime) ends the run cleanly, the state as it stands.
+    stopped = None
+
+    def out_of_time(err, doing: str) -> str:
+        log.info("c3s: stopped before %s, too little time left (%s); the next run continues", doing, err)
+        return "deadline"
 
     for key in held:
         e = reqs.setdefault(key_str(key), dict(ENTRY))
@@ -637,7 +643,11 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
     for ks in sorted(k for k, e in reqs.items() if e["requestId"]):
         e = reqs[ks]
         key = parse_key(ks)
-        status = r.cds.status(e["requestId"])
+        try:
+            status = r.cds.status(e["requestId"])
+        except cdsjob.OutOfTime as err:
+            stopped = out_of_time(err, f"asking after the {ks} request")
+            break
         if status in ("accepted", "running"):
             continue
         if status == "successful":
@@ -646,7 +656,11 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
                 continue
             with tempfile.TemporaryDirectory(prefix="c3s-", dir=r.workdir) as tmp:
                 path = Path(tmp) / "request.grib"
-                r.cds.download(e["requestId"], str(path))
+                try:
+                    r.cds.download(e["requestId"], str(path))
+                except cdsjob.OutOfTime as err:
+                    stopped = out_of_time(err, f"downloading {ks}")  # its request id stays: the next run collects it
+                    break
                 res = ingest_request(mirror, key, path, r.now)
             log.info("c3s: %s %s (%s), %d member(s), years %s", res["outcome"], ks, e["purpose"], res["members"], res["years"])
             res["purpose"] = e["purpose"]
@@ -700,6 +714,8 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
     # 3. Submit while slots are free: at most one request per key in flight.
     in_flight = sum(1 for e in reqs.values() if e["requestId"])
     for key, purpose in wanted:
+        if stopped:
+            break
         ks = key_str(key)
         e = reqs.setdefault(ks, dict(ENTRY))
         if e["requestId"]:
@@ -713,14 +729,24 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
             break
         rid = None
         if e["submittedAt"] or not existed:
-            rid = r.cds.find(DATASET, key)
+            try:
+                rid = r.cds.find(DATASET, key)
+            except cdsjob.OutOfTime as err:
+                stopped = out_of_time(err, f"looking for a queued {ks} request")
+                break
             if rid:
                 log.info("c3s: adopting the CDS request %s already queued for %s", rid, ks)
         if rid is None:
+            before = (e["submittedAt"], e["purpose"])
             e.update(submittedAt=cdsjob._iso(now), purpose=purpose)
             write_state(mirror, st)  # the intent, before the submit
             try:
                 rid = r.cds.submit(DATASET, request(key))
+            except cdsjob.OutOfTime as err:
+                e.update(submittedAt=before[0], purpose=before[1])  # not asked: no intent to look for
+                write_state(mirror, st)
+                stopped = out_of_time(err, f"submitting {ks}")
+                break
             except CdsError as err:
                 e["attempts"] += 1
                 e.update(submittedAt=None, lastError=str(err), retryAt=cdsjob._iso(now + backoff_seconds(e["attempts"])))
@@ -734,6 +760,8 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
         write_state(mirror, st)
 
     out["inFlight"] = in_flight
+    if stopped:
+        out["stopped"] = stopped
     write_state(mirror, st)
     if out["gaveUp"]:
         raise RequestsFailed(f"c3s: the requests {', '.join(out['gaveUp'])} failed {MAX_ATTEMPTS} times; clear their entries in {state_key()} to try again (ingest/README.md)")
@@ -813,7 +841,7 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
                         cdsjob.read_cds_key(os.environ.get("CDS_KEY_SECRET_ARN", ""), secrets_client, PRODUCT, RUNBOOK),
                         contact=os.environ.get("INGEST_CONTACT"),
                         request_month=request_key,
-                        may_retry=budget.allows,
+                        budget=budget,
                     )
                 )
             else:

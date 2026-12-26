@@ -5,8 +5,9 @@
 // tree's order of operations.
 import { describe, expect, it } from 'vitest';
 import { monthOfEpochDay, toEpochDay } from '../calendar';
-import type { ModelInput, ModelOutput, NetworkNode } from '../project';
+import type { Borehole, ModelInput, ModelOutput, NetworkNode } from '../project';
 import { runModel } from '../run';
+import { supplyOf } from '../network/supply';
 import { randomInput } from '../testing/fuzz';
 import { FARM_COLUMNS } from './columns';
 import { AUDIT_REQUIRED_SERIES, AUDIT_UNSUPPORTED_SERIES, auditFormula, evaluateAudit, farmAuditPlan, isFormula, type AuditExpr, type AuditRun } from './audit';
@@ -33,7 +34,8 @@ function disagreement(input: ModelInput, out: ModelOutput, nodeId: string): stri
 	const { values } = evaluateAudit(r.plan);
 	const scale = Math.max(1, ...r.plan.params.map((p) => Math.abs(p.value)).filter(Number.isFinite));
 	for (const c of r.plan.columns) {
-		if (!isFormula(c)) continue;
+		// A working column (the trigger rule's switch) has no series to compare with.
+		if (!isFormula(c) || !c.model) continue;
 		const v = values.get(c.key)!;
 		for (let t = 0; t < out.days; t++) {
 			const m = Number(c.model![t]);
@@ -169,14 +171,56 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
 	});
 
-	it('reproduce every supported farm of 60 random networks', () => {
+	/**
+	 * A random network with the features this workbook carries put on the farms it already audits, for this
+	 * test only: the generator stacks so many features on a farm that a supply rule on a farm with nothing the
+	 * workbook refuses is rare (60 plain networks reach river first and run of river once each, the trigger rule
+	 * and a pump beside a release rule never). By the farm's place among them: the trigger rule, river first
+	 * beside a pass-inflow release, the trigger rule beside a fixed release, river first alone, and no supply
+	 * rule; a farm without a dam runs of river (or keeps none). The pump has a capacity on every other farm.
+	 * Across those, a third of the farms get four boreholes (one of each mode, one into the dam, an annual cap,
+	 * stream depletion with a lag), a third the unit's combined boreholes, a third none.
+	 */
+	function withCarriedFeatures(input: ModelInput, farms: readonly string[], seed: number): ModelInput {
+		const biased = structuredClone(input);
+		farms.forEach((id, k) => {
+			const n = biased.model.nodes.find((x) => x.id === id)!;
+			const pump = { pumpCapacityM3Day: (seed + k) % 2 ? null : 50 * (1 + ((seed + k) % 7)) };
+			const size = [2, 40, 900][Math.floor((seed + k) / 3) % 3]!;
+			const bores = (seed + k) % 3;
+			if (bores === 1) {
+				const bh = (id: string, over: Partial<Borehole>): Borehole => ({ id: `audit-${n.id}-${id}`, nodeId: n.id, name: `Borehole ${id}`, capacityM3Day: size, annualCapM3: null, mode: 'supplemental', emergencyBelowPct: 0.6, target: 'direct', depletionFactor: 0, ...over });
+				(biased.model.boreholes ??= []).push(bh('a', { mode: 'primary', annualCapM3: size * 90, depletionFactor: 0.3 }), bh('b', { target: 'dam', capacityM3Day: size * 3 }), bh('c', { mode: 'emergency', depletionFactor: 0.5 }), bh('d', { annualCapM3: size * 200 }));
+				n.streamDepletionLagDays = 12;
+			} else if (bores === 2) Object.assign(n, { boreholeCapacityM3Day: size, boreholeRule: (['supplemental', 'primary', 'drought'] as const)[(seed + k) % 5 % 3], boreholeTriggerPct: 0.7, streamDepletionFrac: 0.25, streamDepletionLagDays: 0 });
+			const variant = (seed + k) % 5;
+			if (variant === 4) return;
+			if (!(n.damCapacityM3 > 0)) return void Object.assign(n, { supplyRule: 'runOfRiver' }, pump);
+			if (variant === 0) Object.assign(n, { supplyRule: 'trigger', supplyTriggerPct: 0.9, supplyStopPct: 1 }, pump);
+			else if (variant === 1) Object.assign(n, { supplyRule: 'riverFirst', damReleaseRule: 'passInflow', damReleaseM3Day: null }, pump);
+			else if (variant === 2) Object.assign(n, { supplyRule: 'trigger', supplyTriggerPct: 0.5, supplyStopPct: 0.8, damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(20) }, pump);
+			else Object.assign(n, { supplyRule: 'riverFirst' }, pump);
+		});
+		return biased;
+	}
+
+	it('reproduce every supported farm of 60 random networks, plain and with the carried features put on them', () => {
 		let audited = 0;
 		let refused = 0;
 		// Farms audited with a release rule that released something (model.md §2.7a item 3), by rule.
 		const released = { passInflow: 0, fixed: 0 };
-		for (let seed = 1; seed <= 60; seed++) {
-			const input = randomInput(seed, { maxDays: 800 });
+		// Farms audited with a river pump that pumped something (model.md §2.7a), by the rule the engine ran
+		// (1 river first, 2 trigger, 3 run of river), and those of them with a release rule beside it.
+		const pumped = { 1: 0, 2: 0, 3: 0 };
+		let pumpedWithRelease = 0;
+		// Farms audited whose boreholes pumped something (model.md §2.7d): with no river pump or release rule, beside a
+		// pump that took water, beside a release that released; those that pumped into the dam, whose pumping the river
+		// paid for (stream depletion), and with an annual cap on a borehole that pumped.
+		const bored = { alone: 0, withPump: 0, withRelease: 0, intoDam: 0, depleted: 0, capped: 0 };
+		/** Audits every supported farm of one run; returns their ids. */
+		const audit = (input: ModelInput, where: string): string[] => {
 			const out = runModel(input);
+			const ids: string[] = [];
 			for (const n of input.model.nodes) {
 				if (n.kind !== 'farm') continue;
 				const r = farmAuditPlan(auditRun(input, out, n.id), n.id);
@@ -185,19 +229,159 @@ describe('farmAuditPlan + evaluateAudit', () => {
 					refused++;
 					continue;
 				}
-				expect(disagreement(input, out, n.id), `seed ${seed}`).toBeNull();
+				expect(disagreement(input, out, n.id), where).toBeNull();
 				audited++;
+				ids.push(n.id);
 				const x = out.series.find((s) => s.nodeId === n.id && s.key === 'dam_release');
-				expect(r.plan.columns.some((c) => c.key === 'dam_release'), `seed ${seed} ${n.id}`).toBe(!!x);
+				expect(r.plan.columns.some((c) => c.key === 'dam_release'), `${where} ${n.id}`).toBe(!!x);
 				if (x && x.values.some((v) => v > 0)) released[n.damReleaseRule as 'passInflow' | 'fixed']++;
+				const gr = out.series.find((s) => s.nodeId === n.id && s.key === 'river_abstraction');
+				const sup = supplyOf(n, []).supply;
+				expect(r.plan.columns.some((c) => c.key === 'river_abstraction'), `${where} ${n.id}`).toBe(!!gr);
+				expect(r.plan.columns.some((c) => c.key === 'on_river'), `${where} ${n.id}`).toBe(sup?.rule === 2);
+				if (gr && sup && gr.values.some((v) => v > 0)) {
+					pumped[sup.rule]++;
+					if (x) pumpedWithRelease++;
+				}
+				const some = (key: string) => !!out.series.find((s) => s.nodeId === n.id && s.key === key)?.values.some((v) => v > 0);
+				const gw = out.series.some((s) => s.nodeId === n.id && s.key === 'groundwater_used');
+				expect(r.plan.columns.some((c) => c.key === 'groundwater_used'), `${where} ${n.id}`).toBe(gw);
+				if (some('groundwater_used') || some('groundwater_to_dam')) {
+					if (!gr && !x) bored.alone++;
+					if (some('river_abstraction')) bored.withPump++;
+					if (some('dam_release')) bored.withRelease++;
+					if (some('groundwater_to_dam')) bored.intoDam++;
+					if (some('baseflow_depletion')) bored.depleted++;
+					const worked = evaluateAudit(r.plan).values;
+					if (r.plan.columns.some((c) => /^borehole_\d+_year$/.test(c.key) && worked.get(c.key.replace('_year', '_pumped'))!.some((v) => v > 0))) bored.capped++;
+				}
 			}
+			return ids;
+		};
+		let plain = 0;
+		for (let seed = 1; seed <= 60; seed++) {
+			const input = randomInput(seed, { maxDays: 800 });
+			const farms = audit(input, `seed ${seed}`);
+			plain += farms.length;
+			if (farms.length) audit(withCarriedFeatures(input, farms, seed), `seed ${seed} with the carried features`);
 		}
 		// Enough of both for the property to mean something.
-		expect(audited).toBeGreaterThan(40);
+		expect(plain).toBeGreaterThan(40);
+		expect(audited).toBeGreaterThan(2 * 40);
 		expect(refused).toBeGreaterThan(0);
 		// A release rule no longer refuses a farm: both rules are among the audited.
 		expect(released.passInflow).toBeGreaterThan(0);
 		expect(released.fixed).toBeGreaterThan(0);
+		// Nor does a river pump: under each supply rule, and beside a release rule, a pump that took water was audited.
+		const reached = `river first ${pumped[1]}, trigger ${pumped[2]}, run of river ${pumped[3]}, beside a release rule ${pumpedWithRelease}`;
+		expect(pumped[1], reached).toBeGreaterThan(0);
+		expect(pumped[2], reached).toBeGreaterThan(0);
+		expect(pumped[3], reached).toBeGreaterThan(0);
+		expect(pumpedWithRelease, reached).toBeGreaterThan(0);
+		// Nor do boreholes: alone, beside a pump and beside a release rule, each with water pumped.
+		const bores = Object.entries(bored).map(([k, v]) => `${k} ${v}`).join(', ');
+		for (const v of Object.values(bored)) expect(v, bores).toBeGreaterThan(0);
+		console.info(`audit: farms whose boreholes pumped: ${bores}`);
+		console.info(`audit: farms audited ${audited} (${plain} plain), refused ${refused}; river pumps that took water: ${reached}`);
+	});
+
+	// The river pump (docs/model.md §2.7a): Gr as a formula, and G, P and U with it.
+	const pumpedSeries = (out: ModelOutput, id: string) => out.series.find((s) => s.nodeId === id && s.key === 'river_abstraction')!.values as ArrayLike<number>;
+	const planOf = (input: ModelInput, out: ModelOutput, id: string) => {
+		const r = farmAuditPlan(auditRun(input, out, id), id);
+		if (!('plan' in r)) throw new Error(`unsupported: ${r.unsupported.join(', ')}`);
+		return r.plan;
+	};
+
+	it('reproduces a river pump under river first, limited by its capacity, with and without a release rule', () => {
+		const input = handBuilt();
+		const low = input.model.nodes.find((n) => n.id === 'low')!;
+		Object.assign(low, { supplyRule: 'riverFirst', pumpCapacityM3Day: 300 });
+		let out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const plan = planOf(input, out, 'low');
+		expect(plan.params.find((p) => p.id === 'pump')?.value).toBe(300);
+		expect(plan.columns.find((c) => c.key === 'river_abstraction')?.letter).toBe('Gr');
+		expect(plan.columns.some((c) => c.key === 'on_river')).toBe(false);
+		const gr = Array.from(pumpedSeries(out, 'low'));
+		// The pump's capacity binds on some days, the flow or the demand on others.
+		expect(Math.max(...gr)).toBe(300);
+		expect(gr.some((v) => v > 0 && v < 300)).toBe(true);
+		// A pump with no capacity entered has no parameter: the flow alone limits it.
+		low.pumpCapacityM3Day = null;
+		out = runModel(input);
+		expect(planOf(input, out, 'low').params.some((p) => p.id === 'pump')).toBe(false);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		// Beside a pass-inflow release the pump leaves the release's target in the river; beside a fixed one it doesn't.
+		Object.assign(low, { pumpCapacityM3Day: 300, damReleaseRule: 'passInflow', damReleaseM3Day: Array(12).fill(120) });
+		out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const kept = Array.from(pumpedSeries(out, 'low'));
+		expect(kept.reduce((a, b) => a + b, 0)).toBeLessThan(gr.reduce((a, b) => a + b, 0));
+		expect(kept.some((v) => v > 0)).toBe(true);
+		Object.assign(low, { damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(40), damOutletCapacityM3Day: 25 });
+		out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		expect(planOf(input, out, 'low').columns.map((c) => c.key)).toEqual(expect.arrayContaining(['dam_release', 'river_abstraction']));
+	});
+
+	it('reproduces the trigger rule, its switch a working column carried from row to row', () => {
+		// Trigger and stop levels and the starting storage (shares of the 60 000 m³ capacity), on the farm as built
+		// (most of the river goes into its dam) and on one whose dam gets little, so the river passes it and the dam runs down.
+		const little = { pctUpstreamToDam: 0, pctRunoffToDam: 0.05, divertCapacityM3Day: 0 };
+		const variants: [trigger: number, stop: number, initial: number, over: object][] = [
+			[0.9, 1, 0.3, {}],
+			[0.5, 0.8, 0.1, {}],
+			[0.3, 0.6, 0.1, {}],
+			[0.05, 0.1, 0.5, little],
+			[0.3, 0.6, 0.5, little],
+			[0.5, 0.8, 0.9, little]
+		];
+		let switchedAndPumped = 0;
+		const seen: string[] = [];
+		for (const [trigger, stop, initial, over] of variants) {
+			const input = handBuilt();
+			Object.assign(input.model.nodes.find((n) => n.id === 'low')!, { supplyRule: 'trigger', pumpCapacityM3Day: 250, supplyTriggerPct: trigger, supplyStopPct: stop, damInitialPct: initial }, over);
+			const out = runModel(input);
+			const where = `trigger ${trigger}, stop ${stop}, from ${initial}${over === little ? ', little into the dam' : ''}`;
+			expect(disagreement(input, out, 'low'), where).toBeNull();
+			const plan = planOf(input, out, 'low');
+			expect(plan.initial.on_river).toBe('on_river_start');
+			expect(plan.params.find((p) => p.id === 'supply_trigger')?.value).toBe(trigger * 60_000);
+			expect(plan.params.find((p) => p.id === 'supply_stop')?.value).toBe(stop * 60_000);
+			expect(plan.params.find((p) => p.id === 'on_river_start')?.value).toBe(0);
+			// The run stores no series for the switch: nothing to compare it with.
+			expect(plan.columns.find((c) => c.key === 'on_river')!.model).toBeUndefined();
+			const on = evaluateAudit(plan).values.get('on_river')!;
+			const gr = pumpedSeries(out, 'low');
+			const q = out.series.find((s) => s.nodeId === 'low' && s.key === 'dam_storage')!.values;
+			// Day one is on the river when it starts below the trigger; after that the row above decides between the two levels.
+			expect(on[0], where).toBe(initial < trigger ? 1 : 0);
+			for (let t = 1; t < out.days; t++) {
+				const want = on[t - 1] === 1 ? q[t - 1]! < stop * 60_000 : q[t - 1]! < trigger * 60_000;
+				if (on[t] !== (want ? 1 : 0)) throw new Error(`${where} day ${t}: on the river ${on[t]} with ${q[t - 1]} in the dam and ${on[t - 1]} the day before`);
+				// It pumps only while on the river.
+				if (on[t] === 0 && gr[t] !== 0) throw new Error(`${where} day ${t}: pumped ${gr[t]} while on the dam`);
+			}
+			const onDays = on.reduce((a, b) => a + b, 0);
+			const pumpDays = Array.from(gr).filter((v) => v > 0).length;
+			seen.push(`${where}: on the river ${onDays} of ${out.days} days, pumping on ${pumpDays}`);
+			if (onDays > 0 && onDays < out.days && pumpDays > 0) switchedAndPumped++;
+		}
+		// At least one of them switches both ways over the run and pumps while on the river.
+		expect(switchedAndPumped, seen.join('; ')).toBeGreaterThan(0);
+	});
+
+	it('reproduces run of river: nothing into a dam, the pump after what a transfer in gave', () => {
+		const input = handBuilt();
+		Object.assign(input.model.nodes.find((n) => n.id === 'low')!, { supplyRule: 'runOfRiver', pumpCapacityM3Day: 400, damCapacityM3: 0, damAreaFullM2: null });
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const plan = planOf(input, out, 'low');
+		for (const k of ['upstream_to_dam', 'runoff_to_dam', 'diverted_to_dam']) expect(plan.columns.find((c) => c.key === k)!.expr, k).toBe(0);
+		const gr = Array.from(pumpedSeries(out, 'low'));
+		expect(Math.max(...gr)).toBe(400);
+		expect(gr.some((v) => v > 0 && v < 400)).toBe(true);
 	});
 
 	// A farm series runModel writes is one the formulas read or compare against, one whose presence
@@ -207,6 +391,12 @@ describe('farmAuditPlan + evaluateAudit', () => {
 	const HANDLED: Record<string, string> = {
 		dam_seepage_lost: 'a formula column when part of the seepage is lost',
 		dam_release: 'a formula column on a dam with a release rule',
+		groundwater_used: 'a formula column on a farm with boreholes',
+		groundwater_to_dam: 'a formula column on a farm with a borehole that pumps into the dam',
+		baseflow_depletion: 'a formula column on a farm with boreholes',
+		depletion_deficit: 'a formula column on a farm with boreholes',
+		depletion_store: 'a formula column on a farm with boreholes',
+		river_abstraction: 'a formula column on a farm with a supply rule that pumps from the river',
 		allocation_demand_factor: 'read into the demand factor input'
 	};
 	// Diagnostics beside the balance, or already inside an input column (runoff I, transfer J).
@@ -229,10 +419,6 @@ describe('farmAuditPlan + evaluateAudit', () => {
 	};
 	// Written only beside a series or model feature that already refuses the farm.
 	const WITH_REFUSED: Record<string, string> = {
-		groundwater_to_dam: 'groundwater_used',
-		baseflow_depletion: 'groundwater_used',
-		depletion_deficit: 'groundwater_used',
-		depletion_store: 'groundwater_used',
 		offtake_used: 'offtake_in',
 		offtake_to_dam: 'offtake_in',
 		passed_for_senior: 'senior_requirement',
@@ -275,7 +461,7 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		}
 		expect([...unclassified]).toEqual([]);
 		// The random networks reach the refusing features, so the lists above are exercised.
-		for (const k of ['groundwater_used', 'offtake_in', 'senior_requirement', 'object_demand@', 'dam_seepage_lost', 'dam_release']) expect(seen, k).toContain(k);
+		for (const k of ['groundwater_used', 'offtake_in', 'senior_requirement', 'object_demand@', 'dam_seepage_lost', 'dam_release', 'river_abstraction']) expect(seen, k).toContain(k);
 	});
 
 	it('plans the same days under a skewed TZ (a demand factor from the 1st of a month)', () => {
@@ -468,6 +654,141 @@ describe('farmAuditPlan: a dam release rule', () => {
 	});
 });
 
+// Boreholes (docs/model.md §2.7d): a working column per borehole in the supply order, the annual cap from 1 October,
+// the stream depletion store, and G, P and U with them.
+describe('farmAuditPlan: boreholes', () => {
+	const seriesOf = (out: ModelOutput, id: string, key: string) => Array.from(out.series.find((s) => s.nodeId === id && s.key === key)!.values as ArrayLike<number>);
+	const total = (xs: ArrayLike<number>) => Array.from(xs).reduce((a, b) => a + b, 0);
+	const planOf = (input: ModelInput, out: ModelOutput, id: string) => {
+		const r = farmAuditPlan(auditRun(input, out, id), id);
+		if (!('plan' in r)) throw new Error(`unsupported: ${r.unsupported.join(', ')}`);
+		return r.plan;
+	};
+	const bh = (id: string, over: Partial<Borehole>): Borehole => ({ id, nodeId: 'low', name: `Borehole ${id.toUpperCase()}`, capacityM3Day: 100, annualCapM3: null, mode: 'supplemental', emergencyBelowPct: 0.5, target: 'direct', depletionFactor: 0, ...over });
+	/**
+	 * The hand-built pair with four boreholes on the lower farm: one of each mode, one into the dam. Its dam gets
+	 * little of the river, so it runs down and every borehole has days to pump on.
+	 */
+	const withBoreholes = (over: Partial<NetworkNode> = {}): ModelInput => {
+		const input = handBuilt();
+		Object.assign(input.model.nodes.find((n) => n.id === 'low')!, { streamDepletionLagDays: 10, pctUpstreamToDam: 0, pctRunoffToDam: 0.05, divertCapacityM3Day: 0 }, over);
+		input.model.boreholes = [bh('a', { mode: 'primary', annualCapM3: 8_000, depletionFactor: 0.3 }), bh('b', { target: 'dam', capacityM3Day: 300 }), bh('c', { mode: 'emergency', capacityM3Day: 200, depletionFactor: 0.4 }), bh('d', { capacityM3Day: 150, depletionFactor: 0.2 })];
+		return input;
+	};
+
+	it('reproduces four boreholes in the supply order, an annual cap from 1 October and the stream depletion store', () => {
+		const input = withBoreholes();
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const plan = planOf(input, out, 'low');
+		const keys = plan.columns.map((c) => c.key);
+		// The supply order: the primary unit, the unit into the dam, the dam, then supplemental and emergency units.
+		const order = ['borehole_1_pumped', 'borehole_1_year', 'dam_demand', 'borehole_2_pumped', 'groundwater_to_dam', 'dam_supplied', 'borehole_4_pumped', 'borehole_3_pumped', 'groundwater_used', 'supplied', 'interim_storage'];
+		expect(keys.filter((k) => order.includes(k))).toEqual(order);
+		expect(keys).toContain('water_year_start');
+		for (const k of ['borehole_1_pumped', 'borehole_1_year', 'dam_demand', 'dam_supplied', 'outflow_before_depletion', 'depletion_due']) expect(plan.columns.find((c) => c.key === k)!.model, k).toBeUndefined();
+		expect(Object.fromEntries(['GW', 'GWd', 'Sd', 'Dep', 'Dd'].map((l) => [l, plan.columns.find((c) => c.letter === l)?.key]))).toEqual({ GW: 'groundwater_used', GWd: 'groundwater_to_dam', Sd: 'depletion_store', Dep: 'baseflow_depletion', Dd: 'depletion_deficit' });
+		expect(plan.params.find((p) => p.id === 'borehole_1_annual')?.value).toBe(8_000);
+		expect(plan.params.find((p) => p.id === 'borehole_3_trigger')?.value).toBe(0.5 * 60_000);
+		expect(plan.params.find((p) => p.id === 'depletion_release')?.value).toBeCloseTo(1 - Math.exp(-1 / 10), 12);
+		const { values } = evaluateAudit(plan);
+		// Every unit pumps on some days; the primary one reaches its annual cap and starts again on 1 October.
+		for (const k of [1, 2, 3, 4]) expect(total(values.get(`borehole_${k}_pumped`)!), `borehole ${k}`).toBeGreaterThan(0);
+		const year = values.get('borehole_1_year')!;
+		const starts = plan.columns.find((c) => c.key === 'water_year_start')!.values!;
+		expect(starts.reduce((a, b) => a! + b!, 0)).toBe(3);
+		expect(Math.max(...year)).toBeCloseTo(8_000, 6);
+		for (let t = 1; t < out.days; t++) if (starts[t] === 1) expect(year[t]).toBeLessThan(year[t - 1]!);
+		expect(year.filter((v, t) => v >= 8_000 - 1e-6 && values.get('borehole_1_pumped')![t] === 0).length).toBeGreaterThan(0);
+		// The emergency unit pumps only while the dam started the day below its level.
+		const q = seriesOf(out, 'low', 'dam_storage');
+		const c = values.get('borehole_3_pumped')!;
+		for (let t = 1; t < out.days; t++) if (c[t]! > 0) expect(q[t - 1]).toBeLessThan(0.5 * 60_000);
+		// The run's own columns: pumped to the crop and into the dam, and the river paying for it over the lag.
+		expect(total(seriesOf(out, 'low', 'groundwater_used'))).toBeGreaterThan(0);
+		expect(total(seriesOf(out, 'low', 'groundwater_to_dam'))).toBeGreaterThan(0);
+		expect(total(seriesOf(out, 'low', 'baseflow_depletion'))).toBeGreaterThan(0);
+		expect(Math.max(...seriesOf(out, 'low', 'depletion_store'))).toBeGreaterThan(0);
+		const { largestDifference } = evaluateAudit(plan);
+		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
+	});
+
+	it('reproduces boreholes beside a river pump under each supply rule, and beside a release rule', () => {
+		const cases: [string, Partial<NetworkNode>][] = [
+			['river first', { supplyRule: 'riverFirst', pumpCapacityM3Day: 120 }],
+			['trigger', { supplyRule: 'trigger', pumpCapacityM3Day: 120, supplyTriggerPct: 0.5, supplyStopPct: 0.8, damInitialPct: 0.1, pctUpstreamToDam: 0, pctRunoffToDam: 0.05, divertCapacityM3Day: 0 }],
+			['run of river', { supplyRule: 'runOfRiver', pumpCapacityM3Day: 120, damCapacityM3: 0, damAreaFullM2: null }],
+			['a fixed release', { damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(60), pctRunoffToDam: 0.5 }],
+			['river first beside a fixed release', { supplyRule: 'riverFirst', pumpCapacityM3Day: 120, damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(60), pctRunoffToDam: 0.5 }],
+			['river first beside pass inflow', { supplyRule: 'riverFirst', pumpCapacityM3Day: 120, damReleaseRule: 'passInflow', damReleaseM3Day: Array(12).fill(80) }]
+		];
+		for (const [name, over] of cases) {
+			const input = withBoreholes(over);
+			const out = runModel(input);
+			expect(disagreement(input, out, 'low'), name).toBeNull();
+			expect(total(seriesOf(out, 'low', 'groundwater_used')), name).toBeGreaterThan(0);
+			if (over.supplyRule) expect(total(seriesOf(out, 'low', 'river_abstraction')), name).toBeGreaterThan(0);
+			if (over.damReleaseRule === 'fixed') expect(total(seriesOf(out, 'low', 'dam_release')), name).toBeGreaterThan(0);
+			// Without a dam nothing pumps into one, and an emergency unit runs as supplemental.
+			expect(planOf(input, out, 'low').columns.some((c) => c.key === 'groundwater_to_dam'), name).toBe(over.damCapacityM3 !== 0);
+		}
+	});
+
+	it('reproduces the unit’s combined boreholes under each rule, the river paying at once without a lag', () => {
+		for (const rule of ['supplemental', 'primary', 'drought'] as const) {
+			const input = handBuilt();
+			Object.assign(input.model.nodes.find((n) => n.id === 'up')!, { boreholeCapacityM3Day: 250, boreholeRule: rule, boreholeTriggerPct: 0.6, streamDepletionFrac: 1, streamDepletionLagDays: 0, pctRunoffToDam: 0.02, damInitialPct: 0.2 });
+			const out = runModel(input);
+			expect(disagreement(input, out, 'up'), rule).toBeNull();
+			expect(disagreement(input, out, 'low'), rule).toBeNull();
+			const plan = planOf(input, out, 'up');
+			expect(plan.params.find((p) => p.id === 'depletion_release')?.value).toBe(1);
+			expect(plan.columns.map((c) => c.key)).not.toContain('water_year_start');
+			expect(total(seriesOf(out, 'up', 'groundwater_used')), rule).toBeGreaterThan(0);
+			expect(total(seriesOf(out, 'up', 'baseflow_depletion')), rule).toBeGreaterThan(0);
+		}
+	});
+
+	it('writes a borehole in Excel as the documented MIN, and refuses a run whose groundwater columns are missing', () => {
+		const input = withBoreholes();
+		const out = runModel(input);
+		const plan = planOf(input, out, 'low');
+		const text = (key: string) =>
+			auditFormula(
+				plan.columns.find((c) => c.key === key)!.expr!,
+				(col, prev) => `${col}${prev ? '[t-1]' : ''}`,
+				(id) => `$${id}`
+			);
+		const avail = 'dam_storage[t-1]+rain_on_dam-dam_evaporation-dam_seepage+runoff_to_dam+diverted_to_dam+upstream_to_dam+transfer';
+		expect(text('borehole_1_pumped')).toBe('MAX(0,MIN(MAX(0,MIN($borehole_1_capacity,$borehole_1_annual-IF(0<water_year_start,0,borehole_1_year[t-1]))),demand))');
+		expect(text('borehole_1_year')).toBe('IF(0<water_year_start,0,borehole_1_year[t-1])+borehole_1_pumped');
+		expect(text('dam_demand')).toBe('demand-borehole_1_pumped');
+		expect(text('borehole_2_pumped')).toBe(`MAX(0,MIN($borehole_2_capacity,dam_demand-(${avail}-$dead),$capacity-(${avail})))`);
+		expect(text('dam_supplied')).toBe(`MIN(MAX(${avail}+groundwater_to_dam-$dead,0),demand-borehole_1_pumped)`);
+		expect(text('borehole_4_pumped')).toBe('MAX(0,MIN($borehole_4_capacity,demand-dam_supplied-borehole_1_pumped))');
+		expect(text('borehole_3_pumped')).toBe('IF(dam_storage[t-1]<$borehole_3_trigger,MAX(0,MIN($borehole_3_capacity,demand-dam_supplied-(borehole_1_pumped+borehole_4_pumped))),0)');
+		expect(text('groundwater_used')).toBe('borehole_1_pumped+borehole_4_pumped+borehole_3_pumped');
+		expect(text('supplied')).toBe('MIN(dam_supplied+groundwater_used,demand)');
+		expect(text('depletion_due')).toBe('$depletion_release*(depletion_store[t-1]+($borehole_1_depletion*borehole_1_pumped+$borehole_4_depletion*borehole_4_pumped+$borehole_3_depletion*borehole_3_pumped))');
+		expect(text('baseflow_depletion')).toBe('MIN(depletion_deficit[t-1]+depletion_due,MAX(outflow_before_depletion,0))');
+		expect(text('outflow')).toBe('outflow_before_depletion-baseflow_depletion');
+		expect(plan.initial).toEqual({ dam_storage: 'initial', depletion_store: 'depletion_store_start', depletion_deficit: 'depletion_deficit_start', borehole_1_year: 'borehole_1_year_start' });
+		for (const k of ['groundwater_used', 'groundwater_to_dam', 'depletion_store']) {
+			const legacy = auditRun(input, out, 'low');
+			legacy.farm = new Map([...legacy.farm].filter(([key]) => key !== k));
+			expect(farmAuditPlan(legacy, 'low'), k).toEqual({ unsupported: [`no ${k} column (a run saved by an older engine)`] });
+		}
+		// The other way round (a groundwater column, no borehole in the model) is refused too.
+		const plain = handBuilt();
+		const mixed = auditRun(plain, runModel(plain), 'low');
+		mixed.farm = new Map([...mixed.farm, ['groundwater_used', new Float64Array(out.days)]]);
+		expect(farmAuditPlan(mixed, 'low')).toEqual({ unsupported: ['a groundwater_used column without a borehole that pumps in the run’s model'] });
+		// A feature still refused beside boreholes names that feature only.
+		const hands = withBoreholes({ handsOffEwr: true });
+		expect(farmAuditPlan(auditRun(hands, runModel(hands), 'low'), 'low')).toEqual({ unsupported: ['a hands-off flow'] });
+	});
+});
+
 describe('auditFormula', () => {
 	const ref = (col: string, prev: boolean) => `${col}${prev ? '_1' : '_0'}`;
 	const param = (id: string) => `Parameters!$B$${id}`;
@@ -481,6 +802,11 @@ describe('auditFormula', () => {
 		expect(text({ op: '/', a: { op: '*', a: { col: 'a' }, b: { col: 'b', prev: true } }, b: 1000 })).toBe('a_0*b_1/1000');
 		expect(text({ op: '^', a: { op: '^', a: 2, b: 3 }, b: 2 })).toBe('(2^3)^2');
 		expect(text({ fn: 'MIN', args: [{ fn: 'MAX', args: [{ col: 'a' }, 0] }, -2.5] })).toBe('MIN(MAX(a_0,0),(-2.5))');
+	});
+
+	it('writes a choice on a < b as IF, its sides and branches in the tree order', () => {
+		expect(text({ less: [0, { col: 'on', prev: true }], then: { less: [{ col: 'q', prev: true }, { param: '4' }], then: 1, else: 0 }, else: 0 })).toBe('IF(0<on_1,IF(q_1<Parameters!$B$4,1,0),0)');
+		expect(text({ op: '*', a: { less: [{ op: '-', a: { col: 'a' }, b: 1 }, { col: 'b' }], then: { op: '+', a: { col: 'a' }, b: 1 }, else: 0 }, b: 2 })).toBe('IF(a_0-1<b_0,a_0+1,0)*2');
 	});
 
 	it('writes numbers Excel reads back exactly and refuses non-finite ones', () => {

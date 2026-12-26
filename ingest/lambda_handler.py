@@ -46,7 +46,7 @@ one of our processes asks CHC at a time. Held by the other side, a backfill
 month raises lease.HostBusy (the state machine retries it). A daily run,
 which has no retry but tomorrow's, waits for it (lease.hold_host_waiting):
 it reserves the next turn (ingest-state/hosts/chc/reserved.json) and looks
-again every 15 s until DAILY_RUN_WORK_S before its deadline, so it outlasts
+again every 15 s, the last time DAILY_RUN_WORK_S before its deadline, so it outlasts
 one per-feed fetch and the next fetch yields the freed slot to it. Still
 held then, or held by a backfill execution (hours), it ends quietly with
 `busy` in its answer, as for a held product lease.
@@ -104,21 +104,40 @@ REGION_CELLS = chirps_final.REGION_CELLS
 
 PRODUCTS = ("rnl", "sat")
 
+#: A daily run's first request after it waited for CHC's slot is the listing,
+#: which can hang for the client's whole timeout: the client starts it only
+#: with that plus polite.MIN_FINISH_S left (120 + 30 = 150 s; polite.py, "The
+#: time bound").
+LISTING_TIMEOUT_S = 120.0
+LISTING_FLOOR_S = polite.least_reserve(LISTING_TIMEOUT_S)
+#: What runs between the wait's last look and that request: taking the slot
+#: (three or four S3 round trips), the product's lease (two), the state read
+#: (one). Tens of milliseconds each in the bucket's own region; 10 s is that
+#: many times over. Nothing else needs covering: the wait's last look is timed
+#: to land at DAILY_RUN_WORK_S left (lease.hold_host_waiting cuts its last
+#: pause short), so the 15 s between looks costs nothing here.
+SLOT_TAKE_S = 10.0
 #: The time a daily run keeps for its own work: it stops waiting for CHC's
-#: slot this long before its deadline (lease.hold_host_waiting). Most days the
-#: work is one conditional request for the listing (a 304) and a state write,
-#: seconds; 120 s leaves room for S3's round trips. The rest of Lambda's 900 s
-#: (infra/ingest.tf ingest_timeout_s) is spent waiting, ~760 s, which outlasts
-#: one per-feed CHIRPS fetch (524, 660 and 707 s back to back on 2026-11-01;
+#: slot this long before its deadline (lease.hold_host_waiting). 160 s: the
+#: listing request's floor and SLOT_TAKE_S, the least that lets the first
+#: request after the wait start (test_time_bounds.py, test_lambda_handler.py
+#: DailyRunWaits). The work after the listing needs no more: most days it is a
+#: 304; on the one day a month with a file, a download starts only with
+#: chirps_final.DOWNLOAD_RESERVE_S (360 s) left, and a run that gets the slot
+#: later than that still reads the listing and ends with the month `pending`,
+#: the saved listing validators cleared, so the next day's run reads it again
+#: and fetches (run_monthly): a day's delay at most. The rest of Lambda's
+#: 900 s (infra/ingest.tf ingest_timeout_s) is spent waiting: the last look is
+#: 740 s into the invocation, 33 s past the longest per-feed CHIRPS fetch seen
+#: (524, 660 and 707 s back to back on 2026-11-01;
 #: backend/src/feeds/hostSlot.ts HOST_SLOT_PASS_WORK_MS says the same for the
 #: fetcher's passes), and the reservation keeps the next fetch from taking the
-#: freed slot first. A run that gets the slot with less than
-#: chirps_final.DOWNLOAD_RESERVE_S left still reads the listing and leaves a
-#: new month pending for the next day's run (run_monthly), a day's delay at
-#: most on the one day a month that has a file to fetch. A fetch that took
-#: the slot just before the run started (up to ~885 s) can still outlast the
-#: wait: that day's run is then busy and the next one catches up.
-DAILY_RUN_WORK_S = 120.0
+#: freed slot first. A fetch that took the slot just before the run started
+#: (up to ~885 s) can still outlast the wait: that day's run is then busy and
+#: the next one catches up. Should taking the slot run over SLOT_TAKE_S, the
+#: run doesn't ask for the listing only to be refused by the client as an
+#: error: it ends as it does when it gives up the wait (`busy`).
+DAILY_RUN_WORK_S = LISTING_FLOOR_S + SLOT_TAKE_S
 MODES = ("monthly", "backfill")
 _MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 
@@ -263,7 +282,7 @@ def handler(event, context=None, s3_client=None, opener=None, metrics=None, cloc
             # fits in this invocation; past that it raises TruncatedDownload,
             # which the backfill state machine retries (ingest_backfill.tf).
             truncated_backoff=chirps_final.DOWNLOAD_INTERVAL_S if live else 0.0,
-            may_retry=budget.allows,
+            budget=budget,
             **client_kw,
             **({"sleep": sleep} if sleep else {}),
             **({"clock": clock} if clock else {}),
@@ -298,6 +317,10 @@ def handler(event, context=None, s3_client=None, opener=None, metrics=None, cloc
         else:
             slot = lease.hold_host(mirror, "chc", run.budget.remaining_s(), holder=f"ingest:{product}:{ev['mode']}")
         with slot:
+            if ev["mode"] == "monthly" and not run.budget.fits(run.client.timeout):
+                # The turn came (or the invocation started) too late for even
+                # the listing request: nothing was asked, as when the wait is given up.
+                raise lease.HostBusy(f"the chc request slot came with {run.budget.remaining_s():.0f} s left, under the {polite.least_reserve(run.client.timeout):.0f} s the listing request needs")
             if ev["mode"] == "monthly":
                 out = chirps_final.run_monthly(mirror, product, run)
             else:

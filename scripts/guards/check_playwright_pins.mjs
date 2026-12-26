@@ -43,7 +43,12 @@
 // Ubuntu archive snapshot (`--snapshot <YYYYMMDDTHHMMSSZ>` or an
 // APT_SNAPSHOT build arg holding one) and names each package at an exact
 // `pkg=version`. Dependabot's docker entry (.github/dependabot.yml) moves the
-// tag and digest; the apt pins move by hand with the snapshot.
+// tag and digest; the apt pins move by hand with the snapshot. `FROM scratch`
+// needs no digest. The prebuilt deps image a build may use in the deps
+// stage's place (issue #987) is pinned in backend/renderer-deps/image.json:
+// this repo's GHCR package by sha256 digest with the hash of its inputs, or
+// unset, and the Dockerfile's deps-export stage carries every path the final
+// stage copies (renderer_deps_image.mjs: pinFileProblems, exportStageProblems).
 //
 // And the bulk ingest job's image (ingestImageProblems, issue #604 D11):
 // ingest/Dockerfile's FROM is AWS's Lambda Python base, arm64 tag, pinned by
@@ -75,6 +80,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PIN_FILE as DEPS_PIN_FILE, exportStageProblems, pinFileProblems } from './renderer_deps_image.mjs';
 import { PINS_FILE, POSTINSTALL, SHA512, pinShapeProblems, readPinsFile } from './tarball_pins.mjs';
 
 const EXACT = /^\d+\.\d+\.\d+$/;
@@ -140,7 +146,9 @@ export function imageProblems(dockerfile, file = 'backend/renderer.Dockerfile') 
 	for (const ins of instructions(dockerfile)) {
 		const arg = ins.text.match(/^ARG\s+(\w+)=(\S+)$/i);
 		if (arg) args.set(arg[1], arg[2]);
-		if (/^FROM\s/i.test(ins.text) && !/@sha256:[0-9a-f]{64}(\s|$)/.test(ins.text)) {
+		// `FROM scratch` is the empty image: nothing to pin (the renderer's
+		// deps-export stage, scripts/guards/renderer_deps_image.mjs).
+		if (/^FROM\s/i.test(ins.text) && !/^FROM\s+scratch(\s|$)/i.test(ins.text) && !/@sha256:[0-9a-f]{64}(\s|$)/.test(ins.text)) {
 			problems.push(`${where(ins)}: FROM without an @sha256 digest (keep the tag beside it: image:tag@sha256:…)`);
 		}
 		if (!/^RUN\s/i.test(ins.text)) continue;
@@ -375,6 +383,7 @@ function main() {
 	const problems = pinProblems(pins);
 	const image = imageProblems(readFileSync(join(root, 'backend/renderer.Dockerfile'), 'utf8'));
 	if (problems.length) console.error(`::error::Playwright pins:\n${problems.join('\n')}`);
+	image.push(...exportStageProblems(readFileSync(join(root, 'backend/renderer.Dockerfile'), 'utf8')), ...pinFileProblems(readFileSync(join(root, DEPS_PIN_FILE), 'utf8')));
 	if (image.length) console.error(`::error::Renderer image pins:\n${image.join('\n')}`);
 	const ingest = ingestImageProblems(readFileSync(join(root, 'ingest/Dockerfile'), 'utf8'));
 	if (ingest.length) console.error(`::error::Ingest image pins:\n${ingest.join('\n')}`);
@@ -389,7 +398,7 @@ function main() {
 	if (tarballs.length) console.error(`::error::Lockfile tarball pins:\n${tarballs.join('\n')}`);
 	if (problems.length || image.length || ingest.length || scripts.length || compose.length || tarballs.length) process.exit(1);
 	console.log(
-		`Playwright pins agree: ${pins[0].version} in ${pins.length} places. Renderer image: base by digest, apt packages by version and snapshot. Ingest image: arm64 Lambda base by digest, pip by hash. Operator script images and docker-compose.yml's: by digest. URL tarballs in pnpm-lock.yaml: by the integrity ${PINS_FILE} pins, their installed files checked on every install.`
+		`Playwright pins agree: ${pins[0].version} in ${pins.length} places. Renderer image: base by digest, apt packages by version and snapshot, the prebuilt deps image (${DEPS_PIN_FILE}) by digest or unset. Ingest image: arm64 Lambda base by digest, pip by hash. Operator script images and docker-compose.yml's: by digest. URL tarballs in pnpm-lock.yaml: by the integrity ${PINS_FILE} pins, their installed files checked on every install.`
 	);
 }
 

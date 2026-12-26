@@ -106,7 +106,14 @@ sides share.
   the line to put back) or isn't the pinned one, and a `packageManager` below
   the fixed pnpm; the root `postinstall` (`scripts/guards/tarball_pins.mjs`)
   hashes the installed files on every `pnpm install`, CI's included, and
-  fails the install when they differ. Dependabot can't see a URL dependency,
+  fails the install when they differ. It finds them through each workspace's
+  link and through pnpm's virtual store (`node_modules/.pnpm`), so a URL
+  tarball only another package depends on is checked too. An install that
+  leaves the package out (`pnpm install --prod`, `--filter` on a workspace
+  that doesn't use it) passes with one line saying it is not installed; a
+  dangling link, an empty store directory, or a package pnpm recorded as
+  installed that isn't on disk fails with what to run (`pnpm install
+  --frozen-lockfile` again, then without the `node_modules` directories). Dependabot can't see a URL dependency,
   so bump it by hand: the new URL in `frontend/package.json` and
   `e2e/package.json`, a plain `pnpm install` (it fails at the postinstall, on
   the missing pin, after writing the lockfile), `pnpm gen:tarball-pins`, and
@@ -289,12 +296,12 @@ pnpm test:scripts           # guard: root scripts point at real targets
 pnpm check:infra            # Terraform fmt + validate + plan-only tests (mocked providers, no AWS creds; runs in a private copy of infra/, so parallel runs are safe)
 pnpm gen:feed-credential-key # print a new X25519 pair for station API feeds; the operator runs it, never an agent (public half → prod.tfvars.sops, private → sops; deployment.md § Station API feeds)
 
-pnpm check:workflows        # workflow guard (SHA pins, OIDC-only, production gating incl. every id-token grant, a release preflight before every production-gated job, no PR-head checkout under pull_request_target, a draft skip only with ready_for_review, CI-gate fan-in, no auto-merge for actions, docker or backend/renderer-deps, no pnpm `version:` beside packageManager) + actionlint if installed (CI installs the release pinned in scripts/ci/actionlint.pin)
+pnpm check:workflows        # workflow guard (SHA pins, OIDC-only, production gating incl. every id-token grant, a release preflight before every production-gated job, no PR-head checkout under pull_request_target, a draft skip only with ready_for_review, full history for every job that reads it, CI-gate fan-in, no auto-merge for actions, docker or backend/renderer-deps, no pnpm `version:` beside packageManager) + actionlint if installed (CI installs the release pinned in scripts/ci/actionlint.pin)
 pnpm check:env              # committed env files point only at the local stack
 pnpm check:claude           # the Claude agents, commands and skills cite only real paths and no template placeholders
 pnpm check:bundle           # frontend gzip budget (after build:frontend); ceilings in scripts/guards/check_web_bundle_budget.mjs
 pnpm gen:bundle-budget <slug> <kb> "<why>"  # raise the total ceiling: one new entry file in scripts/guards/bundle-budget/ (never edit BUDGET.totalCodeKb)
-pnpm check:compliance       # advisory: privacy-doc drift vs origin/main
+pnpm check:compliance       # advisory: privacy-doc drift vs origin/main (exits 2 when it can't find that base; testing.md § Git history in CI)
 pnpm check:terms            # no client-identifying term in any tracked file (needs the terms list in ../infra-secrets; else a no-op)
 pnpm check:migrations       # every migration this branch adds sorts after origin/main's highest (git fetch first; data-model.md § Migrations)
 pnpm check:pins             # the Playwright pins agree (backend, e2e, the renderer image's tag and npm lock), and the renderer image's base digest and apt versions + snapshot are pinned, the ingest image's arm64 Lambda base by digest and its pip install by hash, bin/tiles-dev.sh's GDAL image and docker-compose.yml's images (Postgres, Mailpit, MinIO) by digest, and every URL tarball in pnpm-lock.yaml (SheetJS) carries the integrity scripts/guards/tarball-pins.json pins (a missing one fails with the line to put back), with packageManager on a pnpm that keeps it (>= 10.34.10) and the root postinstall, which checks the installed files against the pin, still wired (when Dependabot drops it, the failure prints the line to put back); bump them together as backend/renderer.Dockerfile's header says; and CI's actionlint, a release tarball by exact version and SHA-256 (scripts/ci/actionlint.pin; Dependabot can't see it, so bump both lines by hand: deployment.md § The actionlint pin)
@@ -303,6 +310,7 @@ pnpm check:apt-snapshot     # how old the renderer image's apt snapshot (APT_SNA
                              # check:pins also refuses any workflow `services:` image (serviceImageProblems): one is pulled from its registry on every run, which Docker Hub and ECR Public refused (issues #492, #521); CI starts docker-compose.yml's services through scripts/ci/service-image.sh, so a Dependabot compose bump moves CI with it
 pnpm gen:tarball-pins       # rewrite scripts/guards/tarball-pins.json from this install, after bumping a URL tarball (SheetJS) by hand and a plain pnpm install; compare the new integrity with a second source first
 pnpm gen:renderer-apt [<id>] # move APT_SNAPSHOT (default today) and rewrite the pinned apt versions from it (docker); on every Dependabot docker PR
+node scripts/guards/renderer_deps_image.mjs inputs | build-arg | pin <sha256:…>   # the renderer image's prebuilt deps image (issue #987): the inputs hash, the buildx argument a build uses while backend/renderer-deps/image.json pins it, and writing that pin after .github/workflows/renderer-deps.yml published it from main (check:pins guards the pin; deployment.md § Reports)
 pnpm test:guards            # node:test suites for scripts/guards, scripts/git-hooks, scripts/release, scripts/ingest, scripts/ci and infra/scripts
 pnpm test:verify            # independent cross-check: a Python model from the docs vs runModel (examples, probes, random networks) + mutation self-test (verify/README.md; ~11 min on VERIFY_WORKERS=4, the default cap)
 pnpm test:ingest            # the bulk ingest job's unittest suite (ingest/, Python 3.14; seconds)
@@ -398,7 +406,7 @@ Deploying (only when the client is ready for it) is covered in
 - `docs/model.md`: the water-balance model, formulas, workbook quirks, glossary
 - `docs/engine-audit.md`: where and why the engine departs from the workbook (finding IDs); `docs/engine-review.md`: the earlier faithfulness review
 - `docs/spikes/`: one-off spikes that settle a plan's assumptions before it is built (`604-round0.md`: CHC's NetCDF vs its TIFFs, dynamical.org, zarrita, issue #604)
-- `docs/upstream/`: bug reports drafted for upstream projects (the V8 Maglev OSR miscompile behind engine-audit.md V1, issue #232)
+- `docs/upstream/`: bug reports drafted for upstream projects (the V8 Maglev OSR miscompile behind engine-audit.md V1, issue #232; `v8-maglev-deopt-heapnumber.md` is not a report but the already-fixed V8 bug that V2 likely is, its reproductions and the Node version it takes, issue #973)
 - `docs/legal/disclaimer-review.md`: the report disclaimer, sign-off statement and farmer liability lines, quoted for the client's legal review (issue #47)
 - `docs/legal/operator-agreement.md` (POPIA s20–21 template for each client) and `docs/legal/incident-procedure.md` (personal-information breach: who decides, timelines, the Regulator's report); `docs/legal/known-defect-procedure.md` (a confirmed engine bug: the errata row, the runs' May be affected flag, the owners' email); `docs/legal/information-officer.md` (registering with the Information Regulator); `docs/legal/map-data-licences.md` (the Terms against the map data's licences, and the map credits; for counsel); `docs/legal/dws-evaporation-request.md` (the draft asking DWS to extend the flow permission to pan evaporation, #646 items 6–7); `docs/legal/billing-terms-draft.md` (proposed Terms §8, the privacy notice's billing parts, the checkout disclosures and consent tick, and the `LEGAL_VERSION` bump, for counsel; not live, #641 Phase 4); `docs/legal-status.md` tracks what is open
 - `docs/calibration-research.md`: literature and South African practice review of calibration, recession, data uncertainty and EWR reporting, with prioritised recommendations (CR-1 … CR-34)

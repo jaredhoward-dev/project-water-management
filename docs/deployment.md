@@ -793,7 +793,11 @@ scorecard.dev and may run no `run:` step), and a workflow triggered by
 `pull_request_target` may never check out or fetch the PR's head (rule
 `prt-head`: `ref:`/`repository:` from `github.event.pull_request.head.*`,
 `github.head_ref` or `refs/pull/*`, `gh pr checkout`, or the head passed
-through an env var), since that trigger runs with this repo's token.
+through an env var), since that trigger runs with this repo's token. A job that
+reads git history (a walk, a diff against another commit, or one of the
+scripts that do) checks out with `fetch-depth: 0` and runs no depth-limited
+`git fetch` (rule `history`; [testing.md § Git history in
+CI](./testing.md#git-history-in-ci) has the inventory and the reason).
 
 ### What runs on every push to `main` and every pull request
 
@@ -807,7 +811,7 @@ push run on `main` checks the merged result. Dependabot's PRs get the same run.
 | `ci.yml` `db-test` | `pnpm test:backend:db` against a Postgres 17 service container |
 | `ci.yml` `e2e-build`, `e2e`, `e2e-report` | Playwright (Chromium) in 14 shards: the site is built once and shared, each shard runs its time-balanced `--test-list` (from `e2e/shard-timings.json`) against its own Postgres, and the shards' blob reports merge into one HTML `playwright-report`, where the report job also checks every test ran on exactly one shard and uploads the `e2e-timings` artifact ([e2e/README.md § CI](../e2e/README.md#ci-14-shards)) |
 | `ci.yml` `workflow-lint` | actionlint (the release pinned in `scripts/ci/actionlint.pin`, [§ The actionlint pin](#the-actionlint-pin)), the workflow guard, the pin guards and the unit tests of every guard (`pnpm test:guards`) |
-| `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
+| `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires; on the prebuilt deps image when `backend/renderer-deps/image.json` pins one for the current inputs, § Reports), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
 | `ci.yml` `env-isolation` | committed env files point only at the local stack (`pnpm check:env`) |
 | `ci.yml` `terraform` → `terraform.yml` | `bin/check-infra.sh` (fmt, validate, plan-only `terraform test` with mocked providers; no AWS credentials) + a Trivy config scan of Terraform and the renderer Dockerfile (advisory: HIGH/CRITICAL findings go to the Security tab, never fail the job; accepted ones in [security.md § Accepted IaC findings](./security.md#accepted-iac-findings)) |
 | `ci.yml` `secret-scan` → `secret-scan.yml` | TruffleHog secret scan; a verified or unknown finding fails it, unverified ones only warn; runs on docs-only diffs too |
@@ -877,6 +881,9 @@ needs no repo setting; data-sources.md § disposable-email-domains),
 `fresh-clone.yml` (weekly `pnpm run setup && pnpm dev` on a
 clean checkout, also on PRs that touch setup; testing.md § Fresh clone), and
 weekly runs of `security.yml` and `scorecard.yml`.
+On `main` only, when the renderer image's deps stage changes:
+`renderer-deps.yml` publishes that stage's output to GHCR for builds to read
+by digest (§ Reports, the prebuilt deps image).
 Also present: `claude.yml` (Claude Code on issue and PR comments, for the
 operator only; the model may edit files and read git and GitHub, but runs no
 `pnpm` command, so it can't execute code it wrote, and its checkout keeps no
@@ -2328,8 +2335,10 @@ runs, 02:00Z and 02:20Z, found the slot held by per-feed fetches and copied
 nothing). A daily run that finds the slot held by anyone but a backfill
 execution reserves the next turn (`reserved.json`, holder
 `ingest:rnl:monthly` or `ingest:sat:monthly`, renewed every 15 s), never
-over another waiter's live reservation, and waits until 120 s before its
-deadline (`DAILY_RUN_WORK_S`, about 12½ minutes of its 15); the next
+over another waiter's live reservation, and waits until 160 s before its
+deadline (`DAILY_RUN_WORK_S`: the listing request's 150 s and 10 s to take
+the slot; its last look is 740 s into the run, 33 s past the longest
+per-feed fetch seen, 707 s); the next
 per-feed fetch then defers (`reserved: true`) and the run takes the freed
 slot within 15 s. Its log says `waiting for it` and `took the chc request
 slot after waiting N s`, or `gave up after waiting N s` (`busy` in its
@@ -4056,6 +4065,134 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
   opens one issue (updated, never duplicated) once it is over 90 days old,
   with this procedure in the body, and closes it once a newer snapshot lands
   on `main`. `pnpm check:apt-snapshot` prints the age locally.
+- **The prebuilt deps image (issue #987).** The Dockerfile's `deps` stage
+  exists to produce three packages (the runtime client with the addon it
+  compiles, its invoke store and playwright-core). Building it needs
+  snapshot.ubuntu.com for the index and for every `.deb` the live archive
+  has dropped, and that server answers 500/502/503 for long stretches: on
+  2026-12-03 it failed `main`'s CI and then blocked the `backend@0.30.0`
+  release, and on 2026-12-10 it failed one PR's renderer-image job four
+  times, each for an image whose inputs had not changed. So the stage's
+  output is published once per set of inputs and read by digest after that:
+  - **What is published.** The Dockerfile's `deps-export` target: a
+    `FROM scratch` image holding only those three packages, at the paths
+    the final stage copies them from (a few MB, not the ~3.5 GB base).
+    `.github/workflows/renderer-deps.yml` builds it on `main` when an input
+    changes and pushes it to this repository's GHCR package
+    (`ghcr.io/jaredhoward-dev/project-water-management/renderer-deps`) as
+    `in-<inputs hash>`. The inputs are the Dockerfile from its first `FROM`
+    to the final stage's `FROM` (comments aside) and `renderer-deps/`'s
+    `package.json` and lockfile; `node scripts/guards/renderer_deps_image.mjs
+    inputs` prints the hash.
+  - **The pin.** `backend/renderer-deps/image.json` holds the image, the
+    inputs hash it was built from and its `sha256` digest (or `null` for
+    both: no image pinned). Every build asks `renderer_deps_image.mjs
+    build-arg`: when the pin's hash equals the current inputs', it gets
+    `--build-context=deps=docker-image://<image>@<digest>`, which stands in
+    for the `deps` stage, so the build runs no `apt-get` and no `npm ci`
+    and needs neither snapshot.ubuntu.com nor the npm registry. When the
+    pin is unset or behind, the build runs the `deps` stage itself, exactly
+    as before, and says so (a warning in Actions). That is CI's
+    `renderer-image` job, the release's build job and `pnpm
+    check:renderer-image` alike, so the smoke test always runs on the image
+    the same inputs would give a release.
+  - **Moving it.** A PR that changes an input (Dependabot's `docker` PR,
+    `pnpm gen:renderer-apt`, a `renderer-deps` lockfile change) builds the
+    stage from source in CI, which is the one time that has to work against
+    the snapshot. After it merges, `renderer-deps.yml` publishes the image
+    for the new inputs and opens the `renderer-deps-pin` issue (below) with
+    the command; run it on a branch and open a PR:
+
+    ```bash
+    node scripts/guards/renderer_deps_image.mjs pin sha256:<digest from the issue>
+    pnpm check:pins
+    ```
+
+    That PR's `renderer-image` job builds on the pinned image and
+    smoke-tests the result. A release cut between the two PRs still works:
+    it builds the stage from source, as every release did before. If the
+    publishing run failed because the snapshot was down, run it again from
+    `main` (**Run workflow**); nothing waits on it.
+  - **What prompts for the pin: one `renderer-deps-pin` issue.** Until that
+    second PR lands, builds fall back to the snapshot with only a build
+    warning, so the workflow's `pin-issue` job
+    (`scripts/ci/renderer_deps_pin_issue.mjs`) runs after every publish job
+    on `main`, whatever its result, and compares the pin with the current
+    inputs hash and with the digest the package serves for `in-<hash>`,
+    read without a login as a build reads it. While they differ it keeps
+    one issue with that label: opened, or its title and text replaced and a
+    comment added, never a second one. It says which case holds:
+    - *the pin is behind the inputs*: the old and new hash, the published
+      digest and the two commands above;
+    - *the image was pushed but can't be read without a login* (the package
+      is private): the owner's visibility step, and no command, since a
+      pinned digest that builds can't read fails them;
+    - *nothing is published* (the publish job failed or was cancelled):
+      run the workflow again;
+    - *the tag serves another digest than the pin for the same inputs*:
+      builds are unaffected (they read the pinned digest), but only this
+      workflow should write that tag and it builds nothing while the pin
+      matches, so find the run that pushed it; the issue does not offer the
+      new digest as a command;
+    - *the pin matches but the image can't be read without a login*: builds
+      on the pin fail until it can.
+
+    Once the pin names the current inputs and the package serves its
+    digest, the job closes the issue with a comment (closed, not commented
+    as resolved: an open issue is the one sign that a pin is owed, and the
+    next stale pin opens a fresh one with its own digest). The pin's own
+    PR landing triggers the run that closes it. A failure of the check
+    itself (a malformed pin, `gh` refused) is written to the same issue and
+    fails the job. The job holds `issues: write` and nothing else; the
+    publish job's `packages: write` token never writes issues (the workflow
+    guard's `packages` rule refuses any other write scope beside it). The
+    workflow creates the label on first use. The issue helper
+    (`scripts/ci/tracking_issue.mjs`) is shared with the disposable-domain
+    refresh.
+  - **The first time (the pin is unset).** The issue is titled *Pin the
+    renderer deps image (first time)* and carries three steps, ticked as
+    the runs find them done: (1) the workflow's first run on `main`
+    publishes the image; (2) the owner makes the GHCR package public, once
+    (a new package starts private: the repository's Packages →
+    renderer-deps → Package settings → Change visibility → Public), then
+    runs the workflow again from `main`; (3) a PR pins the digest, with the
+    command shown once step 2 is done. The first run's publish job is red
+    until step 2 (its last step reads the image without a login); the
+    issue, not that failure, says what to do.
+  - **Who can write it.** Only `renderer-deps.yml`, only from `main`: the
+    workflow guard's `packages` rule refuses `packages: write` in any other
+    workflow, any trigger there but `push` and `workflow_dispatch`, and a
+    publish job without `if: github.ref == 'refs/heads/main'`. A PR from a
+    fork or from Dependabot gets a read-only token whatever its workflow
+    asks for. The push uses the run's `GITHUB_TOKEN`: no AWS role and no
+    stored key. And a pushed image reaches no build by being pushed: builds
+    read the digest in the pin, a digest names content, and the pin moves
+    only through a reviewed PR whose reviewer compares it with the digest
+    in the `main` run's summary. `check:pins` holds the pin to this
+    package and a full digest, and holds the `deps-export` stage to
+    carrying every path the final stage copies. What this leaves: someone
+    who can push a branch to this repository can run a changed workflow
+    from it, and so push a tag to the package; they still can't make a
+    build use it without that reviewed pin.
+  - **Why this and not the other two options.** *Promoting CI's
+    smoke-tested image by commit* would have `main`'s CI push the whole
+    image (over 1 GB compressed) to the production ECR repository on every
+    commit, with an AWS role assumable outside the `production` approval,
+    which is the gate the deploy role's trust policy exists for; a release
+    of a commit whose CI run was skipped or re-run would find no image;
+    and PR builds would still rebuild from the snapshot, which is where
+    most of the failures were. *Vendoring the `.deb`s* means carrying and
+    verifying some 60 packages and their signatures ourselves. *A deps
+    base image in ECR* would need AWS credentials in the release's build
+    job, which has none on purpose, and in PR jobs, where forks and
+    Dependabot can have none; ECR Public is rate-limited for anonymous
+    pulls (#521). GHCR is public for a public repository, needs no
+    Terraform, and is served by the host the release already depends on.
+  - **Owner step, once.** A new GHCR package starts private, and builds
+    read it without a login. After `renderer-deps.yml`'s first run pushes
+    it (its last step fails until this is done): the repository's
+    **Packages** → `renderer-deps` → **Package settings** → **Change
+    visibility** → **Public**, then re-run the job, then open the pin PR.
 - **The image**: `deploy-backend.yml`'s build job (no AWS credentials) builds
   it, smoke-tests it as Lambda runs it (`infra/scripts/smoke-renderer-image.sh`:
   a uid with no passwd entry and a read-only filesystem; Chromium prints a PDF
@@ -4886,12 +5023,46 @@ rule](./data-sources.md#the-rule)). Each refresh keeps the original
 download in the reference bucket under `originals/<dataset>/`, named by
 version, so the dataset can be rebuilt without the upstream. A tile
 archive's originals go up with `tiles-upload.ts`; a table dataset's with
-`aws s3 cp <file> s3://<reference_bucket>/originals/<kind>/<version>-<file>
---profile water-management` before its load (their hashes are not yet
-recorded in `reference_load`, only the loaded file's). The last recorded
+`aws s3 cp <file> s3://<reference_bucket>/originals/<kind>/<version>/<file>
+--profile water-management` before its load. The last recorded
 ETag and Last-Modified: the `reference-provenance` check ([§ Read-only
 production checks](#read-only-production-checks)), or the archive's
 `<file>.provenance.json` beside your cached copy.
+
+**Recording a table dataset's originals and version.** Two optional inputs
+of `load-reference.yml` put them on the dataset's `reference_load` row, in
+the columns a tile archive's record fills (migration 248):
+
+- `originals`: the folder that keeps this load's original downloads,
+  `originals/<kind>/` for the load's own kind or up to four folders under
+  it, ending in a slash, at most 200 characters
+  (`originals/rivers/v1.0/`). Letters, digits, dots, dashes and underscores
+  in each name; no `..`, no bucket name or `s3://`, no other kind's folder.
+- `upstream_version`: the upstream's version as you read it, 1 to 100
+  printable ASCII characters on one line (`v1.0`, `2021 v200`).
+
+```bash
+gh workflow run load-reference.yml -f kind=rivers -f key=reference/rivers/hydrorivers-za.geojson.gz -f sha256=<hex> -f dataset=HydroRIVERS-v10 -f source="<attribution>" -f originals=originals/rivers/v1.0/ -f upstream_version=v1.0
+```
+
+The check job tests both before the approval and the migrate Lambda tests
+them again (`geo/referenceOrigin.ts` `tableOriginalsProblem`,
+`upstreamVersionProblem`); a refused value is never echoed. Both print in
+the run's public log, so a `dws` load's must name no station. A load
+without them records the file's key and SHA-256 only, as before, and a
+later load without them clears what an earlier one recorded (the row is
+rewritten with the data). `kind=tiles` takes neither: its provenance file
+lists the archive's own. What is recorded is the folder's name, as
+`[{"prefix": "originals/rivers/v1.0/"}]`, not its files or their hashes,
+and the load does not check that anything is under it: the migrate role
+reads `reference/*` only (`infra/map_data.tf` `migrate_reference`), so
+upload the originals first and check the name yourself
+(`aws s3 ls s3://<reference_bucket>/originals/rivers/v1.0/ --profile water-management`).
+The WRC Atlas zip under `originals/atlas/` serves two kinds, so the input
+can't name it: record those loads' `upstream_version` only, or keep a copy
+under each kind's own folder. The `reference-provenance` check then shows
+the version and `originals: 1` for the row (one folder; a tile archive's
+count is its files).
 
 | Dataset | Where it comes from | Is there a new version? | Rebuild and upload | Verify |
 | --- | --- | --- | --- | --- |
@@ -5219,7 +5390,9 @@ water-management`; the answer is written to the named file, then printed:
   `kind`, `dataset`, `source_sha256` (our hash of the file loaded or the
   archive served), `upstream_version`, `upstream_etag`,
   `upstream_last_modified`, `originals` (how many original downloads are
-  kept for it) and `loaded_at`; never a bucket key.
+  kept for a tile archive; 1 for a table dataset loaded with its
+  `originals` folder, 0 when none is recorded) and `loaded_at`; never a
+  bucket key.
 
   ```bash
   aws lambda invoke --function-name water-management-migrate --cli-binary-format raw-in-base64-out --payload '{"check":"reference-provenance"}' --cli-read-timeout 300 --region af-south-1 --profile water-management reference-provenance.json && jq . reference-provenance.json

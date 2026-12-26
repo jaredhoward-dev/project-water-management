@@ -40,14 +40,16 @@ def client(opener):
 
 
 class Context:
-    """A Lambda context whose time left drops to `then` seconds after `calls` asks."""
+    """A Lambda context whose time left drops to `then` seconds once `steps`
+    steps were fetched: the probe of the issue's last step, then an index and
+    each member's range a step, counted by `asked()` (the job's gates and its
+    client's both ask, so asks can't be counted)."""
 
-    def __init__(self, calls: int, then: float = 30.0, first: float = 900.0):
-        self.calls, self.then, self.first, self.n = calls, then, first, 0
+    def __init__(self, steps: int, asked, then: float = 30.0, first: float = 900.0):
+        self.need, self.asked, self.then, self.first = 1 + steps * (1 + fx.FIXTURE_MEMBERS), asked, then, first
 
     def get_remaining_time_in_millis(self):
-        self.n += 1
-        return int((self.first if self.n <= self.calls else self.then) * 1000)
+        return int((self.first if self.asked() < self.need else self.then) * 1000)
 
 
 def expected_issue_stats():
@@ -318,7 +320,7 @@ class Run(unittest.TestCase):
         self.assertFalse((self.root / "ecmwf" / TODAY.isoformat()).exists())
 
     def test_the_budget_stops_a_run_and_the_next_one_resumes(self):
-        r1 = self.go(context=Context(calls=6))
+        r1 = self.go(context=Context(6, lambda: len(self.opener.requests)))
         self.assertEqual((r1["stopped"], r1["stepsDone"]), ("deadline", 6))
         self.assertIsNone(r1["copied"])
         r2 = self.go()
@@ -329,7 +331,7 @@ class Run(unittest.TestCase):
         self.assertTrue(np.allclose(got[:, 10, 10], expected_issue_stats()[0], atol=1e-3))
 
     def test_no_time_to_finish_leaves_the_steps_for_the_next_run(self):
-        r = self.go(context=Context(calls=15))  # every step, then too little time to write the issue
+        r = self.go(context=Context(15, lambda: len(self.opener.requests)))  # every step, then too little time to write the issue
         self.assertEqual((r["stopped"], r["stepsDone"]), ("deadline", 15))
         r2 = self.go()
         self.assertEqual((r2["stopped"], r2["requests"]), ("copied", 0))
@@ -516,7 +518,7 @@ class Run(unittest.TestCase):
 
     def test_sweeps_old_work_and_unlisted_arrays(self):
         stale = TODAY - dt.timedelta(days=3)
-        self.go(today=stale, context=Context(calls=2))  # leaves work for an issue three days ago
+        self.go(today=stale, context=Context(2, lambda: len(self.opener.requests)))  # leaves work for an issue three days ago
         self.assertTrue((self.root / ecmwf_forecast.work_prefix(stale)).exists())
         ecmwf_forecast.write_issue(self.mirror, TODAY - dt.timedelta(days=4), np.zeros((4, 15, ecmwf_forecast.ROWS, ecmwf_forecast.COLS), np.float32), 4)
         r = self.go()

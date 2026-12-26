@@ -18,8 +18,18 @@
 // cumulative EWR Z. A dam's release rule (docs/model.md §2.7a item 3) is
 // carried: the release X as a formula before irrigation, from the month's
 // amount (an input column), the outlet and what the dam holds, and G, P and
-// U with it. A farm with a feature whose rules the formulas don't
-// carry yet (boreholes, a river pump, off-takes, demand
+// U with it. So is a river pump under each supply rule (river first,
+// trigger, run of river; docs/model.md §2.7a): what it takes Gr as a formula,
+// from the flow below the dam above a pass-inflow release's target, up to the
+// pump's capacity, before the dam (after it under run of river, where K = M =
+// O = 0), with G, P and U reading it; under trigger a working column carries
+// from row to row whether the unit is on the river (from the day the
+// start-of-day storage is below the trigger until it is back at the stop
+// level). So are boreholes (docs/model.md §2.7d): a working column
+// per borehole for what it pumps, in the supply order, each within its
+// capacity and its annual cap from 1 October, and the stream depletion store
+// and what the river owes. A farm with a feature whose rules the formulas don't
+// carry yet (off-takes, demand
 // objects, priority users downstream, an allocation cap, a storage reset, a
 // survey curve, a hands-off flow, River to dam by month, a daily A-pan
 // series on a dam, a dam capacity that changes over the run, a drought restriction rule) gets `unsupported` instead, naming each, rather than a
@@ -28,11 +38,12 @@ import { cropSharesOf, REMOTE_SERIES } from '../network/cropSupply';
 import { upgradeLegacyInput } from '../demand';
 import { monthOfEpochDay, toEpochDay } from '../calendar';
 import { ALLOCATION_SERIES } from '../allocations/mode';
+import { boreholeOf, boreholesByNode } from '../network/boreholes';
 import { resolveDamCurve, resolveRelease } from '../network/dam';
 import { demandObjectsByNode } from '../network/demandObjects';
 import { riverSourcesOf } from '../network/riverSource';
 import { BASEFLOW_GAIN_SERIES, BASEFLOW_LOSS_SERIES } from '../network/baseflow';
-import { onRiverDam, operatingOf } from '../network/supply';
+import { onRiverDam, operatingOf, supplyOf } from '../network/supply';
 import { runReturnFlow, type ModelInput, type NetworkNode } from '../project';
 import { dailyDemandFactor, damWorkings, lakeEvaporationMmDay, onRiverDamForRun, runEfficiency } from './workings';
 
@@ -41,14 +52,15 @@ import { dailyDemandFactor, damWorkings, lakeEvaporationMmDay, onRiverDamForRun,
 /**
  * A formula: a number, a parameter (a fixed cell), a column on the same row
  * (`prev`: the row above, or the column's starting parameter on the first
- * row), a binary operation, or MIN / MAX.
+ * row), a binary operation, MIN / MAX, or a choice on a < b (Excel's IF).
  */
 export type AuditExpr =
 	| number
 	| { param: string }
 	| { col: string; prev?: true }
 	| { op: '+' | '-' | '*' | '/' | '^'; a: AuditExpr; b: AuditExpr }
-	| { fn: 'MIN' | 'MAX'; args: AuditExpr[] };
+	| { fn: 'MIN' | 'MAX'; args: AuditExpr[] }
+	| { less: [AuditExpr, AuditExpr]; then: AuditExpr; else: AuditExpr };
 
 const P = (param: string): AuditExpr => ({ param });
 const C = (col: string): AuditExpr => ({ col });
@@ -62,6 +74,8 @@ const div = (a: AuditExpr, b: AuditExpr): AuditExpr => ({ op: '/', a, b });
 const pow = (a: AuditExpr, b: AuditExpr): AuditExpr => ({ op: '^', a, b });
 const min = (...args: AuditExpr[]): AuditExpr => ({ fn: 'MIN', args });
 const max = (...args: AuditExpr[]): AuditExpr => ({ fn: 'MAX', args });
+/** IF(a < b, then, otherwise). */
+const ifLess = (a: AuditExpr, b: AuditExpr, then: AuditExpr, otherwise: AuditExpr): AuditExpr => ({ less: [a, b], then, else: otherwise });
 
 const PREC = { '+': 1, '-': 1, '*': 2, '/': 2, '^': 3 } as const;
 
@@ -79,12 +93,14 @@ export function auditFormula(e: AuditExpr, ref: (col: string, prev: boolean) => 
 		if ('param' in x) return param(x.param);
 		if ('col' in x) return ref(x.col, !!x.prev);
 		if ('fn' in x) return `${x.fn}(${x.args.map(go).join(',')})`;
-		const wrap = (c: AuditExpr, right: boolean) => {
-			const s = go(c);
-			if (typeof c === 'number' || !('op' in c)) return s;
-			return PREC[c.op] < PREC[x.op] || (right && PREC[c.op] === PREC[x.op]) || (!right && x.op === '^') ? `(${s})` : s;
-		};
-		return `${wrap(x.a, false)}${x.op}${wrap(x.b, true)}`;
+		if ('less' in x) return `IF(${wrap(x.less[0], false, '+')}<${wrap(x.less[1], false, '+')},${go(x.then)},${go(x.else)})`;
+		return `${wrap(x.a, false, x.op)}${x.op}${wrap(x.b, true, x.op)}`;
+	};
+	// A child under `op` (a comparison's side counts as under +: nothing binds looser than <).
+	const wrap = (c: AuditExpr, right: boolean, op: keyof typeof PREC): string => {
+		const s = go(c);
+		if (typeof c === 'number' || !('op' in c)) return s;
+		return PREC[c.op] < PREC[op] || (right && PREC[c.op] === PREC[op]) || (!right && op === '^') ? `(${s})` : s;
 	};
 	return go(e);
 }
@@ -105,6 +121,7 @@ export function evaluateExpr(e: AuditExpr, col: (key: string, prev: boolean) => 
 		const v = e.args.map((a) => evaluateExpr(a, col, param));
 		return e.fn === 'MIN' ? Math.min(...v) : Math.max(...v);
 	}
+	if ('less' in e) return evaluateExpr(evaluateExpr(e.less[0], col, param) < evaluateExpr(e.less[1], col, param) ? e.then : e.else, col, param);
 	const a = evaluateExpr(e.a, col, param);
 	const b = evaluateExpr(e.b, col, param);
 	switch (e.op) {
@@ -143,12 +160,18 @@ export interface AuditColumn {
 	values?: (number | null)[];
 	/** A formula column's formula. */
 	expr?: AuditExpr;
-	/** A formula column's model values by day (the run's stored series), for the comparison. */
+	/**
+	 * A formula column's model values by day (the run's stored series), for the comparison. A working
+	 * column (a formula the run stores no series for: the trigger supply rule's switch) has none, and
+	 * is compared with nothing.
+	 */
 	model?: ArrayLike<number>;
 }
 
 /** A formula column (its formula may be a bare number: a farm without a dam has area 0). */
-export const isFormula = (c: AuditColumn): c is AuditColumn & { expr: AuditExpr; model: ArrayLike<number> } => c.expr !== undefined;
+export const isFormula = (c: AuditColumn): c is AuditColumn & { expr: AuditExpr } => c.expr !== undefined;
+/** A formula column the run stores a series for, so the workbook compares the two. */
+export const isCompared = (c: AuditColumn): c is AuditColumn & { expr: AuditExpr; model: ArrayLike<number> } => c.expr !== undefined && c.model !== undefined;
 
 export interface FarmAuditPlan {
 	nodeId: string;
@@ -180,8 +203,6 @@ export interface AuditRun {
 
 /** Series whose presence on the farm means a feature the formulas don't carry yet, and what to call it. */
 export const AUDIT_UNSUPPORTED_SERIES: [key: string, feature: string][] = [
-	['groundwater_used', 'boreholes'],
-	['river_abstraction', 'a supply rule that pumps from the river'],
 	['offtake_in', 'river off-takes into it'],
 	['offtake_out', 'river off-takes from it'],
 	['offtake_loss_return', 'river off-takes’ seepage returning below it'],
@@ -207,6 +228,9 @@ export const AUDIT_UNSUPPORTED_SERIES: [key: string, feature: string][] = [
 /** The farm series the formulas compare against (and the inputs they read). */
 export const AUDIT_REQUIRED_SERIES = ['gross_demand', 'effective_rain', 'crop_requirement', 'demand', 'supplied', 'inflow_upstream', 'runoff', 'transfer', 'upstream_to_dam', 'upstream_below_dam', 'runoff_to_dam', 'runoff_below_dam', 'diverted_to_dam', 'dam_area', 'rain_on_dam', 'dam_evaporation', 'dam_seepage', 'interim_storage', 'dam_storage', 'spill', 'below_dam_not_diverted', 'return_flow', 'outflow', 'balance_residual', 'deficit', 'ewr_cumulative', 'ewr_shortfall'];
 
+/** The farm series a farm with boreholes also needs (groundwater_to_dam too when one pumps into the dam). */
+export const AUDIT_BOREHOLE_SERIES = ['groundwater_used', 'baseflow_depletion', 'depletion_deficit', 'depletion_store'];
+
 /**
  * FarmTemplate letters of the columns that have one, as ./columns.ts
  * FARM_COLUMNS gives them (audit.test.ts holds the two together); here so
@@ -215,6 +239,7 @@ export const AUDIT_REQUIRED_SERIES = ['gross_demand', 'effective_rain', 'crop_re
 const LETTER: Record<string, string> = {
 	crop_requirement: 'F',
 	supplied: 'G',
+	river_abstraction: 'Gr',
 	inflow_upstream: 'H',
 	runoff: 'I',
 	transfer: 'J',
@@ -226,6 +251,11 @@ const LETTER: Record<string, string> = {
 	interim_storage: 'P',
 	dam_storage: 'Q',
 	dam_release: 'X',
+	groundwater_used: 'GW',
+	groundwater_to_dam: 'GWd',
+	depletion_store: 'Sd',
+	baseflow_depletion: 'Dep',
+	depletion_deficit: 'Dd',
 	spill: 'R',
 	below_dam_not_diverted: 'S',
 	return_flow: 'T',
@@ -268,6 +298,16 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 	const rel = resolveRelease(n, []);
 	if (rel && !run.farm.has('dam_release')) why.add('no dam_release column (a run saved by an older engine)');
 	if (!rel && run.farm.has('dam_release')) why.add('a dam_release column without a release rule in the run’s model');
+	// A river pump (docs/model.md §2.7a) is carried; the run stores what it took exactly when the model has a
+	// supply rule that pumps from the river.
+	const sup = supplyOf(n, []).supply;
+	if (sup && !run.farm.has('river_abstraction')) why.add('no river_abstraction column (a run saved by an older engine)');
+	if (!sup && run.farm.has('river_abstraction')) why.add('a river_abstraction column without a supply rule that pumps from the river in the run’s model');
+	// Boreholes (docs/model.md §2.7d) are carried; the run stores their columns exactly when the model has a unit that can pump.
+	const bore = boreholeOf(n, boreholesByNode(model, []).get(n.id) ?? [], []).borehole;
+	const units = bore?.units ?? [];
+	if (bore) for (const k of [...AUDIT_BOREHOLE_SERIES, ...(units.some((u) => u.toDam) ? ['groundwater_to_dam'] : [])]) if (!run.farm.has(k)) why.add(`no ${k} column (a run saved by an older engine)`);
+	if (!bore && run.farm.has('groundwater_used')) why.add('a groundwater_used column without a borehole that pumps in the run’s model');
 	if (!run.catchment.has('rain_final')) why.add('no catchment rain column (a run saved by an older engine)');
 	if (why.size) return { unsupported: [...why] };
 
@@ -287,6 +327,8 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 	const cell = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 	const values = (xs: ArrayLike<number | null>) => Array.from({ length: days }, (_, t) => cell(xs[t]));
 
+	const bp = (k: number, what: string) => `borehole_${k + 1}_${what}`;
+	const MODE = ['supplemental', 'primary', 'emergency'] as const;
 	const params: AuditParam[] = [
 		{ id: 'capacity', label: 'Dam capacity', unit: 'm³', value: cap },
 		{ id: 'initial', label: 'Dam storage at the start (initial % × capacity)', unit: 'm³', value: n.damInitialPct * cap },
@@ -298,12 +340,40 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		...(rel && Number.isFinite(rel.outletM3Day) ? [{ id: 'outlet', label: 'Outlet capacity (the most the dam can release in a day)', unit: 'm³/day', value: rel.outletM3Day }] : []),
 		{ id: 'pct_upstream', label: '% of upstream inflow to the dam', unit: null, value: n.pctUpstreamToDam },
 		{ id: 'pct_runoff', label: '% of runoff to the dam', unit: null, value: n.pctRunoffToDam },
+		...(sup && Number.isFinite(sup.pumpM3Day) ? [{ id: 'pump', label: 'River pump capacity (the most it takes from the river in a day)', unit: 'm³/day', value: sup.pumpM3Day }] : []),
+		...(sup?.rule === 2
+			? [
+					{ id: 'supply_trigger', label: 'Supply rule: pump from the river once the start-of-day storage is below this (trigger × capacity)', unit: 'm³', value: sup.triggerM3 },
+					{ id: 'supply_stop', label: 'Supply rule: back to the dam once the start-of-day storage is at least this (stop level × capacity)', unit: 'm³', value: sup.stopM3 },
+					{ id: 'on_river_start', label: 'Supply rule: on the river before the first day (0 = on the dam)', unit: null, value: 0 }
+				]
+			: []),
 		...(onRiver ? [{ id: 'divert', label: 'Diversion capacity (0: the dam is on the river)', unit: 'm³/day', value: 0 }] : Number.isFinite(n.divertCapacityM3Day) ? [{ id: 'divert', label: 'Diversion capacity', unit: 'm³/day', value: n.divertCapacityM3Day }] : []),
+		...units.flatMap((u, k): AuditParam[] => [
+			{ id: bp(k, 'capacity'), label: `${u.name}: the most it pumps in a day (${MODE[u.mode]}, ${u.toDam ? 'into the dam' : 'straight to the crop'})`, unit: 'm³/day', value: u.capacityM3Day },
+			...(Number.isFinite(u.annualCapM3)
+				? [
+						{ id: bp(k, 'annual'), label: `${u.name}: the most it pumps in a water year (from 1 October)`, unit: 'm³', value: u.annualCapM3 },
+						{ id: bp(k, 'year_start'), label: `${u.name}: pumped this water year before the first day`, unit: 'm³', value: 0 }
+					]
+				: []),
+			...(u.mode === 2 ? [{ id: bp(k, 'trigger'), label: `${u.name}: pumps while the start-of-day storage is below this (its level × capacity)`, unit: 'm³', value: u.triggerM3 }] : []),
+			...(u.depletionFrac > 0 ? [{ id: bp(k, 'depletion'), label: `${u.name}: share d of what it pumps that the river loses`, unit: null, value: u.depletionFrac }] : [])
+		]),
+		...(bore
+			? [
+					{ id: 'depletion_release', label: 'Stream depletion: share of the lag store falling due each day (1 − e^(−1/lag days); 1 = no lag)', unit: null, value: bore.depletionAlpha },
+					{ id: 'depletion_store_start', label: 'Stream depletion still to come before the first day (lag store)', unit: 'm³', value: 0 },
+					{ id: 'depletion_deficit_start', label: 'Stream depletion owed to the river before the first day', unit: 'm³', value: 0 }
+				]
+			: []),
 		{ id: 'efficiency', label: 'Irrigation efficiency e', unit: null, value: e },
 		{ id: 'return', label: 'Return flow r (share of the water supplied G reaching the river, at most 1 − e)', unit: null, value: runReturnFlow(n.returnFlowFraction, e) }
 	];
 
 	const input = (key: string, label: string, unit: string, vs: (number | null)[]): AuditColumn => ({ key, letter: LETTER[key] ?? null, label, unit, values: vs });
+	/** A working column: a formula the run stores no series for, compared with nothing. */
+	const working = (key: string, label: string, unit: string, expr: AuditExpr): AuditColumn => ({ key, letter: null, label, unit, expr });
 	const formula = (key: string, label: string, unit: string, expr: AuditExpr): AuditColumn => ({ key, letter: LETTER[key] ?? null, label, unit, expr, model: series(key) as ArrayLike<number> });
 
 	// What is in the dam once today's transfer has landed: evaporation, then seepage, take at most this.
@@ -326,7 +396,97 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 	const releaseAmount = rel?.m3DayByMonth ? Array.from({ length: days }, (_, t) => rel.m3DayByMonth![monthOfEpochDay(day0 + t)]!) : null;
 	// What the dam could give irrigation today: the same, less the release.
 	const avail = release ? sub(avail0, C('dam_release')) : avail0;
+	// The river pump (docs/model.md §2.7a): from the flow below the dam, S = L + N − O, above what a pass-inflow
+	// release keeps there (its month's amount, or Z; a unit with no dam has no release to keep it for), at most the pump's capacity and the demand. River first: before
+	// the dam, which gives what the river leaves. Trigger: the same on the days the unit is on the river (the working
+	// column on_river, 1 or 0), nothing on the others. Run of river (no dam; K = M = O = 0): after what a transfer in gave.
+	const ror = sup?.rule === 3;
+	const fromDam = max(sub(avail, P('dead')), 0);
+	const pumpAny = max(0, min(...(sup && Number.isFinite(sup.pumpM3Day) ? [P('pump')] : []), rel && rel.rule === 1 && cap > 0 ? sub(passing, rel.m3DayByMonth ? C('release_amount') : C('ewr_cumulative')) : passing));
+	const pumpRoom = !sup ? null : sup.rule === 2 ? ifLess(0, C('on_river'), pumpAny, 0) : pumpAny;
+	// On the river from the day Q[t−1] < trigger until the day Q[t−1] ≥ stop.
+	const onRiverToday = ifLess(0, prev('on_river'), ifLess(prev('dam_storage'), P('supply_stop'), 1, 0), ifLess(prev('dam_storage'), P('supply_trigger'), 1, 0));
+	const fromRiver = !pumpRoom ? null : ror ? max(0, min(pumpRoom, sub(C('demand'), min(fromDam, C('demand'))))) : max(0, min(pumpRoom, C('demand')));
+	const supplied = !fromRiver ? min(fromDam, C('demand')) : ror ? add(min(fromDam, C('demand')), C('river_abstraction')) : add(min(fromDam, sub(C('demand'), C('river_abstraction'))), C('river_abstraction'));
 	const seepReturned = lostShare ? mul(C('dam_seepage'), P('seepage_return')) : C('dam_seepage');
+	const outflowChain = chain(C('spill'), ['+', fromRiver ? sub(C('below_dam_not_diverted'), C('river_abstraction')) : C('below_dam_not_diverted')], ['+', C('return_flow')], ['+', seepReturned], ...(release ? [['+', C('dam_release')] as ['+', AuditExpr]] : []));
+
+	// Boreholes (docs/model.md §2.7d, ../network/boreholes.ts groundwaterDay; ./checks.ts boreholeReplay is the reference):
+	// a working column per unit for what it pumps today, and one for what it has pumped this water year when it has an
+	// annual cap (from 1 October, the calendar input water_year_start). In the supply order: primary units straight to
+	// the crop; a river-first or trigger pump; the units that pump into the dam (primary fill it, supplemental add what
+	// it lacks for the demand left, emergency fill it while it started the day below their level; primary and emergency
+	// only on a day with demand left for the dam; never above capacity); the dam (and a run-of-river pump); then
+	// supplemental units and emergency units while triggered. Each pumps at most MIN(capacity, annual cap − pumped
+	// since 1 October). Σ d × pumped enters the lag store, of which a share falls due each day, taken from the flow
+	// leaving the farm; what the river can't give stays owed. Where the engine lets the dam supply the demand left
+	// itself after a supplemental unit topped it up (an ulp of the dam's volume), the formulas keep the plain MAX.
+	const D = C('demand');
+	const ks = units.map((_, k) => k);
+	const pumpedKey = (k: number) => bp(k, 'pumped');
+	const yearKey = (k: number) => bp(k, 'year');
+	const capped = (k: number) => Number.isFinite(units[k]!.annualCapM3);
+	const usedBefore = (k: number) => ifLess(0, C('water_year_start'), 0, prev(yearKey(k)));
+	const roomOf = (k: number) => (capped(k) ? max(0, min(P(bp(k, 'capacity')), sub(P(bp(k, 'annual')), usedBefore(k)))) : P(bp(k, 'capacity')));
+	const sumOf = (list: number[]): AuditExpr | null => (list.length ? chain(C(pumpedKey(list[0]!)), ...list.slice(1).map((k) => ['+', C(pumpedKey(k))] as ['+', AuditExpr])) : null);
+	const less = (a: AuditExpr, b: AuditExpr | null) => (b === null ? a : sub(a, b));
+	const primary = ks.filter((k) => !units[k]!.toDam && units[k]!.mode === 1);
+	const intoDam = ks.filter((k) => units[k]!.toDam);
+	const later = [...ks.filter((k) => !units[k]!.toDam && units[k]!.mode === 0), ...ks.filter((k) => !units[k]!.toDam && units[k]!.mode === 2)];
+	const riverBefore = !!pumpRoom && !ror;
+	// The demand the primary units leave, and of it what a river-first or trigger pump leaves for the dam.
+	const want = less(D, sumOf(primary));
+	const availG = intoDam.length ? add(avail, C('groundwater_to_dam')) : avail;
+	const unitColumns = (k: number, label: string, expr: AuditExpr): AuditColumn[] => [
+		working(pumpedKey(k), `${units[k]!.name}: ${label}`, 'm³/day', expr),
+		...(capped(k) ? [working(yearKey(k), `${units[k]!.name}: pumped this water year so far (against its annual cap)`, 'm³', add(usedBefore(k), C(pumpedKey(k))))] : [])
+	];
+	const whileBelow = (k: number, then: AuditExpr) => ifLess(prev('dam_storage'), P(bp(k, 'trigger')), then, 0);
+	const boreholeColumns = (): AuditColumn[] => {
+		const cols: AuditColumn[] = [];
+		primary.forEach((k, i) => cols.push(...unitColumns(k, 'pumped to the crop first (primary)', max(0, min(roomOf(k), less(D, sumOf(primary.slice(0, i))))))));
+		if (riverBefore) cols.push(formula('river_abstraction', 'Pumped from the river (before the dam; part of G)', 'm³/day', max(0, min(pumpRoom!, want))));
+		if (intoDam.length) {
+			cols.push(working('dam_demand', 'Demand left for the dam (after the primary boreholes and a river pump before the dam)', 'm³/day', riverBefore ? sub(want, C('river_abstraction')) : want));
+			const drawn = (then: AuditExpr) => ifLess(mul(D, 1e-12), C('dam_demand'), then, 0);
+			intoDam.forEach((k, i) => {
+				const u = units[k]!;
+				const before = sumOf(intoDam.slice(0, i));
+				const held = before ? add(avail, before) : avail;
+				const head = sub(P('capacity'), held);
+				const wanted = u.mode === 1 ? drawn(head) : u.mode === 2 ? drawn(whileBelow(k, head)) : sub(C('dam_demand'), sub(held, P('dead')));
+				cols.push(...unitColumns(k, `pumped into the dam (${MODE[u.mode]})`, max(0, min(roomOf(k), wanted, head))));
+			});
+			cols.push(formula('groundwater_to_dam', 'Groundwater pumped into the dam', 'm³/day', sumOf(intoDam)!));
+		}
+		const damCan = max(sub(availG, P('dead')), 0);
+		cols.push(working('dam_supplied', 'Supplied from the dam (part of G)', 'm³/day', min(damCan, riverBefore ? sub(want, C('river_abstraction')) : want)));
+		if (pumpRoom && ror) cols.push(formula('river_abstraction', 'Pumped from the river (after what the unit already holds; part of G)', 'm³/day', max(0, min(pumpRoom, sub(want, C('dam_supplied'))))));
+		later.forEach((k, i) => {
+			const u = units[k]!;
+			const rest0 = less(sub(D, C('dam_supplied')), sumOf([...primary, ...later.slice(0, i)]));
+			const rest = pumpRoom ? sub(rest0, C('river_abstraction')) : rest0;
+			const v = max(0, min(roomOf(k), rest));
+			cols.push(...unitColumns(k, `pumped to the crop for what is left (${MODE[u.mode]})`, u.mode === 2 ? whileBelow(k, v) : v));
+		});
+		cols.push(formula('groundwater_used', 'Groundwater pumped to the crop (part of G)', 'm³/day', sumOf([...primary, ...later]) ?? 0));
+		cols.push(formula('supplied', 'Irrigation supplied', 'm³/day', min(chain(C('dam_supplied'), ['+', C('groundwater_used')], ...(pumpRoom ? [['+', C('river_abstraction')] as ['+', AuditExpr]] : [])), D)));
+		cols.push(formula('interim_storage', 'Interim storage', 'm³', sub(availG, C('dam_supplied'))));
+		return cols;
+	};
+	// Σ d × pumped, in the order the units pump.
+	const depleting = [...primary, ...intoDam, ...later].filter((k) => units[k]!.depletionFrac > 0).map((k) => mul(P(bp(k, 'depletion')), C(pumpedKey(k))));
+	const storeIn = depleting.length ? chain(prev('depletion_store'), ['+', depleting.length > 1 ? chain(depleting[0]!, ...depleting.slice(1).map((x) => ['+', x] as ['+', AuditExpr])) : depleting[0]!]) : prev('depletion_store');
+	const depletionColumns = (): AuditColumn[] => [
+		working('outflow_before_depletion', 'Flow leaving the farm before the stream depletion', 'm³/day', outflowChain),
+		working('depletion_due', 'Stream depletion falling due today (the share of the lag store, with today’s Σ d × pumped in it)', 'm³/day', mul(P('depletion_release'), storeIn)),
+		formula('depletion_store', 'Stream depletion still to come (lag store)', 'm³', sub(storeIn, C('depletion_due'))),
+		formula('baseflow_depletion', 'Stream depletion taken from the river below (from pumping)', 'm³/day', min(add(prev('depletion_deficit'), C('depletion_due')), max(C('outflow_before_depletion'), 0))),
+		formula('depletion_deficit', 'Stream depletion owed to the river (it had no flow left)', 'm³', sub(add(prev('depletion_deficit'), C('depletion_due')), C('baseflow_depletion'))),
+		formula('outflow', 'Outflow', 'm³/day', sub(C('outflow_before_depletion'), C('baseflow_depletion')))
+	];
+	const anyAnnual = ks.some(capped);
+	const yearStart = anyAnnual ? Array.from({ length: days }, (_, t) => (t === 0 || (monthOfEpochDay(day0 + t) === 10 && monthOfEpochDay(day0 + t - 1) !== 10) ? 1 : 0)) : null;
 
 	const columns: AuditColumn[] = [
 		input('rain', 'Rain on the catchment (rain on the dam; blank = no value, 0)', 'mm', values(run.catchment.get('rain_final')!)),
@@ -338,18 +498,19 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		input('runoff', 'Runoff', 'm³/day', values(series('runoff'))),
 		input('transfer', 'Net transfer', 'm³/day', values(series('transfer'))),
 		input('ewr_cumulative', 'EWR required here', 'm³/day', values(series('ewr_cumulative'))),
+		...(yearStart ? [input('water_year_start', 'A water year starts today (1 on 1 October and on the first day): the boreholes’ annual caps start again', '', yearStart)] : []),
 		...(releaseAmount ? [input('release_amount', rel!.rule === 1 ? 'Flow the release rule keeps below the dam this month' : 'Release amount this month (the release rule’s)', 'm³/day', releaseAmount)] : []),
 		formula('crop_requirement', 'Crop water requirement', 'm³/day', mul(C('demand_factor'), sub(max(0, C('gross_demand')), C('effective_rain')))),
 		formula('demand', 'Irrigation demand (abstraction)', 'm³/day', div(C('crop_requirement'), P('efficiency'))),
-		formula('upstream_to_dam', 'Upstream inflow to the dam', 'm³/day', min(mul(C('inflow_upstream'), P('pct_upstream')), C('inflow_upstream'))),
+		formula('upstream_to_dam', 'Upstream inflow to the dam', 'm³/day', ror ? 0 : min(mul(C('inflow_upstream'), P('pct_upstream')), C('inflow_upstream'))),
 		formula('upstream_below_dam', 'Upstream inflow below the dam', 'm³/day', sub(C('inflow_upstream'), C('upstream_to_dam'))),
-		formula('runoff_to_dam', 'Runoff to the dam', 'm³/day', min(mul(C('runoff'), P('pct_runoff')), C('runoff'))),
+		formula('runoff_to_dam', 'Runoff to the dam', 'm³/day', ror ? 0 : min(mul(C('runoff'), P('pct_runoff')), C('runoff'))),
 		formula('runoff_below_dam', 'Runoff below the dam', 'm³/day', sub(C('runoff'), C('runoff_to_dam'))),
 		formula(
 			'diverted_to_dam',
 			'Diverted to the dam',
 			'm³/day',
-			onRiver || Number.isFinite(n.divertCapacityM3Day) ? min(P('divert'), add(C('upstream_below_dam'), C('runoff_below_dam'))) : add(C('upstream_below_dam'), C('runoff_below_dam'))
+			ror ? 0 : onRiver || Number.isFinite(n.divertCapacityM3Day) ? min(P('divert'), add(C('upstream_below_dam'), C('runoff_below_dam'))) : add(C('upstream_below_dam'), C('runoff_below_dam'))
 		),
 		formula('dam_area', 'Dam surface area', 'm²', cap > 0 ? mul(P('area_full'), pow(min(div(max(prev('dam_storage'), 0), P('capacity')), 1), P('b'))) : 0),
 		formula('rain_on_dam', 'Rain on the dam', 'm³/day', div(mul(max(C('rain'), 0), C('dam_area')), 1000)),
@@ -357,13 +518,15 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		formula('dam_seepage', 'Seepage from the dam', 'm³/day', min(mul(P('seepage'), max(prev('dam_storage'), 0)), sub(there, C('dam_evaporation')))),
 		...(lostShare ? [formula('dam_seepage_lost', 'Seepage lost from the catchment', 'm³/day', sub(C('dam_seepage'), seepReturned))] : []),
 		...(release ? [formula('dam_release', 'Released below the dam (before irrigation; joins the outflow)', 'm³/day', release)] : []),
-		formula('supplied', 'Irrigation supplied', 'm³/day', min(max(sub(avail, P('dead')), 0), C('demand'))),
-		formula('interim_storage', 'Interim storage', 'm³', sub(avail, C('supplied'))),
+		...(sup?.rule === 2 ? [{ key: 'on_river', letter: null, label: 'On the river today (1) or on the dam (0): the trigger supply rule’s switch', unit: '', expr: onRiverToday } satisfies AuditColumn] : []),
+		...(bore ? boreholeColumns() : []),
+		...(!bore && fromRiver ? [formula('river_abstraction', ror ? 'Pumped from the river (after what the unit already holds; part of G)' : 'Pumped from the river (before the dam; part of G)', 'm³/day', fromRiver)] : []),
+		...(bore ? [] : [formula('supplied', 'Irrigation supplied', 'm³/day', supplied), formula('interim_storage', 'Interim storage', 'm³', sub(avail, fromRiver ? sub(C('supplied'), C('river_abstraction')) : C('supplied')))]),
 		formula('dam_storage', 'Dam storage', 'm³', min(C('interim_storage'), P('capacity'))),
 		formula('spill', 'Spill', 'm³/day', max(sub(C('interim_storage'), P('capacity')), 0)),
 		formula('below_dam_not_diverted', 'Flow below the dam, not diverted', 'm³/day', sub(add(C('upstream_below_dam'), C('runoff_below_dam')), C('diverted_to_dam'))),
 		formula('return_flow', 'Return flow', 'm³/day', mul(P('return'), C('supplied'))),
-		formula('outflow', 'Outflow', 'm³/day', chain(C('spill'), ['+', C('below_dam_not_diverted')], ['+', C('return_flow')], ['+', seepReturned], ...(release ? [['+', C('dam_release')] as ['+', AuditExpr]] : []))),
+		...(bore ? depletionColumns() : [formula('outflow', 'Outflow', 'm³/day', outflowChain)]),
 		formula(
 			'balance_residual',
 			'Water balance residual (0 up to float noise)',
@@ -373,17 +536,20 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 				['+', C('runoff')],
 				['+', C('transfer')],
 				['+', C('rain_on_dam')],
+				...(bore ? [['+', C('groundwater_used')] as ['+', AuditExpr]] : []),
+				...(intoDam.length ? [['+', C('groundwater_to_dam')] as ['+', AuditExpr]] : []),
 				['-', sub(C('supplied'), C('return_flow'))],
 				['-', C('dam_evaporation')],
 				['-', sub(C('dam_storage'), prev('dam_storage'))],
 				['-', C('outflow')],
+				...(bore ? [['-', C('baseflow_depletion')] as ['-', AuditExpr]] : []),
 				...(lostShare ? [['-', C('dam_seepage_lost')] as ['-', AuditExpr]] : [])
 			)
 		),
 		formula('deficit', 'Irrigation deficit', 'm³/day', sub(C('demand'), C('supplied'))),
 		formula('ewr_shortfall', 'EWR not met (negative = shortfall)', 'm³/day', min(sub(C('outflow'), C('ewr_cumulative')), 0))
 	];
-	return { plan: { nodeId: n.id, name: n.name, startDate: run.startDate, days, params, columns, initial: { dam_storage: 'initial' } } };
+	return { plan: { nodeId: n.id, name: n.name, startDate: run.startDate, days, params, columns, initial: { dam_storage: 'initial', ...(sup?.rule === 2 ? { on_river: 'on_river_start' } : {}), ...(bore ? { depletion_store: 'depletion_store_start', depletion_deficit: 'depletion_deficit_start' } : {}), ...Object.fromEntries(ks.filter(capped).map((k) => [yearKey(k), bp(k, 'year_start')])) } } };
 }
 
 /**
@@ -413,7 +579,7 @@ export function evaluateAudit(plan: FarmAuditPlan): { values: Map<string, Float6
 			if (!isFormula(c)) continue;
 			const v = evaluateExpr(c.expr, col, p);
 			out.get(c.key)![t] = v;
-			worst = Math.max(worst, Math.abs(v - Number(c.model[t])));
+			if (c.model) worst = Math.max(worst, Math.abs(v - Number(c.model[t])));
 		}
 		largest[t] = worst;
 	}

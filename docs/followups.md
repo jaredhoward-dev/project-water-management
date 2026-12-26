@@ -423,9 +423,9 @@ provenance, `ingest/verify_copy.py`):
       CHC's slot.** Done: a daily run that finds the slot held reserves the
       next turn (`reserved.json`, renewed every 15 s, never over another
       waiter's live reservation) and waits inside its own 900 s run until
-      120 s before its deadline (`ingest/lease.py` `hold_host_waiting`,
-      `lambda_handler.py` `DAILY_RUN_WORK_S`), which outlasts one per-feed
-      fetch (524–707 s seen); the next fetch yields the freed slot to it. It
+      160 s before its deadline (`ingest/lease.py` `hold_host_waiting`,
+      `lambda_handler.py` `DAILY_RUN_WORK_S`: a last look 740 s in), which
+      outlasts one per-feed fetch (524–707 s seen) by 33 s; the next fetch yields the freed slot to it. It
       doesn't wait out a backfill execution's hold. No Terraform change (an
       async retry or a second schedule would need one, and a 5-minute
       reservation would lapse before a second rule fired); it ships with the
@@ -460,12 +460,18 @@ provenance, `ingest/verify_copy.py`):
       reader and writes as `pnpm import:dws`, recorded in `reference_load`
       (258); the `dws-coverage` read-only check says which stations are
       covered ([deployment.md § DWS gauge records](./deployment.md#dws-gauge-records)).
-- [ ] **Table datasets' originals and upstream versions** (R3-D). Migration
-      248 records provenance for every `reference_load` kind, but only tile
-      archives fill it: `load-reference.yml` takes no inputs for a table
-      load's originals (`originals/<kind>/`) or upstream version. Add
-      optional workflow inputs and pass them to the load. Trigger: the next
-      refresh of any table dataset (deployment.md § Refreshing a dataset).
+- [x] **Table datasets' originals and upstream versions** (R3-D). Done
+      2026-12-25: `load-reference.yml` takes optional `originals` (a folder
+      under `originals/<kind>/`) and `upstream_version` inputs, checked in
+      the check job and again by the migrate Lambda, and a table load
+      records them in migration 248's columns on its `reference_load` row
+      ([deployment.md § Refreshing a dataset](./deployment.md#refreshing-a-dataset)).
+      Still open, for the next refresh that wants it: the row records the
+      folder's name only. Listing and hashing its files, or refusing an
+      empty folder, needs the migrate role to read `originals/<kind>/*`
+      (`infra/map_data.tf` `migrate_reference` grants `reference/*` only,
+      and `guardrails_map.tftest.hcl` holds it there), an IAM decision for
+      the operator.
 - [ ] **Retire per-feed fetching, stage 2** (R3-C built stage 1: with
       both flags on the new values Terraform removes the queues, and the
       worker and API refuse live requests; [deployment.md § The
@@ -3259,6 +3265,53 @@ Still open:
       run's `assurance` check on a new Node version, that is this bug in
       another place: look for another long per-node loop read through an
       object argument.
+- [ ] **Find the V8 change behind the unit EWR summary fault, and sweep the
+      other builders of its shape** (issue #973,
+      [engine-audit.md V2](./engine-audit.md#findings), ER-47). Narrowed on
+      2026-12-25: V8's Maglev code entered by on-stack replacement in the day
+      loop, compiled in the background, with lazy feedback allocation; row
+      `a`'s floats change at the moment row `b`'s object literal is built;
+      Node 24.15.0 and 24.22.3 fail under `--stress-compaction` (about 30
+      runs in 100 with `--single-threaded-gc` added), Node 26.15.1 did not,
+      and no run without `--stress-compaction` has failed (0 of 720).
+      `unitEwrOver` stays, and the drought restriction summary's rows now
+      use `restrictedCutOver` the same way. What is left:
+      (1) confirm the upstream match. The fault is likely V8 issue
+      547819997 (Maglev deopt frames shared one HeapNumber; fixed by V8
+      commit `7d5eb1df2a72`, in Node 24.23.0 and 26.12.0): V8's own
+      regression test reports the bug on Node 24.15.0 and 24.22.3 and not
+      on 26.15.1, the same boundary as the engine's fault, so Node 26.15.1
+      is clean because of that backport, not its newer V8.
+      [upstream/v8-maglev-deopt-heapnumber.md](./upstream/v8-maglev-deopt-heapnumber.md)
+      has the evidence, the standalone engine reproduction (27 wrong runs
+      in 120 on Node 24.22.3) and why Node 26 is not needed for this. Still
+      owed: one run of that reproduction on Node 24.23.0 or later (0 wrong
+      confirms it; § To confirm there), learning which Node 24 patch the
+      Lambdas (arm64) and CI run, and moving the workstations' Node 24 to
+      the current patch. Nothing to file at V8 unless that run still fails.
+      The Node issue for the same bug failed with no stress flag on arm64,
+      which is what production runs on; nothing here has been run on arm64;
+      (2) the sweep's remainder. The engine was swept on 2026-12-25
+      ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973):
+      the criterion, `node scripts/engine/day-loop-scan.cjs`, and twelve
+      builders now of the `unitEwrOver` form, the run's summary builders
+      among them). Still of the exposed shape, none shown to fail: the
+      places in that section's "not reshaped yet" table (`rain.ts`,
+      `accumulation.ts`, `quality.ts`, `checkPeriods.ts`, `flowGapFill.ts`,
+      `plausibility/signatures.ts`, `calibrate/objective.ts`,
+      `recession/analysis.ts`, `uncertainty/ensemble.ts`,
+      `outlook/outlook.ts`, `verify/verify.ts`, `farmProjection`'s month
+      rows, and two places under `allocations/`). Give each the same form,
+      figures the same to the bit;
+      (3) stress cover for the reshaped builders the two stress catchments
+      don't reach: neither has an observed flow record (`calibrationStats`),
+      a WR2012 reference or a forecast tail. The restriction catchment
+      (two farms, two Priority users, land cover, a Reserve rule table) is
+      in `unit-ewr-jit.perf.test.ts` since 2026-12-25;
+      (4) whether a one-unit run, or a row kept from an earlier run in a
+      long-lived process, can be overwritten by a later run.
+      Trigger: before the next release that changes a summary builder, and
+      on every Node version bump run `pnpm test:backend:perf` alone.
 - [x] **The water account's EWR rows are redone by a per-run check**
       (issue #192, engine 1.34.0): `checkSupplyAssurance` holds each
       site's required, met and days not met, per water year and over the
@@ -3406,15 +3459,73 @@ Still open:
       ignoring a range the API would refuse, the whole record when none is
       left) were settled from its outputs and written into §2.4b.
       `unsupported()` now refuses `settings.gapRain` (gap-filling products).
-      **Open, found by a wider sample (dense seed 3021,
+      **Done (2026-12-25), found by a wider sample (dense seed 3021,
       `generate.random_input(3021, True)`):** the summary's
-      `allocations.limitBound` differs for one unit (water year 2001: 179
+      `allocations.limitBound` differed for one unit (water year 2001: 179
       volume-bound days in the Python, 32 in the engine; every daily column
-      agrees), with or without a listed fit range. Not yet known whether
-      the engine departs from §2.12a or the Python reads it wrongly; CI's
-      sweep (seeds 1–200) does not reach it.
+      agreed). The engine departed from §2.12a, the Python read it rightly:
+      the summary (`run.ts` `capYears`) summed the year's use again from the
+      supplied and groundwater columns instead of reading the room the run
+      applied, came 2.4 × 10⁻⁹ m³ short of the budget the run's own counter
+      had used up exactly, and so read the 147 short days after it inside
+      the months of use as "room not taken" (the run's own `allocations`
+      self-check failed on it). Fixed in the engine: the summary reads the
+      run's room and left columns (§2.12a now says so; pinned in
+      `allocations/mode.test.ts` on that network, committed as
+      `packages/engine/fixtures/limit-bound-summing-noise.input.json`). The
+      daily series were always right. The seed is now a named regression
+      case of the cross-check (`verify/diff.py` `REGRESSIONS`,
+      `regress-dense-3021`), so CI's agreement sweep reaches it whatever
+      seeds it takes; `model.py` is unchanged.
+      **Follow-ups done (2026-12-25, same day):** (1) one tolerance for the
+      bound days, ε = 10⁻⁹ of the year's registered volume (1 m³ at least),
+      for "took all its room" as for "left against the limit": the first
+      was 10⁻⁹ of the room, so a sliver of volume a few 10⁻⁹ m³ wide that
+      the source couldn't take read as room not taken. The engine
+      (`limitBoundKind`), the self-check (which calls it) and
+      `verify/model.py` `note_limit` apply it, §2.12a states it. It can
+      change `limitBound` on such a day, so it ships in engine 1.126.2 with
+      the fix above (ER-48 names it); no committed fixture has one (`mode.test.ts` replays the old rule day
+      by day on the cap fixtures, `allocations/limitBoundReplay.ts`).
+      (2) The regression test pins both water years of the fixture (2002:
+      71 days, 9 volume, 62 months; the old sum gave 63 and 1). (3) Why the
+      engine's own soak never met it, though it runs `checkAllocations` on
+      every seed: its volumes are drawn blind to the demand, so few caps
+      run out mid-year, and the old re-summed use only left the run's
+      counter by more than 10⁻⁹ m³ where a unit took water in two steps a
+      day (river abstractions beside the dam side) from about 10⁵ m³ or
+      more over months. `fuzz/capRunsOut.test.ts` now sizes a cap from each
+      random network's own use (40 seeds, ~4 s, unit project): 144 sources
+      run out and go short on 27 442 days, one of them with the old drift,
+      and the self-check passes on all.
+      **Done (2026-12-25):** rain-source periods with fixed factors
+      (§2.4e): the alternative series × the calendar month's factor, its
+      gaps to CHIRPS × the §2.4b factors then the forecast, the replaced
+      days out of every fit and of the low-vs-CHIRPS years, zero runs and
+      accumulation windows inside a period and the run window; in the
+      generator, two probes and 12 mutants, agreeing with `runModel` (no
+      engine change). Settled from its outputs and written into §2.4e: a
+      negative value of the alternative series is a gap, and a flagged
+      zero run is still set aside on its days after a period.
+      `unsupported()` refuses the rest of §2.4e by name: fitted factors
+      (`'fit'`), the named reanalysis fallback, the quantile map, a gauge
+      in CHIRPS, a list the API would refuse, and periods beside the
+      catchment's station, a station that is the catchment gauge, a
+      gauge MAP (rule 2) or a reference gauge (§2.4h: both read a period's
+      series days, which no case yet tells from the fallback) or a
+      scenario op. CI's sweep then found the run window two days long on
+      dense seed 144 (`model.py` let the gauge's readings inside a period
+      hold it; the engine follows §2.1): fixed in `model.py`, with two
+      probes, three mutants and the seed as a named regression, and §2.4e
+      now says what holds the window. Open beside it: `model.py` applies a
+      `unitRain.gaugeMapMm` without `gaugeMapSource`, which `runModel`
+      ignores with a warning (an input the API refuses; `unsupported()`
+      should name it). The harness's structural checks (named
+      regressions, mutants' texts, coverage keys) are now
+      `test_verify.Structure`, run without the engine.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
-      (§2.4f), calibration (§2.10, §2.10b), rain-source periods (§2.4e), the
+      (§2.4f), calibration (§2.10, §2.10b), the rest of rain-source periods
+      (§2.4e: `'fit'`, the reanalysis fallback, the quantile map), the
       areal correction (§2.4g), the CHIRPS
       quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d), the
       non-default data-quality limits (§2.10a), scenario ops other than
@@ -3895,24 +4006,48 @@ Still open:
       the client catchment run and the hydrologist persona review confirm it's
       wanted.
 - [ ] **Audit workbook: the farms it refuses today** (from issue #68). The
-      workbook names and refuses a farm with boreholes, a river pump, river
+      workbook names and refuses a farm with river
       off-takes, demand objects, priority users downstream, an allocation
       cap, a storage reset, a survey curve, a daily A-pan series on a dam, or
       a dam capacity that changes over the run (sediment, an in-service
-      date), since its formulas carry the b023 core and the dam release rule
-      only. The code refuses more than this list names: also a hands-off
+      date), since its formulas carry the b023 core, the dam release rule,
+      the river pump and boreholes only. The code refuses more than this list names: also a hands-off
       flow, River to dam by month, a drought restriction rule, base-flow loss
       or gain, a crop supply table that splits the crops, crops supplied from
       or to another unit's dam, and river abstractions beside the dam.
       **Release rule done 2026-12-25**: pass inflow and fixed, the
       release X as a formula before irrigation (the month's amount an input
       column, the outlet a parameter), G, P and U reading it; the
-      random-network test audits farms of both rules. It also
+      random-network test audits farms of both rules.
+      **River pump done 2026-12-25**: what it takes, Gr, as a formula
+      under each supply rule (river first, run of river, and trigger, whose
+      switch is a working column carried from row to row with no run series
+      beside it), the pump's capacity and the trigger and stop storages
+      parameters, a pass-inflow release's target left in the river, G, P and
+      U reading it; the random-network test audits farms of all three rules,
+      alone and beside a release rule (each of the four with a pump that took
+      water, asserted: the test puts the carried features on the farms the
+      plain networks already audit).
+      **Boreholes done 2026-12-25**: a working column per borehole for what
+      it pumps, in the supply order of `groundwaterDay` (`boreholeReplay` the
+      reference), within its capacity and its annual cap from 1 October (a
+      second working column counts the water year; a calendar input marks
+      1 October), GW and GWd as their sums, the depletion lag store Sd, Dep
+      and Dd as compared formulas, and G, P, U and V reading them; alone,
+      beside a river pump under each rule and beside a release rule, all
+      audited on random networks with water pumped. No run series was needed
+      as an input. Known difference, inside the tolerance: after a
+      supplemental borehole tops the dam up the engine lets the dam supply the
+      demand left itself, an ulp of the dam's volume from the formulas' plain
+      MAX. A run saved before engine 1.57.0 (the boreholes' rules changed in
+      1.8.0, 1.10.0 and 1.57.0) is not told apart and would show its
+      differences in the comparison column. Next: off-takes and demand
+      objects. It also
       takes gross demand, the effective rain used and the open-water
       evaporation depth as values (headed "From the run"). Durable fix:
       grow `farmAuditPlan` feature by feature (the checkWorkings replay is the
-      reference for each: next the river pump and boreholes, then
-      off-takes and demand objects), recompute gross demand from the crops
+      reference for each: next off-takes (`checkOfftakes`) and demand
+      objects (`objectColumns`)), recompute gross demand from the crops
       sheet and the soil-water store from `rain_final` as `checkSoilWater`
       does, put the lake factor and the monthly A-pan on the Parameters sheet
       so the evaporation depth is a formula, and store the day's evaporation
@@ -5334,6 +5469,31 @@ role and not before it.
       window counts from its send (`report.sent_at`). Tests:
       `reports/renderSlots.db.test.ts`, the handler unit tests,
       `lambda-worker.test.ts`.
+- [ ] **A release no longer needs snapshot.ubuntu.com once the deps image
+      is pinned (issue #987, 2026-12-25).** Built: the Dockerfile's
+      `deps-export` stage, `.github/workflows/renderer-deps.yml` (publishes
+      it to GHCR from `main`), the pin `backend/renderer-deps/image.json`
+      and `scripts/guards/renderer_deps_image.mjs`, which every build asks
+      (`check:pins` and the workflow guard's `packages` rule hold them;
+      deployment.md § Reports, the prebuilt deps image). The pin is unset,
+      so builds still run the deps stage. A stale or unset pin now opens
+      one `renderer-deps-pin` issue with the digest and the pin command
+      (the workflow's `pin-issue` job,
+      `scripts/ci/renderer_deps_pin_issue.mjs`; closed by the run that
+      finds the pin matching), so the second PR no longer depends on
+      someone reading a build warning. That job has not run on GitHub yet:
+      its first run is the one below, and what to check there is whether
+      the publish job's `digest` output reaches it when the job's last
+      step fails, and that `docker buildx imagetools inspect --format
+      '{{.Manifest.Digest}}'` prints the digest the pin command wants.
+      **Left, in order** (the issue carries these as its three steps): the
+      workflow's first run on `main`; the owner makes the GHCR package
+      public; a PR runs `renderer_deps_image.mjs pin <digest>`, whose
+      `renderer-image` job is the first build on the published image (that
+      a `--build-context` named like a stage replaces it, so the stage never
+      runs, was checked on a toy Dockerfile with buildx 0.39; the real
+      image has not been built that way yet). Tick this when that PR is
+      green.
 - [ ] **The renderer image has never run on Lambda.** CI and
       the gates cover the render path with the local Chromium (the worker's
       inline renderer, MinIO, Mailpit, e2e) and the renderer Lambda's
@@ -7422,6 +7582,49 @@ assume, the questions for counsel); these are the actions, with triggers.
       surface it as a 500: the killed checked-out client's `error` event had
       no listener and would have ended the Node process. `db/tx.ts` now
       listens and releases the dead client (`db/tx.db.test.ts`).
+- [ ] **Swap the private VPC's S3 interface endpoint for a gateway endpoint
+      (issue #967, first box): the owner's decision, not built.** The
+      issue's premise was wrong: the free gateway endpoint
+      (`…-egress-s3`, `infra/modules/fixed-egress/main.tf`) is in the
+      fixed-egress VPC, on that VPC's private route table only, and carries
+      no policy. The private VPC has no S3 gateway endpoint in either tier
+      (`infra/packs.tf` says so beside `aws_vpc_endpoint.s3`), so the
+      interface endpoint is the API, worker and migrate Lambdas' only S3
+      path, and its policy (`s3_endpoint`, ten statements, each naming a
+      role, an action and a bucket path) is the control. Nothing pins the
+      endpoint's own DNS name: the backend uses the SDK's default regional
+      name (`reports/storage.ts` sets an endpoint only with `STORAGE=local`)
+      and no bucket policy names a `SourceVpce`; the Lambdas do depend on
+      the endpoint's private DNS, which a gateway endpoint doesn't need.
+      A swap can keep the policy word for word (gateway endpoints take the
+      same document, and all five buckets are in the stack's region), and
+      saves the hourly charge (about $9.40 a month an AZ) and the $0.01/GB.
+      What it changes, and why it waits for a yes:
+      (1) the three Lambda groups' egress to `vpce_s3` becomes 443 to S3's
+      managed prefix list, the first rule in the root module that isn't
+      group to group, which `tests/guardrails_network.tftest.hcl` (run
+      "network") refuses by design; (2) the private route table stops being
+      route-less (the endpoint adds the prefix-list route); (3) with
+      `stripe_egress_enabled` the API runs in the stripe-egress module's
+      subnets, whose route table sends 0.0.0.0/0 to the NAT and whose extra
+      group already allows 443 anywhere: today private DNS keeps the API's
+      S3 calls on the endpoint, but after a swap they follow routes, so the
+      gateway endpoint must also be on that module's route table or the
+      API's S3 calls leave through the NAT, working, and past the endpoint
+      policy with nothing failing to say so; (4) the apply replaces the
+      endpoint (interface destroyed, gateway created), a short window in
+      which pack issue, pack PDF checks, DEM and mirror reads fail.
+      **Durable fix if approved:** one PR that replaces the endpoint in
+      place with the same policy document, associates it with the private
+      route table and (when on) the stripe-egress API route table, swaps
+      the three egress rules for prefix-list ones, drops `vpce_s3` and
+      `s3_endpoint_az_count`, and changes the network guardrail to allow
+      exactly `aws_vpc_endpoint.s3.prefix_list_id` on those three rules,
+      with a plan test for the stripe-egress association. **Recommendation:**
+      keep the interface endpoint unless the $9.40 matters more than the
+      group-to-group rule; SES, SQS and Secrets Manager stay either way
+      (no gateway type exists for them). **Trigger:** the owner's yes on
+      #967, or a cost review of the VPC endpoint line.
 
 ## Housekeeping
 

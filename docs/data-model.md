@@ -5252,8 +5252,16 @@ columns, for any kind: `upstream_url` (https only), `upstream_version`,
 saw upstream), `licence` (from the code's table, `TILE_ARCHIVES`, never a
 file), and `originals`, a JSON list of `{key, sha256, bytes}`, the original
 downloads kept in the reference bucket under `originals/<dataset>/…`. Null
-is unknown, never empty. A table load records none of them yet (its dataset
-row carries its source and version). The kind `tiles` records the archives
+is unknown, never empty. A table load records two of them, and only when
+its run gave them (`load-reference.yml`'s optional `originals` and
+`upstream_version` inputs, checked in the workflow and again by
+`parseLoadRequest`; `recordReferenceOrigin` writes them in the replace's
+transaction): `upstream_version`, and `originals` as one `{prefix}` entry,
+the folder under `originals/<kind>/` that keeps its downloads (a name
+only: the migrate role can't read `originals/`, so no file list or hashes).
+Without them both stay null, and its dataset row carries its source and
+version as before ([deployment.md § Refreshing a
+dataset](./deployment.md#refreshing-a-dataset)). The kind `tiles` records the archives
 the tiles bucket serves, one row each, its dataset the archive's name
 (`basemap`, `fonts`, `terrain`, `water`) and `source_key` its served key
 (`tiles/terrain.pmtiles`, `tiles/fonts/` for the glyph ranges; a CHECK,
@@ -6436,7 +6444,13 @@ ids are rejected.
   (`scripts/guards/check_migration_order.mjs`) fails when a file the branch
   adds sorts before, or shares a number with, the highest on `origin/main`,
   and prints the `git mv` that fixes it; CI runs it on every PR's merge ref
-  and on every push to `main`. Branch protection doesn't re-run a PR's
+  and on every push to `main`, against that commit's first parent (the
+  base's tip, or the previous `main`). CI reads the parent from the commit
+  itself, since its clone is shallow and the job's fetch of the release tags
+  can leave `HEAD^1` unresolvable (a release cut on the next commit while
+  the run starts); when the base, the change or the release truly can't be
+  read, the guard exits 2 with the checked-out commit, whether the clone is
+  shallow, the event and the fix. Branch protection doesn't re-run a PR's
   checks when `main` moves, so before merging a PR that adds a migration,
   merge `origin/main` into it (or rerun its CI) if another migration has
   landed since. Renumbering also means updating the places that cite the

@@ -47,9 +47,19 @@ const nz = (x: number) => (x === 0 ? 0 : x);
  * literal together in unitEwrMet's per-unit callback, Node 24 under
  * `--stress-compaction` now and then gave the first unit's row the next
  * unit's required, met and outflow volumes, with its own day count and the
- * loop's own sums right. The mechanism is not known (it is not V1's: the
- * loop read the right arrays); this form failed 0 of 720 stressed runs
- * against about 20 of 720. Don't fold it back into unitEwrMet.
+ * loop's own sums right. It is V8's Maglev code entered by on-stack
+ * replacement in the loop (not V1's fault: the loop read the right arrays):
+ * the first row's floats changed at the moment the next row's literal was
+ * built. Here the object built beside the loop is read and dropped before
+ * the next one is built; this form failed 0 of 720 stressed runs against
+ * about 20 of 720. The V8 change at fault is not identified. Don't fold it
+ * back into unitEwrMet.
+ *
+ * The rule for every summary builder (docs/engine-audit.md § Day loops and
+ * kept objects): a function that runs a loop over the run's days builds no
+ * object that outlives the call. Put the loop in a function like this one,
+ * return its sums, and build the row the caller keeps from them, outside.
+ * `node scripts/engine/day-loop-scan.cjs` lists the places to look at.
  */
 function unitEwrOver(required: ArrayLike<number>, shortfall: ArrayLike<number>, outflow: ArrayLike<number>, days: number) {
 	let req = 0;

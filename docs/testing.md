@@ -16,7 +16,7 @@ and never run the suites one after another. Measured on the 20-core dev laptop
 | `pnpm test:backend` | backend unit | ~15 s |
 | `pnpm test:backend:db` | API + RLS against Postgres (serial) | ~1.5 min |
 | `pnpm test:e2e <spec…>` | Playwright, one or a few specs | 15–60 s + build |
-| `pnpm test:engine:perf` / `pnpm test:backend:perf` | wall-clock budgets, no database; the backend's also the V8 deopt stress run of the assurance of supply (`model/assurance-jit.perf.test.ts`, issue #192: 8 child processes under `node --deopt-every-n-times`, timing-dependent, so alone) and the compaction stress run of the unit EWR sums (`model/unit-ewr-jit.perf.test.ts`, issue #973: 4 child processes under `node --stress-compaction`, alone too) and the check that the server's time estimate still bounds a fit evaluation and a model run on this machine (`calibration/estimate.perf.test.ts`; its envelope was measured on a Ryzen 9 5900HX) | seconds; the stress run ~1–5 min |
+| `pnpm test:engine:perf` / `pnpm test:backend:perf` | wall-clock budgets, no database; the backend's also the V8 deopt stress run of the assurance of supply (`model/assurance-jit.perf.test.ts`, issue #192: 8 child processes under `node --deopt-every-n-times`, timing-dependent, so alone) and the compaction stress run of the unit EWR sums (`model/unit-ewr-jit.perf.test.ts`, issue #973: two catchments, each in 4 child processes under `node --stress-compaction`, alone too) and the check that the server's time estimate still bounds a fit evaluation and a model run on this machine (`calibration/estimate.perf.test.ts`; its envelope was measured on a Ryzen 9 5900HX) | seconds; the stress run ~1–5 min |
 | `pnpm test:verify` | the independent cross-check of the engine (verify/README.md): a Python model written from the docs against `runModel` on the example catchments, the probes, 12 random and 12 dense networks (every phase-2a feature in most), and its 316-mutant self-test, per-unit rain (§2.4h) included; Python 3.14, no DB. Runs on `VERIFY_WORKERS` processes (default the cores, at most 4; the results never depend on it) with a progress line per batch; the mutants are most of the time (verify/README.md § Running it). CI's `verify` job runs 200 of each (`VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200`) in 5 shards (`VERIFY_SHARD=k/5`: shard 1 the agreement sweep, each a fifth of the mutants), 8 to 18 min each by the runner; serial on one core it took about an hour. Run it when you change `packages/engine` or `verify/`, or the model's docs | ~11 min (4 workers; ~35 min on one) |
 | `pnpm test:backend:perf:db` | wall-clock budgets against Postgres (`*.db.perf.test.ts`, the `perf-db` project): the team portfolio for 10 catchments × 60 farms under 500 ms, median of 7 (measured 41 ms); the RLS role check in a session with no user costs under 20 bare function calls (094_role_check_no_user; measured ~4); the Step 2 load checks (`runs/load.db.perf.test.ts`, WP-2.16): a 60-farm ten-year manual run and auto re-run under 10 s, measured and scaled to the Lambda's 0.58 vCPU, and 30 simulated feed days keeping `run_series` flat; the Map's search over 150 000 invented gazetteer places (`geo/search.db.perf.test.ts`): each search's plan, explained in the search's own transaction (so with its sequential scans off, maps.md § Gazetteer), goes through both trigram indexes, never a scan of the table, and answers under 40 ms, median of 7 (measured 5–11 ms; about 150 ms before the index); reading 5,000 allocations and their holders as an editor, a viewer with the switch on and the authority's member under 250 ms each, median of 7 (`allocations/allocations.db.perf.test.ts`, 235: measured ~100 ms; 231's per-row policy ~560 ms); the V1 demo budget (`runs/load.db.perf.test.ts`, plan.md Phase 1 acceptance): a run of an invented catchment about the client's size (a dozen or so nodes, several crops on a couple of dozen planted areas, one transfer, four daily records of 16 000 days, about four and a half decades) answers, stored, in under 2 s, median of 5 (measured 1.5 s, 2026-11-01, ~0.85 s of it the engine; 11.1 s before 304 and the one-pass series spans; 400-odd series, ~22 MB a run; followups.md § V1 run budget); the alert claim's mode re-check with a digest backlog of 10 000 daily lines (`alerts/send.db.perf.test.ts`, 386, issue #890): `app_alert_claim` under 150 ms, median of 5, and under 370's audience read of the same backlog on the same connection, with a positive control that a person who switched back to right away is still moved | ~4 min, most of it the 30 simulated days |
 | `pnpm check:infra` | Terraform fmt, validate and every `infra/tests/*.tftest.hcl` file against mocked providers, the files in parallel (infra/README.md § Validating locally). About 33 CPU-minutes, every run block a full plan, so CI splits the files across 4 runners (`terraform.yml`, `CHECK_INFRA_SHARD=k/4`, packed by `infra/tests/shard-weights.json`, about 8 CPU-minutes each) and fans them in as `fmt, validate, test (mocked providers)`. `CHECK_INFRA_SHARD=k/4 pnpm check:infra` runs one shard; `-filter=tests/<file>` one file | ~3.5 min on the 20-core laptop; ~8 min pinned to 4 CPUs |
@@ -42,6 +42,66 @@ then push an empty commit if the newest run on the head was the draft one
 that head and confirm the E2E shards, `Backend DB tests` and `Engine
 cross-check` jobs are `success`. A guard that fails `CI gate` on a ready PR
 whose heavy jobs were skipped as a draft is proposed, not built.
+
+## Git history in CI
+
+`actions/checkout` makes a **depth-1 clone** unless the job says otherwise, so
+a job has one commit and nothing behind it. Two things then go wrong for any
+step that reads history, and neither is loud by default:
+
+- **The base isn't there.** `git merge-base HEAD origin/main`, `git diff
+  A...B`, `git log`, `git describe` and `vitest --changed` need commits the
+  clone never fetched. Some fail with git's raw error; a script that catches
+  the failure and falls back can report "nothing changed" and pass.
+- **A later fetch hides what was there.** A depth-limited `git fetch` of a tag
+  or ref that sits on a *descendant* of the checked-out commit (or on the
+  commit itself, at depth 1) moves the clone's shallow boundary onto the
+  commit under test. Its parent's objects are still in the clone, but
+  `HEAD^`, `HEAD~n`, `git log`, `merge-base` and `A...B` now see a commit with
+  no parents. Run 48382921436 (push to `main`, 2026-12-09) failed this way:
+  a release was tagged on the next commit seconds after the push, and the
+  job's depth-2 fetch of the release tags cut `HEAD^1` off.
+
+The rules, held by `pnpm check:workflows` (rule `history`,
+`scripts/guards/check_workflows.mjs`):
+
+1. A job that walks history or diffs against another commit checks out with
+   `fetch-depth: 0` and runs no depth-limited `git fetch`.
+2. A script that needs only the commit before the one under test reads it
+   from the commit object (`git cat-file commit HEAD`, `firstParent` in
+   `check_migration_order.mjs`), which a shallow boundary doesn't change, and
+   its job checks out with `fetch-depth: 2` so the parent's objects are there.
+3. A script that can't find its base says so and exits 2, with what is checked
+   out, whether the clone is shallow and the fix. It never falls back to an
+   empty diff.
+
+Every place CI reads history, and whether it has it under each event the
+workflow runs on (checked 2026-12-25; a test in `check_workflows.test.mjs`
+fails when a job gains or loses `fetch-depth: 0`, so this table is revisited):
+
+| Workflow, job | Clone | Reads | Needs | Met? |
+|---|---|---|---|---|
+| `ci.yml` `changes` (pull_request, push, workflow_dispatch) | depth 0, no later fetch | `git diff --name-only <PR base sha> HEAD`, on a PR only (a push or manual run is always `code=true`) | the PR's base commit; it is an ancestor of the merge ref, so a full clone has it | yes. A base that is missing, or a diff git can't make, runs the full suite (fixed 2026-12-25: a failed diff was piped into `grep` and read as docs-only) |
+| `ci.yml` `workflow-lint` (same events) | depth 2, then `git fetch --depth=2` of the `backend@*` tags | `check_migration_order.mjs`: HEAD's first parent's migrations, and the newest release tag's tree | HEAD, its first parent, the tags' trees | yes, since 2026-12-25: the parent is read from the commit object. On a manual run of a branch the base is that branch's previous commit, so only its last commit is judged; the PR's run is the gate |
+| `compliance-drift.yml` (pull_request, push to `main`) | depth 0, no later fetch | `check_compliance_drift.mjs`: the diff from the merge-base of HEAD and `BASE_SHA` (PR base, or the push's `before`) | both commits and the history that joins them | yes. Fixed 2026-12-25: when `before` was missing it fell back to the merge-base with `origin/main`, which on a push to `main` is HEAD, and reported no drift across 0 files; it now diffs against HEAD's first parent, and exits 2 when no base can be found |
+| `secret-scan.yml` `scan` (called by `ci.yml` on pull_request, push, workflow_dispatch, and by the weekly sweep) | depth 0, no later fetch | trufflehog `--since-commit <base> --branch <head>` on a PR or push, the whole history otherwise; `secret_scan_report.py` looks up reviewed commits | both ends of the range; every reviewed commit | yes. A push whose `before` is missing scans the whole history (the wide direction); the report fails on a reviewed commit that isn't in the clone and says when the clone is shallow |
+| `deploy-backend.yml`, `deploy-frontend.yml` `preflight` (release, workflow_dispatch) | depth 0 (all branches and tags), no later fetch | `preflight.mjs backend\|web`: `git rev-list -n 1 refs/tags/<tag>`, `git merge-base --is-ancestor <sha> origin/main`, `git ls-tree` of two release tags for a rollback | the tag, `origin/main` and the history between; the other tag's tree | yes. Each failure is a preflight error that stops the deploy (a commit git can't place on `main` is refused, never assumed). What a release ships since the last one is read from GitHub's API (`gh release`), not from git |
+| `claude.yml` (issue and PR comments) | depth 0 | the assistant may run `git log`, `git diff`, `git blame` | whatever it asks about | yes |
+| `billing-admin.yml`, `load-reference.yml` `preflight` (workflow_dispatch) | depth 1 | `preflight.mjs environment`: GitHub's API only | none | yes |
+| `disposable-domains.yml` (schedule, workflow_dispatch) | depth 1, then `git fetch --depth=1` of its own bot branch | `git show FETCH_HEAD:<file>` (one tree), then a commit and a push | no history | yes |
+| build jobs (`deploy-*.yml` `build`), `engine-build.mjs` | depth 1 at the preflight's SHA | `git rev-parse HEAD` | no history | yes |
+| e2e shards and the shard timings (`e2e/support/shard-list.ts`, `shard-timings.ts`) | depth 1 | the committed `e2e/shard-timings.json`; `pnpm gen:e2e:timings` reads a CI artifact through `gh`, locally | no history | yes |
+| every other job (`test`, DB tests, `terraform.yml`, `coverage.yml`, `fresh-clone.yml`, `security.yml`, `supply-chain-scan.yml`, `scorecard.yml`, `audit.yml`, `renderer-*.yml`) | depth 1 | `git ls-files` at most (`check_root_scripts.mjs`, `check_env_isolation.mjs`, `bin/check-infra.sh`) | no history | yes |
+
+CI runs neither `pnpm test:changed` nor `vitest --changed`; the rule would
+refuse either on a depth-limited clone. Locally, `pnpm test:changed` (the
+merge-base with `origin/main`) and `pnpm check:compliance` exit 2 with the fix
+when git has no merge-base to give (no `origin/main`, or a shallow clone);
+`test:changed` used to fall back to the uncommitted changes alone. The
+pre-commit terms guard and `infra/scripts/plan-env-check.mjs` read a release
+tag's files (`git show <tag>:<path>`), which needs the tag and no history;
+the first treats any doubt as "not released", the second fetches the tag
+whole when it is missing.
 
 ## Several checkouts at once
 
@@ -103,15 +163,61 @@ echo "SELECT format('DROP DATABASE %I WITH (FORCE)', datname) FROM pg_database W
 
 ## Memory
 
-Vitest starts a worker a core by default. On a many-core laptop that is many
+Vitest starts a worker a core by default (one fewer than the cores:
+`getDefaultMaxWorkers` in vitest 5.1). On a many-core laptop that is many
 Node processes at once, and the backend's unit project ran past a per-job
 memory cap and was OOM-killed (20 workers; it passed with 4). The backend
-`unit` project and the engine's fuzz shards therefore cap themselves at
-`min(4, cores − 1)` workers (`backend/vitest.config.ts`,
-`packages/engine/vitest.config.ts`): on CI's 4-core runners that is 3,
-vitest's own default, so CI is unchanged. A run killed with exit 137 or 143
-and no failing test printed is a memory limit, not the code; pass
-`--maxWorkers=2` to go lower.
+`unit` project, the engine's `unit` project and fuzz shards and the
+frontend's two projects therefore cap themselves at `min(4, cores − 1)`
+workers (`backend/vitest.config.ts`, `packages/engine/vitest.config.ts`,
+`frontend/vitest.config.ts`). A run killed with exit 137 or 143 and no
+failing test printed is a memory limit, not the code; pass `--maxWorkers=2`
+to go lower.
+
+Measured on a 16-core, 14 GB laptop under `heavy`'s 6 GB cap (2026-12-25,
+Node 24.15, the cgroup's `memory.peak`):
+
+| Run | Workers | Peak memory | Result |
+|---|---|---|---|
+| engine `unit` alone, vitest's default | 15 | 6 GB (the cap) | OOM-killed after 17 s |
+| `pnpm test:engine` (`unit`, then `fuzz`) | 4 | 3.2 GB | passed, 4 min 40 s |
+| frontend alone, vitest's default | 15 | 2.4 GB | passed, 40 s (the first run, cold transforms) |
+| frontend alone | 8 | 2.5 GB | passed, 34 s |
+| frontend alone | 4 | 1.7 GB | passed, 49 s |
+| `pnpm test`, frontend uncapped (engine, then frontend beside backend, e2e's helpers) | 4 + (15 + 4) | 4.3 GB | passed, 7 min 20 s |
+| `pnpm test`, frontend capped | 4 + (4 + 4) | 3.7 GB | passed, 7 min 21 s |
+
+An engine worker reaches about 0.85 GB; a frontend worker stays under
+0.6 GB (its tests run in the node environment, with no DOM, and most of
+their time is imports), which is why 15 of them fit where 15 of the engine's
+did not, and why 8 use no less than 15. The root `pnpm test` runs the engine
+first (the others depend on it), then the frontend and backend side by side.
+With the frontend uncapped the 4.3 GB peak fell in that side-by-side stretch;
+capped, the whole run peaks at 3.7 GB, which leaves 2.3 GB (38 %) under the
+6 GB cap for the suites to grow into. The frontend's cap costs it about 10 s
+alone on this machine, which the root run does not see (7 min 21 s against
+7 min 20 s): the backend, beside it, takes longer (168 s against 76 s).
+
+**In CI nothing changed.** Every job that runs these suites (`test`,
+`test-west`, and the Coverage workflow's `unit`) is `runs-on: ubuntu-latest`,
+and for a public repository GitHub documents that label as 4 cores and 16 GB
+([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners);
+a private repository's get 2). On 4 cores the formula gives 3, and vitest's
+own default is also 3 (cores − 1), so the engine, the backend and the
+frontend run with the workers they had before the caps, and no job is
+slower. That rests on the runner label, GitHub's table and vitest's source:
+no step prints the core count or the worker count, so a run's log neither
+confirms nor contradicts it (main's run 51738553359, 2026-12-25: engine
+542 s, backend 313 s, frontend 195 s in the `test-west` job, 16 GB of
+memory for at most 3 + 3 workers at once). Were a job ever moved to a
+runner with more cores, the cap would hold it to 4 workers where the default
+would give more: pass `--maxWorkers` there, or have the configs read an
+environment variable, before changing the formula.
+
+`pnpm test:coverage` runs the same configs, so the weekly Coverage workflow
+is unchanged too (3 workers before and after). Its `unit` job took 23, 38
+and 28 minutes in its last three green runs (2026-12-21 and twice on
+2026-12-25) against a 90-minute limit.
 
 ## Performance budgets
 
@@ -153,9 +259,17 @@ same kind of guard for `summary.unitEwr`: the engine's invented catchment,
 run plainly and capturing its state, in 4 child processes of 60 runs under
 `node --stress-compaction`, every output the unstressed child's to the bit.
 With `unitEwrMet`'s day loop folded back into its callback, about 3 runs in
-100 came out wrong under that flag (why is not known; engine-audit.md V2). Run it when you touch
-`network/unitEwr.ts` and on every Node version bump. Its unstressed half is
-`model/unit-ewr-jit.test.ts`, in `pnpm test`.
+100 came out wrong under that flag, and about 30 in 100 with
+`--single-threaded-gc` added, which half the children now run with (V8's
+Maglev OSR code; engine-audit.md V2). A second catchment runs the same way
+after it: the first with a drought restriction on both farms, two Priority
+users with a fixed restriction %, land cover and a Reserve rule table, so
+the other summaries built from day loops are stressed too
+([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973)).
+The whole output is compared, and a failure names the parts of the summary
+that differ. Run it when you touch `network/unitEwr.ts` or any summary
+builder with a day loop, and on every Node version bump. Its unstressed half
+is `model/unit-ewr-jit.test.ts`, in `pnpm test`.
 
 `pnpm test:backend:v8-osr` (`backend/scripts/v8-osr-stress.ts`, issue #232)
 is the same stress against the engine at any git revision, built with
@@ -518,11 +632,15 @@ One case is reproduced and worked around, without its mechanism being known
 its own count of days not met and every series unchanged. It is not V1's
 fault: the loop read the right arrays and its sums were right (a copy taken
 before the row was built proved it), and V1's deopt stress never showed it.
-Float fields wrong, the integer field right and compaction as the trigger
-point at float values going wrong around garbage collection. Moving the loop
+It is V8's Maglev code, entered by on-stack replacement in the day loop
+and compiled in the background (each of `--no-maglev`, `--no-use-osr`,
+`--no-concurrent-recompilation` and `--no-lazy-feedback-allocation` stops
+it), and the first row's floats change at the moment the next row's object
+literal is built, not around a garbage collection. Moving the loop
 out of the function that builds the row stopped it (0 of 720 stressed runs
-against about 20 of 720): an empirical workaround, not the removal of a
-shape known to be bad. That fits all four CI failures, but their messages
+against about 20 of 720, and 0 of 360 against about 110 of 360 with
+`--single-threaded-gc` added). The V8 change at fault is not identified, and
+Node 26.15.1 did not fail. That fits all four CI failures, but their messages
 didn't name the field, so the link is inferred. The other stresses tried
 (the flags and counts are in issue #973 and PRs #978 and #983) showed
 nothing on linux/x64, and the engine gives the same bytes on every V8 tier.
@@ -533,17 +651,20 @@ an object's arrays, V1's shape, are listed below because V1 was real and
 they are where a fault of V1's kind would land. **Don't reshape any of them
 without a failure that points at it**, and keep the figures the same to the
 bit if one does. Since V2 turned out not to be V1's mechanism, this may be
-the wrong list for the next failure: V2's own shape is a callback that
+the wrong list for the next failure: V2's own shape is a function that
 builds a result object with float fields after a long loop, while an
-earlier unit's result is still held.
+earlier result from the same code is still held (a named top-level
+function fails like a callback: 84 of 360 stressed runs). The drought restriction
+summary's two per-unit callbacks (`run.ts` `restrictionSummary`) had it and
+now take their sums from `restrictedCutOver`.
 
 | Loop | What it feeds |
 |---|---|
 | `runoff/simulate.ts:343` (`units.forEach`: `tr.qMm[t]`, `tr.aetMm[t]`, `u.rainMm[t]`) | each unit's runoff and the catchment's natural flow, so every figure downstream; the closest to V1's shape |
 | `runoff/simulate.ts:167` (`simulateRunoff`: `forcing.rainMm[t]`, `forcing.petMm[t]`, once per land unit) | each unit's GR4J trace; a capture day takes a branch (`t === opts.captureAt`) no earlier run took |
-| `run.ts:2245`, `run.ts:2272` | the drought restriction summary's cut and days by level, per unit |
-| `run.ts:2383` | the land-cover reduction volumes per unit and class |
-| `run.ts:3598`, `run.ts:3618` | each farm's gross demand on a daily A-pan, and its demand factors |
+| `run.ts` `restrictedCutOver` (its own function since 2026-12-25, engine-audit.md V2) | the drought restriction summary's cut and days by level, per unit |
+| `run.ts:2391` | the land-cover reduction volumes per unit and class |
+| `run.ts:3616`, `run.ts:3635` | each farm's gross demand on a daily A-pan, and its demand factors |
 | `network/ewrSplit.ts:144` | each unit's runoff volume for the EWR split |
 | `network/curtailment.ts:116`, `network/curtailment.ts:199` | a farm's consumptive share; the days an EWR site was not met |
 | `reserve/riverMeasures.ts:79` | the days a site's EWR failed while units were served |
@@ -555,7 +676,7 @@ earlier unit's result is still held.
 | `calibrate/priorTarget.ts:91` | the area-weighted mean rain of a calibration location's units |
 | `network/yield.ts:172`, `network/yield.ts:353`, `network/yield.ts:379` | a dam's demand by month, failure days and inflow in the yield search |
 
-Line numbers are as of engine 1.126.1. `simulateRunoff`'s loop stressed
+Line numbers are as of engine 1.126.2 (`run.ts`'s as of 2026-12-25). `simulateRunoff`'s loop stressed
 alone (600 rounds a flag) never went wrong, and in 2 880 stressed full runs
 nothing but `summary.unitEwr` differed.
 
@@ -566,7 +687,12 @@ nothing but `summary.unitEwr` differed.
   legacy shards), about four model runs per case. One vitest file runs in one
   worker, so it is split into 4 shard files (`fuzz/gr4j.1–4.test.ts`, through
   `fuzz/shard.ts`); the pinned regression seeds stay in
-  `run.invariants.test.ts`. Soak with
+  `run.invariants.test.ts`. Its allocation volumes are drawn blind to the
+  demand, so few caps run out mid-year: `fuzz/capRunsOut.test.ts` (unit
+  project, 40 seeds, two runs each, about 4 s) sizes a cap from each random
+  network's own use, so the volume runs out and the unit goes short, and
+  holds the `allocations` self-check and the summary's bound days there
+  (engine-errata.md ER-48). Soak with
   `FUZZ_CASES=20000 pnpm -C packages/engine exec vitest run src/fuzz`
   (2026-09-26, engine 1.0.0: 20 000 cases clean with `FUZZ_MAX_FAILURES=100`).
   The web release runs it at 1 600 cases (`scripts/release/engine-build.mjs`,

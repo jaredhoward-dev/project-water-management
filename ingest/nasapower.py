@@ -106,8 +106,9 @@ LAG_DAYS = 3
 RECENT_DAYS = 30
 MAX_DAYS = 60
 KEEP_DAYS = 120
-#: Don't start a request with less than this left (the write of up to 60 days takes about a minute).
-REQUEST_RESERVE_S = 120.0
+#: Don't start a request with less than this left: one request that hangs for the client's whole timeout (120 s),
+#: then the write of up to 60 days, about a minute (polite.py, "The time bound").
+REQUEST_RESERVE_S = 180.0
 PLAUSIBLE_MIN_MM = 0.0
 PLAUSIBLE_MAX_MM = 30.0
 URL_PREFIX = "power://temporal/daily/regional/fao56-et0/"
@@ -465,8 +466,8 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
         client = polite.PoliteClient(
             contact=os.environ.get("INGEST_CONTACT"),
             min_interval=1.0 if live else 0.0,
-            # A 429/503, or a POWER that can't be reached, is waited out only while the wait still leaves the reserve (never a Lambda timeout).
-            may_retry=budget.allows,
+            # A retry is waited out only while the wait and one more request still leave the reserve (polite.py, "The time bound").
+            budget=budget,
             **({"opener": opener} if opener is not None else {}),
             **({"sleep": sleep} if sleep else {}),
             **({"clock": clock} if clock else {}),

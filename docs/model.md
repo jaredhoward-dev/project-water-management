@@ -2305,7 +2305,11 @@ catchment-rain kind that the engine reads nowhere else. The primary
 catchment reading inside a period is never used. A day the alternative
 series lacks (or a month without a factor) falls through to the period's
 **fallback**, then forecast rain, then nothing (0 mm, with the run's usual
-"no rainfall value" warning). A period's series (or its fallback) counts as the
+"no rainfall value" warning). A value below 0 in the alternative series is
+no reading: that day falls through like a blank one (and the data checks
+list it), where a negative reading of the primary series is a reading
+(§2.4b). The 12 fixed factors are listed Oct … Sep and a day takes its
+calendar month's. A period's series (or its fallback) counts as the
 project's rain everywhere a run asks whether it has any: `rain_final`, rain on
 the dams, the runoff coefficient, the missing-rain warning and calibration.
 Before engine 1.69.0 a project whose only rain was a period's series ran GR4J
@@ -2359,11 +2363,21 @@ overlapping a period are dropped as if it were listed missing. The data
 checks (§2.10a) still read the primary series as recorded, but the fits
 judge the low-vs-CHIRPS years without the replaced days (`withoutReplaced`
 in `rain.ts`), so a replaced era far below CHIRPS doesn't take the rest of
-its water years out of the fits too.
+its water years out of the fits too. Because the checks read the record as
+stored, a zero run that starts inside a period and goes on after it is
+flagged on its whole length (its wet-season days inside the period count
+towards the 60), and its days after the period are set aside and filled
+(or kept dry where CHIRPS reads at most the threshold) as §2.4c says; only
+the days inside the period are left to the period's series.
 
 **The run window** extends to the alternative series' first and last day
 inside a period, so a gauge that runs past the primary record drives the
-run over the period.
+run over the period. Only rain the run can use holds the window (§2.1):
+the primary series' readings inside a period are never used, so they don't
+(a primary record that ends inside a period, past the alternative series,
+CHIRPS and the forecast, leaves the run ending on the last of those); nor
+do the alternative series' days outside its periods, or a value below 0 in
+it.
 
 **Output.** `summary.rainSource` (null without periods) lists each period
 with its factors applied (calendar months), their origin (fixed with
@@ -12780,12 +12794,15 @@ changes. Runs before 1.116.0 have no field.
 figures from its own `ewr_cumulative`, `ewr_shortfall` and `outflow` columns.
 It was added after a unit's row came out with another unit's volumes under
 its own id on Node 24, rarely and so far only under a garbage-collection
-stress setting; the mechanism is not known ([engine-audit.md
-V2](./engine-audit.md#findings); ER-47 in
+stress setting; it is a fault of V8's Maglev compiler in code entered by
+on-stack replacement in the day loop, though the V8 change at fault is not
+identified ([engine-audit.md V2](./engine-audit.md#findings); ER-47 in
 [engine-errata.md](./engine-errata.md) flags the runs of 1.116.0 … 1.126.0).
-`unitEwrMet`'s day loop lives in its own function, `unitEwrOver`, as an
-empirical workaround: that form never failed under the stress. Keep it that
-way.
+`unitEwrMet`'s day loop lives in its own function, `unitEwrOver`, whose
+result is read and dropped before the next row is built: that form never
+failed under the stress. Keep it that way. The drought restriction
+summary's rows (§2.7i) take their sums from `restrictedCutOver` for the same
+reason.
 
 ### 2.12 Allocations: modelled use vs registered volume (roadmap WP-3.10)
 
@@ -13306,12 +13323,16 @@ own seasonal shape), and the conditions in words are never applied.
 to its rate all season or dry outside its months, so each capped source also
 carries, per water year, the days the limit bound (`limitBound`: `days`,
 split into `volumeDays`, `rateDays` and `monthsDays`, only years with such a
-day). A day counts when the source took all its room (use ≥ room − 10⁻⁹ of
-it, or of 1 m³ for a smaller room) and the unit still went short (deficit >
+day). Volumes are compared within one tolerance, ε = 10⁻⁹ of the year's
+registered volume (the budget; of 1 m³ for a smaller budget): less than ε is
+no water, 1 litre on a licence of 1 million m³. A day counts when the source
+took all its room (use ≥ room − ε; a room of ε or less is therefore always
+taken, whether or not the river or dam had that sliver to give) and the unit
+still went short (deficit >
 10⁻⁹ of its demand, or of 1 m³ for a demand under 1 m³: a deficit of 10⁻⁹ m³
 or less is float noise), so a day with no demand, or one the river or dam
 couldn't fill anyway without the room being used, doesn't count. The day goes to `volumeDays` when what was
-left of the year's volume was no more than the limit (a year whose volume is
+left of the year's volume was no more than the limit + ε (a year whose volume is
 used up counts as volume in every month), else to `monthsDays` on a day
 outside the months of use (some allocation of the source in force, none of
 them for this month: `outsideMonths`), else to `rateDays` (a stated rate of
@@ -13323,9 +13344,30 @@ limit). A source without conditions has no such column (its room is what is
 left). The count says which limit set the room on a day the unit went short,
 not that the limit alone caused the shortfall: a day the river or dam had
 exactly the room left counts too, and outside the months every short day
-does. What is left is compared with the limit within 10⁻⁹ of the year's
-budget (or of 1 m³ for a smaller budget), so a volume used up to summing
-noise counts as volume. The days are
+does. The tolerance is on the scale of the year's volume because the run's
+own counter is: taking "all that is left" adds budget − used to used, which
+can land one rounding step (about 10⁻¹⁶ of the budget) short of the budget,
+and that sliver is then the room on every later day; a daily limit under ε
+(a rate that would deliver less than 4 × 10⁻⁷ of the volume in a year) reads
+as a limit of 0. The engine (`limitBoundKind`), its `allocations` self-check
+and `verify/model.py` (`note_limit`) apply the same ε. (Engine < 1.126.2
+judged "took all its room" within 10⁻⁹ of the room itself, of 1 m³ at least,
+and only "left against the limit" within ε: a sliver of volume between
+10⁻⁹ m³ and ε that the source couldn't take, on a dry day say, read as room
+not taken, and the short day went uncounted. No committed fixture has such a
+day: `allocations/mode.test.ts` compares the two rules day by day on the
+cap fixtures.) The room and what is left are the ones the day's
+supply was held to, the `allocation_room_*` and `allocation_left_*` columns
+(without conditions the room is what is left), never a figure summed again
+from the use columns: a year whose volume the run took to the last bit has
+a room of exactly 0 from then on, and every short day after it is a volume
+day. (Engine < 1.126.2 summed the year's use again from the supplied and
+groundwater columns for the summary, in another order than the run's own
+counter; where that sum came a few 10⁻⁹ m³ short of the budget, the days
+after the volume ran out read as "room not taken" and went uncounted, except
+those outside the months of use, where the limit is 0. Found by `verify/`'s
+dense seed 3021: 32 days counted of 179; the run's daily columns were
+right, and its `allocations` self-check failed.) The days are
 the run's own: a run resumed inside a water year counts that year's days
 from the snapshot on (its `capReached` counts the use before it, as the cap
 does), and the whole run, a forecast tail included, is counted.

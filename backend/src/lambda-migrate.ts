@@ -20,7 +20,8 @@
 //
 // It also loads the map's reference datasets in production (docs/deployment.md
 // § Reference datasets): an event `{ "load": { kind, key, sha256, dataset,
-// source?, minOrder?, station? } }` (from .github/workflows/load-reference.yml)
+// source?, minOrder?, station?, originals?, upstreamVersion? } }` (from
+// .github/workflows/load-reference.yml)
 // runs no migration and no role sync; it reads one file from the private
 // reference bucket (REFERENCE_BUCKET, through the S3 endpoint), checks it
 // against the SHA-256 the operator gave, and replaces that dataset as the
@@ -252,6 +253,7 @@ export async function loadReference(raw: unknown, context?: LogContext, read: Re
 		try {
 			const result = await loadReferenceText(client, req, text, (line) => console.log(line));
 			console.log(`${req.kind}: ${result.written} row(s) loaded as "${req.dataset}" from ${req.key} (SHA-256 ${req.sha256})`);
+			if (req.originals || req.upstreamVersion) console.log(`recorded with it: originals ${req.originals ?? 'not given'}, upstream version ${req.upstreamVersion ?? 'not given'}`);
 			if (result.replaced) console.log(`replaced the file loaded ${result.replaced.loadedAt}: ${result.replaced.key} (SHA-256 ${result.replaced.sha256})`);
 			return result;
 		} finally {

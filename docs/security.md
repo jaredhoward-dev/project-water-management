@@ -3186,7 +3186,11 @@ In short:
   `--ignore-scripts`. The root `postinstall`
   (`scripts/guards/tarball_pins.mjs`) hashes the installed files on every
   `pnpm install`, local and CI, and fails the install when they differ or
-  the URL has no pin. Do not use the stale npm `xlsx` 0.18.5,
+  the URL has no pin. It looks in each workspace's link and in pnpm's
+  virtual store, so a transitive URL tarball is covered, and every copy it
+  finds is hashed. Only a package with no copy on disk and no record of
+  being installed (a `--prod` or filtered install) passes unchecked, and the
+  install says so; a copy that should be there and can't be read fails. Do not use the stale npm `xlsx` 0.18.5,
   which has known advisories. Dependabot and `pnpm audit` don't track a URL
   dependency, so check the SheetJS release notes and bump it by hand.
 - **Outbound fetches and their answers are untrusted (data feeds, WP-2.10).**
@@ -5072,6 +5076,23 @@ key there would let any read-only principal forge any user's session.
   The workflow guard refuses any job that grants `id-token: write` outside
   `environment: production` (one allowlisted exception, Scorecard's signing
   job) and any `pull_request_target` workflow that checks out the PR's head.
+- **The one prebuilt thing a release build reads is pinned by digest.** The
+  renderer image's deps stage (build tools and `npm ci`) may come from this
+  repository's GHCR package instead of being rebuilt (issue #987). It is not
+  a cache: the build reads the `sha256` digest in
+  `backend/renderer-deps/image.json`, which only a reviewed PR moves, and
+  only for the inputs that image was built from. Of the workflows on `main`, only `renderer-deps.yml`
+  may push the package, with the run's own token (workflow
+  guard rule `packages`; `check:pins` holds the pin's shape). The guard
+  constrains what is merged, no more: someone who can push a branch to this
+  repository can run a changed workflow there with `packages: write` and
+  push a tag. A build still reads only the pinned digest, and nothing
+  checks by machine that the pinned digest was built from the pinned inputs:
+  the pin PR's reviewer compares it with the `main` run's summary. A pinned
+  image that can't be read fails the build; it does not fall back to
+  building the stage. What that
+  leaves, and why not ECR: [deployment.md § Reports](./deployment.md#reports),
+  the prebuilt deps image.
 - **CI's dependency cache is not trusted by release builds.** Every job in
   `ci.yml` restores pnpm's store through `actions/setup-node`'s `cache: pnpm`; both deploy
   workflows, `load-reference.yml` and `billing-admin.yml` restore no cache at all, setup-node's
@@ -5376,6 +5397,13 @@ key there would let any read-only principal forge any user's session.
   dPET's reference ET loads under any label). No S-pan (Symons) grid loads:
   the release gate refuses any evaporation load that names one, and the
   Lambda reads no `span` kind (removed in 318, issue #738).
+  The run's optional `originals` and `upstream_version` inputs are text
+  the Lambda only records (`reference_load`, 248): they reach the scripts
+  through the environment, never the shell's text, and are held to a
+  folder under `originals/<kind>/` for the load's own kind and to one line
+  of printable ASCII, in the check job and again in `parseLoadRequest`
+  (the boundary that counts). The Lambda never reads or lists
+  `originals/`; its role can't.
   Its answer and its failure summary carry counts, codes and fixed text
   only, since the Actions log is public; the file's problems go to
   CloudWatch.

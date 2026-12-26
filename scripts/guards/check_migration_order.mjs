@@ -22,11 +22,21 @@
 // base lacks the newer ones; the runner refuses a deleted applied file.
 //
 //   * CI, pull_request: the checkout is GitHub's merge ref, whose first parent
-//     is the base branch's tip, so the base is HEAD^1 and the change is HEAD.
-//   * CI, push to main: the base is HEAD^1 (the previous main) too, so a merge
-//     that slipped past a stale PR check turns main red at once.
+//     is the base branch's tip, so the base is HEAD's first parent and the
+//     change is HEAD.
+//   * CI, push to main (and a manual run): the base is HEAD's first parent
+//     (the previous main) too, so a merge that slipped past a stale PR check
+//     turns main red at once.
 //   * Locally: the base is origin/main (run `git fetch` first) and the change
 //     is the working tree.
+//
+// In CI the first parent is read from HEAD's commit object, not as `HEAD^1`.
+// CI's clone is shallow, and a shallow boundary hides a commit's parents from
+// every revision expression while the parent's objects are still there. The
+// job's depth-limited fetch of the release tags moves that boundary onto HEAD
+// whenever a release tag sits on HEAD's child: main moved and was released in
+// the seconds after the push under test (run 48382921436, 2026-12-09, failed
+// with "Not a valid object name HEAD^1:backend/migrations").
 //
 // Branch protection doesn't make a PR re-run its checks when main moves, so a
 // green check can go stale; rerun it (or merge origin/main) before merging a
@@ -100,7 +110,7 @@ function newestRelease() {
 }
 
 function blobsAt(rev) {
-	const out = execFileSync('git', ['ls-tree', `${rev}:${DIR}`], { encoding: 'utf8' });
+	const out = execFileSync('git', ['ls-tree', `${rev}:${DIR}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 	// "<mode> blob <id>\t<name>"
 	return new Map(
 		out
@@ -119,25 +129,98 @@ function blobsOnDisk(names) {
 	return new Map(files.map((n, i) => [n, ids[i]]));
 }
 
+/**
+ * The first parent of `rev`, read from the commit object itself, or undefined
+ * for a root commit. `rev^1` asks the same through git's history walk, which
+ * a shallow boundary on `rev` answers "no parent" (see the header).
+ */
+export function firstParent(rev, cwd = process.cwd()) {
+	const commit = execFileSync('git', ['cat-file', 'commit', rev], { encoding: 'utf8', cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+	// Headers end at the first blank line; the message may say "parent" too.
+	const headers = commit.slice(0, commit.indexOf('\n\n') + 1);
+	return /^parent ([0-9a-f]{40,64})$/m.exec(headers)?.[1];
+}
+
+const quiet = (args, cwd) => {
+	try {
+		return execFileSync('git', args, { encoding: 'utf8', cwd, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * Why `rev`'s migrations can't be read, as one message that names the git
+ * state (what is checked out, whether the clone is shallow, whether the
+ * commit is there at all) and what to change. `what` says whose migrations
+ * they are ("the base", "the change", "the release").
+ */
+export function explainUnreadable(what, rev, cwd = process.cwd(), env = process.env) {
+	const ci = env.GITHUB_ACTIONS === 'true';
+	const head = quiet(['rev-parse', 'HEAD'], cwd) ?? 'unknown';
+	const shallow = quiet(['rev-parse', '--is-shallow-repository'], cwd) === 'true';
+	const state = [`HEAD is ${head}`, shallow ? 'the clone is shallow' : 'the clone is complete'];
+	if (ci) state.push(`event ${env.GITHUB_EVENT_NAME ?? 'unknown'}`, `GITHUB_SHA ${env.GITHUB_SHA ?? 'unknown'}`);
+	const type = quiet(['cat-file', '-t', rev], cwd);
+	let why;
+	let fix;
+	if (type === undefined) {
+		why = `${rev} is not in this clone`;
+		fix = ci
+			? `the checkout must fetch the commit under test and its first parent (ci.yml, job workflow-lint: fetch-depth: 2), and ${what === 'the release' ? 'the "Fetch the backend release tags" step must run first' : 'no later step may drop them'}`
+			: 'run git fetch origin (the base is origin/main; --base <rev> names another)';
+	} else if (quiet(['rev-parse', '--verify', '--quiet', `${rev}:${DIR}`], cwd) === undefined) {
+		why = `${rev} is there (a ${type}) but has no ${DIR}`;
+		fix = `check that ${rev} is a commit of this repo's main line`;
+	} else {
+		why = `git could not list ${rev}:${DIR}`;
+		fix = `run git ls-tree ${rev}:${DIR} to see git's own error`;
+	}
+	return `check:migrations: can't read ${what}'s migrations: ${why} (${state.join('; ')}). To fix: ${fix}.`;
+}
+
 function main(argv) {
 	const arg = (flag) => {
 		const i = argv.indexOf(flag);
 		return i === -1 ? undefined : argv[i + 1];
 	};
 	const ci = process.env.GITHUB_ACTIONS === 'true';
-	const baseRev = arg('--base') ?? (ci ? 'HEAD^1' : 'origin/main');
 	const headRev = arg('--head') ?? (ci ? 'HEAD' : undefined);
-	let baseBlobs;
-	try {
-		baseBlobs = blobsAt(baseRev);
-	} catch {
-		console.error(`check:migrations: can't read ${DIR} at ${baseRev} (in CI the checkout needs fetch-depth: 2; locally, git fetch origin).`);
+	// Exit 2: the guard could not look, which is not a verdict on the migrations.
+	const cannot = (message) => {
+		console.error(ci ? `::error::${message}` : message);
 		return 2;
+	};
+	let baseRev = arg('--base') ?? (ci ? undefined : 'origin/main');
+	if (baseRev === undefined) {
+		try {
+			baseRev = firstParent('HEAD');
+		} catch {
+			return cannot(explainUnreadable('the change', 'HEAD'));
+		}
+		if (baseRev === undefined) {
+			return cannot(
+				`check:migrations: HEAD (${quiet(['rev-parse', 'HEAD']) ?? 'unknown'}) is a root commit, so it has no base to compare its migrations with ` +
+					`(event ${process.env.GITHUB_EVENT_NAME ?? 'unknown'}). Name one with --base <rev>.`
+			);
+		}
 	}
-	const headBlobs = headRev ? blobsAt(headRev) : blobsOnDisk(readdirSync(DIR));
+	const read = (what, rev) => {
+		try {
+			return blobsAt(rev);
+		} catch {
+			cannot(explainUnreadable(what, rev));
+			return undefined;
+		}
+	};
+	const baseBlobs = read('the base', baseRev);
+	if (!baseBlobs) return 2;
+	const headBlobs = headRev ? read('the change', headRev) : blobsOnDisk(readdirSync(DIR));
+	if (!headBlobs) return 2;
 	const release = arg('--released') ?? newestRelease();
 	if (!release) console.warn('check:migrations: no backend@* tag to read; checking applied migrations against the base only.');
-	const releasedBlobs = release ? blobsAt(release) : new Map();
+	const releasedBlobs = release ? read('the release', release) : new Map();
+	if (!releasedBlobs) return 2;
 	const { added, highest, problems: late } = checkOrder([...baseBlobs.keys()], [...headBlobs.keys()]);
 	const problems = [...checkUnchanged(baseBlobs, headBlobs, releasedBlobs, release), ...late];
 	if (problems.length === 0) {

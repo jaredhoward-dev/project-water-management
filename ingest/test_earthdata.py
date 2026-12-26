@@ -398,5 +398,210 @@ class Sink(unittest.TestCase):
         self.assertEqual((d["MetricName"], d["Dimensions"], d["Value"]), ("EarthdataTokenDaysLeft", [{"Name": "Product", "Value": "imerg_late"}], 9.0))
 
 
+class _Left:
+    """A Lambda context on a settable clock."""
+
+    def __init__(self, left: float):
+        self.now = NOW.timestamp()
+        self.ends = self.now + left
+
+    def clock(self) -> float:
+        return self.now
+
+    def get_remaining_time_in_millis(self) -> int:
+        return int((self.ends - self.now) * 1000)
+
+
+class _Slow:
+    """FakeEdl, each call taking `takes` seconds of the context's clock."""
+
+    def __init__(self, edl, ctx, takes: float):
+        self.edl, self.ctx, self.takes = edl, ctx, takes
+
+    def __call__(self, req, timeout=None):
+        self.ctx.now += self.takes
+        return self.edl(req, timeout=timeout)
+
+
+class TimeBound(unittest.TestCase):
+    """Earthdata Login's calls are inside the time bound (polite.py): none
+    starts with under its 30 s timeout plus polite.MIN_FINISH_S left."""
+
+    FLOOR = 30.0 + polite.MIN_FINISH_S
+
+    def resolve(self, edl, ctx, takes=0.0):
+        budget = polite.Budget(ctx, imerg.REQUEST_RESERVE_S)
+        return earthdata.resolve(LOGIN_SECRET, "ops@example.com", NOW, opener=_Slow(edl, ctx, takes), sleep=lambda s: None, budget=budget, clock=ctx.clock)
+
+    def test_no_call_starts_under_the_floor(self):
+        edl = FakeEdl([jwt(40)])
+        with self.assertRaises(polite.RetryLater) as e:
+            self.resolve(edl, _Left(self.FLOOR - 1))
+        self.assertEqual(edl.calls, [])
+        self.assertIn("Earthdata Login GET /api/users/tokens was not asked: under 60 s", str(e.exception))
+        for s in (PASSWORD, BASIC):
+            self.assertNotIn(s, str(e.exception))
+
+    def test_at_the_floor_it_is_asked(self):
+        edl = FakeEdl([jwt(40)])
+        self.assertEqual(self.resolve(edl, _Left(self.FLOOR)).mode, "login")
+        self.assertEqual(edl.calls, [("GET", "/api/users/tokens")])
+
+    def test_each_later_call_is_gated_too(self):
+        # List, create (refused at the limit), revoke, create: each takes 29 s of its 30 s timeout.
+        both = [jwt(3, "a"), jwt(5, "b")]
+        for left, asked in ((self.FLOOR + 28, 1), (self.FLOOR + 29, 2), (self.FLOOR + 58, 3), (self.FLOOR + 86, 3)):
+            with self.subTest(left=left):
+                edl = FakeEdl(list(both))
+                ctx = _Left(left)
+                with self.assertRaises(polite.RetryLater) as e:
+                    self.resolve(edl, ctx, takes=29.0)
+                self.assertEqual(len(edl.calls), asked)
+                self.assertGreaterEqual(ctx.ends - ctx.now, polite.MIN_FINISH_S)  # every call that started could hang and still leave the ending its time
+                self.assertNotIn(both[0], str(e.exception))  # the revoke call's query is never named
+        edl = FakeEdl(list(both))
+        self.assertEqual(self.resolve(edl, _Left(self.FLOOR + 87), takes=29.0).token, edl.created[0])
+        self.assertEqual(len(edl.calls), 4)
+
+    def test_a_bare_token_needs_no_time(self):
+        token = jwt(40)
+        cred = earthdata.resolve(token, "ops@example.com", NOW, opener=FakeEdl(), budget=polite.Budget(_Left(1.0), imerg.REQUEST_RESERVE_S))
+        self.assertEqual(cred.token, token)
+
+    def test_an_answer_that_trickles_in_ends_at_the_calls_timeout(self):
+        ctx = _Left(600.0)
+
+        class Drip(_Res):
+            def read1(self, n=-1):
+                ctx.now += 20.0
+                return super().read1(1)
+
+            read = read1
+
+        def opener(req, timeout=None):
+            return Drip(json.dumps([{"access_token": jwt(40)}]).encode(), req.full_url)
+
+        client = earthdata.EdlClient(earthdata.Login(USER, PASSWORD), opener=opener, sleep=lambda s: None, clock=ctx.clock, budget=polite.Budget(ctx, imerg.REQUEST_RESERVE_S))
+        with self.assertRaises(earthdata.EdlError) as e:
+            client.list_tokens()
+        self.assertIn("AttemptDeadline", str(e.exception))
+        self.assertLessEqual(ctx.now - NOW.timestamp(), 40.0)  # 30 s, one fake read late (a real socket's timeout is cut to the time left: test_polite.py)
+
+    def test_the_handlers_give_the_token_calls_their_budget(self):
+        # imerg.handle and imerg_final.handle, live, with a stored login and too little time: Earthdata Login is not asked.
+        import imerg_final
+
+        arn = "arn:aws:secretsmanager:af-south-1:000000000000:secret:water-management/ingest/earthdata-token-AbCdEf"
+
+        class Secrets:
+            def get_secret_value(self, SecretId):
+                return {"SecretString": LOGIN_SECRET}
+
+        for module, event in ((imerg, {"product": "imerg_late", "mode": "recent", "days": 1}), (imerg_final, {"product": "imerg_final", "mode": "update"})):
+            with self.subTest(product=event["product"]), tempfile.TemporaryDirectory() as tmp:
+                env = {"MIRROR_URL": f"file://{tmp}/mirror", "FEED_SOURCE": "live", "EARTHDATA_TOKEN_SECRET_ARN": arn}
+                edl = FakeEdl([jwt(40)])
+                ctx = _Left(self.FLOOR - 1)
+                with unittest.mock.patch.dict(os.environ, env), self.assertRaises(polite.RetryLater):
+                    module.handle(event, ctx, metrics=cloudwatch.LocalSink(), today=lambda: TODAY, clock=ctx.clock, sleep=lambda s: None, secrets_client=Secrets(), edl_opener=edl)
+                self.assertEqual(edl.calls, [])
+
+
+class _EdlOrigin(__import__("http.server").server.BaseHTTPRequestHandler):
+    """Earthdata Login's token API on loopback: real sockets, synthetic tokens only."""
+
+    protocol_version = "HTTP/1.1"
+    listed: list = []
+    refuse = False
+
+    def _send(self, status, doc, chunked=False):
+        body = json.dumps(doc).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n" % len(body) + body + b"\r\n0\r\n\r\n")
+        else:
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def _answer(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path = self.path.split("?")[0]
+        if type(self).refuse or self.headers.get("Authorization") != BASIC:
+            self._send(401, {"error": "invalid_credentials"})
+        elif self.command == "GET" and path == "/api/users/tokens":
+            self._send(200, [{"access_token": t, "expiration_date": "01/01/2099"} for t in type(self).listed])
+        elif self.command == "GET" and path == "/api/users/tokens-chunked":
+            self._send(200, [{"access_token": t} for t in type(self).listed], chunked=True)
+        elif self.command == "POST" and path == "/api/users/token":
+            self._send(200, {"access_token": jwt(60, "made"), "token_type": "Bearer", "expiration_date": "12/11/2024"})
+        elif self.command == "POST" and path == "/api/users/revoke_token":
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self._send(404, {"error": "not_found"})
+
+    do_GET = do_POST = _answer
+
+    def log_message(self, *a):
+        pass
+
+
+class RealSocketsThatComplete(unittest.TestCase):
+    """THE GUARD FOR EdlClient.call's read (polite.read_chunks, always with a
+    deadline): whole answers over a real socket. FakeEdl's in-memory answers
+    have no socket to close, and on 2026-12-25 every real token call would
+    have failed as EdlError (the socket's timeout set after http.client had
+    closed it with the answer's last bytes). Keep these tests real; see
+    test_polite.RealSocketsThatComplete."""
+
+    def setUp(self):
+        from test_polite import DIRECT, loopback
+
+        class Origin(_EdlOrigin):
+            listed = []
+            refuse = False
+
+        self.origin = Origin
+        base = loopback(self, Origin)
+        for name, value in (("EDL", base), ("EDL_HOST", "127.0.0.1")):
+            p = unittest.mock.patch.object(earthdata, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.direct = DIRECT
+
+    def client(self, budget=True):
+        class Lambda:
+            def get_remaining_time_in_millis(self):
+                return 900_000
+
+        return earthdata.EdlClient(earthdata.Login(USER, PASSWORD), "ops@example.com", opener=self.direct, min_interval=0.0, budget=polite.Budget(Lambda(), imerg.REQUEST_RESERVE_S) if budget else None)
+
+    def test_each_call_reads_its_whole_answer(self):
+        self.origin.listed = [jwt(40, "held")]
+        for budget in (True, False):  # a Lambda run and a command line run: the call sets a deadline either way
+            with self.subTest(budget=budget):
+                c = self.client(budget)
+                self.assertEqual(c.list_tokens(), [{"access_token": jwt(40, "held"), "expiration_date": "01/01/2099"}])
+                self.assertEqual(c.create_token()["access_token"], jwt(60, "made"))
+                c.revoke_token(jwt(40, "held"))  # an empty answer (Content-Length: 0)
+                self.assertEqual(c.call("GET", "/api/users/tokens-chunked"), (200, [{"access_token": jwt(40, "held")}]))
+                self.assertEqual(c.call("GET", "/api/users/nothing"), (404, {"error": "not_found"}))  # an error's body, read from the HTTPError
+
+    def test_resolve_gets_a_token_end_to_end(self):
+        self.origin.listed = [jwt(3, "ending")]
+        cred = earthdata.resolve(LOGIN_SECRET, "ops@example.com", NOW, opener=self.direct, sleep=lambda s: None, budget=self.client().budget)
+        self.assertEqual((cred.token, cred.mode), (jwt(60, "made"), "login"))
+
+    def test_a_refused_login_is_still_a_refusal(self):
+        self.origin.refuse = True
+        with self.assertRaises(earthdata.LoginRefused):
+            self.client().list_tokens()
+
+
 if __name__ == "__main__":
     unittest.main()

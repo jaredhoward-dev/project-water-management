@@ -1,0 +1,181 @@
+name: Renderer deps image
+
+# The report renderer image's deps stage, published once per set of inputs
+# (issue #987). backend/renderer.Dockerfile's `deps` stage installs build
+# tools from snapshot.ubuntu.com and runs `npm ci` to produce three packages.
+# That server answers 5xx for long stretches, and every backend@ release and
+# every PR's renderer-image job used to depend on it. This workflow builds the
+# stage on `main`, when its inputs change, and pushes its output (the
+# Dockerfile's `deps-export` target: those three packages on an empty image)
+# to this repo's GHCR package as `in-<inputs hash>`. A pull request then pins
+# the digest in backend/renderer-deps/image.json, and from there every build
+# reads the image by digest and skips the stage (docs/deployment.md § Reports).
+#
+# What prompts for that pull request: the `pin-issue` job, after every run on
+# `main`, compares the pin with the current inputs and with what the package
+# serves for them, and keeps one `renderer-deps-pin` issue (opened or
+# rewritten, never a second one) while they differ: what is behind, the
+# published digest and the exact pin command, or on the first run the owner's
+# steps. It closes the issue once the pin matches
+# (scripts/ci/renderer_deps_pin_issue.mjs; tests beside it).
+#
+# Who may push the package, of the workflows on `main`: this one only. (A
+# branch pushed to this repository can still run its own changed workflow
+# with `packages: write`; that is why a build reads a reviewed digest, below.)
+# `pnpm check:workflows` (rule `packages`) refuses `packages: write` in any
+# other workflow, any trigger here but push and workflow_dispatch, and a
+# publish job without the `refs/heads/main` condition. A pull request from a
+# fork or from Dependabot gets a read-only token whatever its workflow asks
+# for. Auth is the run's own GITHUB_TOKEN: no AWS role, no stored key. The
+# image never reaches production by being pushed: a build uses it only at the
+# digest a reviewed pull request wrote into the pin, and a digest names
+# content, so moving the tag afterwards changes nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/renderer.Dockerfile'
+      - 'backend/renderer-deps/package.json'
+      - 'backend/renderer-deps/package-lock.json'
+      - 'backend/renderer-deps/image.json'
+      - 'scripts/guards/renderer_deps_image.mjs'
+      - 'scripts/ci/renderer_deps_pin_issue.mjs'
+      - 'scripts/ci/tracking_issue.mjs'
+      - '.github/workflows/renderer-deps.yml'
+  # After a failed run (snapshot.ubuntu.com was down): run it again from main.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renderer-deps
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and push the deps image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    # Set by the push step, so present when the read-without-a-login check
+    # after it fails: the pin-issue job then knows the image exists.
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # Nothing to do when the pin already names the image for these inputs
+      # (a comment edit, or the pin's own pull request landing).
+      - name: Read the inputs hash and the pin
+        id: inputs
+        run: |
+          set -euo pipefail
+          hash=$(node scripts/guards/renderer_deps_image.mjs inputs)
+          arg=$(node scripts/guards/renderer_deps_image.mjs build-arg)
+          echo "hash=${hash}" >> "$GITHUB_OUTPUT"
+          if [ -n "$arg" ]; then
+            echo "pinned=true" >> "$GITHUB_OUTPUT"
+            echo "The pin already names the image for inputs ${hash}: nothing to build." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "pinned=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # One linux/amd64 manifest, no attestations, like the image it feeds
+      # (the tag is the inputs hash; the revision label names the commit).
+      # The source label ties the GHCR package to this repository.
+      - name: Build and push
+        id: push
+        if: steps.inputs.outputs.pinned == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REVISION: ${{ github.sha }}
+          HASH: ${{ steps.inputs.outputs.hash }}
+        run: |
+          set -euo pipefail
+          ref="ghcr.io/${REPO}/renderer-deps:in-${HASH}"
+          docker buildx build --provenance=false --sbom=false --platform linux/amd64 --load --target deps-export \
+            --label "org.opencontainers.image.source=https://github.com/${REPO}" \
+            --label "org.opencontainers.image.revision=${REVISION}" \
+            --label "renderer-deps.inputs=${HASH}" \
+            -f backend/renderer.Dockerfile -t "$ref" backend
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$ref"
+          docker logout ghcr.io
+          pushed=$(docker inspect --format '{{index .RepoDigests 0}}' "$ref")
+          digest="${pushed##*@}"
+          case "$digest" in
+            sha256:*) ;;
+            *) echo "::error::Could not read the pushed image's digest (got '${pushed}')."; exit 1 ;;
+          esac
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "Pushed \`${ref}\` as \`${digest}\` from ${REVISION}."
+            echo
+            echo "Pin it in a pull request (docs/deployment.md § Reports):"
+            echo
+            echo '```'
+            echo "node scripts/guards/renderer_deps_image.mjs pin ${digest}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::Deps image for inputs ${HASH}: ${digest}. Pin it: node scripts/guards/renderer_deps_image.mjs pin ${digest}"
+
+      # Builds read the image with no login (a pull request from a fork or
+      # Dependabot has no token for it, and the release's build job has no
+      # credentials on purpose), so the package must be public. A new GHCR
+      # package starts private: the owner makes it public once.
+      - name: Check the image can be read without a login
+        if: steps.inputs.outputs.pinned == 'false'
+        env:
+          REPO: ${{ github.repository }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if ! docker buildx imagetools inspect "ghcr.io/${REPO}/renderer-deps@${DIGEST}" > /dev/null; then
+            echo "::error::The image was pushed but can't be read without a login. Owner step, once: make the package public (the repository's Packages → renderer-deps → Package settings → Change visibility → Public), then re-run this job. Don't pin the digest before this passes."
+            exit 1
+          fi
+
+  # The prompt for the pin's pull request. It runs whatever the publish job
+  # did (built, skipped the build, failed, was cancelled), on main only, with
+  # no `packages` scope: it reads the image as a build does, without a login.
+  # A separate job, so `issues: write` and `packages: write` never share a token.
+  pin-issue:
+    name: Track the pin in one issue
+    needs: publish
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          PUBLISH_DIGEST: ${{ needs.publish.outputs.digest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/ci/renderer_deps_pin_issue.mjs

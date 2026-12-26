@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE / "fixtures" / "c3s"))
 
 import c3s_seasonal as c3  # noqa: E402
 import c3srequest  # noqa: E402
+import cdsjob  # noqa: E402
 import cloudwatch  # noqa: E402
 import fakecds  # noqa: E402
 import grid  # noqa: E402
@@ -192,15 +193,65 @@ class Base(unittest.TestCase):
     def cds(self, **kw):
         return fakecds.FakeC3sCds(today=TODAY, leads=LEADS, **kw)
 
-    def call(self, cds, **ev):
+    def call(self, cds, context=None, **ev):
         event = {"product": "c3s", "mode": "monthly", **ev}
-        return c3.handler(event, cds=cds, metrics=self.metrics, clock=self.clock, today=lambda: TODAY)
+        return c3.handler(event, context, cds=cds, metrics=self.metrics, clock=self.clock, today=lambda: TODAY)
 
     def drain(self, cds, runs=5, **ev):
         out = []
         for _ in range(runs):
             out.append(self.call(cds, **ev))
         return out
+
+
+class OutOfTime(Base):
+    """As test_era5land.OutOfTime, for this job's own run loop: too little time for the next CDS call ends the run cleanly."""
+
+    FLOOR = cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S
+
+    def run_timed(self, fake, total, **kw):
+        inv = fakecds.TimedInvocation(fake, total, c3.COLLECT_RESERVE_S, **kw)
+        return inv, self.call(inv.cds, context=inv.context)
+
+    def requests(self):
+        return c3.read_state(self.mirror)[0]["requests"]
+
+    def test_stopped_before_the_submit_then_after_it_and_no_request_is_submitted_twice(self):
+        fake = self.cds()
+        # No state yet: the search for a queued request takes 60 s, and the submit no longer fits.
+        inv, out = self.run_timed(fake, self.FLOOR + 10, takes=60.0)
+        self.assertEqual((out["stopped"], out["submitted"], out["inFlight"]), ("deadline", [], 0))
+        self.assertEqual((inv.api, fake.submits), (["get_jobs"], []))
+        self.assertTrue(all(e["requestId"] is None and e["submittedAt"] is None for e in self.requests().values()), self.requests())
+        self.assertGreaterEqual(inv.left(), polite.MIN_FINISH_S)
+        # The next run submits them.
+        inv, out = self.run_timed(fake, 900.0)
+        self.assertNotIn("stopped", out)
+        self.assertEqual(inv.api, ["submit"] * c3.MAX_IN_FLIGHT)
+        ids = {k: e["requestId"] for k, e in self.requests().items() if e["requestId"]}
+        self.assertEqual(len(ids), c3.MAX_IN_FLIGHT)
+        # Too late even to ask after them: every request id is kept.
+        inv, out = self.run_timed(fake, self.FLOOR - 1)
+        self.assertEqual((out["stopped"], out["collected"], out["submitted"], out["inFlight"]), ("deadline", [], [], c3.MAX_IN_FLIGHT))
+        self.assertEqual(inv.api, [])
+        self.assertEqual({k: e["requestId"] for k, e in self.requests().items() if e["requestId"]}, ids)
+        # And the run after collects those same requests.
+        inv, out = self.run_timed(fake, 900.0)
+        self.assertEqual(len(out["collected"]), c3.MAX_IN_FLIGHT)
+        self.assertEqual(sorted(inv.downloads), sorted(f"https://cds.invalid/results/{rid}" for rid in ids.values()))
+        self.assertEqual(len(fake.submits), len(set(fake.submits)))
+
+    def test_stopped_before_the_download_the_request_is_kept(self):
+        fake = self.cds()
+        self.run_timed(fake, 900.0)
+        ids = {k: e["requestId"] for k, e in self.requests().items() if e["requestId"]}
+        # The status (60 s) leaves the job's reserve; get_results (60 s) would too, so give the download a longer timeout than is left.
+        inv = fakecds.TimedInvocation(fake, c3.COLLECT_RESERVE_S + 70, c3.COLLECT_RESERVE_S, takes=60.0)
+        inv.cds.http.timeout = c3.COLLECT_RESERVE_S
+        out = self.call(inv.cds, context=inv.context)
+        self.assertEqual((out["stopped"], out["collected"]), ("deadline", []))
+        self.assertEqual((inv.api, inv.downloads), (["get_remote", "get_results"], []))
+        self.assertEqual({k: e["requestId"] for k, e in self.requests().items() if e["requestId"]}, ids)
 
 
 class SubmitThenCollect(Base):

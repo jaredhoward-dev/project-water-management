@@ -8,6 +8,7 @@ import {
 	isProductionGated,
 	jobsOf,
 	needsOf,
+	packagesWriteProblems,
 	pnpmVersionSteps,
 	prTargetHeadCheckouts,
 	pushFullProblem,
@@ -17,6 +18,8 @@ import {
 	unpreflightedProductionJobs,
 	unshaPushSteps
 } from './check_workflows.mjs';
+
+import { HISTORY_SCRIPTS, PARENT_ONLY_SCRIPTS, historyProblems } from './check_workflows.mjs';
 
 const SHA = 'de0fac2e4500dabe0009e67214ff5f5447ce83dd';
 
@@ -29,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@${SHA} # v6.0.2
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/local
       - run: node scripts/release/preflight.mjs backend
   deploy:
@@ -158,6 +163,81 @@ ${setup}      - run: pnpm install
 	assert.deepEqual(pnpmVersionSteps(wf('').split('\n')), []);
 	// A later step's `version:` is not the setup step's.
 	assert.deepEqual(pnpmVersionSteps(wf('      - uses: actions/setup-node@x\n        with:\n          version: 1\n').split('\n')), []);
+});
+
+// ── history: a job that reads git history has it ───────────────────────────
+const historyJob = ({ depth, fetch = '', run }) =>
+	`on: push\npermissions:\n  contents: read\njobs:\n  look:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@${SHA} # v6.0.2\n        with:\n          persist-credentials: false\n${depth === undefined ? '' : `          fetch-depth: ${depth}\n`}${fetch}      - run: ${run}\n`;
+const DEPTH_FETCH = "      - run: git fetch --no-tags --depth=2 origin 'refs/tags/backend@*:refs/tags/backend@*'\n";
+
+test('history: a history-reading step needs fetch-depth: 0', () => {
+	const walkers = [
+		'git log -1 --format=%H',
+		'git merge-base HEAD origin/main',
+		'git describe --tags',
+		'git rev-list --count HEAD',
+		'git ls-tree HEAD^1:backend/migrations',
+		'git show HEAD~2:package.json',
+		'git diff --name-only "$BASE" HEAD',
+		'git diff origin/main...HEAD',
+		'pnpm -C backend exec vitest run --changed origin/main',
+		'trufflehog git file://. --since-commit "$PR_BASE"',
+		'node scripts/guards/check_compliance_drift.mjs',
+		'pnpm check:compliance',
+		'pnpm test:changed',
+		'node scripts/release/preflight.mjs backend',
+		'node scripts/release/preflight.mjs web',
+		'python3 -I scripts/ci/secret_scan_report.py'
+	];
+	for (const run of walkers) {
+		assert.deepEqual(rules(historyJob({ depth: 0, run })), [], `${run} with full history`);
+		assert.deepEqual(rules(historyJob({ run })), ['history'], `${run} on the default depth`);
+		assert.deepEqual(rules(historyJob({ depth: 2, run })), ['history'], `${run} at depth 2`);
+		// Full history, then a depth-limited fetch that can move the boundary.
+		assert.deepEqual(rules(historyJob({ depth: 0, fetch: DEPTH_FETCH, run })), ['history'], `${run} beside a depth-limited fetch`);
+	}
+	const [finding] = checkWorkflow('.github/workflows/x.yml', historyJob({ run: 'git merge-base HEAD origin/main' })).filter((f) => f.rule === 'history');
+	assert.match(finding.message, /job look runs git merge-base, which reads git history, on a checkout of depth 1/);
+	assert.equal(finding.line, historyJob({ run: 'x' }).split('\n').findIndex((l) => l.includes('- run: x')) + 1);
+});
+
+test('history: steps that read no history pass at any depth', () => {
+	for (const run of ['git diff --exit-code', 'git status --porcelain', 'git rev-parse HEAD', 'git ls-files -z', 'node scripts/release/preflight.mjs environment', 'pnpm test']) {
+		assert.deepEqual(rules(historyJob({ run })), [], run);
+		assert.deepEqual(rules(historyJob({ depth: 1, fetch: DEPTH_FETCH, run })), [], `${run} beside a depth-limited fetch`);
+	}
+	// A commented-out line is not a step.
+	assert.deepEqual(rules(historyJob({ run: 'pnpm test' }) + '      # - run: git log\n'), []);
+	// No checkout, no clone to judge.
+	assert.deepEqual(historyProblems('x', ['    steps:', '      - run: git log']), []);
+});
+
+test('history: the migration-order guard needs its parent (depth 2) and may sit beside a depth-limited fetch', () => {
+	const run = 'node scripts/guards/check_migration_order.mjs';
+	assert.deepEqual(rules(historyJob({ depth: 2, fetch: DEPTH_FETCH, run })), []);
+	assert.deepEqual(rules(historyJob({ depth: 0, run })), []);
+	assert.deepEqual(rules(historyJob({ run })), ['history']);
+	assert.deepEqual(rules(historyJob({ depth: 1, run: 'pnpm check:migrations' })), ['history']);
+	// A second checkout that names no depth is a depth-1 clone over the first.
+	const twice = historyJob({ depth: 0, run: 'git log' }).replace('      - run:', `      - uses: actions/checkout@${SHA} # v6.0.2\n      - run:`);
+	assert.deepEqual(rules(twice), ['history']);
+});
+
+test('history: every script on the lists exists, and the repo workflows that read history say fetch-depth: 0', () => {
+	for (const f of ['scripts/guards/check_compliance_drift.mjs', 'scripts/test-changed.mjs', 'scripts/release/preflight.mjs', 'scripts/ci/secret_scan_report.py', 'scripts/guards/check_migration_order.mjs']) {
+		assert.ok(readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').length > 0, f);
+	}
+	assert.equal(HISTORY_SCRIPTS.length + PARENT_ONLY_SCRIPTS.length, 5);
+	const dir = new URL('../../.github/workflows/', import.meta.url);
+	const readers = [];
+	for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
+		for (const job of jobsOf(readFileSync(new URL(f, dir), 'utf8'))) {
+			assert.deepEqual(historyProblems(job.id, job.lines), [], `${f} ${job.id}`);
+			if (job.lines.some((l) => /^\s+fetch-depth:\s*0\b/.test(l))) readers.push(`${f}:${job.id}`);
+		}
+	}
+	// The inventory in docs/testing.md § Git history in CI lists exactly these.
+	assert.deepEqual(readers.sort(), ['ci.yml:changes', 'claude.yml:claude', 'compliance-drift.yml:compliance-drift', 'deploy-backend.yml:preflight', 'deploy-frontend.yml:preflight', 'secret-scan.yml:scan']);
 });
 
 test('the repo workflows pass the guard (real positive control)', () => {
@@ -395,4 +475,64 @@ test('auto-merge: gh pr merge --auto only after reading allow_auto_merge', () =>
 test('auto-merge: the repo workflow passes', () => {
 	const file = new URL('../../.github/workflows/dependabot-auto-merge.yml', import.meta.url);
 	assert.equal(autoMergeProblem(readFileSync(file, 'utf8')), null);
+});
+
+const publisher = (over = {}) => `name: x
+on:
+${over.on ?? "  push:\n    branches: [main]\n  workflow_dispatch:"}
+permissions:
+  contents: read${over.top ?? ''}
+jobs:
+  publish:
+${over.cond ?? "    if: github.ref == 'refs/heads/main'"}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - run: echo hi
+`;
+
+test('packages: write is for renderer-deps.yml alone, on main alone', () => {
+	const file = '.github/workflows/renderer-deps.yml';
+	assert.deepEqual(packagesWriteProblems(file, publisher()), []);
+	assert.deepEqual(checkWorkflow(file, publisher()).filter((f) => f.rule === 'packages'), []);
+	// No grant, no finding, whatever the file.
+	assert.deepEqual(packagesWriteProblems('.github/workflows/ci.yml', good), []);
+	// A commented-out grant is not a grant.
+	assert.deepEqual(packagesWriteProblems('.github/workflows/ci.yml', good.replace('jobs:', '# packages: write\njobs:')), []);
+	assert.match(packagesWriteProblems('.github/workflows/ci.yml', publisher()).join('\n'), /packages: write outside renderer-deps\.yml/);
+	assert.match(checkWorkflow('.github/workflows/ci.yml', publisher()).map((f) => `${f.rule}: ${f.message}`).join('\n'), /packages: packages: write outside/);
+	assert.match(packagesWriteProblems('.github/workflows/ci.yml', good.replace('    environment: production\n    permissions:\n', '    environment: production\n    permissions:\n      packages: write\n')).join('\n'), /outside renderer-deps\.yml/);
+	assert.match(packagesWriteProblems(file, publisher({ cond: '    if: always()' })).join('\n'), /job publish grants packages: write without/);
+	assert.match(packagesWriteProblems(file, publisher({ cond: "    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'" })).join('\n'), /job publish grants packages: write without/);
+	assert.match(packagesWriteProblems(file, publisher({ on: '  push:\n  pull_request:' })).join('\n'), /push and workflow_dispatch only, not pull_request/);
+	assert.match(packagesWriteProblems(file, publisher({ on: '  pull_request_target:\n    types: [opened]' })).join('\n'), /not pull_request_target/);
+	assert.match(packagesWriteProblems(file, publisher({ top: '\n  packages: write' })).join('\n'), /top-level permissions grant packages: write/);
+	// The token that pushes the image writes nothing else; a second job may hold issues: write.
+	assert.match(packagesWriteProblems(file, publisher().replace('      packages: write\n', '      packages: write\n      issues: write\n')).join('\n'), /job publish grants packages: write together with issues: write/);
+	assert.deepEqual(packagesWriteProblems(file, `${publisher()}  pin-issue:\n    needs: publish\n    if: always() && github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      issues: write\n    steps:\n      - run: echo hi\n`), []);
+});
+
+test("the repo's renderer-deps.yml is the only workflow that may push a package", () => {
+	const dir = new URL('../../.github/workflows/', import.meta.url);
+	for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
+		assert.deepEqual(packagesWriteProblems(`.github/workflows/${f}`, readFileSync(new URL(f, dir), 'utf8')), [], f);
+	}
+	assert.match(readFileSync(new URL('renderer-deps.yml', dir), 'utf8'), /^ {6}packages: write$/m);
+});
+
+test("renderer-deps.yml's pin-issue job: main only, after publish whatever its result, issues: write and no packages scope", () => {
+	const text = readFileSync(new URL('../../.github/workflows/renderer-deps.yml', import.meta.url), 'utf8');
+	const at = text.indexOf('\n  pin-issue:\n');
+	assert.ok(at > 0, 'the pin-issue job exists');
+	const job = text.slice(at);
+	assert.match(job, /^ {4}needs: publish$/m);
+	assert.match(job, /^ {4}if: always\(\) && github\.ref == 'refs\/heads\/main'$/m);
+	assert.match(job, /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:$/m);
+	assert.doesNotMatch(job, /packages:|id-token:|docker login/);
+	// Values reach the script through env:, and its run: line expands nothing.
+	assert.match(job, /^ {8}run: node scripts\/ci\/renderer_deps_pin_issue\.mjs$/m);
+	assert.match(job, /^ {10}PUBLISH_DIGEST: \$\{\{ needs\.publish\.outputs\.digest \}\}$/m);
+	assert.match(text.slice(0, at), /^ {6}digest: \$\{\{ steps\.push\.outputs\.digest \}\}$/m);
 });

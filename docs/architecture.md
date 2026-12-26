@@ -2071,7 +2071,7 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
     Still held at the wait's end, the pass skips the run
     (`stopped: "host_busy"`, logged, no lag datapoint that run). A backfill month raises `HostBusy`, which the state
     machine retries every 2 minutes for an hour; a daily `rnl`/`sat` run
-    reserves the next turn and waits the same way, until 120 s before its
+    reserves the next turn and waits the same way, until 160 s before its
     deadline (`lease.hold_host_waiting`, `DAILY_RUN_WORK_S`), then ends
     quietly, and ends at once while a backfill execution holds it. A backfill execution keeps the slot for its whole run
     (every month the same owner, kept through the pauses, released by the
@@ -2132,7 +2132,21 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
   `mirror_ingest_throttled` line (product, URL, status, attempt, the
   `Retry-After` or `absent`, the wait, whether it retries). One that
   outlasts them ends the run as below. The Python ingest does the same
-  (`ingest/polite.py`).
+  (`ingest/polite.py`): every retry, of a 429/503, a short body or a
+  connection that can't be opened, is made only while the wait plus one
+  request's 120 s timeout still leaves the job's reserve of the Lambda's
+  time, each reserve holds one such request at least, and no request (the
+  other ECMWF copy's, a mid-step one and each CDS API call included) starts
+  with under its timeout plus 30 s left, so a host that hangs ends a run as
+  `RetryLater`, never as a Lambda timeout. A body that trickles in under
+  the per-read timeout has a deadline too: each attempt reads its body
+  only until the invocation is down to what the job's reserve holds
+  besides one request (and for one timeout at least), then ends as a body
+  that ended early. A download reaches its file only by a rename once it
+  is whole, so a failed one leaves nothing behind, and Earthdata Login's
+  token calls (IMERG) are gated on the same budget. Still outside: boto3's
+  calls (botocore's own timeouts) and a server that trickles its response
+  headers ([ingest/README.md](../ingest/README.md), the time bound).
 
   In the per-feed fetch, an HTTP 429 or 503 is a `FeedThrottledError` (a
   `FeedUnavailableError`, `throttled` in the fetcher's log): the fetch fails

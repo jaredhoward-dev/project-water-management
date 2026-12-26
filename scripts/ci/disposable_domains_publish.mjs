@@ -48,11 +48,9 @@
 // Tests: node --test scripts/ci/disposable_domains_publish.test.mjs (a fake
 // `gh` and `git`; `pnpm test:guards`).
 
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { Failure, cleanText, run as runCommand, trackingIssue } from './tracking_issue.mjs';
 
 export const FILE = 'backend/src/auth/disposableDomains.ts';
 export const LABEL = 'disposable-domains';
@@ -96,16 +94,10 @@ export const listOf = (ts) => ts.match(/export const DISPOSABLE_DOMAINS_TEXT = `
 
 /**
  * The refresh's own reason for failing, from its output: its `::error::`
- * lines, else the last lines. As data: no backticks, cut short.
- * @param {string} log
+ * lines, else the last lines. As data: no backticks, cut short
+ * (tracking_issue.mjs's cleanText).
  */
-export function failureReason(log) {
-	const lines = log.split('\n').map((l) => l.trimEnd()).filter((l) => l !== '');
-	const errors = lines.filter((l) => l.includes('::error::')).map((l) => l.slice(l.indexOf('::error::') + 9));
-	const picked = (errors.length > 0 ? errors : lines.slice(-10)).join('\n');
-	const clean = picked.replace(/`/g, "'").replace(/[^\x20-\x7e\n±→]/g, '?').slice(0, 1500);
-	return clean === '' ? '(the step wrote no output)' : clean;
-}
+export const failureReason = cleanText;
 
 /**
  * The link that opens the pull request, title and text filled in.
@@ -165,15 +157,6 @@ ${runUrl ? `Run: ${runUrl}\n\n` : ''}The list on \`main\` is unchanged. A size c
 `;
 }
 
-class Failure extends Error {
-	/** @param {string} what @param {string} reason */
-	constructor(what, reason) {
-		super(`${what}: ${reason}`);
-		this.what = what;
-		this.reason = reason;
-	}
-}
-
 /**
  * @param {NodeJS.ProcessEnv} env
  * @returns {number} the exit code
@@ -187,7 +170,6 @@ export function publish(env) {
 		console.error('REPO must be owner/name');
 		return 2;
 	}
-	const tmp = mkdtempSync(join(tmpdir(), 'disposable-domains-'));
 
 	// The token reaches git through its environment, never an argument.
 	const auth = env.GH_TOKEN ? Buffer.from(`x-access-token:${env.GH_TOKEN}`).toString('base64') : '';
@@ -197,41 +179,17 @@ export function publish(env) {
 		: env;
 
 	/** @param {string} cmd @param {string[]} args @param {{ ok?: boolean, remote?: boolean }} [o] */
-	const run = (cmd, args, o = {}) => {
-		const r = spawnSync(cmd, args, { encoding: 'utf8', env: cmd === 'git' && o.remote ? gitEnv : env, maxBuffer: 64 * 1024 * 1024 });
-		if (r.error) throw new Failure(`\`${cmd}\` could not run`, r.error.message);
-		if (r.status !== 0 && !o.ok) throw new Failure(`\`${cmd} ${args.slice(0, 2).join(' ')}\` failed`, failureReason(`${r.stderr}`));
-		return { status: r.status, stdout: r.stdout };
-	};
-	const gh = (/** @type {string[]} */ ...args) => run('gh', [...args, '--repo', repo]).stdout.trim();
-	const bodyFile = (/** @type {string} */ text) => {
-		const f = join(tmp, 'issue.md');
-		writeFileSync(f, text);
-		return f;
-	};
-	const openIssue = () => {
-		const n = gh('issue', 'list', '--state', 'open', '--label', LABEL, '--json', 'number', '--jq', '.[0].number // empty');
-		return /^\d+$/.test(n) ? Number(n) : null;
-	};
-	const createIssue = (/** @type {string} */ title, /** @type {string} */ text) => {
-		run('gh', ['label', 'create', LABEL, '--repo', repo, '--color', 'FBCA04', '--description', 'The vendored disposable-email domain list waits on a person'], { ok: true });
-		const url = gh('issue', 'create', '--title', title, '--body-file', bodyFile(text), '--label', LABEL);
-		const n = url.match(/\/issues\/(\d+)\s*$/)?.[1];
-		if (!n) throw new Failure('`gh issue create` answered no issue link', failureReason(url));
-		return Number(n);
-	};
+	const run = (cmd, args, o = {}) => runCommand(cmd, args, { ok: o.ok, env: cmd === 'git' && o.remote ? gitEnv : env });
+	// The one issue (scripts/ci/tracking_issue.mjs): found, opened, replaced, closed.
+	const tracker = trackingIssue({ repo, label: LABEL, description: 'The vendored disposable-email domain list waits on a person', env });
+	const { gh } = tracker;
+	const openIssue = () => tracker.open();
+	const createIssue = (/** @type {string} */ title, /** @type {string} */ text) => tracker.create(title, text);
 
 	/** @param {string} what @param {string} reason */
 	const reportFailure = (what, reason) => {
 		console.error(`::error::disposable domains: ${what}`);
-		try {
-			const text = failureBody({ what, reason, runUrl, today });
-			const existing = openIssue();
-			if (existing) gh('issue', 'comment', String(existing), '--body-file', bodyFile(text));
-			else createIssue('The disposable-domain list refresh failed', text);
-		} catch (err) {
-			console.error(`::error::and the issue could not be written: ${err instanceof Error ? err.message : String(err)}`);
-		}
+		tracker.report('The disposable-domain list refresh failed', failureBody({ what, reason, runUrl, today }));
 		return 1;
 	};
 
@@ -315,7 +273,7 @@ export function publish(env) {
 		const title = `Open the pull request for the refreshed disposable-domain list (${oldCount} → ${newCount} domains)`;
 		// A new issue is written twice: its number goes into the pull request's text.
 		const issue = existing ?? createIssue(title, waitingBody({ ...v, issue: null }));
-		gh('issue', 'edit', String(issue), '--title', title, '--body-file', bodyFile(waitingBody({ ...v, issue })));
+		tracker.edit(issue, title, waitingBody({ ...v, issue }));
 		if (existing) gh('issue', 'comment', String(issue), '--body', `Still waiting as of ${today}: \`${branch}\` ${pr ? `has pull request #${pr} open` : 'has no pull request yet'}.`);
 		console.log(`Issue #${issue} ${existing ? 'updated' : 'opened'} for ${branch}.`);
 		return 0;

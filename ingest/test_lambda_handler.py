@@ -704,14 +704,87 @@ class DailyRunWaits(unittest.TestCase):
         self.assertGreater(len(self.sleeps), 10)
 
     def test_a_turn_that_comes_late_reads_the_listing_and_leaves_the_month_for_tomorrow(self):
-        # Slot freed at ~720 s: under DOWNLOAD_RESERVE_S left, so no download starts, but the run isn't lost.
-        self.held(until=self.START + 720)
+        # Slot freed at ~700 s: under DOWNLOAD_RESERVE_S left, so no download starts, but the run isn't lost.
+        self.held(until=self.START + 700)
         out = self.run_daily()
         self.assertNotIn("busy", out)
         self.assertEqual(out["listing"], "read")
         self.assertEqual(out["files"], [])
         self.assertGreater(out["pending"], 0)
         self.assertGreater(self.START + self.LAMBDA_S - self.t[0], lambda_handler.DAILY_RUN_WORK_S)
+
+    # --- the wait's boundaries (DAILY_RUN_WORK_S = the listing's 150 s floor + SLOT_TAKE_S) ---
+
+    #: The last second of the invocation at which the run still looks at the slot.
+    LAST_LOOK_S = 740.0
+
+    def asked_chc(self):
+        asked = []
+        import fixturehttp
+
+        inner = fixturehttp.FixtureOpener()
+
+        def opener(req, timeout=None):
+            asked.append(self.START + self.LAMBDA_S - self.t[0])
+            return inner(req, timeout=timeout)
+
+        return asked, opener
+
+    def test_the_work_time_is_the_listing_floor_and_the_slot_take(self):
+        self.assertEqual(lambda_handler.LISTING_TIMEOUT_S, polite.PoliteClient().timeout)
+        self.assertEqual(lambda_handler.DAILY_RUN_WORK_S, polite.least_reserve(polite.PoliteClient().timeout) + lambda_handler.SLOT_TAKE_S)
+        self.assertEqual(self.LAMBDA_S - lambda_handler.DAILY_RUN_WORK_S, self.LAST_LOOK_S)
+
+    def test_a_fetch_as_long_as_the_longest_seen_is_waited_out(self):
+        self.held(until=self.START + 707)
+        asked, opener = self.asked_chc()
+        out = self.run_daily(opener=opener)
+        self.assertNotIn("busy", out)
+        self.assertEqual(out["listing"], "read")
+        self.assertGreater(out["pending"], 0)  # too late to download: tomorrow's run
+        self.assertGreaterEqual(asked[0], lambda_handler.LISTING_FLOOR_S)
+        self.assertNotIn(self.slot, self.s3.objects)
+
+    def test_a_slot_freed_at_the_last_second_is_taken_and_the_listing_asked(self):
+        # Live until just before the last look (a slot is live while expires > now).
+        self.held(until=self.START + self.LAST_LOOK_S)
+        asked, opener = self.asked_chc()
+        out = self.run_daily(opener=opener)
+        self.assertNotIn("busy", out)
+        self.assertEqual(out["listing"], "read")
+        self.assertEqual(len(asked), 1)
+        # The request started with its floor and the slot-take allowance, exactly.
+        self.assertEqual(asked[0], lambda_handler.DAILY_RUN_WORK_S)
+        self.assertGreaterEqual(asked[0], lambda_handler.LISTING_FLOOR_S)
+        # The last pause was cut short to land the look there.
+        self.assertEqual(self.sleeps[-1], self.LAST_LOOK_S % lease.HOST_SLOT_POLL_S)
+        self.assertEqual(sum(self.sleeps), self.LAST_LOOK_S)
+        self.assertNotIn(self.reserved, self.s3.objects)
+        self.assertNotIn(self.slot, self.s3.objects)
+
+    def test_a_slot_freed_one_second_later_is_given_up_without_asking(self):
+        self.held(until=self.START + self.LAST_LOOK_S + 1)
+        out = self.run_daily(opener=lambda *a, **k: self.fail("asked CHC"))
+        self.assertRegex(out["busy"], r"gave up after waiting 740 s")
+        self.assertEqual(self.START + self.LAMBDA_S - self.t[0], lambda_handler.DAILY_RUN_WORK_S)
+        self.assertNotIn(self.reserved, self.s3.objects)
+        self.assertNotIn(("put", lease.lease_key("rnl")), self.s3.calls)
+
+    def test_a_slot_that_comes_under_the_listing_floor_ends_busy_not_as_an_error(self):
+        # Taking the slot ran over SLOT_TAKE_S (here: an invocation with 149 s, a free slot): the
+        # client would refuse the listing as RetryLater, an errored invocation; the run ends quietly.
+        self.LAMBDA_S = lambda_handler.LISTING_FLOOR_S - 1
+        out = self.run_daily(opener=lambda *a, **k: self.fail("asked CHC"))
+        self.assertRegex(out["busy"], r"came with 149 s left, under the 150 s the listing request needs")
+        self.assertEqual(out["files"], [])
+        self.assertNotIn(self.slot, self.s3.objects)  # released
+        self.assertNotIn(("put", lease.lease_key("rnl")), self.s3.calls)
+        # Control: one second more and the listing is asked.
+        self.LAMBDA_S = lambda_handler.LISTING_FLOOR_S
+        self.t[0] = self.START
+        asked, opener = self.asked_chc()
+        self.assertEqual(self.run_daily(opener=opener)["listing"], "read")
+        self.assertEqual(asked, [lambda_handler.LISTING_FLOOR_S])
 
     def test_takes_over_an_expired_reservation(self):
         self.held(until=self.START + 100)

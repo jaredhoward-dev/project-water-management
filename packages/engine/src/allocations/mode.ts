@@ -593,25 +593,37 @@ export function planAllocations(
 
 /**
  * Whether the licence limit bound a capped source on a day, and which limit
- * (engine ≥ 1.40.0, ../run.ts capYears): the source took all its room, MIN(`left` of the year's
- * volume, the day's `limit`), within float noise, and the unit still went
- * short (`deficit` > 0 beyond noise on its `demand`). The room is what was
- * left when that is no more than the limit, within 10⁻⁹ of the year's
- * `budget` ('volumeDays'), else the limit:
+ * (engine ≥ 1.40.0, ../run.ts capYears): the unit went short (`deficit` > 0
+ * beyond noise on its `demand`) and the source took all its room, MIN(`left`
+ * of the year's volume, the day's `limit`). Volumes are compared within one
+ * tolerance, ε = 10⁻⁹ of the year's `budget` (of 1 m³ for a smaller budget):
+ * less than ε is no water. So the room is taken when the `use` is within ε of
+ * it, a room of ε or less (a volume used up to the run's own summing noise)
+ * is always taken, and the room is what was left ('volumeDays') when that is
+ * no more than the limit + ε, else the limit:
  * on a day `outside` the months of use (outsideMonths) 'monthsDays', else
  * the maximum rate ('rateDays', a rate of 0 included). null when it didn't bind.
+ * (Before engine 1.126.2 the room counted as taken within 10⁻⁹ of the room
+ * itself, of 1 m³ at least: a sliver of volume between 10⁻⁹ m³ and ε that the
+ * source couldn't take, on a dry day say, read as room not taken.)
  * It says which limit set the room on a short day, not that the limit alone
  * caused the shortfall: a day the river or dam had exactly the room left
  * counts too, and outside the months every short day does. Also ../verify/checks.ts
- * checkAllocations, which redoes it from the stored columns.
+ * checkAllocations, which redoes it from the stored columns, and verify/model.py note_limit.
  */
 export function limitBoundKind(left: number, limit: number, outside: boolean, use: number, demand: number, deficit: number, budget: number): 'volumeDays' | 'rateDays' | 'monthsDays' | null {
 	if (!(deficit > 1e-9 * Math.max(demand, 1))) return null;
 	const room = Math.min(left, limit);
 	// No room limit at all (a day the source isn't capped, engine ≥ 1.70.0) never binds.
-	if (room === Infinity || use < room - 1e-9 * Math.max(room, 1)) return null;
-	// What is left carries the year's summing noise: a volume used up to within 10⁻⁹ of the budget is used up.
-	return left <= limit + 1e-9 * Math.max(budget, 1) ? 'volumeDays' : outside ? 'monthsDays' : 'rateDays';
+	if (room === Infinity) return null;
+	const eps = limitBoundTolerance(budget);
+	if (use < room - eps) return null;
+	return left <= limit + eps ? 'volumeDays' : outside ? 'monthsDays' : 'rateDays';
+}
+
+/** limitBoundKind's ε: the volume that counts as none against a year's `budget`, 10⁻⁹ of it, of 1 m³ at least (docs/model.md §2.12a). */
+export function limitBoundTolerance(budget: number): number {
+	return 1e-9 * Math.max(budget, 1);
 }
 
 /** The run series the modes add (engine ≥ 1.18.0), per farm or water user they touch. */

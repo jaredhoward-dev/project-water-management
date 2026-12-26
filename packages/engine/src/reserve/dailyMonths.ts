@@ -84,6 +84,29 @@ export interface EwrDailyMonths {
 const isMet = (a: number, r: number) => a >= r - MET_TOLERANCE * Math.max(Math.abs(r), Math.abs(a));
 
 /**
+ * One month's EWR required and simulated flow, days from … to − 1, and whether
+ * every day of it was known. Its own function, so assessDailyEwrMonths builds
+ * each month's row in a frame with no day loop (the day-loop rule,
+ * engine-audit.md § Day loops and kept objects).
+ */
+function monthOver(ewr: ArrayLike<number>, simulated: ArrayLike<number>, from: number, to: number) {
+	let requiredM3 = 0;
+	let simulatedM3 = 0;
+	let known = true;
+	for (let t = from; t < to; t++) {
+		const e = ewr[t];
+		const q = simulated[t];
+		if (e === undefined || q === undefined || !Number.isFinite(e) || !Number.isFinite(q)) {
+			known = false;
+			break;
+		}
+		requiredM3 += e;
+		simulatedM3 += q;
+	}
+	return { requiredM3, simulatedM3, known };
+}
+
+/**
  * The run's daily EWR at the outlet (`ewr`, m³/day) against its simulated
  * outflow (m³/day), per complete calendar month. `historyDays`: the run's
  * historical days before a forecast tail (default every day); a month that
@@ -100,19 +123,7 @@ export function assessDailyEwrMonths(
 	let unassessed = 0;
 	const list: EwrDailyMonth[] = [];
 	for (const b of blocks) {
-		let requiredM3 = 0;
-		let simulatedM3 = 0;
-		let known = true;
-		for (let t = b.from; t < b.from + b.days; t++) {
-			const e = ewr[t];
-			const q = simulated[t];
-			if (e === undefined || q === undefined || !Number.isFinite(e) || !Number.isFinite(q)) {
-				known = false;
-				break;
-			}
-			requiredM3 += e;
-			simulatedM3 += q;
-		}
+		const { requiredM3, simulatedM3, known } = monthOver(ewr, simulated, b.from, b.from + b.days);
 		if (!known) unassessed++;
 		else list.push({ year: b.year, month: b.month, days: b.days, requiredM3, simulatedM3, met: isMet(simulatedM3, requiredM3) });
 	}

@@ -7592,9 +7592,18 @@ Google Sheets recomputes the model itself, beside the model's own numbers and
 a column with each day's largest difference ([api.md § Export](./api.md#export)).
 It runs in the same worker, with the same progress line and Cancel. A dam's
 release rule is in the formulas (2026-12-25): the release is its own column,
-before irrigation, and the storage, spill and outflow follow from it. A unit
-whose rules the formulas don't carry yet (boreholes, a river
-pump, off-takes, demand objects, priority users below, an allocation cap, a
+before irrigation, and the storage, spill and outflow follow from it. So is
+a river pump, under each supply rule (2026-12-25): what it takes from the
+river is its own column [Gr], its capacity a parameter, and under the trigger
+rule a working column shows, 1 or 0, whether the unit is on the river that
+day. So are boreholes (2026-12-25): each has a working column for what it
+pumps that day, in the model's supply order, within its capacity and its
+annual cap from 1 October (a column beside it counts the water year so far);
+what they pump to the crop [GW] and into the dam [GWd], the stream depletion's
+lag store [Sd], what the river gives up [Dep] and what it still owes [Dd] are
+formula columns compared with the model's, and each borehole's capacity, cap,
+emergency level and depletion share is a parameter. A unit
+whose rules the formulas don't carry yet (off-takes, demand objects, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
 failed: The audit workbook can't recompute *unit* yet: …" naming each, never a

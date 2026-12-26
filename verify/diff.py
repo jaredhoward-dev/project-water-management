@@ -270,12 +270,56 @@ def compare_summary(py: dict, eng: dict | None) -> tuple[dict, list[str]]:
     return parts, bad
 
 
+# Networks a wider sample found the two sides apart on, kept as named cases
+# (`regress-<kind>-<seed>`) so every run of the guard reaches them whatever
+# seeds its sweep takes: (kind, seed, what it pinned). One case each in the
+# agreement sweep (about a second); the mutation self-test leaves them out.
+REGRESSIONS: list[tuple[str, int, str]] = [
+    # The summary's limitBound read 32 volume days for 179 (docs/model.md §2.12a, followups.md
+    # § Verification): the engine summed the year's use again and found 2.4e-9 m³ "left" of a volume
+    # the run's own room column had at 0.
+    ("dense", 3021, "limitBound after the year's volume is used up to the last bit"),
+    # The run window ended two days late (docs/model.md §2.1, §2.4e): the gauge's last readings fall inside a
+    # rain-source period, past the alternative series and the forecast, and verify/model.py let them hold the window.
+    ("dense", 144, "the run window under a rain-source period the gauge runs past the alternative series in"),
+]
+
+
+def regression_name(kind: str, k: int) -> str:
+    return f"regress-{kind}-{k}"
+
+
+def regression_inputs(probe_filter: list[str] | None = None) -> list[tuple[str, dict]]:
+    """(name, input) of each named regression network, those `probe_filter`
+    keeps (None keeps all). No engine run: test_verify.Structure checks the
+    list with it."""
+    out = []
+    for kind, k, _ in REGRESSIONS:
+        name = regression_name(kind, k)
+        if probe_filter is not None and not any(f in name for f in probe_filter):
+            continue
+        out.append((name, generate.random_input(k, dense=kind == "dense")))
+    return out
+
+
+def is_mutant_case(name: str, seed: int, n_random: int, n_dense: int) -> bool:
+    """Whether the mutation self-test runs a case: the examples, the probes
+    and the first n_random random and n_dense dense networks from `seed`.
+    The named regression networks are the agreement test's only."""
+    if name.startswith("random-"):
+        return int(name.split("-")[1]) < seed + n_random
+    if name.startswith("dense-"):
+        return int(name.split("-")[1]) < seed + n_dense
+    return not name.startswith("regress-")
+
+
 def build_cases(tmp: Path, n_random: int, seed: int, examples: bool, n_dense: int = 0, workers: int = 1,
                 probe_filter: list[str] | None = None) -> list[tuple[str, Path, Path]]:
     """Write every case's input, run the engine on all of them (`workers` tsx
     processes), and return (name, input path, engine output path).
-    `probe_filter` (diff.py --probes) keeps only the probes whose name contains
-    one of its strings; an empty list keeps none."""
+    `probe_filter` (diff.py --probes) keeps only the probes and the named
+    regression networks (REGRESSIONS) whose name contains one of its strings;
+    an empty list keeps none."""
     cases: list[tuple[str, Path]] = []
     if examples:
         for p in example_inputs(tmp / "examples"):
@@ -298,6 +342,10 @@ def build_cases(tmp: Path, n_random: int, seed: int, examples: bool, n_dense: in
         p = tmp / f"dense-{seed + k}.input.json"
         p.write_text(json.dumps(doc))
         cases.append((f"dense-{seed + k}", p))
+    for name, doc in regression_inputs(probe_filter):
+        p = tmp / f"{name}.input.json"
+        p.write_text(json.dumps(doc))
+        cases.append((name, p))
     for name, p in cases:
         extra = model.unsupported(json.loads(p.read_text()))
         if extra:
@@ -402,7 +450,7 @@ class Progress:
 
     @staticmethod
     def group(name: str) -> str:
-        for g in ("probe", "random", "dense"):
+        for g in ("probe", "random", "dense", "regress"):
             if name.startswith(g + "-"):
                 return g
         return "example"
@@ -550,7 +598,8 @@ def main(argv=None) -> int:
     print(
         f"verify: {len(cases)} cases ({'3 examples + ' if not args.no_examples else ''}"
         f"{sum(1 for c in cases if c[0].startswith('probe-'))} probes + "
-        f"{args.random} random + {args.dense} dense from seed {args.seed})"
+        f"{args.random} random + {args.dense} dense from seed {args.seed} + "
+        f"{sum(1 for c in cases if c[0].startswith('regress-'))} named regression)"
     )
     if r["refused"]:
         print(f"{r['refused']} case(s) refused by both sides")
