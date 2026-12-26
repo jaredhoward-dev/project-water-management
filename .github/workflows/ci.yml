@@ -676,6 +676,11 @@ jobs:
       - name: One interface endpoint price in the docs
         run: node scripts/guards/endpoint_price.mjs
 
+      # Here for the same reason: the tier totals are stated in the docs and
+      # in Terraform descriptions, and a docs-only PR is what changes them.
+      - name: The deployment tier totals are their line items' sums
+        run: node scripts/guards/tier_totals.mjs
+
   # Committed env files stay local-only; values are never printed
   # (estate standard: feohledger env-isolation.yml, threkir env-isolation).
   env-isolation:

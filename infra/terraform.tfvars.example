@@ -47,7 +47,7 @@ bootstrap_slug = "water-management"
 # Budget + alarm notifications. Budgets need IAM billing access enabled on the
 # member account (one-time root toggle) — set budget_monthly_usd to 0 until
 # then.
-# 110 (the default) for af-south-1 (idle ≈ $77; ACTUAL 80% = $88); ~85 in
+# 110 (the default) for af-south-1 (idle ≈ $78; ACTUAL 80% = $88); ~85 in
 # us-east-1. Full tier: ~220 (~180 in us-east-1; docs/deployment-tiers.md).
 budget_monthly_usd = 110
 # Daily ACTUAL budget, the first-month guard (the monthly forecast needs ~5
