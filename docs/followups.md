@@ -3276,42 +3276,65 @@ Still open:
       and no run without `--stress-compaction` has failed (0 of 720).
       `unitEwrOver` stays, and the drought restriction summary's rows now
       use `restrictedCutOver` the same way. What is left:
-      (1) confirm the upstream match. The fault is likely V8 issue
-      547819997 (Maglev deopt frames shared one HeapNumber; fixed by V8
-      commit `7d5eb1df2a72`, in Node 24.23.0 and 26.12.0): V8's own
-      regression test reports the bug on Node 24.15.0 and 24.22.3 and not
-      on 26.15.1, the same boundary as the engine's fault, so Node 26.15.1
-      is clean because of that backport, not its newer V8.
-      [upstream/v8-maglev-deopt-heapnumber.md](./upstream/v8-maglev-deopt-heapnumber.md)
-      has the evidence, the standalone engine reproduction (27 wrong runs
-      in 120 on Node 24.22.3) and why Node 26 is not needed for this. Still
-      owed: one run of that reproduction on Node 24.23.0 or later (0 wrong
-      confirms it; § To confirm there), learning which Node 24 patch the
-      Lambdas (arm64) and CI run, and moving the workstations' Node 24 to
-      the current patch. Nothing to file at V8 unless that run still fails.
-      The Node issue for the same bug failed with no stress flag on arm64,
-      which is what production runs on; nothing here has been run on arm64;
-      (2) the sweep's remainder. The engine was swept on 2026-12-25
+      (1) the upstream match: confirmed on 2026-12-26. The fault is V8
+      issue 547819997 (Maglev deopt frames shared one HeapNumber; fixed by
+      V8 commit `7d5eb1df2a72`, in Node 24.23.0 and 26.12.0): 0 wrong runs
+      of 480 on Node 24.23.0 and on 24.24.0, against 52 of 240 on 24.22.3,
+      linux/x64
+      ([upstream/v8-maglev-deopt-heapnumber.md § Confirmed](./upstream/v8-maglev-deopt-heapnumber.md#confirmed-2026-12-26)
+      has the details). What is still owed there is in the next entry:
+      which Node 24 patch the Lambdas run, and a run on arm64. The Node
+      issue for the same bug failed with no stress flag on arm64, which is
+      what production runs on; nothing here has been run on arm64;
+      (2) the sweep's remainder. The engine was swept on 2026-12-25 and
+      again on 2026-12-26
       ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973):
-      the criterion, `node scripts/engine/day-loop-scan.cjs`, and twelve
-      builders now of the `unitEwrOver` form, the run's summary builders
-      among them). Still of the exposed shape, none shown to fail: the
-      places in that section's "not reshaped yet" table (`rain.ts`,
-      `accumulation.ts`, `quality.ts`, `checkPeriods.ts`, `flowGapFill.ts`,
-      `plausibility/signatures.ts`, `calibrate/objective.ts`,
-      `recession/analysis.ts`, `uncertainty/ensemble.ts`,
-      `outlook/outlook.ts`, `verify/verify.ts`, `farmProjection`'s month
-      rows, and two places under `allocations/`). Give each the same form,
-      figures the same to the bit;
-      (3) stress cover for the reshaped builders the two stress catchments
-      don't reach: neither has an observed flow record (`calibrationStats`),
-      a WR2012 reference or a forecast tail. The restriction catchment
-      (two farms, two Priority users, land cover, a Reserve rule table) is
-      in `unit-ewr-jit.perf.test.ts` since 2026-12-25;
+      the criterion, `node scripts/engine/day-loop-scan.cjs`, and
+      twenty-four builders now of the `unitEwrOver` form). Twelve of the
+      thirteen places that were left on 2026-12-25 are reshaped, every
+      figure the same to the bit. Still of the exposed shape, not shown to
+      fail: `allocations/compare.ts` and `allocations/mode.ts` (two
+      places, year volumes), which the scan lists and nobody has
+      classified; they were left alone because the licence limit's summary
+      in the same files was being changed that day. Do them once that
+      work has merged: classify by the four conditions, reshape what is
+      exposed, compare the bits before and after. The second sweep's old
+      shapes were never run under the compaction stress, so nothing says
+      whether any of them could fail. The stress test has a third
+      catchment since 2026-12-26 (a flow record, a WR2012 reference, a
+      forecast run), so the calibration statistics, the WR2012 report and
+      the forecast summary are stressed too. Still no lint for the rule
+      (the section says why);
+      (3) stress cover for the calibration statistics, the WR2012 report
+      and the forecast summary: done 2026-12-26, by the stress test's
+      third catchment (in (2));
       (4) whether a one-unit run, or a row kept from an earlier run in a
       long-lived process, can be overwritten by a later run.
       Trigger: before the next release that changes a summary builder, and
       on every Node version bump run `pnpm test:backend:perf` alone.
+- [ ] **Read which Node 24 patch the production Lambdas run, and decide
+      whether an old one should page** (issue #973,
+      [upstream/v8-maglev-deopt-heapnumber.md](./upstream/v8-maglev-deopt-heapnumber.md)).
+      The V8 fault behind engine-audit.md V2 was confirmed on 2026-12-26 as
+      the one Node 24.23.0 fixes (0 wrong runs of 480 on 24.23.0 and on
+      24.24.0, against 52 of 240 on 24.22.3), and the repo's own Node is
+      held there (`scripts/guards/check_node_floor.mjs`). The zip Lambdas'
+      managed `nodejs24.x` runtime cannot be pinned, and its patch was not
+      read: the AWS session had expired and nothing logged the version.
+      *What is owed:* after the next backend release, read the
+      `node_version` line the API, worker and assistant Lambdas now log at
+      each cold start
+      ([deployment.md § The Lambdas' Node version](./deployment.md#the-lambdas-node-version))
+      and note the release on issue #973. *Durable fix if it ever reads
+      `hasFix: false`:* a metric filter and alarm on that line
+      (`infra/alarms.tf`), so a runtime without the fix is seen without
+      anyone looking; not built, since a line that has never been read
+      does not justify an alarm yet. *Also open:* nothing was run on arm64,
+      the Lambdas' architecture (the three commands under the upstream
+      page's § Confirmed, on any arm64 Linux with Node 24.22.3 and 24.23.0
+      or later); and `engineStrict` is not set, so pnpm only warns on a
+      Node below the floor and the guard is what refuses it (setting it
+      would also bind Dependabot's own Node, which was not checked).
 - [x] **The water account's EWR rows are redone by a per-run check**
       (issue #192, engine 1.34.0): `checkSupplyAssurance` holds each
       site's required, met and days not met, per water year and over the
@@ -3523,9 +3546,32 @@ Still open:
       should name it). The harness's structural checks (named
       regressions, mutants' texts, coverage keys) are now
       `test_verify.Structure`, run without the engine.
+      **Done (2026-12-26):** the rest of §2.4e within reach. Now modelled
+      and compared: rain-source periods beside a gauge MAP (§2.4h rule 2)
+      and beside a reference gauge (probes `rain-source-gauge-map`,
+      `rain-source-reference`, 6 mutants), and fitted factors (`'fit'`,
+      probes `rain-source-fit`, `-reanalysis`, `-thin`, 11 mutants).
+      `unsupported()` now refuses `unitRain.gaugeMapMm` without
+      `gaugeMapSource` by name (the point left open on 2026-12-25). No
+      engine behaviour departed from the docs. Left of §2.4e: (1) the
+      generator (`add_rain_source_periods`) still draws no period beside a
+      gauge MAP or a reference gauge, and no fitted period: only the
+      probes reach them. Drawing them changes which seeds carry periods,
+      so it needs a full sweep (CI) and a look at the two named
+      regressions; (2) still refused by name: the named reanalysis
+      fallback, the quantile map, a gauge in CHIRPS, periods beside the
+      catchment's station, a station that is the catchment gauge, a
+      scenario op or unreliable periods on the alternative gauge;
+      (3) §2.4e doesn't say, and no case pins: whether the run window
+      follows the alternative series' days in a month without a fitted
+      factor; what a fit gives when the alternative ÷ reference ratio is
+      0; whether the pooled ratio of a `'fit'` needs the §2.4b minimum
+      sample (the engine agrees that it does on `rain-source-fit-thin`;
+      the text should say so); whether the API refuses a `provenance` on a
+      fitted period.
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
       (§2.4f), calibration (§2.10, §2.10b), the rest of rain-source periods
-      (§2.4e: `'fit'`, the reanalysis fallback, the quantile map), the
+      (§2.4e: what the 2026-12-26 note above lists), the
       areal correction (§2.4g), the CHIRPS
       quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d), the
       non-default data-quality limits (§2.10a), scenario ops other than
@@ -4006,12 +4052,12 @@ Still open:
       the client catchment run and the hydrologist persona review confirm it's
       wanted.
 - [ ] **Audit workbook: the farms it refuses today** (from issue #68). The
-      workbook names and refuses a farm with river
-      off-takes, demand objects, priority users downstream, an allocation
+      workbook names and refuses a farm with
+      demand objects, priority users downstream, an allocation
       cap, a storage reset, a survey curve, a daily A-pan series on a dam, or
       a dam capacity that changes over the run (sediment, an in-service
       date), since its formulas carry the b023 core, the dam release rule,
-      the river pump and boreholes only. The code refuses more than this list names: also a hands-off
+      the river pump, boreholes and river off-takes only. The code refuses more than this list names: also a hands-off
       flow, River to dam by month, a drought restriction rule, base-flow loss
       or gain, a crop supply table that splits the crops, crops supplied from
       or to another unit's dam, and river abstractions beside the dam.
@@ -4041,12 +4087,34 @@ Still open:
       demand left itself, an ulp of the dam's volume from the formulas' plain
       MAX. A run saved before engine 1.57.0 (the boreholes' rules changed in
       1.8.0, 1.10.0 and 1.57.0) is not told apart and would show its
-      differences in the comparison column. Next: off-takes and demand
-      objects. It also
+      differences in the comparison column.
+      **River off-takes done 2026-12-26**: what they deliver into the unit
+      (`offtake_in`), take from the flow leaving it (`offtake_out`) and seep
+      back below it (`offtake_loss_return`) are input columns (settled
+      between the units, as J is); `offtake_used` = MIN(what arrived, D) and
+      `offtake_to_dam` are formula columns compared with the model's, what
+      flows on and the demand left for the unit's own sources are working
+      columns, the dam, river pump and boreholes read the demand left, and
+      U = MAX(0, flow leaving − taken) + seepage back. Directed tests cover
+      top-up and pass-on rules, alone and beside each supply rule, both
+      release rules and boreholes; the random-network test audits farms with
+      water used, into the dam, flowing on, taken, seeping back, beside a pump
+      and beside boreholes. Still refused, by name: a farm with off-takes into
+      it of which only some top up its dam (the share into the dam is the
+      top-up rules' share of what arrived, which needs each rule's own volume,
+      stored on the source unit; the plan reads only the farm's and the
+      catchment's series, so carrying it means fetching the source farms'
+      `transfer_rule@` series in the export worker and an input column for the
+      top-up rules' delivery).
+      **Still to do: demand objects** (and river abstractions beside the dam,
+      which most demand objects on a river need): per object its demand
+      (month value × the day's demand factor, the basic-needs floor) and the
+      supply levels' sharing of G as formulas.
+      It also
       takes gross demand, the effective rain used and the open-water
       evaporation depth as values (headed "From the run"). Durable fix:
       grow `farmAuditPlan` feature by feature (the checkWorkings replay is the
-      reference for each: next off-takes (`checkOfftakes`) and demand
+      reference for each: next demand
       objects (`objectColumns`)), recompute gross demand from the crops
       sheet and the soil-water store from `rain_final` as `checkSoilWater`
       does, put the lake factor and the monthly A-pan on the Parameters sheet
@@ -5441,6 +5509,63 @@ role and not before it.
       - ~~a CodeQL Python leg for `scripts/wbt-import`~~ **Done (2026-09-28,
         issue #75):** `security.yml` analyses `python` too (the importer and
         the smaller Python tools), on Python 3.14.
+- [ ] **Ingest: boto3's calls are outside the time bound** (found
+      2026-12-25, still open after the headers deadline of 2026-12-26).
+      Every HTTP request the ingest Lambda makes through `ingest/polite.py`
+      (and the CDS and Earthdata Login calls) starts only with its timeout
+      plus `MIN_FINISH_S` left and has a whole-attempt deadline over its
+      status line, headers and body. boto3's do not: `zarrstore.py` (S3),
+      `cdsjob.py` and `imerg.py` (Secrets Manager) and `cloudwatch.py` build
+      their clients with `boto3.client(...)` and botocore's defaults (60 s
+      to connect, 60 s a read, its own retries), so an S3 or CloudWatch call
+      that hangs near the end of an invocation runs into the Lambda's
+      timeout, which pages. **Durable fix:** one helper that builds every
+      client with a `botocore.config.Config` (short `connect_timeout` and
+      `read_timeout`,
+      `retries={"total_max_attempts": n, "mode": "standard"}`), the product
+      of the three sized into what the job keeps for its ending
+      (`MIN_FINISH_S`, or a larger allowance for the jobs that write many
+      chunks), a test in `test_time_bounds.py` that reads the sources for a
+      bare `boto3.client(` and checks the numbers, and a budget gate before
+      the calls a job makes in a loop (chunk writes), as `LiveCds._call`
+      has. Sizing needs the measured S3 write times of a
+      CHIRPS year from af-south-1, so it is not a one-line change. **Also
+      outside, smaller:** the name lookup (the resolver's timeout),
+      connecting (the request timeout for each address the name has) and the
+      TLS handshake (per socket operation). **Trigger:** the next ingest
+      alarm whose invocation ended as a Lambda timeout, or the next work on
+      ingest reliability.
+- [ ] **Renderer tracking issues: confirm on real runs (2026-12-26).**
+      `renderer-apt-snapshot.yml` now writes its issue through
+      `scripts/ci/renderer_apt_snapshot_issue.mjs` and the shared
+      `scripts/ci/tracking_issue.mjs` (`keep`, `settle`), and
+      `renderer-deps.yml`'s publish job writes its run summary after reading
+      the pushed image back without a login
+      (`renderer_deps_pin_issue.mjs summary`; the pin command only when that
+      read worked, the rule `pinCommand` gives the issue too). Both are
+      covered by `node:test` against a fake `gh` and `docker`; neither
+      workflow can run locally. Owed, on the first runs after merge:
+      - the next Monday run of `Renderer apt snapshot age` (or a manual run)
+        is green with the snapshot fresh and opens no issue;
+      - the next `Renderer deps image` run on `main` while the package is
+        still private: red, its summary carries the visibility step and no
+        `renderer_deps_image.mjs pin` line, and the `renderer-deps-pin`
+        issue is rewritten, not duplicated;
+      - the run after the owner makes the package public: green, the summary
+        and the issue carry the same command.
+- [ ] **Read CI's first `runner-report:` line and write it into
+      docs/testing.md § Memory.** The step **Runner cores and memory**
+      (`scripts/ci/runner_report.mjs`; jobs `test`, `test-west`, `db-test`,
+      `e2e`, `verify`) was added without a CI run to read, so the doc still
+      rests on GitHub's table (4 cores, 16 GB) and says "to be read from the
+      first run". After the first run on the PR or main:
+      `gh run view <run> --log | grep runner-report:`, then replace that
+      paragraph with the run id, date, `cores`, `mem_total_mib` and
+      `vitest_worker_cap`, and say so if any job differs from the others or
+      from 4 cores and 3 workers. The weekly Coverage workflow's `unit` job
+      (`.github/workflows/coverage.yml`) runs the same configs and does not
+      print the line yet: add the same one-line step there when that file is
+      next touched.
 
 ## Server-side reports (WP-2.15 Phase B, issue #26)
 
@@ -7625,6 +7750,25 @@ assume, the questions for counsel); these are the actions, with triggers.
       group-to-group rule; SES, SQS and Secrets Manager stay either way
       (no gateway type exists for them). **Trigger:** the owner's yes on
       #967, or a cost review of the VPC endpoint line.
+- [ ] **A table dataset's `reference_load` row names its originals folder
+      but not its files or their hashes.** `load-reference.yml`'s
+      `originals` input is recorded as `[{"prefix": …}]` and never read:
+      the migrate role reads `reference/*` only (`infra/map_data.tf`
+      `migrate_reference`, held there by `guardrails_map.tftest.hcl`), so
+      the row can't show which upstream files a dataset was built from, or
+      that the folder wasn't empty. Tile archives already record
+      `{key, sha256, bytes}` per original from the provenance file
+      `tiles-upload.ts` writes. **Durable fix:** do the same for tables
+      with no new permission: the upload script hashes each original and
+      writes a manifest to `reference/<kind>/`, and the load reads it
+      under two new optional inputs (its key and SHA-256, approved with
+      the run) and stores the list in `reference_load.originals`. No
+      Terraform, guardrail or migration change; S3's own checksums were
+      ruled out because `GetObjectAttributes` needs `s3:GetObject` too
+      and a multipart SHA-256 is a composite, not the file's.
+      **Trigger:** the owner's yes to the proposal in the pull request
+      that added this entry, or the next refresh of a table dataset,
+      whichever comes first.
 
 ## Housekeeping
 
