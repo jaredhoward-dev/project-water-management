@@ -293,6 +293,11 @@ after it: the first with a drought restriction on both farms, two Priority
 users with a fixed restriction %, land cover and a Reserve rule table, so
 the other summaries built from day loops are stressed too
 ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973)).
+Since 2026-12-26 the repo's Node is held at 24.23.0 or later, which has the
+V8 fix, so on it this stress passes with the old form too (0 wrong runs of
+480): it can no longer show that a reshaped builder was needed, only that
+nothing differs. To see the fault itself, run the old engine on Node
+24.22.3 ([upstream/v8-maglev-deopt-heapnumber.md § Reproductions](./upstream/v8-maglev-deopt-heapnumber.md#reproductions)).
 The whole output is compared, and a failure names the parts of the summary
 that differ. Run it when you touch `network/unitEwr.ts` or any summary
 builder with a day loop, and on every Node version bump. Its unstressed half

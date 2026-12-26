@@ -41,6 +41,7 @@
 // Like lambda.ts, this must never import a module that loads dotenv.
 import type { Context, ScheduledEvent, SQSBatchResponse, SQSEvent, SQSRecord } from 'aws-lambda';
 import { assertLambdaEnv } from './config/production.js';
+import { logNodeVersion } from './config/nodeVersion.js';
 import { loadRuntimeSecrets } from './config/runtimeSecrets.js';
 import { envInt, runTick, type TickResult } from './jobs/runner.js';
 import { acceptIngestResult } from './feeds/schedule.js';
@@ -114,6 +115,8 @@ export function metricLine(r: TickResult, now = Date.now()): string {
 // lambda.ts), then refuse to start with a local default (config/production.ts).
 await loadRuntimeSecrets('worker');
 assertLambdaEnv('worker');
+// The Node patch AWS's managed runtime gave this cold start (config/nodeVersion.ts, issue #973).
+logNodeVersion('worker');
 
 const isSqs = (event: unknown): event is SQSEvent => Array.isArray((event as SQSEvent | undefined)?.Records);
 

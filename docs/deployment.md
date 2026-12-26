@@ -1094,6 +1094,45 @@ at load (issue #126: the first version checked only the inputs, so it could
 never fire). Each guard first checks the metafile names the bundle's entry
 point and an output, so a missing or reshaped metafile fails the build.
 
+### The Lambdas' Node version
+
+The six zip Lambdas run AWS's managed `nodejs24.x` runtime, and AWS chooses
+its patch release: it moves a managed runtime to new patches by itself, and
+Terraform's `runtime` names only the major. That matters since issue #973:
+the V8 fault behind engine-audit.md V2 is fixed in Node 24.23.0
+([upstream/v8-maglev-deopt-heapnumber.md](./upstream/v8-maglev-deopt-heapnumber.md)),
+and where the repo picks its own Node it holds that floor (`engines`,
+`.tool-versions`, `scripts/guards/check_node_floor.mjs`). Here it can only
+be observed.
+
+The API, worker and assistant Lambdas (the ones that run the model) log one
+line at every cold start (`backend/src/config/nodeVersion.ts`):
+
+```
+{ "event": "node_version", "role": "api", "node": "24.24.0", "v8": "13.6.233.17-node.66", "arch": "arm64", "floor": "24.23.0", "hasFix": true }
+```
+
+at INFO when the release carries the fix and at WARN when it does not. It
+never refuses to start: the engine's workarounds and the `checkUnitEwr`
+self-check hold on any Node. To read it (a Logs Insights query over the
+function's log group, for example
+`filter message.event = "node_version" | stats count() by message.node`),
+name the profile: `AWS_PROFILE=water-management aws logs …`.
+
+The line first exists in the backend release after 2026-12-26. Before it,
+nothing recorded the patch, and it was not read on that day. A `hasFix:
+false` line needs no setting changed and has none to change: note it on
+issue #973, and expect AWS's next runtime update to clear it. Lambda's own
+`INIT_START Runtime Version: nodejs:24.vNN` platform line names AWS's
+runtime build, not the Node release, so it does not answer the question.
+
+The renderer is a container image, so its Node is ours: the Playwright
+image's, pinned by digest (26.15.1 with Playwright 1.66.1, past the Node 26
+fix in 26.12.0). Its Chromium, which runs the engine in the report page,
+passes V8's regression test for the fault (161.0.8219.4, checked 2026-12-26).
+Neither is checked by a guard: on a Playwright bump, the upstream page's
+`check.js` is the check.
+
 ### Response streaming
 
 The API's Function URL is in **`RESPONSE_STREAM`** mode (`infra/lambda.tf`,

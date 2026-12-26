@@ -121,7 +121,7 @@
 		"check:compliance": "node scripts/guards/check_compliance_drift.mjs",
 		"check:terms": "node scripts/guards/check_client_terms.mjs",
 		"check:i18n": "node scripts/guards/i18n_sheet.mjs --check",
-		"check:pins": "node scripts/guards/check_playwright_pins.mjs && node scripts/guards/check_actionlint_pin.mjs",
+		"check:pins": "node scripts/guards/check_playwright_pins.mjs && node scripts/guards/check_actionlint_pin.mjs && node scripts/guards/check_node_floor.mjs",
 		"check:migrations": "node scripts/guards/check_migration_order.mjs",
 		"//-- test --": "test:changed = the fast inner loop: typecheck + vitest --changed for only what the working changes touch (seconds; db tests too when :5434 is up; never e2e), see docs/testing.md. test = unit tests everywhere (no DB, no wall-clock assertions; the gate before a commit). test:coverage = the unit tests with v8 coverage, then a table of what no test reaches (docs/testing.md § Coverage; a report, never a gate; test:backend:db:coverage is the same for the DB tests, which reach the routes, needs dev:db:up). test:guards = node:test suites for the CI/release guards in scripts/ (and the coverage summary) and the infra scripts (infra/scripts/restore-db.sh against a fake aws + terraform + sops, infra/scripts/tf.sh against a fake sops + terraform, bin/check-infra.sh against a fake terraform, infra/scripts/preapply-check.sh and postapply-check.sh against a fake aws + curl; needs bash, git and jq). test:backend:db needs dev:db:up; it migrates and uses the water_test database (water_test_w<tag> in a git worktree, backend/src/__tests__/test-db.ts). test:engine:perf / test:backend:perf are separate performance-budget targets (median of several runs; not part of `test` because a busy machine or parallel workspaces would make a hard wall-clock ceiling flake — run them alone). test:backend:perf also runs the V8 deopt stress of the assurance of supply (backend model/assurance-jit.perf.test.ts, issue #192): timing-dependent, so run it alone too. test:backend:v8-osr [--rev <git rev>] [--node <binary>] [-- <V8 flags>] is the same stress against the engine at any revision, by default the last one with the day loop V8 miscompiled (47e1ddb1^): exit 1 when a stressed run differs, so it says whether a Node version still has the bug (issue #232, docs/upstream/v8-maglev-osr.md); alone, several minutes, not in CI. test:backend:perf:db is the same for budgets that need Postgres (dev:db:up; it rebuilds the checkout's water_test… like test:backend:db, so never beside it); not in CI either. test:verify = the independent cross-check of the engine (verify/README.md): a Python model written only from the docs, run beside runModel on the example catchments, the probes and random networks, plus its mutation self-test (Python 3.14, stdlib only; ~11 min on VERIFY_WORKERS=4, the default cap; VERIFY_TEST_RANDOM=<n> / VERIFY_TEST_DENSE=<n> for more random / dense networks, CI runs 200 of each in 3 VERIFY_SHARD=k/3 shards; the report is python3 verify/diff.py --random <n> --dense <n>). test:ingest = the bulk ingest job's unittest suite (ingest/, Python 3.14; makes ingest/.venv from the hash-pinned requirements on first use; CI's ingest job).",
 		"test": "pnpm -r run test",
@@ -154,7 +154,7 @@
 		"gen:renderer-apt": "node scripts/guards/renderer_apt_snapshot.mjs bump"
 	},
 	"engines": {
-		"node": ">=24"
+		"node": ">=24.23.0"
 	},
 	"packageManager": "pnpm@10.34.10"
 }
