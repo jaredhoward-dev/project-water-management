@@ -15274,7 +15274,10 @@ expression tree that renders to Excel text and evaluates in the engine;
 random networks, and the parameters are resolved by the same helpers as
 `checkWorkings` (`verify/workings.ts`). A dam's release rule (§2.7a item 3)
 is in the formulas (2026-12-25): X as written there, before irrigation, with
-G, P and U reading it. A farm with a feature the formulas
+G, P and U reading it. River off-takes (§2.6a) are in them too (2026-12-26):
+the volumes they move are inputs, as J is, and what a unit does with the
+water that arrives (used first, into the dam, flowing on) and its outflow
+after the off-takes from it are formulas. A farm with a feature the formulas
 don't carry yet is refused by name (docs/followups.md § Verification).
 
 **The ordering rule (engine ≥ 0.26.1).** Floating-point addition is not

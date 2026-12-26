@@ -219,6 +219,85 @@ describe('boreholes', async () => {
 	});
 });
 
+describe('river off-takes', async () => {
+	// A river off-take into the fixture's farm that tops up its dam, from another farm of its network, with half its
+	// conveyance loss seeping back below that farm: the fixture's farm is audited for the water arriving, the other
+	// for what is taken from it. (An off-take's destination can't drain into its source, so the source is whichever
+	// farm the network allows.)
+	const rule = (id: string, fromNodeId: string, toNodeId: string, over: object) => ({ id, fromNodeId, toNodeId, months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], maxRateM3s: 0.01, dailyCapM3: null, minStoragePct: 0, enabled: true, priority: 0, source: 'river' as const, handsOffM3Day: null, handsOffEwr: false, lossPct: 0.2, sizing: 'capacity' as const, ...over });
+	const others = fx.input.model.nodes.filter((n) => n.kind === 'farm' && n.id !== fx.nodeId).map((n) => n.id);
+	const build = async (audited: (other: string) => string, keys: string[]) => {
+		for (const other of others) {
+			const input = structuredClone(fx.input);
+			input.model.transfers = [rule('in', other, fx.nodeId, { topUpDam: true, lossReturnPct: 0.5 })] as typeof input.model.transfers;
+			const out = runModel(input);
+			const nodeId = audited(other);
+			if (!keys.every((key) => out.series.some((s) => s.nodeId === nodeId && s.key === key && s.values.some((v) => v > 0)))) continue;
+			const planned = farmAuditPlan(auditRunOf(input, out, nodeId), nodeId);
+			// (Another farm of a random network may carry a feature the workbook refuses.)
+			if (!('plan' in planned)) continue;
+			const plan = planned.plan;
+			const bytes = await buildAuditWorkbook({ plan, run: { label: 'Baseline', engineVersion: '9.9.9' } });
+			const [about, audit, model] = await Promise.all([2, 4, 5].map((i) => text(bytes, `xl/worksheets/sheet${i}.xml`)));
+			const { letter, differenceLetter } = auditLayout(plan);
+			return { out, nodeId, plan, about, audit, model, differenceLetter, L: (key: string) => letter.get(key)! };
+		}
+		throw new Error(`the fixture network has no farm the workbook audits with ${keys.join(', ')}`);
+	};
+	const into = await build(() => fx.nodeId, ['offtake_in']);
+	const from = await build((other) => other, ['offtake_out', 'offtake_loss_return']);
+	const headers = (audit: string) => [...audit.matchAll(/<c r="[A-Z]+1"[^>]*><v>(.*?)<\/v><\/c>/g)].map((m) => unescape(m[1]!));
+	const stored = (x: typeof into, key: string) => x.out.series.find((s) => s.nodeId === x.nodeId && s.key === key)!.values;
+
+	it('takes what arrives as an input and writes what the unit does with it as formulas', () => {
+		const { plan, audit, model, differenceLetter, L } = into;
+		expect(formulaOf(audit, `${L('offtake_in')}5`)).toBeNull();
+		expect(valueOf(audit, `${L('offtake_in')}5`)).toBe(stored(into, 'offtake_in')[3]);
+		expect(formulaOf(audit, `${L('offtake_used')}5`)).toBe(`MIN(${L('offtake_in')}5,${L('demand')}5)`);
+		expect(formulaOf(audit, `${L('offtake_to_dam')}5`)).toBe(`${L('offtake_in')}5-${L('offtake_used')}5`);
+		expect(formulaOf(audit, `${L('offtake_passed')}5`)).toBe(`${L('offtake_in')}5-${L('offtake_used')}5-${L('offtake_to_dam')}5`);
+		expect(formulaOf(audit, `${L('demand_left')}5`)).toBe(`${L('demand')}5-${L('offtake_used')}5`);
+		expect(formulaOf(audit, `${L('supplied')}5`)!.startsWith(`${L('offtake_used')}5+MIN(`)).toBe(true);
+		expect(formulaOf(audit, `${L('supplied')}5`)!.endsWith(`,${L('demand_left')}5)`)).toBe(true);
+		expect(formulaOf(audit, `${L('interim_storage')}5`)).toContain(`+${L('offtake_to_dam')}5`);
+		expect(formulaOf(audit, `${L('outflow')}5`)!.endsWith(`+${L('offtake_passed')}5`)).toBe(true);
+		const { values, largestDifference } = evaluateAudit(plan);
+		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
+		expect(valueOf(audit, `${L('offtake_to_dam')}5`)).toBe(values.get('offtake_to_dam')![3]);
+		expect(valueOf(model, `${L('offtake_to_dam')}5`)).toBe(stored(into, 'offtake_to_dam')[3]);
+		// Working columns: blank on the Model sheet, out of the difference; the compared ones are in it.
+		for (const k of ['offtake_passed', 'demand_left']) {
+			expect(cellXml(model, `${L(k)}5`), k).toBeNull();
+			expect(formulaOf(audit, `${differenceLetter}5`), k).not.toContain(`${SHEETS.model}!${L(k)}5`);
+		}
+		for (const k of ['offtake_used', 'offtake_to_dam']) expect(formulaOf(audit, `${differenceLetter}5`), k).toContain(`${SHEETS.model}!${L(k)}5`);
+	});
+
+	it('takes what the off-takes took and the seepage back as inputs, and the outflow reads them', () => {
+		const { plan, audit, L } = from;
+		for (const k of ['offtake_out', 'offtake_loss_return']) {
+			expect(formulaOf(audit, `${L(k)}5`), k).toBeNull();
+			expect(valueOf(audit, `${L(k)}5`), k).toBe(stored(from, k)[3]);
+		}
+		const f = formulaOf(audit, `${L('outflow')}5`)!;
+		expect(f.startsWith('MAX(0,')).toBe(true);
+		expect(f.endsWith(`-${L('offtake_out')}5)+${L('offtake_loss_return')}5`)).toBe(true);
+		expect(formulaOf(audit, `${L('balance_residual')}5`)).toContain(`+${L('offtake_loss_return')}5-${L('offtake_out')}5`);
+		expect(Math.max(...evaluateAudit(plan).largestDifference)).toBeLessThan(1e-6);
+	});
+
+	it('heads the columns and explains the off-takes on the About sheet', () => {
+		expect(headers(into.audit)).toContain('From the run: Delivered by river off-takes into this unit (after conveyance losses) (m³/day)');
+		expect(headers(into.audit)).toContain('River off-take water that met the demand directly (part of G) (m³/day)');
+		expect(headers(from.audit)).toContain('From the run: Taken by river off-takes from the flow leaving this unit (m³/day)');
+		expect(into.about).toContain('Water a river off-take delivers into the unit meets its demand first');
+		expect(into.about).toContain('What is left goes into the dam before the release and the irrigation');
+		expect(into.about).toContain(', and what river off-takes deliver into the unit (settled between the units, as the transfer J is)');
+		expect(from.about).toContain('What the off-takes from this unit take leaves the flow leaving it after the unit’s own use');
+		expect(from.about).toContain('what they take from the flow leaving it, their conveyance losses seeping back to the river below it');
+	});
+});
+
 describe('names', () => {
 	it('defuse a unit or run named like a formula', async () => {
 		const plan = { ...fx.plan, name: '=HYPERLINK("x")' };
