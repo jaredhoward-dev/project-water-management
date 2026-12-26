@@ -79,6 +79,9 @@ name: Load a reference dataset
 # Any kind but tiles may also record where its original downloads are kept and which upstream version it is
 # (reference_load's provenance; docs/deployment.md § Refreshing a dataset): -f originals=originals/<kind>/<folder>/ -f upstream_version="<version>".
 # Both are optional and only recorded: the Lambda cannot read originals/, so upload them first and check the folder's name yourself.
+# To record each original file with its SHA-256 and size, upload them with bin/upload-originals.sh and add the inputs it prints:
+# -f originals_manifest=reference/<kind>/<version>.originals.json -f originals_manifest_sha256=<hex> (together or not at all; never for tiles).
+# The Lambda reads that manifest from reference/<kind>/ and checks it against the hash; this log prints only how many files it listed.
 
 on:
   workflow_dispatch:
@@ -137,6 +140,16 @@ on:
         required: false
         type: string
         default: ''
+      originals_manifest:
+        description: 'Optional, any kind but tiles, with originals_manifest_sha256: the originals manifest bin/upload-originals.sh wrote, reference/<kind>/<file> (its files’ keys, SHA-256s and sizes are recorded with the dataset; only their count is printed here)'
+        required: false
+        type: string
+        default: ''
+      originals_manifest_sha256:
+        description: 'With originals_manifest: the manifest’s SHA-256, 64 lowercase hex digits (the script prints it)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -179,6 +192,8 @@ jobs:
           LOAD_STATION: ${{ inputs.station }}
           LOAD_ORIGINALS: ${{ inputs.originals }}
           LOAD_UPSTREAM_VERSION: ${{ inputs.upstream_version }}
+          LOAD_ORIGINALS_MANIFEST: ${{ inputs.originals_manifest }}
+          LOAD_ORIGINALS_MANIFEST_SHA256: ${{ inputs.originals_manifest_sha256 }}
         run: node scripts/release/map-data-gates.mjs load
 
   preflight:
@@ -250,6 +265,8 @@ jobs:
           LOAD_STATION: ${{ inputs.station }}
           LOAD_ORIGINALS: ${{ inputs.originals }}
           LOAD_UPSTREAM_VERSION: ${{ inputs.upstream_version }}
+          LOAD_ORIGINALS_MANIFEST: ${{ inputs.originals_manifest }}
+          LOAD_ORIGINALS_MANIFEST_SHA256: ${{ inputs.originals_manifest_sha256 }}
         run: |
           set -euo pipefail
           [ -n "$MIGRATE_FUNCTION_NAME" ] || { echo "::error::The MIGRATE_FUNCTION_NAME variable is not set (docs/deployment.md § GitHub configuration)."; exit 1; }
@@ -259,7 +276,9 @@ jobs:
             source: (env.LOAD_SOURCE | if . == "" then null else . end), minOrder: (env.LOAD_MIN_ORDER | tonumber),
             station: (env.LOAD_STATION | if . == "" then null else . end),
             originals: (env.LOAD_ORIGINALS | if . == "" then null else . end),
-            upstreamVersion: (env.LOAD_UPSTREAM_VERSION | if . == "" then null else . end)}}' > payload.json
+            upstreamVersion: (env.LOAD_UPSTREAM_VERSION | if . == "" then null else . end),
+            originalsManifest: (env.LOAD_ORIGINALS_MANIFEST | if . == "" then null else . end),
+            originalsManifestSha256: (env.LOAD_ORIGINALS_MANIFEST_SHA256 | if . == "" then null else . end)}}' > payload.json
           # Synchronous; the function's timeout is 900 s. No --log-type Tail:
           # this log is public, and the function's log can quote the file.
           aws lambda invoke \
@@ -290,6 +309,7 @@ jobs:
             "Skipped (reasons in CloudWatch): \(.skipped | count)", "Below the Strahler order: \(.belowOrder | count)",
             "Loaded from: \(env.LOAD_KEY | safe("^reference/(land-cover|evaporation|rivers|gazetteer|map-grid|tiles|waterbodies|dws|soils|gr4j-donors|quaternaries|quaternary-evaporation)/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")) (SHA-256 \(env.LOAD_SHA256 | safe("^[0-9a-f]{64}$"))), recorded with the dataset (reference_load)",
             "Originals folder recorded: \(env.LOAD_ORIGINALS | if . == "" then "none given" else safe("^originals/(land-cover|evaporation|rivers|gazetteer|map-grid|waterbodies|dws|soils|gr4j-donors|quaternaries|quaternary-evaporation)/([A-Za-z0-9][A-Za-z0-9._-]{0,99}/){0,4}$") end)",
+            "Originals recorded: \(if env.LOAD_ORIGINALS_MANIFEST == "" then "no manifest given" else "\(.originalFiles | count) file(s)" end)",
             "Upstream version recorded: \(env.LOAD_UPSTREAM_VERSION | if . == "" then "none given" else safe("^[\\x21-\\x7e]([\\x20-\\x7e]{0,98}[\\x21-\\x7e])?$") end)",
             (if (.replaced | type) != "object" then "Replaced: no file recorded for this dataset before (a new dataset, or one a local import wrote)"
              else "Replaced the file loaded \(.replaced.loadedAt | safe("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$")): \(.replaced.key | safe("^(reference/(land-cover|evaporation|rivers|gazetteer|map-grid|waterbodies|dws|soils|gr4j-donors|quaternaries|quaternary-evaporation)/[A-Za-z0-9][A-Za-z0-9._-]{0,199}|tiles/(south-africa|terrain|water)[.]pmtiles|tiles/fonts/)$")) (SHA-256 \(.replaced.sha256 | safe("^[0-9a-f]{64}$"))); to undo this load, load that file again (the bucket version with that SHA-256)" end)' load-result.json

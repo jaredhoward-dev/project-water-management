@@ -1,9 +1,28 @@
 // The provenance file's checks (referenceOrigin.ts parseTileProvenance: what a
 // production `tiles` load records, its problems fixed text that never echoes the
-// file) and the dataset line the Map shows with a recorded version (withProvenance).
+// file) and the dataset line the Map shows with a recorded version (withProvenance);
+// a table load's originals manifest (parseTableOriginals), held to the file
+// bin/upload-originals.sh writes.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type pg from 'pg';
-import { parseTileProvenance, recordReferenceOrigin, tableOriginalsProblem, TILE_ARCHIVES, TILE_PROVENANCE_FORMAT, upstreamVersionProblem, withProvenance } from './referenceOrigin.js';
+import {
+	MAX_ORIGINAL_FILES,
+	parseTableOriginals,
+	parseTileProvenance,
+	recordReferenceOrigin,
+	TABLE_ORIGINALS_FORMAT,
+	tableOriginalsProblem,
+	TILE_ARCHIVES,
+	TILE_PROVENANCE_FORMAT,
+	upstreamVersionProblem,
+	withProvenance
+} from './referenceOrigin.js';
 
 const good = {
 	format: TILE_PROVENANCE_FORMAT,
@@ -58,6 +77,20 @@ describe('a table load’s record (recordReferenceOrigin)', () => {
 		expect(calls[1]!.params).toEqual(['rivers', 'HydroRIVERS-v10', origin.key, origin.sha256, 'v1.0', JSON.stringify([{ prefix: 'originals/rivers/v1.0/' }])]);
 	});
 
+	it('writes a manifest’s files as {key, sha256, bytes} in place of the folder, and nothing else of an entry', async () => {
+		const files = [
+			{ key: 'originals/rivers/v1.0/a.zip', sha256: 'c'.repeat(64), bytes: 10 },
+			{ key: 'originals/rivers/v1.0/b.zip', sha256: 'd'.repeat(64), bytes: 0 }
+		];
+		const { client, calls } = fake();
+		await recordReferenceOrigin(client, 'rivers', 'HydroRIVERS-v10', { ...origin, originalsPrefix: 'originals/rivers/v1.0/', originalFiles: files.map((f) => ({ ...f, extra: 'x' })) });
+		expect(calls[1]!.params).toEqual(['rivers', 'HydroRIVERS-v10', origin.key, origin.sha256, null, JSON.stringify(files)]);
+		// No file listed: the folder alone, as before the manifest existed.
+		const folder = fake();
+		await recordReferenceOrigin(folder.client, 'rivers', 'HydroRIVERS-v10', { ...origin, originalsPrefix: 'originals/rivers/v1.0/', originalFiles: [] });
+		expect(folder.calls[1]!.params[5]).toBe(JSON.stringify([{ prefix: 'originals/rivers/v1.0/' }]));
+	});
+
 	it('a load that gave neither writes both as null (unknown, never empty), and no origin writes no row', async () => {
 		for (const o of [origin, { ...origin, upstreamVersion: null, originalsPrefix: null }, { ...origin, upstreamVersion: '', originalsPrefix: '' }]) {
 			const { client, calls } = fake();
@@ -87,5 +120,77 @@ describe('withProvenance', () => {
 		expect(withProvenance('Copernicus GLO-30', line)).toBe('Copernicus GLO-30 (version 0.0.13, upstream file of 2026-09-30, recorded 2026-10-27)');
 		expect(withProvenance('Copernicus GLO-30', { ...line, version: null, upstreamDate: null })).toBe('Copernicus GLO-30 (recorded 2026-10-27)');
 		expect(withProvenance('Copernicus GLO-30', null)).toBe('Copernicus GLO-30');
+	});
+});
+
+describe('a table load’s originals manifest (parseTableOriginals)', () => {
+	const SECRET = 'AKIAEXAMPLESECRET';
+	const file = { key: 'originals/rivers/v1.0/hydrorivers.zip', sha256: 'c'.repeat(64), bytes: 123 };
+	const good = { format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: [file, { key: 'originals/rivers/readme.txt', sha256: 'd'.repeat(64), bytes: 0 }] };
+
+	it('reads a well-formed manifest for its own kind, keeping key, sha256 and bytes only', () => {
+		expect(parseTableOriginals('rivers', good)).toEqual(good.originals);
+		expect(parseTableOriginals('rivers', { ...good, note: 'x', originals: [{ ...file, etag: 'x' }] })).toEqual([file]);
+		const most = Array.from({ length: MAX_ORIGINAL_FILES }, (_, i) => ({ ...file, key: `originals/rivers/v1.0/f${i}.zip` }));
+		expect(parseTableOriginals('rivers', { ...good, originals: most })).toHaveLength(50);
+		expect(parseTableOriginals('rivers', { ...good, originals: [{ ...file, key: 'originals/rivers/a/b/c/d/f.zip' }] })).toHaveLength(1);
+	});
+
+	it.each<[string, unknown, RegExp]>([
+		['not an object', [good], /not an object/],
+		['null', null, /not an object/],
+		['a tile provenance file', { ...good, format: TILE_PROVENANCE_FORMAT }, /format is not wm-table-originals\/1/],
+		['another kind’s manifest', { ...good, kind: 'land-cover' }, /kind is not the kind being loaded/],
+		['no kind', { ...good, kind: undefined }, /kind is not the kind being loaded/],
+		['no list', { ...good, originals: { 0: file } }, /1 to 50 files/],
+		['an empty list', { ...good, originals: [] }, /1 to 50 files/],
+		['51 files', { ...good, originals: Array.from({ length: 51 }, (_, i) => ({ ...file, key: `originals/rivers/f${i}` })) }, /1 to 50 files/],
+		['an entry that is no object', { ...good, originals: [SECRET] }, /each original's key/],
+		['another kind’s folder', { ...good, originals: [{ ...file, key: `originals/land-cover/${SECRET}` }] }, /originals\/rivers\/<file>/],
+		['the reference folder', { ...good, originals: [{ ...file, key: `reference/rivers/${SECRET}` }] }, /originals\/rivers\/<file>/],
+		['a climb out', { ...good, originals: [{ ...file, key: `originals/rivers/../${SECRET}` }] }, /originals\/rivers\/<file>/],
+		['two dots inside a name', { ...good, originals: [{ ...file, key: `originals/rivers/a..${SECRET}` }] }, /originals\/rivers\/<file>/],
+		['a folder, not a file', { ...good, originals: [{ ...file, key: `originals/rivers/${SECRET}/` }] }, /originals\/rivers\/<file>/],
+		['five folders down', { ...good, originals: [{ ...file, key: `originals/rivers/a/b/c/d/e/${SECRET}` }] }, /originals\/rivers\/<file>/],
+		['a scheme and bucket', { ...good, originals: [{ ...file, key: `s3://${SECRET}/originals/rivers/f` }] }, /originals\/rivers\/<file>/],
+		['a line break', { ...good, originals: [{ ...file, key: `originals/rivers/${SECRET}\n` }] }, /originals\/rivers\/<file>/],
+		['a file listed twice', { ...good, originals: [file, file] }, /listed twice/],
+		['an uppercase hash', { ...good, originals: [{ ...file, sha256: 'C'.repeat(64) }] }, /sha256 is 64 lowercase hex digits/],
+		['a hash that is text', { ...good, originals: [{ ...file, sha256: SECRET }] }, /sha256 is 64 lowercase hex digits/],
+		['a negative size', { ...good, originals: [{ ...file, bytes: -1 }] }, /bytes is a whole number/],
+		['a size as text', { ...good, originals: [{ ...file, bytes: '123' }] }, /bytes is a whole number/]
+	])('refuses %s with fixed text, never the file’s', (_name, raw, why) => {
+		const got = parseTableOriginals('rivers', raw);
+		expect(typeof got).toBe('string');
+		expect(got).toMatch(why);
+		expect(got).not.toContain(SECRET);
+	});
+
+	it('reads the manifest bin/upload-originals.sh writes (a dry run: no bucket, no login), whose printed SHA-256 is the file’s', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'upload-originals-'));
+		try {
+			writeFileSync(join(dir, 'net work.zip'), 'abc');
+			writeFileSync(join(dir, 'a.txt'), '');
+			const script = fileURLToPath(new URL('../../../bin/upload-originals.sh', import.meta.url));
+			const out = execFileSync('bash', [script, '--dry-run', 'rivers', 'v1.0', join(dir, 'net work.zip'), join(dir, 'a.txt')], {
+				env: { PATH: process.env.PATH, REFERENCE_BUCKET: 'water-management-reference-test' },
+				encoding: 'utf8'
+			});
+			const line = out.split('\n').find((l) => l.startsWith('{'))!;
+			const sha256 = (b: string) => createHash('sha256').update(b).digest('hex');
+			expect(parseTableOriginals('rivers', JSON.parse(line))).toEqual([
+				{ key: 'originals/rivers/v1.0/a.txt', sha256: sha256(''), bytes: 0 },
+				{ key: 'originals/rivers/v1.0/net-work.zip', sha256: sha256('abc'), bytes: 3 }
+			]);
+			expect(out).toContain(`-f originals=originals/rivers/v1.0/\n`);
+			expect(out).toContain(`-f originals_manifest=reference/rivers/v1.0.originals.json\n`);
+			expect(out).toContain(`-f originals_manifest_sha256=${sha256(`${line}\n`)}\n`);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('refuses any manifest for tiles, whose provenance file lists its own originals', () => {
+		expect(parseTableOriginals('tiles', { ...good, kind: 'tiles', originals: [{ ...file, key: 'originals/tiles/f' }] })).toBe('tiles takes no originals manifest');
 	});
 });

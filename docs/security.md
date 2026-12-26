@@ -5404,6 +5404,35 @@ key there would let any read-only principal forge any user's session.
   of printable ASCII, in the check job and again in `parseLoadRequest`
   (the boundary that counts). The Lambda never reads or lists
   `originals/`; its role can't.
+  **Why the migrate role may not read `originals/`.** That folder holds
+  files `reference/` does not: a surface received from a client, an archive
+  whose licence is recorded as unclear
+  ([data-sources.md § wrc-atlas](./data-sources.md#wrc-atlas)), and source
+  files kept for other projects that this app never loads. `reference/`
+  holds only pre-processed files of the kinds the code allows. The migrate
+  Lambda holds the database owner's credentials and parses files an
+  operator supplied, so its read is kept to objects a reviewer approved by
+  hash, and raw downloads stay out of that process: a bug in the load path
+  can't reach them. Size is not the reason, and nothing records personal
+  information being kept there. Reading or listing `originals/` would need a wider role and
+  endpoint policy (`infra/map_data.tf` `migrate_reference`,
+  `infra/packs.tf`), which `infra/tests/guardrails_map.tftest.hcl` refuses.
+  **The originals manifest is a second approved read of `reference/*`,**
+  not a way round that. A table load may name a manifest
+  (`originals_manifest` with `originals_manifest_sha256`,
+  `bin/upload-originals.sh`'s file under `reference/<kind>/`): the Lambda
+  reads it under the same grant, at most 64 KiB, before anything is
+  replaced, refuses it unless it hashes to the SHA-256 in the approved run,
+  and takes only 1 to 50 `{key, sha256, bytes}` entries whose keys sit
+  under `originals/<kind>/` for the load's own kind (no `..`; under the
+  `originals` folder too when the run names one), with fixed-text refusals
+  (`parseTableOriginals`). Both inputs are given or neither, and `tiles`
+  takes neither. The keys are recorded, never read. **The limit:** the
+  record proves what the operator hashed at upload and what the approver
+  approved, not what is in the bucket now; nothing re-hashes the originals.
+  The operator's session can (`aws s3 cp … - | sha256sum` against the row),
+  and the bucket keeps old versions for a year. The run's summary prints
+  the count of files, never a key.
   Its answer and its failure summary carry counts, codes and fixed text
   only, since the Actions log is public; the file's problems go to
   CloudWatch.
@@ -5434,7 +5463,7 @@ an older Trivy silently skips any check whose minimum version it is below.
 | Finding | Resources | Why it stays |
 | --- | --- | --- |
 | AWS-0095 SNS topic not encrypted with a customer-managed key | `aws_sns_topic.alerts`, `.alerts_us_east_1` (alarms.tf), `.ses_events` (ses.tf) | Budgets, Cost Anomaly Detection, CloudWatch alarms and SES publish to an encrypted topic only through a CMK whose key policy grants each service (the AWS-managed `alias/aws/sns` refuses them). The messages are threshold notices and bounce events, with no client data. |
-| AWS-0132 S3 bucket not encrypted with a customer-managed key | `aws_s3_bucket_server_side_encryption_configuration.reports` (reports.tf), `.packs` (packs.tf), `.frontend` (s3_cloudfront.tf), `.tiles` and `.reference` (map_data.tf), `.mirror` (ingest.tf) | All are SSE-S3 encrypted. `frontend` is the public static site, and `tiles` the map's public tiles (served to every viewer through CloudFront). `reports` and `packs` are private (public access blocked, written only by the renderer role, read only by CloudFront's origin access control for short signed URLs): a CMK would need a key policy for CloudFront and a grant for the renderer without changing who can read a PDF. `reference` is private, read only by the migrate role and written only by the operator's SSO session; its files are the operator's downloads of openly licensed data. `mirror` (issue #604) is private, written only by the mirror ingest role and read only by the worker's; it holds a copy of openly licensed rainfall grids. |
+| AWS-0132 S3 bucket not encrypted with a customer-managed key | `aws_s3_bucket_server_side_encryption_configuration.reports` (reports.tf), `.packs` (packs.tf), `.frontend` (s3_cloudfront.tf), `.tiles` and `.reference` (map_data.tf), `.mirror` (ingest.tf) | All are SSE-S3 encrypted. `frontend` is the public static site, and `tiles` the map's public tiles (served to every viewer through CloudFront). `reports` and `packs` are private (public access blocked, written only by the renderer role, read only by CloudFront's origin access control for short signed URLs): a CMK would need a key policy for CloudFront and a grant for the renderer without changing who can read a PDF. `reference` is private, read only by the migrate role and written only by the operator's SSO session; its files are the operator's downloads and what was pre-processed from them: mostly openly licensed data, but also a surface received from a client and one archive whose licence [data-sources.md § wrc-atlas](./data-sources.md#wrc-atlas) records as unclear, used by the operator's recorded decision ([maps.md § Sources](./maps.md#sources)). `mirror` (issue #604) is private, written only by the mirror ingest role and read only by the worker's; it holds a copy of openly licensed rainfall grids. |
 
 Revisit AWS-0132 for `reports` and `packs` if a client contract asks for
 customer-held keys or key-level audit of report or pack reads.

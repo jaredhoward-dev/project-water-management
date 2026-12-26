@@ -17,8 +17,10 @@
 //   node scripts/release/map-data-gates.mjs load
 //     load-reference.yml, before the production approval. LOAD_KIND,
 //     LOAD_KEY, LOAD_SHA256, LOAD_DATASET, LOAD_SOURCE, LOAD_MIN_ORDER,
-//     LOAD_STATION, LOAD_ORIGINALS and LOAD_UPSTREAM_VERSION (the workflow's
-//     inputs) must have the shapes the migrate
+//     LOAD_STATION, LOAD_ORIGINALS, LOAD_UPSTREAM_VERSION,
+//     LOAD_ORIGINALS_MANIFEST and LOAD_ORIGINALS_MANIFEST_SHA256 (the
+//     workflow's inputs; the last two together or not at all, never for
+//     tiles) must have the shapes the migrate
 //     Lambda accepts (backend/src/geo/referenceLoad.ts parseLoadRequest
 //     checks them again), the kind must be one the Sources table allows
 //     (land-cover, evaporation, rivers, gazetteer, map-grid, tiles,
@@ -158,8 +160,8 @@ export function loadProblems(env, hasText = legalTextHas) {
 	if (kind === 'rivers' && !source.trim()) problems.push('rivers need a source: the attribution stored on every reach');
 	if (kind === 'dws' && (!source.trim() || source.length > 200)) problems.push('dws needs a source of 1 to 200 characters: the record’s reference, stored on every row');
 	// This run's log is public and a station code points at the client's catchment: the key and label must not carry one.
-	if (kind === 'dws' && /[A-Z][0-9][A-Z][0-9]{3}/i.test(`${env.LOAD_KEY ?? ''} ${env.LOAD_DATASET ?? ''} ${env.LOAD_ORIGINALS ?? ''} ${env.LOAD_UPSTREAM_VERSION ?? ''}`)) {
-		problems.push('name the dws key, dataset, originals and upstream_version without a station code (this log is public): the station comes from the file, or the station input');
+	if (kind === 'dws' && /[A-Z][0-9][A-Z][0-9]{3}/i.test(`${env.LOAD_KEY ?? ''} ${env.LOAD_DATASET ?? ''} ${env.LOAD_ORIGINALS ?? ''} ${env.LOAD_UPSTREAM_VERSION ?? ''} ${env.LOAD_ORIGINALS_MANIFEST ?? ''}`)) {
+		problems.push('name the dws key, dataset, originals, originals_manifest and upstream_version without a station code (this log is public): the station comes from the file, or the station input');
 	}
 	// A table load's provenance (reference_load's originals and upstream_version, migration 248), both optional.
 	// The same shapes as backend/src/geo/referenceOrigin.ts tableOriginalsProblem and upstreamVersionProblem
@@ -175,6 +177,22 @@ export function loadProblems(env, hasText = legalTextHas) {
 		if (upstreamVersion && !/^[\x21-\x7e](?:[\x20-\x7e]{0,98}[\x21-\x7e])?$/.test(upstreamVersion)) {
 			problems.push('upstream_version must be 1 to 100 printable ASCII characters on one line, with no space at either end');
 		}
+	}
+	// The originals manifest bin/upload-originals.sh wrote (backend/src/geo/referenceOrigin.ts parseTableOriginals): a second
+	// file under reference/<kind>/ the load reads, so it is named with its SHA-256 or not at all, and never for tiles.
+	const manifest = env.LOAD_ORIGINALS_MANIFEST ?? '';
+	const manifestSha256 = env.LOAD_ORIGINALS_MANIFEST_SHA256 ?? '';
+	if (kind === 'tiles' && (manifest || manifestSha256)) {
+		problems.push('tiles takes no originals_manifest: the provenance file lists the archive’s own originals');
+	} else if (Boolean(manifest) !== Boolean(manifestSha256)) {
+		problems.push('originals_manifest and originals_manifest_sha256 are given together or not at all');
+	} else if (manifest) {
+		if (!new RegExp(`^reference/${kind}/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`).test(manifest) || manifest.includes('..')) {
+			problems.push(`originals_manifest must be reference/${kind}/<file>, the manifest bin/upload-originals.sh wrote`);
+		} else if (manifest === (env.LOAD_KEY ?? '')) {
+			problems.push('originals_manifest must be another file than the one being loaded');
+		}
+		if (!/^[0-9a-f]{64}$/.test(manifestSha256)) problems.push('originals_manifest_sha256 must be the manifest’s SHA-256 (sha256sum), 64 lowercase hex digits');
 	}
 	const named = `${env.LOAD_KEY ?? ''} ${env.LOAD_DATASET ?? ''}`;
 	const listedApan = kind === 'evaporation' && APAN_DATASETS.includes(env.LOAD_DATASET ?? '');

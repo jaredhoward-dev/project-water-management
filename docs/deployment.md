@@ -5102,8 +5102,9 @@ rule](./data-sources.md#the-rule)). Each refresh keeps the original
 download in the reference bucket under `originals/<dataset>/`, named by
 version, so the dataset can be rebuilt without the upstream. A tile
 archive's originals go up with `tiles-upload.ts`; a table dataset's with
-`aws s3 cp <file> s3://<reference_bucket>/originals/<kind>/<version>/<file>
---profile water-management` before its load. The last recorded
+`bin/upload-originals.sh <kind> <version> <file>...` before its load, which
+puts each at `originals/<kind>/<version>/<file>` and writes the manifest the
+load records (below). The last recorded
 ETag and Last-Modified: the `reference-provenance` check ([§ Read-only
 production checks](#read-only-production-checks)), or the archive's
 `<file>.provenance.json` beside your cached copy.
@@ -5137,11 +5138,69 @@ and the load does not check that anything is under it: the migrate role
 reads `reference/*` only (`infra/map_data.tf` `migrate_reference`), so
 upload the originals first and check the name yourself
 (`aws s3 ls s3://<reference_bucket>/originals/rivers/v1.0/ --profile water-management`).
+To record the files themselves, give the load its originals manifest
+(below).
 The WRC Atlas zip under `originals/atlas/` serves two kinds, so the input
 can't name it: record those loads' `upstream_version` only, or keep a copy
 under each kind's own folder. The `reference-provenance` check then shows
-the version and `originals: 1` for the row (one folder; a tile archive's
-count is its files).
+the version and `originals: 1` for the row (one folder; with a manifest,
+and for a tile archive, the count is its files).
+
+**Recording each original file and its hash (the originals manifest).**
+The folder input records a name only. To put each original's key, SHA-256
+and size on the dataset's row, as a tile archive's record has them, upload
+the originals with `bin/upload-originals.sh` and give the load the manifest
+it writes:
+
+```bash
+bin/upload-originals.sh --dry-run rivers v1.0 HydroRIVERS_v10_af_shp.zip
+```
+
+```bash
+bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
+```
+
+- Each file goes to `originals/<kind>/<version>/<file>` (a space in its
+  name becomes `-`), with its SHA-256 as the object's `sha256` metadata. A
+  file already up with the same hash is skipped; one with another hash, or
+  none recorded, is refused: a new delivery takes a new version. At most 50
+  files; `<kind>` is the load's own kind, never `tiles`.
+- It then writes `reference/<kind>/<version>.originals.json`, one line of
+  JSON in the format `wm-table-originals/1`
+  (`{"format": …, "kind": "<kind>", "originals": [{"key", "sha256", "bytes"}, …]}`,
+  the files in key order, so the same files always give the same bytes),
+  and prints the manifest's SHA-256 and the three inputs to add to the
+  load: `-f originals=originals/<kind>/<version>/`,
+  `-f originals_manifest=reference/<kind>/<version>.originals.json` and
+  `-f originals_manifest_sha256=<hex>`.
+- `--dry-run` uploads nothing and prints the keys, the hashes and the
+  manifest; with `REFERENCE_BUCKET` set it needs no AWS login.
+
+`originals_manifest` and `originals_manifest_sha256` are given together or
+not at all, and `kind=tiles` takes neither. The check job tests their
+shapes before the approval; the migrate Lambda tests them again, reads the
+manifest before it replaces anything (under the grant it already has,
+`reference/*`; at most 64 KiB), refuses it unless it hashes to the approved
+SHA-256, and refuses a manifest that is for another kind, lists no file or
+more than 50, lists one twice, or names a key outside `originals/<kind>/`
+(`geo/referenceOrigin.ts` `parseTableOriginals`; fixed reasons, never the
+file's text). With `originals` given too, every file must sit under that
+folder. The row then holds `[{"key", "sha256", "bytes"}, …]` in place of the
+folder entry, the run's summary prints only "Originals recorded: N
+file(s)", never a key, and the `reference-provenance` check shows
+`originals: N`. A later load without a manifest clears it, as with the
+other two inputs.
+
+**What that record proves.** It proves what the operator's machine hashed
+at upload, and that the approver approved those hashes. It does not prove
+what is in the bucket now: the Lambda never reads `originals/` (its role
+can't; [security.md § The map's data in production](./security.md#the-maps-data-in-production) says why), so nothing
+re-hashes the files at load time or later. To check a file against its row
+with the operator's session:
+`aws s3 cp s3://<reference_bucket>/<key> - --profile water-management | sha256sum`.
+The bucket keeps old versions for a year. A dataset loaded before the
+manifest existed gets one at its next refresh; nothing is re-recorded in
+between.
 
 | Dataset | Where it comes from | Is there a new version? | Rebuild and upload | Verify |
 | --- | --- | --- | --- | --- |
@@ -5469,8 +5528,9 @@ water-management`; the answer is written to the named file, then printed:
   `kind`, `dataset`, `source_sha256` (our hash of the file loaded or the
   archive served), `upstream_version`, `upstream_etag`,
   `upstream_last_modified`, `originals` (how many original downloads are
-  kept for a tile archive; 1 for a table dataset loaded with its
-  `originals` folder, 0 when none is recorded) and `loaded_at`; never a
+  kept for a tile archive, or for a table dataset loaded with its originals
+  manifest; 1 for a table dataset loaded with its `originals` folder alone,
+  0 when none is recorded) and `loaded_at`; never a
   bucket key.
 
   ```bash

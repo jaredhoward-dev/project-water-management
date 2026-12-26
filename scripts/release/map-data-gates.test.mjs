@@ -146,6 +146,51 @@ describe('load: a reference load’s inputs', () => {
 		}
 	});
 
+	it('a table load may name its originals manifest with its SHA-256: together or not at all, never for tiles, never echoed', () => {
+		const SECRET = 'AKIAEXAMPLESECRET';
+		const manifest = { LOAD_ORIGINALS_MANIFEST: 'reference/land-cover/2021-v200.originals.json', LOAD_ORIGINALS_MANIFEST_SHA256: 'c'.repeat(64) };
+		// The positive control: both given, with and without the folder.
+		assert.deepEqual(loadProblems({ ...landCover, ...manifest }, lacks), []);
+		assert.deepEqual(loadProblems({ ...landCover, ...manifest, LOAD_ORIGINALS: 'originals/land-cover/2021-v200/' }, lacks), []);
+		assert.deepEqual(loadProblems({ ...landCover, LOAD_ORIGINALS_MANIFEST: '', LOAD_ORIGINALS_MANIFEST_SHA256: '' }, lacks), []);
+		for (const patch of [{ LOAD_ORIGINALS_MANIFEST_SHA256: '' }, { LOAD_ORIGINALS_MANIFEST: '' }]) {
+			assert.deepEqual(loadProblems({ ...landCover, ...manifest, ...patch }, lacks), ['originals_manifest and originals_manifest_sha256 are given together or not at all'], JSON.stringify(patch));
+		}
+		for (const LOAD_ORIGINALS_MANIFEST of [
+			'reference/rivers/v1.originals.json', // another kind's folder
+			`originals/land-cover/${SECRET}.json`, // the originals folder, which the load can't read
+			`reference/land-cover/${SECRET}/m.json`, // a folder down
+			`s3://${SECRET}/reference/land-cover/m.json`,
+			`/reference/land-cover/${SECRET}.json`,
+			`reference/land-cover/../${SECRET}.json`,
+			`reference/land-cover/a..${SECRET}.json`,
+			`reference/land-cover/${SECRET} x.json`,
+			`reference/land-cover/${SECRET}.json\n`
+		]) {
+			const problems = loadProblems({ ...landCover, ...manifest, LOAD_ORIGINALS_MANIFEST }, lacks);
+			assert.equal(problems.length, 1, LOAD_ORIGINALS_MANIFEST);
+			assert.match(problems[0], /^originals_manifest must be reference\/land-cover\/<file>/);
+			assert.doesNotMatch(problems[0], new RegExp(SECRET));
+		}
+		assert.deepEqual(loadProblems({ ...landCover, ...manifest, LOAD_ORIGINALS_MANIFEST: landCover.LOAD_KEY }, lacks), ['originals_manifest must be another file than the one being loaded']);
+		for (const LOAD_ORIGINALS_MANIFEST_SHA256 of ['C'.repeat(64), 'c'.repeat(63), `${'c'.repeat(64)}0`, SECRET]) {
+			const problems = loadProblems({ ...landCover, ...manifest, LOAD_ORIGINALS_MANIFEST_SHA256 }, lacks);
+			assert.equal(problems.length, 1, LOAD_ORIGINALS_MANIFEST_SHA256);
+			assert.match(problems[0], /^originals_manifest_sha256 must be the manifest’s SHA-256/);
+			assert.doesNotMatch(problems[0], new RegExp(SECRET));
+		}
+		// A tile archive's provenance file lists its own originals.
+		const tiles = { ...landCover, LOAD_KIND: 'tiles', LOAD_KEY: 'reference/tiles/terrain.provenance.json', LOAD_DATASET: 'terrain' };
+		for (const patch of [manifest, { LOAD_ORIGINALS_MANIFEST: 'reference/tiles/terrain.originals.json' }, { LOAD_ORIGINALS_MANIFEST_SHA256: 'c'.repeat(64) }]) {
+			assert.deepEqual(loadProblems({ ...tiles, ...patch }, lacks), ['tiles takes no originals_manifest: the provenance file lists the archive’s own originals'], JSON.stringify(patch));
+		}
+		// The public log again: a dws load's manifest key names no station.
+		const dws = { ...landCover, LOAD_KIND: 'dws', LOAD_KEY: 'reference/dws/reply-01.txt.gz', LOAD_DATASET: 'dws-reply-01', LOAD_SOURCE: 'SYNTHETIC-REPLY-0001' };
+		const sha256 = { LOAD_ORIGINALS_MANIFEST_SHA256: 'c'.repeat(64) };
+		assert.deepEqual(loadProblems({ ...dws, ...sha256, LOAD_ORIGINALS_MANIFEST: 'reference/dws/reply-01.originals.json' }, lacks), []);
+		assert.match(loadProblems({ ...dws, ...sha256, LOAD_ORIGINALS_MANIFEST: 'reference/dws/X0H001.originals.json' }, lacks).join('\n'), /without a station code/);
+	});
+
 	it('a MAP grid loads only a dataset whose licence is recorded, with no source of its own', () => {
 		const mapGrid = { ...landCover, LOAD_KIND: 'map-grid', LOAD_KEY: 'reference/map-grid/grid.json.gz', LOAD_DATASET: 'WAAS-SWCape-2007' };
 		assert.deepEqual(DATASETS['map-grid'], ['WAAS-SWCape-2007', 'Lynch-2004']);
