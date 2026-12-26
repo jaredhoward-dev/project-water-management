@@ -24,6 +24,7 @@ import {
 	HEADLINE_NOT_INCLUDED,
 	PACK_BUNDLE_VERSION,
 	parseSeriesCsv,
+	REPRODUCE_NODE_FLOOR,
 	runResultsDigest,
 	runResultsText,
 	seriesCsv,
@@ -86,6 +87,42 @@ describe('buildPackBundle + checkPackBundle', () => {
 		const archive = await ZipArchive.open(built.bytes);
 		expect(hash(await archive.read('manifest.json'))).toBe(manifestSha256);
 		expect(new TextDecoder().decode(await archive.read('README.md'))).toContain(`pnpm reproduce:pack path/to/pack-${packShortCode(manifestSha256)}.zip`);
+	});
+
+	it('names the Node floor in a newly built bundle’s README (issue #973), and why', async () => {
+		const readme = new TextDecoder().decode(await (await ZipArchive.open((await buildPackBundle(input, hash)).bytes)).read('README.md'));
+		expect(REPRODUCE_NODE_FLOOR).toMatch(/^24\.\d+\.\d+$/);
+		expect(readme).toContain(`Then, with Node ${REPRODUCE_NODE_FLOOR} or a later Node 24, and pnpm 10, from the repository root`);
+		expect(readme).toContain(`refuses to re-run on a Node below ${REPRODUCE_NODE_FLOOR}`);
+		// The bare major, which admitted the releases that miscompile, is gone.
+		expect(readme).not.toContain('with Node 24 and pnpm 10');
+	});
+
+	it('leaves a pack issued before the floor as it is: its README’s "Node 24" still checks, under the same manifest hash', async () => {
+		// A bundle is built once, at issue, and stored under its own SHA-256 (backend evidence/bundle.ts): nothing builds
+		// it again, so the README of a pack issued earlier keeps its text. Its README as it was then, in its index:
+		const built = await buildPackBundle(input, hash);
+		const manifestSha256 = hash(packManifestText(input.manifest));
+		const old = await rezip(built.bytes, (f) => {
+			const before = f
+				.get('README.md')!
+				.replace(`with Node ${REPRODUCE_NODE_FLOOR} or a later Node 24, and pnpm 10`, 'with Node 24 and pnpm 10')
+				.replace(/\nAn older Node 24 can miscompile[^\n]*\n/, '');
+			expect(before).toContain('Then, with Node 24 and pnpm 10, from the repository root');
+			expect(before).not.toContain(REPRODUCE_NODE_FLOOR);
+			f.set('README.md', before);
+		});
+		const r = await checkPackBundle(old, { hash, expectManifestSha256: manifestSha256 });
+		expect(r.ok, JSON.stringify(failing(r))).toBe(true);
+		expect(r.pack).toEqual(built.index.pack);
+		// The README is no part of the manifest or its hash, nor of any run's results digest: the two bundles differ in that file alone.
+		const [a, b] = [await ZipArchive.open(built.bytes), await ZipArchive.open(old)];
+		const index = async (z: ZipArchive) => JSON.parse(new TextDecoder().decode(await z.read('bundle.json'))) as PackBundleIndex;
+		const [ia, ib] = [await index(a), await index(b)];
+		expect(Object.keys(ib.files)).toEqual(Object.keys(ia.files));
+		expect(Object.keys(ib.files).filter((f) => ib.files[f] !== ia.files[f])).toEqual(['README.md']);
+		expect({ ...ib, files: null }).toEqual({ ...ia, files: null });
+		expect(hash(await b.read('manifest.json'))).toBe(manifestSha256);
 	});
 
 	it('credits the rain sources its input series hold in the README (issue #604 R4-E), and none on CHIRPS alone', async () => {
