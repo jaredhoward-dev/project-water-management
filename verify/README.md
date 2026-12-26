@@ -1291,6 +1291,44 @@ regressions (126 cases) agree on every column.
 product*), which `model.py` doesn't model, so an input with it would have
 been compared without it. It is refused now; the generator never draws it.
 
+The rest of §2.4e within reach, 2026-12-26 (engine 1.126.x; § What phase 2b
+covers so far). No engine behaviour departs from the docs: each of the five
+new probes agreed on every compared column at its first run.
+
+- **A gauge MAP without its source** (the point left open above) is now
+  refused by name by `unsupported()`, with a test
+  (`test_gauge_map_without_its_source_is_refused`): no probe or generated
+  network gives one.
+- **Periods beside a gauge MAP or a reference gauge.** §2.4h says rule 2's
+  gauge rain and the reference fit's checked rain are the prepared
+  catchment rain "after … rain-source periods, before the CHIRPS infill".
+  `model.py` had read only the gauge's own days as gauge rain; written as
+  the text says, a period's series day is gauge rain and a period day the
+  CHIRPS fallback fills is not. `rain-source-gauge-map` shows both on unit
+  b (its own CHIRPS reads 9–11 mm, the catchment's 1–2.5): on the period's
+  days it runs on the alternative gauge × factor × 2, and in March 2014,
+  where that gauge is blank, on its own CHIRPS. `rain-source-reference`
+  shows the fit moving with the period's thirteen months and leaving its
+  two blank months out. Six mutants (the gauge alone, the fallback as
+  gauge rain, the gauge's own reading inside a period, each for rule 2 and
+  for the reference fit) are each caught. The two older rule 2 mutants on
+  the same line were moved onto its new text and are still caught.
+- **Fitted factors.** Written from §2.4e's formula and §2.4b's minimum
+  sample. Read from the text, not settled by it, and agreed by the engine
+  on the probes: the pooled ratio needs the same 90 days and 50 mm as a
+  month's own (`rain-source-fit-thin`, 83 shared days: no month has a
+  factor, the period stays, and its gauge readings are still never used);
+  a month's own ratio at exactly 90 shared days is fitted (April and June
+  of the reference era); the catchment side leaves out a low-vs-CHIRPS
+  year and another period's days. Eleven mutants, each caught.
+  **Not pinned** (no case reaches it; §2.4e doesn't say): whether the run
+  window follows the alternative series' days in a month without a factor
+  (`model.py` reads §2.1: no, they are no rain the run can use); a period
+  whose alternative ÷ reference ratio is 0 (`model.py`: no factor); the
+  catchment side's trusted days when accumulations run as recorded; and
+  what a fitted period that also carries a `provenance` does (refused by
+  name).
+
 The random networks draw only usable lists. A unit's own gauge and a
 rainfall station run their §2.4c–d checks with the same setting; no probe
 pins that on its own (the dense networks reach it).
