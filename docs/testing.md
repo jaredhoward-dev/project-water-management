@@ -620,6 +620,25 @@ value fails 9 of its 11 tests. To check x64 from a Mac:
 after a `pnpm install` inside that container. Don't hash model output with
 `sha256(JSON.stringify(...))` in a test.
 
+## A run's output, pinned to the bit
+
+`packages/engine/src/outputBits.test.ts` (in `pnpm test`, about 2 s) hashes
+the float64 bits of every number `runModel` returns on seventeen runs (the
+invented catchment in each allocation mode and resumed from a snapshot, a
+capped fixture network, ten seeded random networks) and compares the hashes
+with `packages/engine/fixtures/output-bits.pins.json`, the series together
+and each summary field apart, so a failure names the field
+(`summary.allocations`). It is there for changes that must move no figure
+(moving a day loop into a function of its own, engine-audit.md § Day loops
+and kept objects, or any refactor of a summary builder): a changed order of
+additions fails it where a tolerance would let it through. When it fails,
+the change moved a figure. Regenerate the pins only together with an
+`ENGINE_VERSION` bump, for a change that is meant to move figures:
+`OUTPUT_BITS=write pnpm -C packages/engine exec vitest run --project unit src/outputBits.test.ts`,
+and say in the commit which fields moved and why. It runs on linux/x64 only
+(CI's platform): the last bits differ on macOS arm64 (issue #553). It does
+not cover the builders outside a run (forecast, farm projection, outlook).
+
 ## When two runs of one input differ
 
 Three tests compare a run with another run of the same input, and each has
@@ -710,7 +729,7 @@ now take their sums from `restrictedCutOver`.
 | `network/ewr.ts:65` | the EWR compliance grid per site |
 | `network/boreholes.ts:289` | a unit's running groundwater total and annual use |
 | `allocations/intake.ts:109` | a unit's river intake series |
-| `allocations/mode.ts:570` | a unit's demand under a full allocation |
+| `allocations/mode.ts` `abstractionDemandOver` (its own function since 2026-12-26, engine-audit.md § Day loops and kept objects) | a unit's demand under a full allocation |
 | `calibrate/priorTarget.ts:91` | the area-weighted mean rain of a calibration location's units |
 | `network/yield.ts:172`, `network/yield.ts:353`, `network/yield.ts:379` | a dam's demand by month, failure days and inflow in the yield search |
 
