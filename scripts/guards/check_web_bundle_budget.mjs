@@ -140,7 +140,11 @@ export const BUDGET = Object.freeze({
 	largestTabChunkKb: 60,
 	largestWorkerKb: 21,
 	// 34 from issue #455: the b023 import's [EWR options] reader (spreadsheet/import/ewrOptions.ts, ~1 KB gzipped, no library).
-	largestSpreadsheetWorkerKb: 34,
+	// 36 on 2026-12-26: the export worker builds the audit workbook's plan, which now reads the engine's own list of the
+	// river off-take rules a run ran (verify/audit.ts -> network/transferSeries.ts farmRules and its off-take planning),
+	// so the workbook and the run can't disagree about which rules moved water. 36 KB measured in CI and locally; engine
+	// code, no library.
+	largestSpreadsheetWorkerKb: 36,
 	largestAssetKb: 100,
 	landingKb: 25,
 	// Measured 2026-10-25 (issue #92): 115 KB, welcome.html 25 KB with its inlined CSS + 41 preloaded modules 90 KB.

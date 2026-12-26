@@ -229,12 +229,15 @@ rule, `verify/diff.py`). `nproc` and `cpus` are printed beside it so a
 container CPU limit would show as a difference. Find it with
 `gh run view <run> --log | grep runner-report:`.
 
-**What it showed: to be read from the first run.** The step was added
-without a CI run to read, so the 4 cores and 16 GB above are still GitHub's
-table, not a measurement. When the first run with the step has finished,
-replace this paragraph with its line (run id, date, `cores`,
-`mem_total_mib`, `vitest_worker_cap`), and say so if any job differs from
-the others or from 4 cores, 3 workers.
+**What it showed** (run 51977822870, 2026-12-26; seven jobs read: `test`,
+`test-west`, `db-test`, two e2e shards, two cross-check shards): every one
+printed `cores=4 nproc=4 cpus=4 vitest_worker_cap=3 node=v24.24.0
+arch=x64`, with `mem_total_mib` between 15701 and 15983 and about 14 000
+free at the step. So the 4 cores and 16 GB of GitHub's table hold, the cap
+gives vitest's own default of 3 workers there, and no container limit
+shows (`nproc` equals `cpus`). The processor model differed from job to
+job (AMD EPYC and Intel Xeon), so timings between jobs are not like for
+like.
 
 Were a job ever moved to a
 runner with more cores, the cap would hold it to 4 workers where the default
