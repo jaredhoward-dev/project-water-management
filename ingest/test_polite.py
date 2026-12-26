@@ -726,7 +726,7 @@ class AttemptDeadlines(unittest.TestCase):
                         if stop.wait(0.3):
                             return
                 except OSError:
-                    pass
+                    pass  # the client hung up at its deadline, which is what the test is waiting for
 
             def log_message(self, *a):
                 pass

@@ -286,7 +286,7 @@ def discard(path: str) -> None:
     try:
         os.unlink(path)
     except FileNotFoundError:
-        pass
+        pass  # nothing was written, so there is nothing to remove
 
 
 class HttpError(Exception):

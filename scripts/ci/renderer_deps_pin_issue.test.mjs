@@ -144,8 +144,11 @@ test('stale, image published: one issue with what is stale, the digest and the e
 	const body = create.body ?? '';
 	assert.ok(body.includes(OLD_INPUTS) && body.includes(INPUTS) && body.includes(D1));
 	assert.ok(body.includes(`${PIN_COMMAND}\npnpm check:pins`));
-	assert.ok(body.includes('snapshot.ubuntu.com'));
-	assert.ok(body.includes('https://github.com/example/repo/actions/runs/1'));
+	// Whole lines, compared exactly: a substring test on a host or a URL passes wherever it sits in the text.
+	const bodyLines = body.split('\n');
+	const COST = 'Until the pin matches, every renderer image build (each pull request, each `backend@` release) runs the deps stage against snapshot.ubuntu.com, the dependency issue #987 exists to remove.';
+	assert.equal(bodyLines.filter((l) => l.endsWith(COST)).length, 1, body);
+	assert.equal(bodyLines.find((l) => l.startsWith('- Checked: ')), '- Checked: 2027-01-01 ([run](https://github.com/example/repo/actions/runs/1))');
 });
 
 test('stale with an issue open: its title and text are replaced and a comment added, never a second issue', () => {

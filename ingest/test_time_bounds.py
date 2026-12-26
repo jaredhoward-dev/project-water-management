@@ -53,7 +53,9 @@ import lambda_handler  # noqa: E402
 import manifest  # noqa: E402
 import nasapower  # noqa: E402
 import polite  # noqa: E402
-from test_polite import FakeResponse, FakeServer, FakeTime, client  # noqa: E402
+import test_polite  # noqa: E402
+
+FakeResponse, FakeServer, FakeTime, client = test_polite.FakeResponse, test_polite.FakeServer, test_polite.FakeTime, test_polite.client
 
 #: The request timeout every job's client runs with (none overrides the default).
 TIMEOUT = polite.PoliteClient().timeout
@@ -547,7 +549,6 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         self.assertIn("fileno() < 0", inspect.getsource(polite._socket_of))
         # Reading the source can't show that a real body completes: these loopback tests are the guard for the loop.
         import test_earthdata
-        import test_polite
 
         for module in (test_polite, test_earthdata):
             names = [n for n in dir(module.RealSocketsThatComplete) if n.startswith("test_")]
