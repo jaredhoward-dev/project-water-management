@@ -289,7 +289,7 @@ class Generator(unittest.TestCase):
         self.assertEqual(of(p, stations={"a": {"isCatchmentGauge": False}}), [])
         self.assertEqual(of(p, scenarioOps=[{"op": "climate.delta"}]), ["rain-source periods under a scenario op"])
         self.assertEqual(model.rain_source_periods({"rainSource": [{**p, "factors": list(range(1, 13))}]})[0][2][1:], [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 1.0, 2.0, 3.0])
-        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600}}), ["rain-source periods with a gauge MAP (rule 2) or a reference gauge"])
+        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "invented"}}), ["rain-source periods with a gauge MAP (rule 2) or a reference gauge"])
         self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}), ["rain-source periods with a gauge MAP (rule 2) or a reference gauge"])
         self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit"}}), [])
         for dense in (False, True):
@@ -322,6 +322,28 @@ class Generator(unittest.TestCase):
         self.assertEqual(model.unsupported({"settings": {"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}, "model": {}}), [])
         self.assertEqual(len(model.unsupported({"settings": {"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u", "pinnedFactors": [1] * 12}}}, "model": {}})), 1)
         self.assertEqual(len(model.unsupported({"settings": {}, "model": {}, "series": {"rain_forecast_mm@u": {"startDate": "2020-01-01", "values": [1]}}})), 1)
+
+    def test_gauge_map_without_its_source_is_refused(self):
+        # api.md: unitRain.gaugeMapMm needs gaugeMapSource (1–600 characters). The API refuses it without, and
+        # runModel drops the per-unit rain setting with a warning (verify/README.md § Findings), so the harness
+        # refuses the input by name instead of comparing it. Every probe and generated network gives the source.
+        name = ["a gauge MAP without its source (unitRain.gaugeMapMm without gaugeMapSource)"]
+
+        def of(ur):
+            return model.unsupported({"settings": {"unitRain": ur}, "model": {"nodes": []}})
+
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "invented"}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "x" * 600}), [])
+        self.assertEqual(of({"mode": "perUnit"}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": None}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapSource": "invented"}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600}), name)
+        self.assertEqual(of({"mode": "catchment", "gaugeMapMm": 600}), name)
+        for src in (None, "", "   ", 7, ["invented"], "x" * 601):
+            self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": src}), name, repr(src))
+        for seed in range(1, 101):
+            for dense in (False, True):
+                self.assertNotIn(name[0], model.unsupported(generate.random_input(seed, dense)), (seed, dense))
 
     def test_chirps_fit_ranges_are_in_scope(self):
         # §2.4b *Fit period* is modelled (phase 2b): listed ranges are cross-checked, and the generator makes some.

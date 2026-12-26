@@ -1096,6 +1096,13 @@ def unsupported(doc: dict) -> list[str]:
         out.extend(rain_source_unsupported(doc))
     if s.get("gapRain"):
         out.append("gap-filling rain products")
+    # api.md (settings.unitRain): a gauge MAP needs its source, 1–600 characters. The API refuses one without it and
+    # runModel drops the per-unit rain setting with a warning, which model.py doesn't model.
+    ur_ = s.get("unitRain")
+    if isinstance(ur_, dict) and ur_.get("gaugeMapMm") is not None:
+        src_ = ur_.get("gaugeMapSource")
+        if not (isinstance(src_, str) and src_.strip() and len(src_) <= 600):
+            out.append("a gauge MAP without its source (unitRain.gaugeMapMm without gaugeMapSource)")
     if s.get("arealRain"):
         out.append("areal rainfall correction")
     if s.get("ewrRules"):
