@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DOCKERFILE, IMAGE, PACKAGE_JSON, PACKAGE_LOCK, PIN_FILE, inputsHash, pinText } from '../guards/renderer_deps_image.mjs';
-import { LABEL, decide, issueText } from './renderer_deps_pin_issue.mjs';
+import { LABEL, decide, issueText, pinCommand, publishText } from './renderer_deps_pin_issue.mjs';
 
 const SCRIPT = new URL('./renderer_deps_pin_issue.mjs', import.meta.url).pathname;
 const FILES = {
@@ -53,8 +53,9 @@ if (cmd === 'docker') {
 /**
  * @param {{ pin?: string, served?: string, dockerError?: string, openIssue?: number, failOn?: string[] }} state
  * @param {Record<string, string>} [env]
+ * @param {string[]} [args] the script's arguments (`summary`: the publish job's last step)
  */
-function run(state, env = {}) {
+function run(state, env = {}, args = []) {
 	const dir = mkdtempSync(join(tmpdir(), 'deps-pin-issue-'));
 	const bin = join(dir, 'bin');
 	mkdirSync(bin);
@@ -67,7 +68,8 @@ function run(state, env = {}) {
 		writeFileSync(join(dir, file), text);
 	}
 	writeFileSync(join(dir, 'state.json'), JSON.stringify(state));
-	const r = spawnSync(process.execPath, [SCRIPT], {
+	const summaryFile = join(dir, 'summary.md');
+	const r = spawnSync(process.execPath, [SCRIPT, ...args], {
 		cwd: dir,
 		encoding: 'utf8',
 		env: {
@@ -82,6 +84,7 @@ function run(state, env = {}) {
 			PUBLISH_DIGEST: '',
 			RUN_URL: 'https://github.com/example/repo/actions/runs/1',
 			TODAY: '2027-01-01',
+			GITHUB_STEP_SUMMARY: summaryFile,
 			...env
 		}
 	});
@@ -92,7 +95,8 @@ function run(state, env = {}) {
 	const lines = gh.map((c) => c.args.slice(0, 2).join(' '));
 	const find = (/** @type {string} */ line) => gh.filter((c) => c.args.slice(0, 2).join(' ') === line);
 	const titleOf = (/** @type {{ args: string[] }} */ c) => c.args[c.args.indexOf('--title') + 1];
-	return { ...r, calls, lines, find, titleOf };
+	const summary = existsSync(summaryFile) ? readFileSync(summaryFile, 'utf8') : '';
+	return { ...r, calls, lines, find, titleOf, summary };
 }
 
 test('decide: every state', () => {
@@ -276,4 +280,75 @@ test('issueText never offers a pin command for a digest builds cannot read', () 
 			assert.ok(!body.includes('renderer_deps_image.mjs pin '), `${state}/${image}`);
 		}
 	}
+});
+
+// The one rule for the pin command, and the two places that show it.
+
+test('pinCommand: only for a digest that was read without a login', () => {
+	assert.equal(pinCommand({ image: 'readable', digest: D1 }), `\`\`\`bash\n${PIN_COMMAND}\npnpm check:pins\n\`\`\``);
+	assert.equal(pinCommand({ image: 'private', digest: D1 }), null);
+	assert.equal(pinCommand({ image: 'unpublished', digest: null }), null);
+	assert.equal(pinCommand({ image: 'readable', digest: null }), null);
+	assert.equal(pinCommand({ image: 'readable', digest: 'sha256:short' }), null);
+});
+
+test('the run summary and the issue show the pin command in the same states, and the same command', () => {
+	const pin = { inputs: null, digest: null };
+	for (const readable of [true, false]) {
+		const image = readable ? 'readable' : 'private';
+		const issue = issueText({ decision: { state: 'unset', image, digest: D1 }, pin, inputs: INPUTS, served: readable ? D1 : null, publishResult: readable ? 'success' : 'failure', reason: 'r', runUrl: '', today: '2027-01-01' }).body;
+		const text = publishText({ inputs: INPUTS, digest: D1, readable, revision: 'abc1234', reason: 'r' });
+		const command = pinCommand({ image, digest: D1 });
+		for (const [where, shown] of [['issue', issue], ['summary', text.summary]]) {
+			assert.equal(shown.includes('renderer_deps_image.mjs pin '), readable, `${where}, ${image}`);
+			if (command !== null) assert.ok(shown.includes(command), `${where} carries pinCommand's text`);
+			else assert.ok(shown.includes('Change visibility'), `${where} carries the owner step`);
+		}
+		assert.equal(text.annotation.includes('renderer_deps_image.mjs pin '), readable);
+		assert.ok(text.annotation.startsWith(readable ? '::notice::' : '::error::'));
+	}
+});
+
+test('summary, the first real run (pushed, package still private): red, the owner step, and no pin command anywhere', () => {
+	const r = run({}, { PUBLISH_DIGEST: D1, REVISION: 'f6b2ba981' }, ['summary']);
+	assert.equal(r.status, 1);
+	assert.ok(r.summary.includes(D1) && r.summary.includes(`${IMAGE}:in-${INPUTS}`) && r.summary.includes('from f6b2ba981'));
+	assert.ok(r.summary.includes('Change visibility') && r.summary.includes('no pin command yet'));
+	assert.ok(r.summary.includes("401 Unauthorized 'denied'"));
+	assert.ok(!`${r.summary}${r.stdout}${r.stderr}`.includes('renderer_deps_image.mjs pin '));
+	assert.match(r.stderr, /^::error::The image was pushed .* but can't be read without a login/m);
+});
+
+test('summary, image readable: green, the command the issue gives', () => {
+	const r = run({ served: D1 }, { PUBLISH_DIGEST: D1 }, ['summary']);
+	assert.equal(r.status, 0, r.stderr);
+	assert.ok(r.summary.includes(`${PIN_COMMAND}\npnpm check:pins`));
+	assert.ok(r.summary.includes('It can be read without a login.'));
+	assert.match(r.stdout, /^::notice::.*renderer_deps_image\.mjs pin sha256:1{64}$/m);
+});
+
+test('summary reads the pushed digest itself, with no login, and writes no issue', () => {
+	const r = run({ served: D1 }, { PUBLISH_DIGEST: D1 }, ['summary']);
+	assert.deepEqual(r.calls.map((c) => [c.cmd, ...c.args]), [['docker', 'buildx', 'imagetools', 'inspect', `${IMAGE}@${D1}`, '--format', '{{.Manifest.Digest}}']]);
+});
+
+test('summary: the registry serving another digest for the one asked is not readable', () => {
+	const r = run({ served: D2 }, { PUBLISH_DIGEST: D1 }, ['summary']);
+	assert.equal(r.status, 1);
+	assert.ok(!r.summary.includes('renderer_deps_image.mjs pin '));
+});
+
+test('summary without a pushed digest: refused, nothing read, nothing written', () => {
+	for (const digest of ['', '$(touch x)']) {
+		const r = run({ served: D1 }, { PUBLISH_DIGEST: digest }, ['summary']);
+		assert.equal(r.status, 2);
+		assert.equal(r.calls.length, 0);
+		assert.equal(r.summary, '');
+	}
+});
+
+test('an argument that is not a command is refused', () => {
+	const r = run({ served: D1 }, {}, ['publish']);
+	assert.equal(r.status, 2);
+	assert.equal(r.calls.length, 0);
 });
