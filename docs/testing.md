@@ -213,7 +213,8 @@ That paragraph rests on the runner label, GitHub's table and vitest's source.
 Since 2026-12-26 each job that runs a suite also prints what it got: the
 step **Runner cores and memory** (`node scripts/ci/runner_report.mjs`, right
 after the install in `test`, `test-west`, `db-test`, every `e2e` shard and
-every `verify` shard) writes one log line,
+every `verify` shard, and in both jobs of the weekly Coverage workflow,
+`coverage.yml`) writes one log line,
 
 ```
 runner-report: cores=<n> nproc=<n> cpus=<n> mem_total_mib=<n> mem_free_mib=<n> vitest_worker_cap=<n> node=<version> arch=<arch> cpu="<model>"
