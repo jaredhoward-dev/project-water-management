@@ -794,7 +794,7 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     # is no reading of it).
     inside = [alt.start + i for i, v in enumerate(alt.values) if (alt.start + i) in replaced and v is not None and math.isfinite(v) and v >= 0]
     # A day in a month without a fitted factor falls through (§2.4e), so it is no rain the run can use (§2.1).
-    inside = [o for o in inside if period_of[o][cal_month(o)] is not None]
+    inside = [o for o in inside if o not in period_of or period_of[o][cal_month(o)] is not None]
     if inside:
         cands.append((inside[0], inside[-1]))
     first = min(a for a, _ in cands) if cands else None
