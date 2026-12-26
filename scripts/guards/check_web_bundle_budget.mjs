@@ -144,7 +144,10 @@ export const BUDGET = Object.freeze({
 	// river off-take rules a run ran (verify/audit.ts -> network/transferSeries.ts farmRules and its off-take planning),
 	// so the workbook and the run can't disagree about which rules moved water. 36 KB measured in CI and locally; engine
 	// code, no library.
-	largestSpreadsheetWorkerKb: 36,
+	// 39 on 2026-12-26: the plan carries demand objects, read from the engine's own demand-object, schedule and
+	// development modules (verify/audit.ts -> network/demandObjects.ts, demandSchedule.ts, development.ts). 39 KB measured
+	// locally; engine code, no library.
+	largestSpreadsheetWorkerKb: 39,
 	largestAssetKb: 100,
 	landingKb: 25,
 	// Measured 2026-10-25 (issue #92): 115 KB, welcome.html 25 KB with its inlined CSS + 41 preloaded modules 90 KB.
