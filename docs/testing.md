@@ -266,6 +266,9 @@ after it: the first with a drought restriction on both farms, two Priority
 users with a fixed restriction %, land cover and a Reserve rule table, so
 the other summaries built from day loops are stressed too
 ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973)).
+A third runs last: the first with an observed flow record, a WR2012
+reference and 400 days of forecast rain, as a forecast run, for the
+calibration statistics, the WR2012 report and the forecast summary.
 The whole output is compared, and a failure names the parts of the summary
 that differ. Run it when you touch `network/unitEwr.ts` or any summary
 builder with a day loop, and on every Node version bump. Its unstressed half

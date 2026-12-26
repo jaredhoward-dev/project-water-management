@@ -133,7 +133,8 @@ A place is exposed when all four hold:
 
 `node scripts/engine/day-loop-scan.cjs` lists every function with conditions
 2 and 3 in their widest form (any loop, any assigned `let`, any object after
-it): 95 places on 2026-12-25 after the reshapes, the helpers among them. It
+it): 93 places on 2026-12-26 after the second sweep (95 on 2026-12-25 after
+the first), the helpers among them. It
 cannot judge 1, 2's "float" or 4, so each place was classified by hand from
 its loop and its object; the places marked not exposed were not each read
 function by function. The scan misses an object built in a day loop's frame
@@ -159,6 +160,19 @@ loop lengths and number types that the syntax does not show.
 | `views/farmProjection.ts` `windowSummary` | the farm view's window figures | `valSumOver` |
 | `compare.ts` `sharedDaysChange` | the run comparison's input diff | `sharedDaysOver` |
 | `quantileMap.ts` `heavyDayShare` | the heavy-day share of a rain series | `heavyDaysOver` |
+| `rain.ts` `chirpsBiasFactors`, the doubtful kept-dry runs | the CHIRPS correction's `doubtfulKeepDry` (the rain preparation of a run) | `keptDryChirpsOver` (2026-12-26, as every row below) |
+| `accumulation.ts` `detectAccumulations` | the accumulation candidates | `chirpsSumOver`; the candidate's row is built by `outageCandidate` or `windowCandidate`, which have no loop |
+| `accumulation.ts` `rainAccumulations` | the accumulation windows' recorded rain | `listedReadingsOver`, `detectedReadingsOver` |
+| `quality.ts` `zeroRainRuns` | the zero runs of a rain record | `zeroRunOver`; the run's row is built by `zeroRunRow`, which has no loop |
+| `checkPeriods.ts` `checkPeriods` | a negative or outlier period's lowest and highest value | `minOver`, `maxOver` |
+| `flowGapFill.ts` `fitDonor`, `fillFlowGaps` | the donor fit; the fill summary's clamp | `donorSumsOver`, `clampOver` |
+| `plausibility/signatures.ts` `recessionHoldout` | the recession hold-out's skills and errors | `holdoutErrorsOver` |
+| `calibrate/objective.ts` `fitScores`, `fdcSignatures` | a fit's volume error and duration-curve biases | `pairSumsOver`, `fdcLowOver` |
+| `recession/analysis.ts` `fitLinear`, `fitRecession` | the ETS window's slope and R²; the fitted recession law | `linearSumsOver`, `residualsOver`; `recessionSumsOver` |
+| `uncertainty/ensemble.ts` `memberMetrics` | an ensemble member's natural and outflow MAR | `flowSumsOver` |
+| `outlook/outlook.ts` `outlookMember` | a member's demand and supply, by farm and in total | `nodeSeasonOver` |
+| `verify/verify.ts` `row` | the water balance's rows (`summary.waterBalance`, every run) | `tallyOver`, whose tallies `row` takes apart at once |
+| `views/farmProjection.ts` `farmProjection`, month rows | the farm view's twelve months | `monthSumsOver` |
 
 Each is the same additions in the same order on the same operands.
 Checked on Node 24.15.0: the two stress catchments' whole outputs are the
@@ -167,31 +181,43 @@ engine before the sweep built beside the one after it), and each reshaped
 file's own unit tests pass. Those two inputs reach `unitEwr`,
 `droughtRestriction`, `landCover`, the EWR compliance and daily-month
 summaries; neither has an observed flow record, a WR2012 reference or a
-forecast, so `calibrationStats`, `wr2012Report` and `forecastSummary` rest
-on their unit tests and on reading the change.
+forecast, so `calibrationStats`, `wr2012Report` and `forecastSummary` rested
+on their unit tests and on reading the change until 2026-12-26, when a third
+stress catchment was added for them (below).
+
+The second sweep (2026-12-26, the rows from `rain.ts` down) was checked the
+same way and more widely, again on Node 24.15.0: the engine before it and
+the engine after it, loaded side by side, gave the same float bits for every
+number in 142 cases, about 15.5 million numbers. The cases: whole runs with
+their self-checks (`runModel`), `verifyRun`, `memberMetrics` and every farm's
+`farmProjection` on three variants of the invented catchment and on random
+networks of seeds 1 to 40 (`testing/fuzz.ts` `randomInput`); `outlookMember`
+on three seasons of the invented catchment; and each of the other reshaped
+functions called directly on invented rain and flow records of 3 400 to
+5 400 days, with zero runs, blank stretches before a reading, negative and
+outlier values, gaps and a donor record (`zeroRainRuns`, `checkPeriods`,
+`chirpsBiasFactors` in four modes with kept-dry periods,
+`rainAccumulations`, `detectAccumulations`, `fitDonor`, `fillFlowGaps`,
+`fitScores`, `fdcSignatures`, `recessionPoints` with `fitRecession` by all
+three methods, `recessionHoldout`). A probe confirmed the cases reach the
+moved code (doubtful kept-dry runs, windows of five statuses, donor
+fills, hold-out skills, month rows). The comparison was a one-off script,
+not a committed test. Each reshaped file's own unit tests pass. These
+reshapes are judged by the four conditions above, not by the stricter rule:
+`chirpsBiasFactors`, `fillFlowGaps`, `outlookMember` and `farmProjection`
+still hold other loops over days in the frame that builds what they return,
+but those loops now assign only counts, day indices, flags or typed-array
+elements (condition 2).
 
 ### Exposed by the criterion and not reshaped yet
 
-None of these was shown to fail, and none is one of `runModel`'s summary
-builders above; they stay open under issue #973
-([followups.md](./followups.md)). Most read their series through closures,
-so moving the loop takes more than a cut and paste.
+One row is left of the thirteen listed on 2026-12-25 (the other twelve are
+in the table above since 2026-12-26). It was not shown to fail and stays
+open under issue #973.
 
 | Place | What it carries out of the loop |
 | --- | --- |
-| `rain.ts` `chirpsBiasFactors`, the doubtful kept-dry runs | `chirpsMm` (per run of days; in the rain preparation of a run) |
-| `accumulation.ts` `detectAccumulations`, `rainAccumulations` | `runChirpsMm`, a window's total (per window of days) |
-| `quality.ts` `zeroRainRuns` | `usualMm` (per run of zero days) |
-| `checkPeriods.ts` `checkPeriods` | a period's minimum and maximum |
-| `flowGapFill.ts` `fitDonor`, `fillFlowGaps` | the donor ratio's two sums; the clamp (a maximum) |
-| `plausibility/signatures.ts` `recessionHoldout` | the squared-error sums behind the two skills (days of held-out recessions) |
-| `calibrate/objective.ts` `fitScores`, `fdcSignatures` | `volumeErrorPct`; the high and low duration-curve biases |
-| `recession/analysis.ts` `fitLinear`, `fitRecession` | slope and R²; `a`, `b`, the flow range (one pass per recession day) |
-| `uncertainty/ensemble.ts` `memberMetrics` | the natural and outflow MAR of a member |
-| `outlook/outlook.ts` `outlookMember` | each farm's demand and supply over the outlook window |
-| `verify/verify.ts` `row` | the model rain and the residual; its `r` tallies are fields added to inside the loop |
-| `views/farmProjection.ts` `farmProjection`, month rows | a month's demand and supply (at most 366 passes a call: the least likely) |
-| `allocations/compare.ts`, `allocations/mode.ts` (two places) | year volumes; listed by the scan and left to the work in progress on those files, not classified here |
+| `allocations/compare.ts`, `allocations/mode.ts` (two places) | year volumes; listed by the scan and not classified here. They sit beside the licence limit's summary, which was being changed in the same round, so the second sweep left the files alone |
 
 ### On the scan's list and not exposed
 
@@ -233,14 +259,20 @@ so moving the loop takes more than a cut and paste.
 ### The stress that covers it
 
 `backend/src/model/unit-ewr-jit.perf.test.ts` (opt-in, `pnpm
-test:backend:perf`, alone) runs two invented catchments under
+test:backend:perf`, alone) runs three invented catchments under
 `--stress-compaction`, half the children with `--single-threaded-gc`, and
 requires every run's whole output to be the unstressed run's to the bit, so
 every float of every summary is compared; a difference names the parts of
 the summary it is in. The second catchment has a drought restriction on both
 farms, two Priority users with a fixed restriction %, land cover and a
-Reserve rule table. On 2026-12-25 (Node 24.15.0,
-linux/x64) both catchments passed, 240 stressed runs each, twice.
+Reserve rule table. The third (2026-12-26) is the first with an observed
+flow record at the outlet, a WR2012 reference and 400 days of forecast rain,
+run as a forecast run (`runForecastChecked`), so `calibrationStats`,
+`wr2012Report` and `forecastSummary` are stressed too: `summary.calibration`,
+`summary.wr2012` and `summary.forecast` are in the output compared. On
+2026-12-25 (Node 24.15.0, linux/x64) the first two catchments passed, 240
+stressed runs each, twice. On 2026-12-26, after the second sweep (same Node), all
+three passed once, 240 stressed runs each.
 
 What that stress does and does not show. Only `unitEwrMet`'s old form has
 ever failed under it: with the unit EWR loop back in its callback
@@ -252,7 +284,8 @@ catchment: 0 of 360, the same day, the same flags. Nor did the other
 builders' old shapes (the engine just before the sweep: 0 of 360). So the
 reshapes other than `unitEwrOver` are a precaution taken on the shape, not
 fixes of a failure that was seen, and the stress passing says the new forms
-do not fail on these two inputs, not that the old ones would have.
+do not fail on these inputs, not that the old ones would have. The second
+sweep's old shapes (2026-12-26) were not run under the stress at all.
 
 ## Workbook quirks (model.md §3): decisions
 
