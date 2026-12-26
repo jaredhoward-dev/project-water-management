@@ -13175,7 +13175,8 @@ the unit at 0 m³ (docs/allocations.md § Importing). An allocation without
   tolerance is ten thousand times wider than the difference); it could
   only for a year whose use ended within that rounding of budget ×
   (1 − 10⁻⁹), which a cap doesn't steer a run to. No erratum: no figure
-  changes at any precision the app shows.
+  changes beyond rounding. The one place the difference can be read is
+  the summary CSV's Used (m³) column, which prints every digit.
 
   **A dam beside the river under the cap** (engine ≥ 1.82.0, issue #513):
   the cap limits the unit's surface use as above, G − GW, its draws from

@@ -1,0 +1,4 @@
+{
+	"addKb": 2,
+	"why": "The audit workbook carries river off-takes: the plan's off-take columns and formulas (packages/engine/src/verify/audit.ts and the network modules it now reads) and the workbook's About row. Measured after the build: total 2617 KB against a 2616 KB ceiling, the export worker at 34 KB of 34."
+}

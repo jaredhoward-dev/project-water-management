@@ -671,6 +671,11 @@ jobs:
       - name: Agents and commands match the repo
         run: node scripts/guards/check_claude_tooling.mjs
 
+      # Here, not in workflow-lint: that job skips a docs-only PR, and the
+      # docs are where a second price for one interface endpoint gets written.
+      - name: One interface endpoint price in the docs
+        run: node scripts/guards/endpoint_price.mjs
+
   # Committed env files stay local-only; values are never printed
   # (estate standard: feohledger env-isolation.yml, threkir env-isolation).
   env-isolation:
