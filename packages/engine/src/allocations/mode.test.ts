@@ -135,6 +135,46 @@ describe("allocationMode 'cap'", () => {
 		expect(reached.length).toBeGreaterThan(0);
 	});
 
+	// capReached for a groundwater (borehole) source: its use is what was pumped, to the crop and into the dam.
+	for (const target of ['direct', 'dam'] as const) {
+		it(`lists the water years a borehole (${target}) reached its groundwater volume, with the use the run counted`, () => {
+			const run = (gwVolume: number) =>
+				runModelChecked(
+					withAllocations(
+						[
+							{ id: 's', nodeId: 'a', waterSource: 'surface', volumeM3PerYear: volume },
+							{ id: 'g', nodeId: 'a', waterSource: 'groundwater', volumeM3PerYear: gwVolume }
+						],
+						'cap',
+						(m) => (m.model.boreholes = [{ id: 'bh', nodeId: 'a', name: 'Borehole', capacityM3Day: 1e6, annualCapM3: null, mode: 'supplemental', emergencyBelowPct: 0, target, depletionFactor: 0.5 }])
+					)
+				);
+			const side = (o: ModelOutput, source: 'surface' | 'groundwater') => o.summary.allocations!.nodes[0]!.sources.find((s) => s.waterSource === source)!;
+			const gwVolume = meanA / 4;
+			const r = run(gwVolume);
+			expect(r.summary.verification!.checks.filter((c) => !c.passed)).toEqual([]);
+			const gw = col(r, 'a', 'groundwater_used')!;
+			const toDam = col(r, 'a', 'groundwater_to_dam');
+			if (target === 'dam') expect(toDam!.some((v) => v > 0)).toBe(true);
+			const pumped = perYear(r, gw.map((g, t) => g + (toDam?.[t] ?? 0)));
+			const reached = side(r, 'groundwater').capReached!;
+			// Every year the pumping reached the volume, and no other.
+			expect(reached.map((y) => y.waterYear)).toEqual([...pumped].filter(([, used]) => used >= gwVolume * (1 - 1e-9)).map(([wy]) => wy));
+			expect(reached.length).toBeGreaterThan(0);
+			for (const y of reached) {
+				expect(y.budgetM3, String(y.waterYear)).toBeCloseTo(gwVolume, 6);
+				expect(y.usedM3, String(y.waterYear)).toBeCloseTo(pumped.get(y.waterYear)!, 6);
+				expect(y.usedM3, String(y.waterYear)).toBeLessThanOrEqual(gwVolume * (1 + 1e-9));
+			}
+			// The surface side's years are its own, against the surface volume.
+			for (const y of side(r, 'surface').capReached!) expect(y.budgetM3, String(y.waterYear)).toBeCloseTo(volume, 6);
+			// A groundwater volume the borehole never pumps lists no year (the same borehole, so it can pump: the control above).
+			const roomy = run(meanA * 100);
+			expect(side(roomy, 'groundwater').capReached).toEqual([]);
+			expect(perYear(roomy, col(roomy, 'a', 'groundwater_used')!).size).toBeGreaterThan(0);
+		});
+	}
+
 	it('counts the whole water year’s volume even when the run starts inside it', () => {
 		const budgets = yearBudgets([{ id: 's', nodeId: 'a', waterSource: 'surface', volumeM3PerYear: 3650 }], 'surface', toEpochDay('2002-04-01'), 400);
 		expect(budgets![0]).toBeCloseTo(3650, 9);
@@ -303,6 +343,23 @@ describe("allocationMode 'cap'", () => {
 			expect(checkResume(input, toEpochDay(at) - toEpochDay(full.startDate), full)).toBeNull();
 		});
 	}
+
+	it('a run resumed on 1 October starts the water year afresh in its cap summary: the uninterrupted run’s years from then, to the bit', () => {
+		const full = runModelWithoutChecks(input);
+		const snapshot = captureModelState(input, '2006-10-01');
+		const tail = runModelFrom(snapshot, input);
+		expect(tail.startDate).toBe('2006-10-01');
+		const src = (o: ModelOutput) => o.summary.allocations!.nodes[0]!.sources[0]!;
+		const from2006 = src(full).capReached!.filter((r) => r.waterYear >= 2006);
+		// The control: the cap is reached before and after the snapshot in the uninterrupted run.
+		expect(from2006.length).toBeGreaterThan(0);
+		expect(src(full).capReached!.some((r) => r.waterYear === 2005)).toBe(true);
+		// The year that closed the day before the snapshot is not the resumed run's, and its use is not carried into 2006/07.
+		expect(src(tail).capReached).toEqual(from2006);
+		expect(src(tail).limitBound).toEqual(src(full).limitBound!.filter((y) => y.waterYear >= 2006));
+		const y2006 = src(tail).capReached!.find((r) => r.waterYear === 2006)!;
+		expect(y2006.usedM3).toBeLessThanOrEqual(volume * (1 + 1e-9));
+	});
 
 	it('a run resumed inside a water year counts the year’s use before the snapshot in its cap summary', () => {
 		const full = runModelWithoutChecks(input);

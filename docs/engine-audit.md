@@ -174,6 +174,10 @@ loop lengths and number types that the syntax does not show.
 | `outlook/outlook.ts` `outlookMember` | a member's demand and supply, by farm and in total | `nodeSeasonOver` |
 | `verify/verify.ts` `row` | the water balance's rows (`summary.waterBalance`, every run) | `tallyOver`, whose tallies `row` takes apart at once |
 | `views/farmProjection.ts` `farmProjection`, month rows | the farm view's twelve months | `monthSumsOver` |
+| `allocations/compare.ts` `compareAllocations`, year rows | `summary.allocations`: each source's modelled use, dam draw and dam losses a water year, and the means over them | `yearUseOver` (2026-12-26, third sweep, as the three rows below) |
+| `allocations/mode.ts` `fullAllocationFactors`, year rows | a full allocation's factor, demand and registered volume a water year (`summary.allocations` `scaled`) | `demandOver`; the factor is filled with `Float64Array.fill`, so the function has no day loop left |
+| `allocations/mode.ts` `scaleDemandToAllocation`, `planAllocations` | the plan's `scaled` entry and a farm's re-planned demand objects, kept by the plan (arrays and the snapshot's `before` factor; no sum of the loop's, so exposed by the rule, not by the four conditions) | `scaleOver`; `abstractionDemandOver`, `totalOver` |
+| `run.ts` `capYears` | `summary.allocations`: `capReached` and `limitBound`, a capped source's rows a water year | `capYearOver`, once a water year; `capYears` builds the rows and no longer loops over days |
 
 Each is the same additions in the same order on the same operands.
 Checked on Node 24.15.0: the two stress catchments' whole outputs are the
@@ -203,22 +207,49 @@ outlier values, gaps and a donor record (`zeroRainRuns`, `checkPeriods`,
 three methods, `recessionHoldout`). A probe confirmed the cases reach the
 moved code (doubtful kept-dry runs, windows of five statuses, donor
 fills, hold-out skills, month rows). The comparison was a one-off script,
-not a committed test. Each reshaped file's own unit tests pass. These
+not a committed test (a run's own output is pinned by one since the third
+sweep, below). Each reshaped file's own unit tests pass. These
 reshapes are judged by the four conditions above, not by the stricter rule:
 `chirpsBiasFactors`, `fillFlowGaps`, `outlookMember` and `farmProjection`
 still hold other loops over days in the frame that builds what they return,
 but those loops now assign only counts, day indices, flags or typed-array
 elements (condition 2).
 
+The third sweep (2026-12-26, the rows from `allocations/compare.ts` down)
+took the last listed places, and `capYears`, which built its rows inside its
+day loop (its floats were array reads, not sums, so the scan's conditions did
+not list it; the rule did). It was checked by a committed test,
+`packages/engine/src/outputBits.test.ts`: the float bits of every number
+`runModel` returns (the series together, each summary field apart) on the
+invented catchment compared, capped with a borehole, capped and resumed on
+1 October and inside a water year, and under a full allocation, on the
+capped network of `fixtures/limit-bound-summing-noise.input.json` and on ten
+seeded random networks (caps that are reached, a full allocation, dam rules
+that send water out of the catchment), against hashes written from the
+engine before the sweep (`packages/engine/fixtures/output-bits.pins.json`).
+Every hash was the same after it, on Node 24.24.0, linux/x64. Summing a
+year's days in the other direction in `demandOver` and `yearUseOver`, as a
+probe, failed 11 of its 17 runs, each naming `summary.allocations`. The test
+runs in `pnpm test` (about 2 s), on linux/x64 only (elsewhere the last bits
+differ, issue #553), and its pins are regenerated only with an
+`ENGINE_VERSION` bump (the head of the file says how). It pins what a run
+returns; the reshaped builders outside a run (the forecast summary, the farm
+projection, the outlook, the rain quality, gap-filling and recession
+functions) still rest on the second sweep's one-off comparison and their own
+unit tests.
+
 ### Exposed by the criterion and not reshaped yet
 
-One row is left of the thirteen listed on 2026-12-25 (the other twelve are
-in the table above since 2026-12-26). It was not shown to fail and stays
-open under issue #973.
-
-| Place | What it carries out of the loop |
-| --- | --- |
-| `allocations/compare.ts`, `allocations/mode.ts` (two places) | year volumes; listed by the scan and not classified here. They sit beside the licence limit's summary, which was being changed in the same round, so the second sweep left the files alone |
+None that a run, a page or a report calls: the thirteen places listed on
+2026-12-25 and `capYears` are in the table above. Issue #973 stays open for
+what V2 leaves unknown (arm64, the Lambdas' Node patch), not for a listed
+place. One place the scan lists has the shape and is left as it is:
+`allocations/limitBoundReplay.ts` `replayLimitBound` carries a largest drift
+(a float) out of its day loop into the row it returns, but only two tests
+call it (`allocations/mode.test.ts`, `fuzz/capRunsOut.test.ts`), which read
+the rows at once; reshape it before anything else reads it. The scan still
+lists 93 places after the third sweep (the new helpers took the places of
+the frames they emptied).
 
 ### On the scan's list and not exposed
 
