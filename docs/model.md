@@ -2341,8 +2341,44 @@ pooled ratio over all months) and the result is clamped to 0.25–4. The
 catchment side uses only trusted days: outside every rain-source period, off
 the suspect days of §2.4b/§2.4c/§2.4d (listed missing, flagged zero runs
 not kept dry, accumulation windows), and outside the low-vs-CHIRPS years. A
-month with neither ratio has no factor, and its days fall through. **The
-reference must not contain the gauge.** CHIRPS v3 ingests in-catchment
+month with neither ratio has no factor, and its days fall through. Four
+points of the fit, each pinned by a test
+(`rainSourcePeriods.fitGaps.test.ts`) and a probe of the cross-check
+(`verify/probes.py` `rain_source_fit_gaps`):
+
+- **The pooled ratio needs the same sample as a month's own**: 90 shared
+  days and 50 mm of reference rain over all months together, on each side.
+  Exactly 90 days is enough. A period (or a reference era) with less has no
+  ratio on that side, so no month has a factor: the period stays, every
+  day of it falls through to its fallback, and the primary series' readings
+  there are still not used. A ratio from under three months of shared days
+  would say more about those weeks' storms than about the two gauges.
+- **A ratio of 0.** A month whose own sample is big enough and whose ratio
+  is 0 keeps that 0: the pooled ratio stands in for a sample that is too
+  small, not for one that reads nothing. When it is the period's side (the
+  alternative gauge recorded no rain over 90 days on which the reference
+  recorded at least 50 mm), there is nothing to divide by, so the month has
+  no factor and its days fall through: a gauge that reads nothing where the
+  reference rains is treated as not reading, where any factor would turn
+  its zeros into a dry month. When it is the reference era's side (the
+  primary series recorded none), the factor is 0, clamped to 0.25 like any
+  other factor below the range.
+- **Accumulations run as recorded** (`accumulationMode: 'asRecorded'`,
+  §2.4d) change what the run does with a window's reading, not what the fit
+  trusts: a window's days are left out of the catchment side in either
+  mode, as they are left out of the §2.4b fit. The reading is several days'
+  rain on one day, and its blank days share no day with the reference, so
+  it would count against one day's reference rain.
+- **A `provenance` on a fitted period** is a contradiction (a fit records
+  its own windows; a provenance says someone fixed the factors), so the
+  period is not valid: the API refuses the settings (400), and the engine
+  drops that period with a warning ("provenance is for fixed factors; a
+  fit records its own; ignored"), as it drops any period it can't read. The
+  run then treats its days as if the period weren't listed: on the primary
+  series, which every fit reads there too. The other periods stay. A
+  `provenance: null` counts: the field is there.
+
+**The reference must not contain the gauge.** CHIRPS v3 ingests in-catchment
 automatic stations once they report, so once `gaugeInChirps` is set, CHIRPS
 is refused as the reference (API 400; the engine drops the period with a
 warning): use a gauge-free reanalysis such as ERA5, stored as its own series
@@ -2377,7 +2413,10 @@ the primary series' readings inside a period are never used, so they don't
 (a primary record that ends inside a period, past the alternative series,
 CHIRPS and the forecast, leaves the run ending on the last of those); nor
 do the alternative series' days outside its periods, or a value below 0 in
-it.
+it, or its days in a month that has no factor (a fitted period short of its
+minimum sample, or a period ratio of 0): those days fall through, so the run ends on the last day
+the fallback, CHIRPS or the forecast gives rain, not on the alternative
+series' last reading.
 
 **Output.** `summary.rainSource` (null without periods) lists each period
 with its factors applied (calendar months), their origin (fixed with
