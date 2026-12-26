@@ -722,7 +722,7 @@ Runbooks](../docs/deployment.md#runbooks), Request flood.
 **af-south-1** has higher RDS, endpoint and storage rates (RDS
 `db.t4g.micro` $0.021/h against $0.016, gp3 $0.151/GiB against $0.115, an
 interface endpoint $0.01309/h against $0.01, so $9.56 a month per AZ against
-$7.30), which comes to **≈ $78/month**
+$7.30), which comes to **≈ $77/month**
 (with the database's KMS key and the four endpoints;
 [docs/deployment-tiers.md](../docs/deployment-tiers.md) has the line items
 and how the endpoint price is worked out).

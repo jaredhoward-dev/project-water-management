@@ -57,8 +57,8 @@ monthly endpoint price in these files is neither figure.
 
 | | Minimal | Full |
 | --- | --- | --- |
-| **af-south-1** (the decided region) | **≈ $78 / month** | **≈ $167 / month** |
-| **us-east-1** (only with `data_outside_south_africa`) | **≈ $64 / month** | **≈ $134 / month** |
+| **af-south-1** (the decided region) | **≈ $77 / month** | **≈ $166 / month** |
+| **us-east-1** (only with `data_outside_south_africa`) | **≈ $63 / month** | **≈ $133 / month** |
 | Features | All of them | All of them |
 | Database | 1 instance, 1 AZ, `db.t4g.micro` | Multi-AZ standby, `db.t4g.small` |
 | VPC interface endpoints (Secrets Manager, SES, SQS, S3) | 1 AZ each | 2 AZs each |
