@@ -708,32 +708,41 @@ class AttemptDeadlines(unittest.TestCase):
         self.assertEqual(res.sock.set, [])  # a command line run: the socket keeps its timeout
 
     def test_a_real_socket_is_cut_at_the_deadline(self):
-        # http.client's own response over loopback: proves polite._socket_of still finds the socket
-        # on this Python, and that a read in flight ends with the deadline. About a second of real time.
+        # http.client's own response over loopback, opened with urllib's plain handlers: proves polite._socket_of
+        # still finds the socket on this Python, and that read_chunks cuts that socket's timeout to the time left,
+        # so the read in flight ends with the deadline. About three seconds of real time, and none of it measured:
+        # the test asserts what happened (the timeouts the client's socket was given, how the attempt ended, the
+        # client hanging up on a server that was still holding the body), which a loaded machine doesn't change.
+        # It used to assert the whole thing took under 2.5 s, which a busy runner missed.
         import http.server
         import threading
         import time
 
-        stop = threading.Event()
+        TIMEOUT, DEADLINE = 2.0, 3.0
+        stop, hung_up = threading.Event(), threading.Event()
 
-        class Drip(http.server.BaseHTTPRequestHandler):
+        class DripThenSilence(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 self.send_response(200)
                 self.send_header("Content-Length", "1000")
                 self.end_headers()
                 try:
-                    for _ in range(40):  # 12 s unless stopped
+                    for _ in range(50):  # 2.5 s: past one timeout from the start, short of the deadline
                         self.wfile.write(b"x")
                         self.wfile.flush()
-                        if stop.wait(0.3):
+                        if stop.wait(0.05):
                             return
+                    # Then nothing, with 950 bytes owed and the connection held open: only the client can end this.
+                    self.connection.settimeout(30)
+                    if self.connection.recv(1) == b"" and not stop.is_set():
+                        hung_up.set()
                 except OSError:
-                    pass  # the client hung up at its deadline, which is what the test is waiting for
+                    pass  # the client hung up mid-drip: hung_up stays unset and the test says so
 
             def log_message(self, *a):
                 pass
 
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drip)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), DripThenSilence)
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -741,23 +750,53 @@ class AttemptDeadlines(unittest.TestCase):
         self.addCleanup(stop.set)
         url = f"http://127.0.0.1:{server.server_address[1]}/f"
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # never through a proxy from the environment
-        with direct(url, timeout=5) as res:
-            self.assertIsInstance(polite._socket_of(res), socket.socket)
 
-        class Ctx:
-            ends = time.monotonic() + 1.5 + polite.MIN_FINISH_S
+        # Every timeout this thread (the client) gives a socket; the server's threads are not recorded.
+        me, given, settimeout = threading.get_ident(), [], socket.socket.settimeout
 
-            def get_remaining_time_in_millis(self):
-                return int((self.ends - time.monotonic()) * 1000)
+        def spy(sock, value):
+            if threading.get_ident() == me:
+                given.append(value)
+            return settimeout(sock, value)
 
-        # A 1 s timeout and half a second over its floor left: the body's deadline is 1.5 s from the start; each read takes 0.3 s.
-        c = polite.PoliteClient(min_interval=0.0, max_retries=0, timeout=1.0, budget=polite.Budget(Ctx(), 1.0 + polite.MIN_FINISH_S), opener=direct)
-        began = time.monotonic()
-        with self.assertRaises(polite.TruncatedDownload):
+        # A 2 s timeout and a second over its floor left: the body's deadline is 3 s from the start.
+        ctx = _Ends(DEADLINE + polite.MIN_FINISH_S)
+        c = polite.PoliteClient(min_interval=0.0, max_retries=0, timeout=TIMEOUT, budget=polite.Budget(ctx, TIMEOUT + polite.MIN_FINISH_S), opener=direct)
+        with unittest.mock.patch.object(socket.socket, "settimeout", spy), self.assertRaises(polite.TruncatedDownload) as caught:
             c.get(url)
-        took = time.monotonic() - began
-        self.assertGreaterEqual(took, 1.2)
-        self.assertLess(took, 2.5)  # the server would go on for 12 s
+        # How it ended: the read in flight timed out on the socket (the server was silent), or, had the drip
+        # been slowed past the deadline, the look before a read found no time left. Either is the deadline's.
+        self.assertRegex(str(caught.exception), r"ended early \((TimeoutError mid-body|the body was still arriving at the attempt's deadline)\) after 0 retries")
+        # What the socket was given: the whole timeout while the deadline was further off than that, then the
+        # time left, falling with each read. The last one, the read that was in flight at the end, is the
+        # smallest and under the timeout: the 2 s the socket came with would have run past the deadline.
+        self.assertEqual(given[0], TIMEOUT)  # the connection's own
+        self.assertTrue(all(0 < v <= TIMEOUT for v in given), given)
+        cut = [v for v in given if v < TIMEOUT]
+        self.assertGreater(len(cut), 0, given)
+        self.assertEqual(given, [TIMEOUT] * (len(given) - len(cut)) + sorted(cut, reverse=True))  # once cut, only ever less time left
+        self.assertEqual(given[-1], min(given))
+        self.assertLessEqual(given[-1], DEADLINE - TIMEOUT)  # set after the first second: no more than what the deadline left
+        # And the client let go of the connection while the server still held the body open.
+        self.assertTrue(hung_up.wait(10), "the server was not hung up on while it held the body")
+
+    def test_the_control_without_the_cut_the_sockets_own_timeout_runs_past_the_deadline(self):
+        # The same reads with no deadline given to read_chunks: the socket keeps the timeout it came with
+        # (nothing sets another), which is what the assertions above would see if the cut were removed.
+        base = loopback(self, _Bodies)
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        import threading
+
+        me, given, settimeout = threading.get_ident(), [], socket.socket.settimeout
+
+        def spy(sock, value):
+            if threading.get_ident() == me:
+                given.append(value)
+            return settimeout(sock, value)
+
+        with unittest.mock.patch.object(socket.socket, "settimeout", spy), direct(base + "/big", timeout=2.0) as res:
+            self.assertEqual(b"".join(polite.read_chunks(res, None, lambda: 0.0, 2.0)), BIG)
+        self.assertEqual(given, [2.0])
 
 
 class NoPartialFile(unittest.TestCase):
@@ -1129,6 +1168,88 @@ class HeadersUnderTheDeadline(unittest.TestCase):
         with unittest.mock.patch.dict("os.environ", {"no_proxy": "*"}), polite.within(time.monotonic() + 30, time.monotonic), polite.urlopen(req, timeout=5) as res:
             self.assertIsInstance(res.fp.raw, polite._DeadlineReader)
             self.assertEqual(res.read(), b"hello")
+
+
+class RedirectsUnderTheDeadline(unittest.TestCase):
+    """A redirect is one attempt: the connection urllib opens for the second
+    hop gets the time the attempt has left, not a fresh `timeout`
+    (polite._cut_to_attempt). On a fake clock that the origin moves while it
+    answers the first hop, so the time left at the second is exact; the
+    timeouts are read off the connections as they are opened. Loopback only."""
+
+    TIMEOUT = 20.0
+
+    def origin(self, t, takes: float):
+        """A loopback origin whose /hop answers 302 to /small after `takes` seconds of the fake clock: (its
+        base URL, the paths it was asked for)."""
+        asked = []
+
+        class Hops(_Bodies):
+            def do_GET(self):
+                asked.append(self.path)
+                if self.path != "/hop":
+                    return super().do_GET()
+                t.now += takes  # the client is waiting for this answer, so it next looks at the clock after it
+                self.send_response(302)
+                self.send_header("Location", "/small")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        return loopback(self, Hops), asked
+
+    @contextlib.contextmanager
+    def connections(self):
+        """The timeout each connection is opened with, in order (http.client hands it to socket.create_connection)."""
+        opened, create = [], socket.create_connection
+
+        def spy(address, timeout=None, *a, **kw):
+            opened.append(timeout)
+            return create(address, timeout, *a, **kw)
+
+        with unittest.mock.patch.object(socket, "create_connection", spy):
+            yield opened
+
+    def test_the_second_hop_gets_the_time_left(self):
+        t = FakeTime()
+        base, asked = self.origin(t, takes=25.0)
+        with self.connections() as opened, polite.within(t.now + 30.0, t.clock), DIRECT(base + "/hop", timeout=self.TIMEOUT) as res:
+            self.assertEqual((res.status, res.read()), (200, b"hello"))
+        self.assertEqual(asked, ["/hop", "/small"])
+        self.assertEqual(opened, [self.TIMEOUT, 5.0])  # 30 s at the start, 25 s gone at the redirect: 5 s, not another 20
+
+    def test_a_hop_with_more_than_a_timeout_left_keeps_the_timeout(self):
+        t = FakeTime()
+        base, asked = self.origin(t, takes=5.0)
+        with self.connections() as opened, polite.within(t.now + 30.0, t.clock), DIRECT(base + "/hop", timeout=self.TIMEOUT) as res:
+            self.assertEqual(res.read(), b"hello")
+        self.assertEqual(opened, [self.TIMEOUT, self.TIMEOUT])  # 25 s left: the clamp is a minimum, never a longer timeout
+
+    def test_a_redirect_past_the_deadline_opens_no_second_connection(self):
+        t = FakeTime()
+        base, asked = self.origin(t, takes=31.0)
+        with self.connections() as opened, polite.within(t.now + 30.0, t.clock), self.assertRaises(urllib.error.URLError) as caught:
+            DIRECT(base + "/hop", timeout=self.TIMEOUT)
+        self.assertRegex(polite.connect_failure(caught.exception), "deadline passed before the connection was opened")
+        self.assertEqual((asked, opened), (["/hop"], [self.TIMEOUT]))  # the target was never asked
+
+    def test_the_control_urllibs_own_handlers_give_the_second_hop_a_fresh_timeout(self):
+        """What the bounded handlers change: the same redirect through urllib's own, inside the same attempt."""
+        t = FakeTime()
+        base, asked = self.origin(t, takes=25.0)
+        with self.connections() as opened, polite.within(t.now + 30.0, t.clock), PLAIN(base + "/hop", timeout=self.TIMEOUT) as res:
+            self.assertEqual(res.read(), b"hello")
+        self.assertEqual(opened, [self.TIMEOUT, self.TIMEOUT])
+
+    def test_through_the_client_a_redirect_into_the_deadline_ends_the_attempt(self):
+        """End to end: the client's own deadline (the reserve's), a redirect that arrives after it, no retry
+        that fits: RetryLater naming the deadline, the target never asked, nothing slept."""
+        t = FakeTime()
+        base, asked = self.origin(t, takes=130.0)
+        ctx = Left(t, 150.0)  # exactly the floor: one 120 s timeout and MIN_FINISH_S, so the attempt's deadline is 120 s off
+        c = polite.PoliteClient(min_interval=0.0, clock=t.clock, sleep=t.sleep, wall_clock=lambda: 1_700_000_000.0, budget=polite.Budget(ctx, polite.least_reserve(120.0)), opener=DIRECT)
+        with self.connections() as opened, self.assertRaisesRegex(polite.RetryLater, "deadline passed before the connection was opened"), self.assertLogs("ingest", "WARNING"):
+            c.get(base + "/hop")
+        self.assertEqual((asked, opened, t.slept), (["/hop"], [120.0], []))
 
 
 def throwaway_certificate(test: unittest.TestCase) -> tuple[ssl.SSLContext, ssl.SSLContext] | None:

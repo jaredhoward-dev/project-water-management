@@ -94,6 +94,7 @@ from pathlib import Path
 
 import numpy as np
 
+import awsclient
 import chcnetcdf
 import chirps_final
 import cloudwatch
@@ -493,9 +494,7 @@ def fetch_token(secret_arn: str, client=None) -> str:
     """The Earthdata secret's value from Secrets Manager: a bare token or a
     login's JSON (earthdata.parse_secret). Never logged or returned anywhere else."""
     if client is None:
-        import boto3
-
-        client = boto3.client("secretsmanager")
+        client = awsclient.client("secretsmanager")
     try:
         value = client.get_secret_value(SecretId=secret_arn).get("SecretString")
     except Exception as e:
