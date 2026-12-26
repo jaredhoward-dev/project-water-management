@@ -526,7 +526,8 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         import inspect
 
         src = inspect.getsource(polite.PoliteClient.get)
-        self.assertLess(src.index("self.budget.fits(self.timeout)"), src.index("while True"))
+        self.assertLess(src.index("self.budget.fits(self.timeout + self._pace_wait())"), src.index("while True"))  # the pacing pause counted: nothing else lies between the look and the request
+        self.assertEqual(src.count("self.budget.fits("), 1)
 
     def test_the_client_reads_every_body_against_the_attempts_deadline(self):
         import inspect
@@ -539,6 +540,14 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         self.assertLess(get.index("self._attempt_deadline()"), get.index("self.opener("))  # counted from the attempt's start
         self.assertEqual(get.count("read_chunks(res, deadline,") + stream.count("read_chunks(res, deadline,"), 2)  # in memory and to a file
         self.assertIn("except AttemptDeadline", get)
+        # The same deadline is over the status line and headers: the opener is called inside `within`, and the
+        # default opener and the two modules that open on their own behalf read through the deadline's reader.
+        self.assertIn("with within(deadline, self.clock), self.opener(req, timeout=self.timeout) as res:", get)
+        self.assertIs(polite.PoliteClient().opener, polite.urlopen)
+        self.assertIn("with polite.within(deadline, self.clock), self.opener(", inspect.getsource(__import__("earthdata").EdlClient.call))
+        for module in ("earthdata", "imerg"):
+            self.assertNotIn("urllib.request.urlopen\n", inspect.getsource(__import__(module)).replace("urllib.request.urlopen's shape", ""))
+            self.assertIn("or polite.urlopen", inspect.getsource(__import__(module)))
         chunks = inspect.getsource(polite.read_chunks)
         self.assertLess(chunks.index("raise AttemptDeadline"), chunks.index("chunk = read(size)"))  # looked at before every read
         self.assertIn("sock.settimeout(min(timeout, left))", chunks)  # and the read in flight ends there too

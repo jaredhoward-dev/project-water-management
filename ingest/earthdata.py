@@ -211,7 +211,7 @@ class EdlClient:
         self.budget = budget
         self._auth = "Basic " + base64.b64encode(f"{login.username}:{login.password}".encode()).decode("ascii")
         self.user_agent = polite.user_agent(contact)
-        self.opener = opener or urllib.request.urlopen
+        self.opener = opener or polite.urlopen  # urllib's, with the call's deadline over the status line and headers too
         self.timeout = timeout
         self.min_interval = min_interval
         self.clock = clock
@@ -246,7 +246,7 @@ class EdlClient:
         self.requests += 1
         deadline = self.clock() + self.timeout
         try:
-            with self.opener(req, timeout=self.timeout) as res:
+            with polite.within(deadline, self.clock), self.opener(req, timeout=self.timeout) as res:
                 landed = res.geturl() if hasattr(res, "geturl") else url
                 if urllib.parse.urlparse(landed).hostname != EDL_HOST:
                     raise EdlError(f"Earthdata Login {method} {path} redirected off {EDL_HOST}")

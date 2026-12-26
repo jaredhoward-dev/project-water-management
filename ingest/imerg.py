@@ -90,7 +90,6 @@ import shutil
 import tempfile
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -519,7 +518,7 @@ class EarthdataOpener:
 
     def __init__(self, token: str | None, base=None, hosts: frozenset[str] = AUTH_HOSTS):
         self._token = token
-        self.base = base or urllib.request.urlopen
+        self.base = base or polite.urlopen  # urllib's, bounded by the client's attempt deadline
         self.hosts = frozenset(hosts)
 
     def __repr__(self):

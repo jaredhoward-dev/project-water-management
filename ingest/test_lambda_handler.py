@@ -638,6 +638,43 @@ class DailyRunWaits(unittest.TestCase):
     def run_daily(self, product="rnl", **kw):
         return lambda_handler.handler({"product": product, "mode": "monthly"}, self.context(), s3_client=self.s3, clock=self.clock, sleep=self.sleep, **kw)
 
+    def test_time_lost_between_the_handlers_look_and_the_listing_request_ends_the_run_busy(self):
+        # 155 s left when the slot comes: over the listing's floor (150 s), so the handler's look at the time lets
+        # the run on. The state read then takes 10 s (S3 on a bad day): 145 s when the run is ready to ask. The
+        # request is not made, and the run ends as it does when its turn comes too late, not as an error.
+        import fixturehttp
+
+        self.t[0] = self.START + self.LAMBDA_S - 155
+        asked, real_get, t = [], self.s3.get_object, self.t
+
+        def slow_state_read(Bucket, Key):
+            if Key == chirps_final.state_key("rnl"):
+                t[0] += 10
+            return real_get(Bucket=Bucket, Key=Key)
+
+        self.s3.get_object = slow_state_read
+        fixtures = fixturehttp.FixtureOpener()
+
+        def opener(req, timeout=None):
+            asked.append(req.full_url)
+            return fixtures(req, timeout=timeout)
+
+        with self.assertLogs("ingest", "INFO") as logs:
+            out = self.run_daily(opener=opener)
+        self.assertEqual(asked, [])
+        self.assertRegex(out["busy"], "no time left for the listing request once the run was ready to ask")
+        self.assertEqual((out["files"], out["pending"]), ([], None))
+        self.assertTrue(any("the next daily run catches up" in line for line in logs.output))
+        self.assertEqual(self.t[0], self.START + self.LAMBDA_S - 145)  # the control: the 10 s were spent after the handler's look
+        # Both leases were given back: CHC's slot and the product's.
+        self.assertNotIn(self.slot, self.s3.objects)
+        self.assertNotIn(("mirror", "ingest-state/rnl/lease.json"), self.s3.objects)
+        # With the same 155 s and a state read that takes no time, the listing is asked for.
+        self.s3.get_object = real_get
+        self.t[0] = self.START + self.LAMBDA_S - 155
+        self.assertNotIn("busy", self.run_daily(opener=opener))
+        self.assertEqual(asked[:1], [chirps_final.listing_url("rnl")])
+
     def test_waits_out_a_fetch_and_the_next_fetch_yields_the_turn(self):
         # The case the reservation is for: one 450 s fetch ends and the next
         # per-feed fetch is queued to take the freed slot at once. Without

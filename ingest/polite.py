@@ -48,8 +48,10 @@
      `timeout`**. A host that answered a 429 or cut a body short can hang on
      the next attempt as well, so the wait alone is not what a retry costs.
   2. *No request starts*, a first attempt included, with under one `timeout`
-     plus `MIN_FINISH_S` left (`Budget.fits`): `get` raises `RetryLater`
-     without asking. This is the floor under whatever a job asks between its
+     plus `MIN_FINISH_S` left (`Budget.fits`): `get` raises `NotAsked` (a
+     `RetryLater`) without asking. The pause pacing is about to make counts
+     as time spent, so nothing lies between that look and the request. This
+     is the floor under whatever a job asks between its
      own gates (each request of an ECMWF step, the other copy's, the CDS
      result download; cdsjob.LiveCds._call keeps the same floor for the CDS
      API's 60 s calls).
@@ -73,10 +75,33 @@
   deadline is looked at before each, and the socket's own timeout is cut to
   the time left to it, so the read in flight ends there too. A body past its
   deadline is a body that ended early: `TruncatedDownload` unless a retry
-  still fits (it can't, when the deadline was the reserve's). Still per
-  socket operation, not bounded as a whole: opening the connection, the TLS
-  handshake and the response's status line and headers (urlopen returns
-  only after them).
+  still fits (it can't, when the deadline was the reserve's).
+- **The same deadline is over the status line and the headers.** urlopen
+  returns only after them, and each of their socket reads has `timeout` to
+  itself, so a server that accepts the connection and then trickles its
+  headers (a byte every 100 s) held an attempt until the Lambda's own
+  timeout. The client's default opener (`urlopen` here: urllib's, built with
+  `BoundedHTTPHandler` and `BoundedHTTPSHandler`) reads every response
+  through `_DeadlineReader`, which sits between http.client's buffered
+  reader and the socket: before each read of the socket, for the status
+  line, the headers and the body alike, it looks at the attempt's deadline
+  (`_ATTEMPT`, set by `within` round the opener's call), raises
+  TimeoutError once there is no time left and cuts the socket's timeout to
+  what is left. It is only ever called to read an open socket (http.client
+  reads through it and closes it), so it can't touch a closed one. The
+  connection's own `timeout` is cut to the time left as well when it is
+  opened, which matters for a redirect's second connection. A response
+  whose headers are past the deadline is a connection that timed out before
+  any response: retried only if a wait and one more `timeout` still fit
+  (they don't, at the reserve's deadline), else `RetryLater`. A healthy
+  slow start is not cut: the deadline is never under one `timeout` from the
+  attempt's start, which is what a single silent read was allowed already.
+  An opener of the caller's own (the tests' fakes, a job's wrapper round
+  another base) is bounded only if it opens through these handlers;
+  imerg.EarthdataOpener and earthdata.EdlClient do. Still per socket
+  operation, not bounded as a whole: the name lookup (no timeout at all:
+  the resolver's), connecting to each address the name has (`timeout`, cut
+  to the time left, for each) and the TLS handshake (each of its reads).
 - **`dest` is the whole file or nothing.** The body streams to
   `<dest>.part` beside it and is renamed onto `dest` only when it is
   complete (same directory, so one filesystem: an atomic replace). A short
@@ -90,8 +115,11 @@ the tests never touch the network or wait.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import email.utils
 import http.client
+import io
 import logging
 import os
 import socket
@@ -118,6 +146,13 @@ class StopRun(Exception):
 
 class RetryLater(Exception):
     """The upstream asked us to wait longer than this run can, or kept asking."""
+
+
+class NotAsked(RetryLater):
+    """The time bound's floor refused a request before it was made (`get`):
+    under one `timeout` plus MIN_FINISH_S of the invocation was left. Nothing
+    was sent, so a job that can end cleanly without the answer tells this
+    from an upstream that kept refusing (chirps_final.run_monthly does)."""
 
 
 class TruncatedDownload(RetryLater):
@@ -226,6 +261,138 @@ class Budget:
 class AttemptDeadline(Exception):
     """An attempt's body was still arriving at its deadline (read_chunks).
     The client treats it as a body that ended early."""
+
+
+#: The attempt being opened, for the responses made under it: (deadline on
+#: the clock, the clock), set by `within` round the opener's call and read
+#: by _BoundedResponse when http.client builds it. A context variable because
+#: the opener is the caller's (a job may wrap it), so nothing can be passed
+#: through its arguments; unset (None) outside an attempt and for an attempt
+#: without a deadline.
+_ATTEMPT: contextvars.ContextVar[tuple[float, Callable[[], float]] | None] = contextvars.ContextVar("ingest_attempt", default=None)
+
+
+@contextlib.contextmanager
+def within(deadline: float | None, clock: Callable[[], float]):
+    """The block opens (and reads) an attempt whose `deadline` (on `clock`;
+    None: none) is over everything an opener reads before it returns, the
+    status line and the headers, and over the body read after (module
+    docstring). It bounds an opener built on BoundedHTTPHandler and
+    BoundedHTTPSHandler (`urlopen` below); any other runs as it is."""
+    token = _ATTEMPT.set(None if deadline is None else (deadline, clock))
+    try:
+        yield
+    finally:
+        _ATTEMPT.reset(token)
+
+
+class _DeadlineReader(io.RawIOBase):
+    """The raw stream under an http.client response's buffered reader: each
+    read of the socket (socket.SocketIO, `inner`) is made only with time
+    left before `deadline`, and with the socket's timeout cut to that time.
+
+    http.client reads the status line, the headers and the body through it
+    and nothing else calls it, so it is never asked to read a socket
+    http.client has closed: the reader is closed with it (`close`), and the
+    socket's own close waits for that (socket.makefile's count), so the
+    settimeout below always has an open descriptor. `_sock` is the name
+    socket.SocketIO keeps its socket under, so _socket_of finds it here too."""
+
+    def __init__(self, inner, sock, timeout: float, deadline: float, clock: Callable[[], float]):
+        super().__init__()
+        self.inner, self._sock, self.timeout, self.deadline, self.clock = inner, sock, timeout, deadline, clock
+
+    def readable(self) -> bool:
+        return True
+
+    def fileno(self) -> int:
+        return self.inner.fileno()
+
+    def readinto(self, b) -> int | None:
+        left = self.deadline - self.clock()
+        if left <= 0:
+            raise TimeoutError("the response was still arriving at the attempt's deadline")
+        self._sock.settimeout(min(self.timeout, left))
+        try:
+            return self.inner.readinto(b)
+        except TimeoutError:
+            if self.clock() >= self.deadline:
+                raise TimeoutError("the response was still arriving at the attempt's deadline") from None
+            raise
+
+    def close(self) -> None:
+        try:
+            self.inner.close()
+        finally:
+            super().close()
+
+
+class _BoundedResponse(http.client.HTTPResponse):
+    """http.client's response, reading its socket through _DeadlineReader
+    when it is made inside an attempt that has a deadline (_ATTEMPT)."""
+
+    def __init__(self, sock, *args, **kw):
+        super().__init__(sock, *args, **kw)
+        attempt = _ATTEMPT.get()
+        timeout = sock.gettimeout()
+        if attempt is not None and timeout is not None and isinstance(self.fp, io.BufferedReader):
+            deadline, clock = attempt
+            # detach() hands over the socket's raw stream and leaves the reader http.client made empty-handed (nothing was read through it yet).
+            self.fp = io.BufferedReader(_DeadlineReader(self.fp.detach(), sock, timeout, deadline, clock))
+
+
+def _cut_to_attempt(conn) -> None:
+    """Before a connection is opened inside an attempt: no connecting past
+    the deadline, and no single socket operation longer than the time left."""
+    attempt = _ATTEMPT.get()
+    if attempt is not None and isinstance(conn.timeout, (int, float)):  # not None (blocking) or socket's default-timeout marker
+        deadline, clock = attempt
+        left = deadline - clock()
+        if left <= 0:
+            raise TimeoutError("the attempt's deadline passed before the connection was opened")
+        conn.timeout = min(conn.timeout, left)
+
+
+class _BoundedHTTPConnection(http.client.HTTPConnection):
+    response_class = _BoundedResponse
+
+    def connect(self):
+        _cut_to_attempt(self)
+        super().connect()
+
+
+class _BoundedHTTPSConnection(http.client.HTTPSConnection):
+    response_class = _BoundedResponse
+
+    def connect(self):
+        _cut_to_attempt(self)
+        super().connect()
+
+
+_BOUNDED = {http.client.HTTPConnection: _BoundedHTTPConnection, http.client.HTTPSConnection: _BoundedHTTPSConnection}
+
+
+class BoundedHTTPHandler(urllib.request.HTTPHandler):
+    """urllib's handler, opening its connections as the bounded classes."""
+
+    def do_open(self, http_class, req, **http_conn_args):
+        return super().do_open(_BOUNDED.get(http_class, http_class), req, **http_conn_args)
+
+
+class BoundedHTTPSHandler(urllib.request.HTTPSHandler):
+    def do_open(self, http_class, req, **http_conn_args):
+        return super().do_open(_BOUNDED.get(http_class, http_class), req, **http_conn_args)
+
+
+def bounded_opener(*handlers) -> Callable:
+    """urllib.request.urlopen's shape, with every response under the
+    attempt's deadline (`within`). `handlers`: more urllib handlers (the
+    tests pass a ProxyHandler({}) to stay off the environment's proxy)."""
+    return urllib.request.build_opener(BoundedHTTPHandler, BoundedHTTPSHandler, *handlers).open
+
+
+#: The client's default opener: urllib.request.urlopen, bounded.
+urlopen = bounded_opener()
 
 
 def _socket_of(res):
@@ -343,7 +510,7 @@ class PoliteClient:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         wall_clock: Callable[[], float] = time.time,
-        opener: Callable = urllib.request.urlopen,
+        opener: Callable = urlopen,
     ):
         self.user_agent = user_agent(contact)
         self.min_interval = min_interval
@@ -373,11 +540,14 @@ class PoliteClient:
         self._last: float | None = None
         self.requests = 0
 
+    def _pace_wait(self) -> float:
+        """How long the next request must wait to be `min_interval` after the last."""
+        return 0.0 if self._last is None else max(0.0, self._last + self.min_interval - self.clock())
+
     def _pace(self) -> None:
-        if self._last is not None:
-            wait = self._last + self.min_interval - self.clock()
-            if wait > 0:
-                self.sleep(wait)
+        wait = self._pace_wait()
+        if wait > 0:
+            self.sleep(wait)
         self._last = self.clock()
 
     def _no_time_for(self, wait: float) -> bool:
@@ -435,8 +605,11 @@ class PoliteClient:
             headers["If-Modified-Since"] = last_modified
         # The time bound's floor: no request, a first attempt included, starts
         # without room to hang for one timeout and still end cleanly.
-        if self.budget is not None and not self.budget.fits(self.timeout):
-            raise RetryLater(f"{url} was not asked: under {self.timeout + MIN_FINISH_S:.0f} s of this invocation is left, and a request can hang for {self.timeout:.0f} s")
+        # The pause pacing will make before the request is time spent too, so
+        # it is counted here: nothing but that pause lies between this look at
+        # the time left and the request.
+        if self.budget is not None and not self.budget.fits(self.timeout + self._pace_wait()):
+            raise NotAsked(f"{url} was not asked: under {self.timeout + MIN_FINISH_S:.0f} s of this invocation is left, and a request can hang for {self.timeout:.0f} s")
         part = None if dest is None else f"{dest}.part"
         attempt = 0
         try:
@@ -446,7 +619,7 @@ class PoliteClient:
                 req = urllib.request.Request(url, headers=headers, method="GET")
                 deadline = self._attempt_deadline()
                 try:
-                    with self.opener(req, timeout=self.timeout) as res:
+                    with within(deadline, self.clock), self.opener(req, timeout=self.timeout) as res:
                         status = getattr(res, "status", 200)
                         h = res.headers
                         if status == 304:
