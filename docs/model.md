@@ -13161,7 +13161,21 @@ the unit at 0 m³ (docs/allocations.md § Importing). An allocation without
   `RunSummary.allocations` lists per source the water years the cap bound
   (`capReached`: use within 10⁻⁹ of the budget) and, per water year, the
   days the limit held use back (`limitBound`, engine ≥ 1.40.0; see the
-  licence conditions below).
+  licence conditions below). The use in `capReached` (`usedM3`, and the
+  figure compared with the budget) is the run's own count of the year, the
+  one the room was worked out from, as it stood when the water year closed
+  (engine ≥ 1.126.3, `network/simulate.ts` `allocationYearUsed`). Before, the
+  summary summed the year's use again from the supplied, groundwater and
+  transfer columns; the run adds a day's use in up to three steps and the
+  summary added it in one, so the two could differ by rounding: in the
+  random networks of `fuzz/capRunsOut.test.ts` by up to 5.6 × 10⁻⁹ m³
+  (7 × 10⁻¹⁴ of the budget) in 45 of 508 source-years, so `usedM3` could
+  read a few billionths of a m³ off the budget of a year the run had used
+  up exactly. Which years are listed changed in none of them (the 10⁻⁹
+  tolerance is ten thousand times wider than the difference); it could
+  only for a year whose use ended within that rounding of budget ×
+  (1 − 10⁻⁹), which a cap doesn't steer a run to. No erratum: no figure
+  changes at any precision the app shows.
 
   **A dam beside the river under the cap** (engine ≥ 1.82.0, issue #513):
   the cap limits the unit's surface use as above, G − GW, its draws from

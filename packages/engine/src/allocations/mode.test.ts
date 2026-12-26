@@ -834,6 +834,49 @@ describe("allocationMode 'cap': the days the licence limit bound (engine 1.40.0)
 		expect(old.maxDriftM3).toBeLessThan(1e-8);
 	});
 
+	it('capReached reads the use the run counted, not one summed again from the columns (engine 1.126.3)', () => {
+		// The same network: summed again from supplied − groundwater (+ transfers out), a year's use left the run's
+		// own counter by up to 2.4e-9 m³, so `usedM3` came that far off the budget of a year the room column shows
+		// was used up exactly (engine < 1.126.3: 2 of the 4 years listed here; the listing itself was the same).
+		const x = JSON.parse(readFileSync(new URL('../../fixtures/limit-bound-summing-noise.input.json', import.meta.url), 'utf8')) as ModelInput;
+		const out = runModel(x);
+		const d0 = toEpochDay(out.startDate);
+		let reached = 0;
+		let usedUp = 0;
+		let resummedOff = 0;
+		for (const n of out.summary.allocations!.nodes) {
+			for (const src of n.sources) {
+				if (!src.capReached) continue;
+				const room = col(out, n.nodeId, ALLOCATION_SERIES[src.waterSource === 'surface' ? 'surfaceRoom' : 'groundwaterRoom'].key)!;
+				const left = col(out, n.nodeId, ALLOCATION_SERIES[src.waterSource === 'surface' ? 'surfaceLeft' : 'groundwaterLeft'].key) ?? room;
+				const G = col(out, n.nodeId, 'supplied')!;
+				const GW = col(out, n.nodeId, 'groundwater_used');
+				for (const r of src.capReached) {
+					reached++;
+					expect(r.usedM3).toBeGreaterThanOrEqual(r.budgetM3 * (1 - 1e-9));
+					// The run's own statement that nothing was left: a capped day of the year whose left column is exactly 0
+					// (budget − counter ≤ 0, and the counter never passes the budget by more than rounding).
+					const from = Math.max(0, toEpochDay(`${r.waterYear}-10-01`) - d0);
+					const to = Math.min(out.days, toEpochDay(`${r.waterYear + 1}-10-01`) - d0);
+					let zero = false;
+					let sum = 0;
+					for (let t = from; t < to; t++) {
+						if (left[t] === 0) zero = true;
+						if (room[t] === room[t] && src.waterSource === 'surface') sum += G[t]! - (GW?.[t] ?? 0);
+					}
+					if (!zero) continue;
+					usedUp++;
+					expect([n.nodeId, r.waterYear, r.usedM3]).toEqual([n.nodeId, r.waterYear, r.budgetM3]);
+					if (src.waterSource === 'surface' && sum !== r.budgetM3) resummedOff++;
+				}
+			}
+		}
+		expect(reached).toBe(4);
+		expect(usedUp).toBeGreaterThanOrEqual(2);
+		// The case is in the fixture: at least one such year whose columns, summed again, miss the budget.
+		expect(resummedOff).toBeGreaterThanOrEqual(1);
+	});
+
 	it('one tolerance, 10⁻⁹ of the year’s volume: a sliver of room the source could not take is no room (engine 1.126.2)', () => {
 		expect(limitBoundTolerance(1e6)).toBe(1e-3);
 		expect(limitBoundTolerance(0.5)).toBe(1e-9);

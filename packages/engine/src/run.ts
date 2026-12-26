@@ -696,7 +696,7 @@ function runNetworkIn(
 	if (gapRain?.rawImerg) push(null, 'rain_imerg_late', 'IMERG Late rain as read (newest version with the day, before bias correction)', 'mm', gapRain.rawImerg.map((v) => v ?? NaN));
 	if (accumulation && accumulation.info.spreadDays > 0) push(null, ACCUMULATION_COLUMN.key, ACCUMULATION_COLUMN.label, ACCUMULATION_COLUMN.unit, accumulation.mask);
 
-	const farmSeries: [Exclude<keyof NodeResult, 'boreholePumped' | 'riverAbstraction' | 'pumpLimited' | 'restrictedDemand' | 'storageSet' | 'objectSupplied' | 'riverTakes' | 'remoteIn' | 'remoteOut' | 'offtakeIn' | 'offtakeOut' | 'offtakeReturn' | 'allocationRoom' | 'allocationLeft' | 'reachLoss' | 'baseflowLoss' | 'baseflowGain'>, string, string][] = [
+	const farmSeries: [Exclude<keyof NodeResult, 'boreholePumped' | 'riverAbstraction' | 'pumpLimited' | 'restrictedDemand' | 'storageSet' | 'objectSupplied' | 'riverTakes' | 'remoteIn' | 'remoteOut' | 'offtakeIn' | 'offtakeOut' | 'offtakeReturn' | 'allocationRoom' | 'allocationLeft' | 'allocationYearUsed' | 'reachLoss' | 'baseflowLoss' | 'baseflowGain'>, string, string][] = [
 		['cropRequirement', 'crop_requirement', 'Crop water requirement (net irrigation need)'],
 		['demand', 'demand', 'Irrigation demand (abstraction: crop requirement ÷ efficiency)'],
 		['supplied', 'supplied', 'Irrigation supplied'],
@@ -2848,7 +2848,12 @@ function runAllocations(
 
 /**
  * A capped source's water years (RunAllocationSource): `capReached`, the
- * years its use reached its budget (within float noise), and `limitBound`
+ * years its use reached its budget (within float noise), the use being the
+ * run's own counter at the close of the year (simulate.ts allocationYearUsed,
+ * engine ≥ 1.126.3; summed again here before, it could differ from the
+ * counter by a few 1e-9 m³: `usedM3` then came that far off the budget of a
+ * year the run had used up exactly, and no year's listing changed in any
+ * fixture or random network), and `limitBound`
  * (engine ≥ 1.40.0), the days per year the licence limit bound, split by
  * which limit set the room (limitBoundKind), read from what the run applied:
  * what was left of the year's volume is the run's own allocation_left column,
@@ -2859,7 +2864,7 @@ function runAllocations(
  * as room not taken (engine < 1.126.2, verify/ dense seed 3021: 32 days of
  * 179). A run resumed inside a water
  * year (`before`, the snapshot's use so far that year) counts the year's use
- * before the snapshot too, as the cap did. Only capped days count (engine ≥
+ * before the snapshot too, as the cap did (the counter starts from it). Only capped days count (engine ≥
  * 1.70.0: a day no allocation of the source is in force on has an Infinity
  * budget, and its use doesn't count); a year with none isn't listed.
  */
@@ -2880,25 +2885,27 @@ function capYears(
 	const limitBound: AllocationLimitBound[] = [];
 	const start = toEpochDay(startDate);
 	let wy = NaN;
-	let used = 0;
 	// The year's budget, from its capped days (engine ≥ 1.70.0: a day no allocation is in force on isn't capped,
 	// Infinity, and its use doesn't count); NaN for a year with none, which can't reach a cap.
 	let b = NaN;
 	let bound: AllocationLimitBound | null = null;
 	// What the run held the day's supply to (simulate.ts allocationRoom): `left` only for a source with licence conditions.
 	const left = r.allocationLeft?.[source] ?? null;
-	const room = r.allocationRoom?.[source] ?? null;
+	const room = r.allocationRoom![source]!;
+	// The year's use as the run counted it (simulate.ts allocationYearUsed), year `k` of the run.
+	const yearUsed = r.allocationYearUsed![source]!;
+	let k = -1;
 	const close = () => {
-		if (wy === wy && b >= 0 && used >= b * (1 - 1e-9)) capReached.push({ waterYear: wy, budgetM3: b, usedM3: used });
+		if (wy === wy && b >= 0 && yearUsed[k]! >= b * (1 - 1e-9)) capReached.push({ waterYear: wy, budgetM3: b, usedM3: yearUsed[k]! });
 		if (bound?.days) limitBound.push(bound);
 	};
 	for (let t = 0; t < budget.length; t++) {
 		const y = waterYearOf(start + t);
 		if (y !== wy) {
 			close();
+			k++;
 			// A run that starts on 1 October starts the year afresh (simulateNetwork clears the use then too).
 			const resumed = t === 0 && before && startDate.slice(5) !== '10-01';
-			used = resumed ? before[source === 'surface' ? 0 : 1] : 0;
 			wy = y;
 			// A resumed run's first year had capped days before the snapshot if an allocation was in force on one of them.
 			const ys = toEpochDay(`${y}-10-01`);
@@ -2909,12 +2916,11 @@ function capYears(
 		b = budget[t]!;
 		let use = source === 'surface' ? r.supplied[t]! - r.groundwater[t]! : r.groundwater[t]! + r.groundwaterToDam[t]!;
 		if (source === 'surface') for (const x of external) use += x[t]!;
-		const kind = limitBoundKind(left ? left[t]! : room ? room[t]! : Math.max(0, b - used), limit ? limit[t]! : Infinity, outside?.[t] === 1, use, r.demand[t]!, r.deficit[t]!, b);
+		const kind = limitBoundKind(left ? left[t]! : room[t]!, limit ? limit[t]! : Infinity, outside?.[t] === 1, use, r.demand[t]!, r.deficit[t]!, b);
 		if (kind) {
 			bound!.days++;
 			bound![kind]++;
 		}
-		used += use;
 	}
 	close();
 	return { capReached, limitBound };

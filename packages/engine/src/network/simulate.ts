@@ -390,6 +390,18 @@ export interface NodeResult {
 	 */
 	allocationLeft?: { surface: Float64Array | null; groundwater: Float64Array | null };
 	/**
+	 * allocationMode 'cap' (engine ≥ 1.126.3): each capped source's use counted
+	 * against its water-year volume, the run's own counter as it stood when the
+	 * year closed (on a 1 October, before it was cleared, or at the end of the
+	 * run), one value per water year the run touches, in order (m³). A resumed
+	 * run's first year includes the use before the snapshot, as the cap counted
+	 * it. What the summary's `capReached` reads (../run.ts capYears): summed
+	 * again from the daily columns the use can leave this counter by the
+	 * rounding of a day's two or three additions. null for a source without a
+	 * cap; absent on a node without one.
+	 */
+	allocationYearUsed?: { surface: Float64Array | null; groundwater: Float64Array | null };
+	/**
 	 * Pumped from the river below the dam (WP-3.8), part of `supplied`; absent without a supply rule that can pump from the river.
 	 * On an other water user with a pump capacity (engine ≥ 1.58.0): what it took from the river (supplied − groundwater),
 	 * for its summary only (run.ts publishes no river_abstraction series for a user).
@@ -720,6 +732,21 @@ function countUse(c: AllocationCap, used: Float64Array, t: number, surface: numb
 }
 
 /**
+ * Keep every capped node's use so far this water year as year `k` of the run
+ * (NodeResult.allocationYearUsed): called as a water year closes, before the
+ * counters are cleared, and once after the last day.
+ */
+function keepYearUse(res: readonly NodeResult[], used: readonly (Float64Array | null)[], k: number): void {
+	for (let i = 0; i < used.length; i++) {
+		const u = used[i];
+		const y = res[i]!.allocationYearUsed;
+		if (!u || !y) continue;
+		if (y.surface) y.surface[k] = u[0]!;
+		if (y.groundwater) y.groundwater[k] = u[1]!;
+	}
+}
+
+/**
  * What a node may still take today under an allocation cap (engine ≥ 1.18.0):
  * [surface, groundwater], each capRoom; Infinity for a source (or a node)
  * without a cap. Records the room in the node's allocation_room columns, and
@@ -987,6 +1014,15 @@ export function simulateNetwork(plan: NetworkPlan, opts: { workings?: boolean; c
 	};
 	// A resumed run's day 0 starts a water year only on 1 October (engine ≥ 1.1.0).
 	const startsYear = (t: number) => (t === 0 && plan.continued ? month[0] === 10 && plan.continued.monthBefore !== 10 : startsWaterYear(month, t));
+	// The water years the run touches (a year closes on each 1 October after day 0), for each capped source's
+	// use at the close of each (NodeResult.allocationYearUsed), and the one being run.
+	let allocYears = 1;
+	for (let t = 1; t < days; t++) if (startsWaterYear(month, t)) allocYears++;
+	for (let i = 0; i < nodes.length; i++) {
+		const c = nodes[i]!.allocationCap;
+		if (c) res[i]!.allocationYearUsed = { surface: c.surface ? new Float64Array(allocYears) : null, groundwater: c.groundwater ? new Float64Array(allocYears) : null };
+	}
+	let allocYear = 0;
 	let captured: NetworkState | undefined;
 	const capture = (t: number): NetworkState => ({
 		storageM3: Float64Array.from(nodes, (n, i) => (t === 0 ? n.initialStorageM3 : res[i]!.storage[t - 1]!)),
@@ -1169,6 +1205,7 @@ export function simulateNetwork(plan: NetworkPlan, opts: { workings?: boolean; c
 		// Annual borehole caps (WP-3.9) and allocation caps run per water year, October to September.
 		// Cleared before the transfers, whose room reads them (issue #200).
 		if (startsYear(t)) {
+			if (t > 0) keepYearUse(res, allocUsed, allocYear++);
 			for (const u of bhUsed) u?.fill(0);
 			for (const u of allocUsed) u?.fill(0);
 		}
@@ -2031,6 +2068,7 @@ export function simulateNetwork(plan: NetworkPlan, opts: { workings?: boolean; c
 		}
 	}
 	if (opts.captureAt === days) captured = capture(days);
+	keepYearUse(res, allocUsed, allocYear);
 	return {
 		nodes: res,
 		transfers: trOut,
