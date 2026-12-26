@@ -229,7 +229,18 @@ that send water out of the catchment), against hashes written from the
 engine before the sweep (`packages/engine/fixtures/output-bits.pins.json`).
 Every hash was the same after it, on Node 24.24.0, linux/x64. Summing a
 year's days in the other direction in `demandOver` and `yearUseOver`, as a
-probe, failed 11 of its 17 runs, each naming `summary.allocations`. The test
+probe, failed 11 of its 17 runs, each naming `summary.allocations`. A review
+of the sweep found that those 17 runs did not enter every moved loop: no
+resumed run was under a full allocation (the pinned first year), and none
+was shown to have a full allocation with demand objects and no demand factor
+(`totalOver`), a water year with no licence in force, a forecast tail
+(`demandOver` with a seed), a take at a river intake (`yearUseOver`'s
+at-intake branch) or a resume that uses `factorBefore`'s figure. Three more
+runs of one invented catchment enter all of them, and each asserts on its
+own output that it did; their hashes were written by running the test file
+on the engine at `1ebc313ba`, the commit before the sweep, and the swept
+code gives the same hashes (20 of 20 runs, Node 24.24.0, linux/x64). The
+direction probe was not repeated on the three. The test
 runs in `pnpm test` (about 2 s), on linux/x64 only (elsewhere the last bits
 differ, issue #553), and its pins are regenerated only with an
 `ENGINE_VERSION` bump (the head of the file says how). It pins what a run
