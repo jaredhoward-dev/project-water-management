@@ -387,7 +387,8 @@ Releases: `gh release create backend@X.Y.Z` / `web@X.Y.Z --target main
 Local dev needs **no env setup**. `backend/.env.development` and
 `frontend/.env.development` are committed and hold only non-sensitive local
 defaults (localhost URLs, the throwaway docker DB passwords, a dev-only JWT
-secret). Needs Node 24, pnpm 10, and docker (with compose).
+secret). Needs Node 24.23.0 or later on the 24 line, pnpm 10, and docker
+(with compose).
 
 ```bash
 pnpm run setup

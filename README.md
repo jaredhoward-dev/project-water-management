@@ -23,7 +23,7 @@ which now redirects there, issue #551; [docs/deployment.md](./docs/deployment.md
 
 ## Quick start
 
-Needs Node 24, pnpm 10 (Corepack) and Docker.
+Needs Node 24 (24.23.0 or later), pnpm 10 (Corepack) and Docker.
 
 ```bash
 pnpm run setup  # install deps, start Postgres 17 (docker, :5434), run migrations, start Mailpit

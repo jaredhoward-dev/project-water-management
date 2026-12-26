@@ -810,6 +810,7 @@ push run on `main` checks the merged result. Dependabot's PRs get the same run.
 | `ci.yml` `test` | `pnpm test:scripts`, `pnpm check`, `pnpm test`, `pnpm build`, the CSP meta policy, the **bundle budget** (`pnpm check:bundle`) and `infra/scripts/package-lambdas.sh` (the packaging the backend release runs) |
 | `ci.yml` `db-test` | `pnpm test:backend:db` against a Postgres 17 service container |
 | `ci.yml` `e2e-build`, `e2e`, `e2e-report` | Playwright (Chromium) in 14 shards: the site is built once and shared, each shard runs its time-balanced `--test-list` (from `e2e/shard-timings.json`) against its own Postgres, and the shards' blob reports merge into one HTML `playwright-report`, where the report job also checks every test ran on exactly one shard and uploads the `e2e-timings` artifact ([e2e/README.md § CI](../e2e/README.md#ci-14-shards)) |
+| `ci.yml` `claude-tooling` | `pnpm check:claude`'s guard and the one-interface-endpoint-price guard (`scripts/guards/endpoint_price.mjs`); no `changes` gate, so it runs on docs-only PRs too |
 | `ci.yml` `workflow-lint` | actionlint (the release pinned in `scripts/ci/actionlint.pin`, [§ The actionlint pin](#the-actionlint-pin)), the workflow guard, the pin guards and the unit tests of every guard (`pnpm test:guards`) |
 | `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires; on the prebuilt deps image when `backend/renderer-deps/image.json` pins one for the current inputs, § Reports), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
 | `ci.yml` `env-isolation` | committed env files point only at the local stack (`pnpm check:env`) |
@@ -6229,7 +6230,7 @@ Every step is an ordinary app action by an owner unless it says "operator".
       (`accountId`), never an address, into runbook 21's workflow. Never paste it outside the operator log beyond the counts.
     - **Fallback, from inside the VPC** (a temporary instance, like runbook
       21's fallback): from a checkout of the released tag on that instance
-      (Node 24, `pnpm install`), with `MIGRATION_DATABASE_URL` set in the
+      (Node 24.23.0 or later, `pnpm install`), with `MIGRATION_DATABASE_URL` set in the
       shell to the owner's connection, `pnpm dev:billing:report --month
       YYYY-MM`. The script loads the dev env files but never overrides a
       variable already set, and only rewrites a localhost URL, so it reads
