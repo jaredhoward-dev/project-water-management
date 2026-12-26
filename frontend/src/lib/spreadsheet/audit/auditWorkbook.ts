@@ -106,6 +106,13 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 	// Boreholes: a working column each, in the supply order; their annual caps restart on the calendar input's 1 October.
 	const boreholes = plan.columns.some((c) => c.key === 'groundwater_used');
 	const yearStart = plan.columns.some((c) => c.key === 'water_year_start');
+	// River off-takes: what arrives, what is taken from the flow leaving the unit and what seeps back below it are
+	// inputs (settled between units); what the unit does with the water that arrives is formulas.
+	const has = (key: string) => plan.columns.some((c) => c.key === key);
+	const offtakeIn = has('offtake_in');
+	const offtakeOut = has('offtake_out');
+	const offtakeBack = has('offtake_loss_return');
+	const offtakeInputs = [offtakeIn ? 'what river off-takes deliver into the unit' : '', offtakeOut ? 'what they take from the flow leaving it' : '', offtakeBack ? 'their conveyance losses seeping back to the river below it' : ''].filter(Boolean);
 	const s = (v: string): XlsxCell => ({ t: 's', v });
 	return [
 		[s(defuse(`Audit workbook: ${plan.name}`))],
@@ -119,11 +126,30 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 		],
 		[],
 		[s('What this is'), s(`The ${SHEETS.audit} sheet recomputes this unit's daily water balance with live formulas, so this spreadsheet checks the model's arithmetic on its own.`)],
-		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z)${releaseAmount ? ', and the dam release rule’s amount for the month, as the model has it' : ''}${yearStart ? ', and a calendar column marking 1 October, when the boreholes’ annual caps start again' : ''}. The model checks those in its own verification.`)],
+		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z)${releaseAmount ? ', and the dam release rule’s amount for the month, as the model has it' : ''}${offtakeInputs.length ? `, and ${offtakeInputs.join(', ')} (settled between the units, as the transfer J is)` : ''}${yearStart ? ', and a calendar column marking 1 October, when the boreholes’ annual caps start again' : ''}. The model checks those in its own verification.`)],
 		[
 			s('Formulas'),
 			s(`Columns ${colName(firstFormula + 1)} to ${colName(plan.columns.length)} are formulas over the inputs, the ${SHEETS.params} sheet and the row above (the dam's storage carries from day to day; day one starts from the storage parameter).`)
 		],
+		...(offtakeIn || offtakeOut || offtakeBack
+			? [
+					[
+						s('River off-takes'),
+						s(
+							[
+								offtakeIn
+									? `Water a river off-take delivers into the unit meets its demand first: MIN(what arrived, D). ${has('offtake_passed') && plan.columns.find((c) => c.key === 'offtake_to_dam')?.expr === 0 ? 'What is left flows on with the outflow (its rules don’t top up the dam).' : 'What is left goes into the dam before the release and the irrigation (its rules top up the dam); a full dam spills it.'} The unit’s own sources (the dam${pump ? ', the river pump' : ''}${boreholes ? ', the boreholes' : ''}) are asked for the demand left, and G is the off-take water used plus what they gave.`
+									: '',
+								offtakeOut ? 'What the off-takes from this unit take leaves the flow leaving it after the unit’s own use, never below nothing.' : '',
+								offtakeBack ? 'Canal seepage coming back below this unit joins its outflow after that.' : '',
+								'How much each off-take takes is decided between the units (the flow at its source, its capacity, what its destination needs), so those volumes are inputs here; the model checks them in its own verification.'
+							]
+								.filter(Boolean)
+								.join(' ')
+						)
+					]
+				]
+			: []),
 		...(boreholes
 			? [
 					[

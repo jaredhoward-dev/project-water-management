@@ -7602,8 +7602,14 @@ annual cap from 1 October (a column beside it counts the water year so far);
 what they pump to the crop [GW] and into the dam [GWd], the stream depletion's
 lag store [Sd], what the river gives up [Dep] and what it still owes [Dd] are
 formula columns compared with the model's, and each borehole's capacity, cap,
-emergency level and depletion share is a parameter. A unit
-whose rules the formulas don't carry yet (off-takes, demand objects, priority users below, an allocation cap, a
+emergency level and depletion share is a parameter. So are river off-takes
+(2026-12-26): what they deliver into the unit, take from the flow leaving it
+and seep back below it are input columns (those volumes are settled between
+the units), and formula columns show what the unit does with the water that
+arrives: what meets its demand first, what tops up its dam, what flows on and
+the demand left for its own sources; the outflow is less what the off-takes
+took, plus the seepage back. A unit
+whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects, river abstractions beside the dam, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
 failed: The audit workbook can't recompute *unit* yet: …" naming each, never a
