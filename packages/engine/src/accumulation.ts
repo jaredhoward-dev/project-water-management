@@ -106,6 +106,21 @@ export interface AccumulationCandidate {
 	outageDays?: number;
 }
 
+/** Σ h over days from … to: a candidate's run of CHIRPS, the loop in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function chirpsSumOver(h: (day: number) => number, from: number, to: number): number {
+	let sum = 0;
+	for (let d = from; d <= to; d++) sum += h(d);
+	return sum;
+}
+
+// A candidate's row is built here, in frames with no loop, not in detectAccumulations' loop over the record's days (the same rule).
+function outageCandidate(day: number, readingMm: number, outage: number, nearChirpsMm: number, runChirpsMm: number): AccumulationCandidate {
+	return { from: day, to: day, readingMm, runDays: outage, nearChirpsMm, runChirpsMm, outageDays: outage };
+}
+function windowCandidate(from: number, to: number, readingMm: number, runDays: number, nearChirpsMm: number, runChirpsMm: number): AccumulationCandidate {
+	return { from, to, readingMm, runDays, nearChirpsMm, runChirpsMm };
+}
+
 /**
  * Accumulation candidates in the catchment rain, over its whole record.
  * `factor(day)` scales CHIRPS on an epoch day (the fitted month factor; 1 for
@@ -152,11 +167,9 @@ export function detectAccumulations(catchment: DailySeries, chirps: DailySeries,
 		if (!(near < ACC_READING_DAY_SHARE * v)) continue;
 		// A window's run is at most ACC_MAX_BLANK_DAYS long; the cap only bounds the CHIRPS an outage is judged over.
 		const w = Math.min(runBefore, ACC_MAX_RUN_DAYS);
-		let runMm = 0;
-		for (let d = day - w; d <= day - 2; d++) runMm += h(d);
+		const runMm = chirpsSumOver(h, day - w, day - 2);
 		if (!(runMm >= ACC_RUN_SHARE * v)) continue;
-		if (outage) out.push({ from: day, to: day, readingMm: v, runDays: outage, nearChirpsMm: near, runChirpsMm: runMm, outageDays: outage });
-		else out.push({ from: day - w, to: day, readingMm: v, runDays: runBefore, nearChirpsMm: near, runChirpsMm: runMm });
+		out.push(outage ? outageCandidate(day, v, outage, near, runMm) : windowCandidate(day - w, day, v, runBefore, near, runMm));
 	}
 	return out;
 }
@@ -220,6 +233,26 @@ type Span = readonly [number, number];
 const spanOf = (r: ExclusionRange): Span => [toEpochDay(r.start), toEpochDay(r.end)];
 const overlaps = (xs: readonly Span[], a: number, b: number) => xs.some(([x, y]) => x <= b && a <= y);
 
+/** A listed window's recorded rain and whether it has any reading: rainAccumulations' loops over a window's days, in their own functions (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function listedReadingsOver(reading: (day: number) => number | null, from: number, to: number) {
+	let total = 0;
+	let any = false;
+	for (let d = from; d <= to; d++) {
+		const v = reading(d);
+		if (v === null) continue;
+		any = true;
+		total += v;
+	}
+	return { total, any };
+}
+
+/** A detected window's recorded rain (a day with no reading adds 0). */
+function detectedReadingsOver(reading: (day: number) => number | null, from: number, to: number): number {
+	let total = 0;
+	for (let d = from; d <= to; d++) total += reading(d) ?? 0;
+	return total;
+}
+
 /**
  * The accumulation windows of the whole stored record, as a run treats them
  * (spreading not yet done: see spreadAccumulations). null without a catchment
@@ -277,14 +310,7 @@ export function rainAccumulations(
 			continue;
 		}
 		listed.push([from, to]);
-		let total = 0;
-		let any = false;
-		for (let d = from; d <= to; d++) {
-			const v = reading(d);
-			if (v === null) continue;
-			any = true;
-			total += v;
-		}
+		const { total, any } = listedReadingsOver(reading, from, to);
 		windows.push({
 			start: r.start,
 			end: r.end,
@@ -326,8 +352,7 @@ export function rainAccumulations(
 		for (const c of detectAccumulations(view, sb, factor)) {
 			if (overlaps(listed, c.from, c.to) || overlaps(missing, c.from, c.to) || overlaps(keepDry, c.from, c.to)) continue;
 			const k = keep.find((r) => c.to >= toEpochDay(r.start) && c.to <= toEpochDay(r.end));
-			let total = 0;
-			for (let d = c.from; d <= c.to; d++) total += reading(d) ?? 0;
+			const total = detectedReadingsOver(reading, c.from, c.to);
 			windows.push({
 				start: fromEpochDay(c.from),
 				end: fromEpochDay(c.to),

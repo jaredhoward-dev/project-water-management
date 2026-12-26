@@ -132,6 +132,18 @@ function sorted(items: CheckPeriod[]): CheckPeriod[] {
 	return items.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : ORDER.indexOf(a.check) - ORDER.indexOf(b.check) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
 }
 
+// A period's lowest and highest value over rows i … j - 1: checkPeriods' loops over a period's days, in their own functions (the day-loop rule, engine-audit.md § Day loops and kept objects).
+function minOver(values: DailySeries['values'], i: number, j: number): number {
+	let min = 0;
+	for (let k = i; k < j; k++) min = Math.min(min, values[k]!);
+	return min;
+}
+function maxOver(values: DailySeries['values'], i: number, j: number): number {
+	let max = -Infinity;
+	for (let k = i; k < j; k++) max = Math.max(max, values[k]!);
+	return max;
+}
+
 /**
  * Every flagged period of one stored series, under settings.dataQuality (the
  * defaults without it). The inputs are checkSeries': the same kind, series,
@@ -162,8 +174,7 @@ export function checkPeriods(
 	// Negative: a flow is read as missing everywhere (prepare.ts alignFlow), as is a unit gauge's or a station's rain;
 	// the catchment gauge's stays a reading (§2.4b, runs as 0).
 	for (const [i, j] of spans(rows.negative)) {
-		let min = 0;
-		for (let k = i; k < j; k++) min = Math.min(min, s.values[k]!);
+		const min = minOver(s.values, i, j);
 		out.push(item('negative', seriesId, kind, date(i), date(j - 1), j - i, flow || opts.negativeAsMissing ? 'missing' : 'none', { min }));
 	}
 
@@ -173,8 +184,7 @@ export function checkPeriods(
 		const positive = Float64Array.from(s.values.filter((v): v is number => v != null && Number.isFinite(v) && v > 0)).sort();
 		const limit = outlierLimit(positive, kind, dq);
 		for (const [i, j] of outlierSpans) {
-			let max = -Infinity;
-			for (let k = i; k < j; k++) max = Math.max(max, s.values[k]!);
+			const max = maxOver(s.values, i, j);
 			out.push(item('outlier', seriesId, kind, date(i), date(j - 1), j - i, flow ? 'fitExcluded' : 'none', { max, limit }));
 		}
 	}

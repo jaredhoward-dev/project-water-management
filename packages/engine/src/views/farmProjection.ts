@@ -842,6 +842,17 @@ function totals(demand: StoredValues, supplied: StoredValues, startDate: string,
 
 const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 
+/** A month's demand and supply (days lo … hi): farmProjection's loop over a month's days, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function monthSumsOver(demand: ArrayLike<number>, supplied: ArrayLike<number>, lo: number, hi: number) {
+	let dm = 0;
+	let sm = 0;
+	for (let t = lo; t <= hi; t++) {
+		dm += demand[t]!;
+		sm += supplied[t]!;
+	}
+	return { dm, sm };
+}
+
 /**
  * The FarmProjection of one farm (farmView.ts): the season, the last 30 days,
  * the dam, the same dates last season, the 12 months to dataUntil and the
@@ -967,12 +978,7 @@ export function farmProjection(run: ProjectionRun, nodeId: string, analysis: Sea
 		const nextFirst = toEpochDay(m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`);
 		const lo = Math.max(0, first - d0);
 		const hi = Math.min(sw.to, nextFirst - 1 - d0);
-		let dm = 0;
-		let sm = 0;
-		for (let t = lo; t <= hi; t++) {
-			dm += demand[t]!;
-			sm += supplied[t]!;
-		}
+		const { dm, sm } = monthSumsOver(demand, supplied, lo, hi);
 		monthly.push({ month, demandM3: dm, suppliedM3: sm, damPctEnd: hasDam && hi >= lo ? pctAt(hi) : null });
 	}
 
