@@ -1,7 +1,7 @@
-import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import { coverageSlowdown as coverageFactor } from '../scripts/coverage-slowdown.mjs';
 import { testTimeZone } from '../scripts/test-tz.mjs';
+import { workerCap } from '../scripts/worker-cap.mjs';
 
 // Four projects:
 //   unit — pure logic, no database, no wall-clock assertions (`pnpm test`).
@@ -68,12 +68,13 @@ export default defineConfig({
 					// Hooks keep vitest's 10 s, scaled the same way: a beforeAll that runs
 					// the engine pays coverage's cost like a test does.
 					hookTimeout: 10_000 * coverageSlowdown,
-					// At most four workers, leaving a core for vitest (the engine's fuzz rule).
+					// At most four workers, leaving a core for vitest (scripts/worker-cap.mjs, the
+					// engine's and the frontend's rule too).
 					// On CI's 4-core runners that is 3, vitest's own default, so CI is unchanged;
 					// on a many-core laptop the default (a worker a core) ran past `heavy`'s
 					// memory cap and was OOM-killed (2026-11-23: 20 workers, killed at 7 GB;
 					// passed with 4). docs/testing.md § Memory.
-					maxWorkers: Math.max(1, Math.min(4, availableParallelism() - 1))
+					maxWorkers: workerCap()
 				}
 			},
 			{
