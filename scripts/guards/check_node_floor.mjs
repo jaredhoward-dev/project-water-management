@@ -10,7 +10,11 @@
 //   - .tool-versions names one exact Node release, at or past the floor
 //     (`nodejs 24` let asdf or mise keep an installed 24.15.0);
 //   - every workflow's `node-version` is the 24 line (`24`, `24.x`) or a
-//     release at or past the floor, never an older exact release;
+//     release at or past the floor, never an older exact release: as a
+//     scalar, a one-line list (`[24.24.0, 22.x]`), a block list, or a
+//     `${{ matrix.<axis> }}` whose axis values are held the same way; any
+//     other expression, and a form that cannot be read, fails. A
+//     `node-version-file` may only name .tool-versions (the check above);
 //   - the Node running the guard carries the fix. A workflow's
 //     `node-version: 24` is whichever 24 the runner has, so this is the line
 //     that fails a CI job on a runner that resolved an older patch.
@@ -75,17 +79,87 @@ export function toolVersionsProblems(text, where = '.tool-versions') {
 	return [];
 }
 
-/** Problems with the `node-version` inputs of workflows ([{ where, text }]). */
+const stripComment = (s) => s.replace(/(^|\s)#.*$/, '').trim();
+const unquote = (s) => s.replace(/^(['"])(.*)\1$/, '$2');
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The values a workflow gives `key`, wherever it is a mapping key (a step's
+ * `with:`, a matrix axis, a matrix `include:` entry), in each form YAML
+ * writes them: a scalar (`key: 24`), a flow list (`key: [24.24.0, 22.x]`) or
+ * a block list (`key:` and `- 24` lines under it). Each is { value, line }
+ * (1-based); a form that cannot be read is { unreadable, line }, never
+ * skipped.
+ */
+export function yamlKeyValues(text, key) {
+	const lines = text.split(/\r?\n/);
+	const keyLine = new RegExp(`^(\\s*(?:-\\s+)?)(['"]?)${escapeRe(key)}\\2\\s*:(?:\\s+(.*))?$`);
+	const out = [];
+	lines.forEach((raw, i) => {
+		const m = keyLine.exec(raw);
+		if (!m) return;
+		const rest = stripComment(m[3] ?? '');
+		if (rest.startsWith('[')) {
+			if (!rest.endsWith(']')) return void out.push({ unreadable: `a list that does not close on its line (${rest})`, line: i + 1 });
+			const items = rest.slice(1, -1).split(',').map((x) => unquote(x.trim()));
+			if (items.some((x) => x === '')) return void out.push({ unreadable: `a list with an empty item (${rest})`, line: i + 1 });
+			for (const value of items) out.push({ value, line: i + 1 });
+			return;
+		}
+		if (rest !== '') return void out.push({ value: unquote(rest), line: i + 1 });
+		// No value on the line: a block list under it (items at the key's indent or deeper).
+		const indent = m[1].length;
+		let found = 0;
+		for (let j = i + 1; j < lines.length; j++) {
+			if (/^\s*(#.*)?$/.test(lines[j])) continue;
+			const item = /^(\s*)-\s+(.*)$/.exec(lines[j]);
+			if (!item || item[1].length < indent) break;
+			out.push({ value: unquote(stripComment(item[2])), line: j + 1 });
+			found++;
+		}
+		if (!found) out.push({ unreadable: 'no value on its line and no list under it', line: i + 1 });
+	});
+	return out;
+}
+
+/**
+ * Problems with the Node versions workflows ([{ where, text }]) ask for:
+ * every `node-version`, as a scalar, a flow list or a block list; a
+ * `${{ matrix.<axis> }}` one through that axis's values; and
+ * `node-version-file`, which may only name .tool-versions (the file this
+ * guard holds to the floor).
+ */
 export function workflowProblems(workflows) {
 	const problems = [];
+	const fix = `use 24 (the runner's newest 24, which this guard's own run checks) or an exact release at or past ${NODE_FLOOR}`;
 	for (const { where, text } of workflows) {
-		text.split(/\r?\n/).forEach((raw, i) => {
-			const m = /^\s*node-version:\s*['"]?([^'"#\s]+)['"]?\s*(#.*)?$/.exec(raw);
-			if (!m) return;
-			const v = m[1];
-			if (/^24(\.x)?$/.test(v)) return;
-			if (EXACT.test(v) ? !hasFix(v) : true) problems.push(`${where}:${i + 1}: node-version ${v}; use 24 (the runner's newest 24, which this guard's own run checks) or an exact release at or past ${NODE_FLOOR}`);
-		});
+		const axes = new Set();
+		const check = (key, viaMatrix) => {
+			const label = viaMatrix ? `matrix.${key} (a node-version)` : key;
+			for (const e of yamlKeyValues(text, key)) {
+				if (e.unreadable) {
+					problems.push(`${where}:${e.line}: ${label} is ${e.unreadable}; write it as a scalar or a one-line or block list, so this guard can read it`);
+					continue;
+				}
+				const v = e.value;
+				const expr = /^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/.exec(v);
+				if (expr && !viaMatrix) {
+					if (expr[1] !== 'node-version') axes.add(expr[1]);
+					else if (yamlKeyValues(text, key).every((x) => x.unreadable || /^\$\{\{/.test(x.value))) problems.push(`${where}:${e.line}: node-version ${v}, but the workflow gives matrix.node-version no value; ${fix}`);
+					continue;
+				}
+				if (/^24(\.x)?$/.test(v)) continue;
+				if (EXACT.test(v) ? !hasFix(v) : true) problems.push(`${where}:${e.line}: ${viaMatrix ? `${label} ${v}` : `node-version ${v}`}; ${fix}`);
+			}
+		};
+		check('node-version', false);
+		for (const axis of axes) {
+			if (!yamlKeyValues(text, axis).length) problems.push(`${where}: node-version reads matrix.${axis}, but the workflow gives it no value; ${fix}`);
+			check(axis, true);
+		}
+		for (const e of yamlKeyValues(text, 'node-version-file')) {
+			if (e.value !== '.tool-versions') problems.push(`${where}:${e.line}: node-version-file ${e.unreadable ?? e.value}; name .tool-versions (the one file this guard holds to ${NODE_FLOOR}) or give node-version`);
+		}
 	}
 	return problems;
 }

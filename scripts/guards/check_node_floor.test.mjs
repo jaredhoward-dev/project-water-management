@@ -1,8 +1,10 @@
 // check_node_floor.mjs: the repo's own Node pins stay at or past the release
 // that fixed the V8 fault behind issue #973, and so does the Node running this.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { NODE_26_FLOOR, NODE_FLOOR, REPO_ROOT, atLeast, enginesProblems, hasFix, repoProblems, runningNodeProblems, toolVersionsProblems, workflowProblems } from './check_node_floor.mjs';
+import { NODE_26_FLOOR, NODE_FLOOR, REPO_ROOT, atLeast, enginesProblems, hasFix, repoProblems, runningNodeProblems, toolVersionsProblems, workflowProblems, yamlKeyValues } from './check_node_floor.mjs';
 
 const pkg = (node) => JSON.stringify(node === undefined ? {} : { engines: { node } });
 const wf = (...lines) => [{ where: '.github/workflows/x.yml', text: ['jobs:', '  a:', '    steps:', '      - uses: actions/setup-node@abc # v7', '        with:', ...lines].join('\n') }];
@@ -52,11 +54,83 @@ test('a workflow on an old exact release, another major or a loose spec fails, w
 	for (const bad of ['22', '"24.15"', 'lts/*', '26', '>=24']) assert.equal(workflowProblems(wf(`          node-version: ${bad}`)).length, 1, bad);
 });
 
+// The forms below each passed silently before: the line check read only `node-version: <one word>`.
+const matrixWf = (...matrix) => [
+	{
+		where: '.github/workflows/x.yml',
+		text: ['jobs:', '  a:', '    strategy:', '      matrix:', ...matrix, '    steps:', '      - uses: actions/setup-node@abc # v7', '        with:', '          node-version: ${{ matrix.node }}'].join('\n')
+	}
+];
+
+test('a matrix of Node versions is read through its axis: the 24 line and fixed releases pass (positive control)', () => {
+	assert.deepEqual(workflowProblems(matrixWf('        node: [24.24.0, 24.x]')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        node: [ "24", \'24.23.0\' ] # two legs')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        node:', '          - 24.24.0', '          # the newest 24', '          - 24')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        shard: [1, 2]', '        include:', '          - node: 24.24.0', '            shard: 1')), []);
+});
+
+test('a matrix leg below the floor fails, in a one-line list, a block list and an include entry, with its line', () => {
+	assert.deepEqual(
+		workflowProblems(matrixWf('        node: [24.24.0, 22.x]')).map((p) => p.slice(0, 61)),
+		['.github/workflows/x.yml:5: matrix.node (a node-version) 22.x;']
+	);
+	assert.match(workflowProblems(matrixWf('        node: [24.22.3]'))[0], /x\.yml:5: matrix\.node \(a node-version\) 24\.22\.3/);
+	const block = workflowProblems(matrixWf('        node:', '          - 24.24.0', "          - '24.15.0' # old", '          - 22'));
+	assert.equal(block.length, 2);
+	assert.match(block[0], /x\.yml:7: matrix\.node \(a node-version\) 24\.15\.0/);
+	assert.match(block[1], /x\.yml:8: matrix\.node \(a node-version\) 22;/);
+	assert.match(workflowProblems(matrixWf('        shard: [1]', '        include:', '          - node: 24.22.3'))[0], /x\.yml:7: matrix\.node \(a node-version\) 24\.22\.3/);
+});
+
+test('a matrix axis named node-version is held the same way', () => {
+	const text = (axis) => ['    strategy:', '      matrix:', axis, '    steps:', '      - with:', '          node-version: ${{ matrix.node-version }}'].join('\n');
+	assert.deepEqual(workflowProblems([{ where: 'w.yml', text: text('        node-version: [24, 24.24.0]') }]), []);
+	assert.match(workflowProblems([{ where: 'w.yml', text: text('        node-version: [24, 22.x]') }])[0], /w\.yml:3: node-version 22\.x/);
+	assert.match(workflowProblems([{ where: 'w.yml', text: text('        os: [ubuntu-latest]') }])[0], /w\.yml:6: .*gives matrix\.node-version no value/);
+});
+
+test('a node-version the guard cannot resolve fails: an axis with no values, another expression, an open list', () => {
+	assert.match(workflowProblems(matrixWf('        os: [ubuntu-latest]'))[0], /reads matrix\.node, but the workflow gives it no value/);
+	for (const expr of ['${{ env.NODE }}', '${{ inputs.node }}', '${{ vars.NODE_VERSION }}', '${{ matrix.node || 22 }}']) assert.equal(workflowProblems(wf(`          node-version: ${expr}`)).length, 1, expr);
+	assert.match(workflowProblems(matrixWf('        node: [24.24.0,', '          22.x]'))[0], /x\.yml:5: matrix\.node \(a node-version\) is a list that does not close on its line/);
+	assert.match(workflowProblems(wf('          node-version:'))[0], /x\.yml:6: node-version is no value on its line and no list under it/);
+});
+
+test('node-version as a list on the step is read item by item', () => {
+	assert.deepEqual(workflowProblems(wf('          node-version: [24, 24.24.0]')), []);
+	assert.match(workflowProblems(wf('          node-version: [24, 22]'))[0], /x\.yml:6: node-version 22;/);
+	assert.deepEqual(workflowProblems(wf('          node-version:', '            - 24.24.0', '          cache: pnpm')), []);
+	assert.match(workflowProblems(wf('          node-version:', '            - 24.24.0', '            - 24.22.3', '          cache: pnpm'))[0], /x\.yml:8: node-version 24\.22\.3/);
+});
+
+test('node-version-file may only name .tool-versions, the file the guard holds to the floor', () => {
+	assert.deepEqual(workflowProblems(wf('          node-version-file: .tool-versions')), []);
+	assert.deepEqual(workflowProblems(wf("          node-version-file: '.tool-versions' # held by toolVersionsProblems")), []);
+	for (const file of ['.nvmrc', '.node-version', 'package.json', 'frontend/.tool-versions']) assert.match(workflowProblems(wf(`          node-version-file: ${file}`))[0], /x\.yml:6: node-version-file .*name \.tool-versions/, file);
+});
+
+test('yamlKeyValues reads a key as a scalar, a one-line list and a block list, and says what it cannot read', () => {
+	assert.deepEqual(yamlKeyValues('a: 1 # one\n  - a: "2"\n\'a\': 3\nab: 9\n# a: 8', 'a'), [{ value: '1', line: 1 }, { value: '2', line: 2 }, { value: '3', line: 3 }]);
+	assert.deepEqual(yamlKeyValues('a: [1, "2"]', 'a'), [{ value: '1', line: 1 }, { value: '2', line: 1 }]);
+	assert.deepEqual(yamlKeyValues('a:\n- 1\n\n  - 2 # two\nb: 3', 'a'), [{ value: '1', line: 2 }, { value: '2', line: 4 }]);
+	assert.deepEqual(yamlKeyValues('  a:\n  b: 1', 'a'), [{ unreadable: 'no value on its line and no list under it', line: 1 }]);
+	assert.match(yamlKeyValues('a: [1,', 'a')[0].unreadable, /does not close/);
+	assert.match(yamlKeyValues('a: [1,,2]', 'a')[0].unreadable, /empty item/);
+});
+
 test('the running Node is refused below the floor and passed at it', () => {
 	assert.deepEqual(runningNodeProblems('24.23.0'), []);
 	assert.deepEqual(runningNodeProblems('26.15.1'), []);
 	assert.match(runningNodeProblems('24.22.3')[0], /Node 24\.22\.3, which lacks V8 commit 7d5eb1df2a72/);
 	assert.equal(runningNodeProblems('not-a-version').length, 1);
+});
+
+test("the evidence pack bundle README's floor is this one (the engine cannot import a script, so it repeats it)", () => {
+	// packages/engine/src/evidence/bundle.ts writes REPRODUCE_NODE_FLOOR into every newly issued pack's README;
+	// scripts/reproduce-pack refuses a re-run below NODE_FLOOR. One number, or the README sends a reader to a Node the command refuses.
+	const m = /^export const REPRODUCE_NODE_FLOOR = '([^']+)';$/m.exec(readFileSync(join(REPO_ROOT, 'packages/engine/src/evidence/bundle.ts'), 'utf8'));
+	assert.ok(m, 'packages/engine/src/evidence/bundle.ts no longer exports REPRODUCE_NODE_FLOOR as a string literal');
+	assert.equal(m[1], NODE_FLOOR);
 });
 
 test("this checkout's pins hold the floor (package.json, .tool-versions, the workflows)", () => {
