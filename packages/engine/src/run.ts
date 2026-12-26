@@ -2884,46 +2884,74 @@ function capYears(
 	const capReached: { waterYear: number; budgetM3: number; usedM3: number }[] = [];
 	const limitBound: AllocationLimitBound[] = [];
 	const start = toEpochDay(startDate);
-	let wy = NaN;
-	// The year's budget, from its capped days (engine ≥ 1.70.0: a day no allocation is in force on isn't capped,
-	// Infinity, and its use doesn't count); NaN for a year with none, which can't reach a cap.
-	let b = NaN;
-	let bound: AllocationLimitBound | null = null;
 	// What the run held the day's supply to (simulate.ts allocationRoom): `left` only for a source with licence conditions.
-	const left = r.allocationLeft?.[source] ?? null;
-	const room = r.allocationRoom![source]!;
+	const room = r.allocationLeft?.[source] ?? r.allocationRoom![source]!;
 	// The year's use as the run counted it (simulate.ts allocationYearUsed), year `k` of the run.
 	const yearUsed = r.allocationYearUsed![source]!;
-	let k = -1;
-	const close = () => {
-		if (wy === wy && b >= 0 && yearUsed[k]! >= b * (1 - 1e-9)) capReached.push({ waterYear: wy, budgetM3: b, usedM3: yearUsed[k]! });
-		if (bound?.days) limitBound.push(bound);
-	};
-	for (let t = 0; t < budget.length; t++) {
+	// One pass a water year: the year's days are read by capYearOver, and its rows are built here, where no loop runs
+	// over days (the day-loop rule, docs/engine-audit.md § Day loops and kept objects).
+	for (let t = 0, k = 0; t < budget.length; k++) {
 		const y = waterYearOf(start + t);
-		if (y !== wy) {
-			close();
-			k++;
-			// A run that starts on 1 October starts the year afresh (simulateNetwork clears the use then too).
-			const resumed = t === 0 && before && startDate.slice(5) !== '10-01';
-			wy = y;
-			// A resumed run's first year had capped days before the snapshot if an allocation was in force on one of them.
-			const ys = toEpochDay(`${y}-10-01`);
-			b = resumed && inForceOver(own, ys, start - 1) ? registeredOver(own, y, ys, toEpochDay(`${y + 1}-10-01`) - 1) : NaN;
-			bound = { waterYear: y, days: 0, volumeDays: 0, rateDays: 0, monthsDays: 0 };
-		}
+		const ys = toEpochDay(`${y}-10-01`);
+		const ye = toEpochDay(`${y + 1}-10-01`) - 1;
+		const last = Math.min(budget.length - 1, ye - start);
+		// A run that starts on 1 October starts the year afresh (simulateNetwork clears the use then too).
+		const resumed = t === 0 && before && startDate.slice(5) !== '10-01';
+		// The year's budget before its first capped day: NaN (a year with no capped day can't reach a cap), unless a
+		// resumed run's first year had capped days before the snapshot, an allocation being in force on one of them.
+		const b0 = resumed && inForceOver(own, ys, start - 1) ? registeredOver(own, y, ys, ye) : NaN;
+		const { b, days, volumeDays, rateDays, monthsDays } = capYearOver(budget, limit, outside, source, r.supplied, r.groundwater, r.groundwaterToDam, r.demand, r.deficit, room, external, t, last, b0);
+		if (b >= 0 && yearUsed[k]! >= b * (1 - 1e-9)) capReached.push({ waterYear: y, budgetM3: b, usedM3: yearUsed[k]! });
+		if (days) limitBound.push({ waterYear: y, days, volumeDays, rateDays, monthsDays });
+		t = last + 1;
+	}
+	return { capReached, limitBound };
+}
+
+/**
+ * One water year of a capped source, run days `from` … `to`: the year's
+ * budget `b` (its last capped day's; `b0` when it has none) and the days the
+ * licence limit bound, by which limit set the room (limitBoundKind). The use
+ * is surface (supplied − groundwater, + what its dam rules sent out of the
+ * catchment, `external`) or groundwater (to the crop + to the dam). capYears'
+ * loop over the year's days, in its own function, taking the series as
+ * parameters (the day-loop rule, docs/engine-audit.md § Day loops and kept
+ * objects); capYears takes the result apart at once.
+ */
+function capYearOver(
+	budget: Float64Array,
+	limit: Float64Array | null,
+	outside: Uint8Array | null,
+	source: 'surface' | 'groundwater',
+	supplied: ArrayLike<number>,
+	groundwater: ArrayLike<number>,
+	groundwaterToDam: ArrayLike<number>,
+	demand: ArrayLike<number>,
+	deficit: ArrayLike<number>,
+	room: ArrayLike<number>,
+	external: readonly Float64Array[],
+	from: number,
+	to: number,
+	b0: number
+): { b: number; days: number; volumeDays: number; rateDays: number; monthsDays: number } {
+	let b = b0;
+	let days = 0;
+	let volumeDays = 0;
+	let rateDays = 0;
+	let monthsDays = 0;
+	for (let t = from; t <= to; t++) {
 		if (!(budget[t]! < Infinity)) continue;
 		b = budget[t]!;
-		let use = source === 'surface' ? r.supplied[t]! - r.groundwater[t]! : r.groundwater[t]! + r.groundwaterToDam[t]!;
+		let use = source === 'surface' ? supplied[t]! - groundwater[t]! : groundwater[t]! + groundwaterToDam[t]!;
 		if (source === 'surface') for (const x of external) use += x[t]!;
-		const kind = limitBoundKind(left ? left[t]! : room[t]!, limit ? limit[t]! : Infinity, outside?.[t] === 1, use, r.demand[t]!, r.deficit[t]!, b);
-		if (kind) {
-			bound!.days++;
-			bound![kind]++;
-		}
+		const kind = limitBoundKind(room[t]!, limit ? limit[t]! : Infinity, outside?.[t] === 1, use, demand[t]!, deficit[t]!, b);
+		if (!kind) continue;
+		days++;
+		if (kind === 'volumeDays') volumeDays++;
+		else if (kind === 'rateDays') rateDays++;
+		else monthsDays++;
 	}
-	close();
-	return { capReached, limitBound };
+	return { b, days, volumeDays, rateDays, monthsDays };
 }
 
 /**
