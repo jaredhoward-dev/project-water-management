@@ -353,8 +353,8 @@ MUTANTS = [
     ("a unit's CHIRPS without a MAP runs raw (no §2.4b factors)", "has_bias = fac.any()", "has_bias = False"),
     ("rule 1 skips the unit's CHIRPS", "chain = [own, lev] +", "chain = [own] +"),
     ("rule 2 never falls to the unit's CHIRPS", "else v * r, lev]", "else v * r]"),
-    ("the gauge rain G includes the CHIRPS infill", "            return v if src == 0 else None", "            return v"),
-    ("a negative catchment reading lets the unit's CHIRPS fill a gauge-MAP day", "            return v if src == 0 else None", "            return v if src == 0 and v >= 0 else None"),
+    ("the gauge rain G includes the CHIRPS infill", "            return v if src in (0, 1) else None", "            return v"),
+    ("a negative catchment reading lets the unit's CHIRPS fill a gauge-MAP day", "            return v if src in (0, 1) else None", "            return v if src in (0, 1) and v >= 0 else None"),
     ("the catchment's rain fills a unit's gap × 1, not × its MAP ratio", "                    v = cr * ratio", "                    v = cr"),
     # The reference gauge (§2.4h, engine 1.80.0, issue #500).
     ("the reference factor isn't clamped", "out.append(_clamp(g[m] / c[m], diag))", "out.append(g[m] / c[m])"),
