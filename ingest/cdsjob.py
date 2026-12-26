@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+import awsclient
 import chirps_final
 import cloudwatch
 import lease
@@ -288,9 +289,7 @@ def read_cds_key(arn: str, client=None, product: str = "era5l", runbook: str = "
     if not arn:
         raise RuntimeError(f"CDS_KEY_SECRET_ARN is not set: live {product} needs the CDS key's secret ({runbook})")
     if client is None:
-        import boto3
-
-        client = boto3.client("secretsmanager")
+        client = awsclient.client("secretsmanager")
     value = client.get_secret_value(SecretId=arn).get("SecretString") or ""
     value = value.strip()
     if not value:

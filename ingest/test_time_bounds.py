@@ -489,8 +489,8 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
     CDS client outside LiveCds._call, either gate being removed, a body read
     without the attempt's deadline, a download written straight to `dest`, and
     an Earthdata Login call (or a caller of it) without the budget. It does
-    not catch: boto3's calls (S3, Secrets Manager, CloudWatch: botocore's own
-    timeouts), a library that makes requests behind an attribute read, or an
+    not catch: boto3's calls (S3, Secrets Manager, CloudWatch: their clients'
+    timeouts and attempts are awsclient.py's, test_awsclient.py), a library that makes requests behind an attribute read, or an
     HTTP library this list of names doesn't know."""
 
     #: Who may name an HTTP opener, and why that is inside the rule (or where the README says it is not).

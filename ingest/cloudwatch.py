@@ -25,6 +25,8 @@ import datetime as dt
 import logging
 import os
 
+import awsclient
+
 NAMESPACE = "water-management/Mirror"
 METRIC = "MirrorLagDays"
 
@@ -47,9 +49,7 @@ def lag_days(product: str, final_through: str | None, today: dt.date) -> int:
 class CloudWatchSink:
     def __init__(self, client=None, namespace: str | None = None):
         if client is None:
-            import boto3
-
-            client = boto3.client("cloudwatch")
+            client = awsclient.client("cloudwatch")
         self.client = client
         self.namespace = namespace or os.environ.get("MIRROR_METRIC_NAMESPACE") or NAMESPACE
 

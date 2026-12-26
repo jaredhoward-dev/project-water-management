@@ -64,6 +64,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+import awsclient
 import grid
 import lease
 import manifest
@@ -111,9 +112,7 @@ class CopyStore:
             if not u.netloc:
                 raise ValueError(f"MIRROR_URL {url!r} names no bucket")
             if s3_client is None:
-                import boto3
-
-                s3_client = boto3.client("s3")
+                s3_client = awsclient.operator_client("s3")
             self.s3 = s3_client
             self.bucket = u.netloc
             self.prefix = u.path.strip("/")

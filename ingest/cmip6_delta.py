@@ -111,6 +111,7 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
+import awsclient
 import grid
 import manifest
 import zarrstore
@@ -342,11 +343,9 @@ class S3Source:
 
     def __init__(self, client=None):
         if client is None:
-            import boto3
             from botocore import UNSIGNED
-            from botocore.config import Config
 
-            client = boto3.client("s3", region_name=BUCKET_REGION, config=Config(signature_version=UNSIGNED, retries={"max_attempts": 10, "mode": "adaptive"}))
+            client = awsclient.operator_client("s3", region_name=BUCKET_REGION, signature_version=UNSIGNED, retries={"max_attempts": 10, "mode": "adaptive"})
         self.client = client
 
     def list(self, prefix: str) -> list[SourceObject]:
