@@ -14,8 +14,14 @@
 // compliance summaries are built too. Each line also carries a hash of each
 // part of the summary, so the parent can name the part a stressed run got
 // wrong (docs/engine-audit.md § Day loops and kept objects).
+//
+// A third argument of `records` runs the third (recordsJitInput): the first
+// catchment with an observed flow record, a WR2012 reference and a tail of
+// forecast rain, run as a forecast run, so summary.calibration,
+// summary.wr2012 and summary.forecast are built too (calibrationStats,
+// wr2012Report and forecastSummary, which neither other catchment reaches).
 import { createHash } from 'node:crypto';
-import { runModelCapturing, runModelWithoutChecks, type ModelInput, type ModelOutput } from '@water-management/engine';
+import { defaultWr2012Settings, runForecastChecked, runModelCapturing, runModelWithoutChecks, type ModelInput, type ModelOutput } from '@water-management/engine';
 import { testCatchment } from '../../../packages/engine/src/outlook/testCatchment.js';
 
 export interface UnitEwrJitRun {
@@ -85,6 +91,37 @@ export function restrictionJitInput(): ModelInput {
 	return input;
 }
 
+/** Days of forecast rain on the third stress catchment: far longer than a real forecast, so forecastSummary's loops over the forecast days are long ones. */
+export const RECORDS_FORECAST_DAYS = 400;
+
+/**
+ * The third stress catchment: the first with an observed flow record at the
+ * outlet (a slow store fed by the catchment rain, with a blank day now and
+ * then), a WR2012 reference for the whole catchment, and
+ * RECORDS_FORECAST_DAYS of forecast rain after the record, so a forecast run
+ * (recordsJitRun) builds the calibration statistics, the WR2012 report and
+ * the forecast summary. Invented.
+ */
+export function recordsJitInput(): ModelInput {
+	const input = testCatchment();
+	input.settings.effectiveRainStoreMm = 0;
+	const rain = input.series.rain_catchment_mm!;
+	let q = 0.05;
+	const observed = rain.values.map((v, t) => {
+		q = q * 0.93 + (v ?? 0) * 0.0015;
+		return t % 211 === 17 ? null : Math.round(q * 1e4) / 1e4;
+	});
+	input.series.flow_observed_m3s = { startDate: rain.startDate, values: observed };
+	const marMm3 = 6;
+	input.settings.wr2012 = {
+		...defaultWr2012Settings(),
+		reference: { quaternary: 'Z99A', areaKm2: 40, marMm3, monthlyMm3: new Array<number>(12).fill(marMm3 / 12), periodStart: 2000, periodEnd: 2012, mapMm: null, source: 'Invented for the stress test' }
+	};
+	// The second year's rain again, a little drier, as the forecast: it starts the day after the record ends.
+	input.series.rain_forecast_mm = { startDate: '2013-10-01', values: rain.values.slice(365, 365 + RECORDS_FORECAST_DAYS).map((v) => Math.round((v ?? 0) * 8) / 10) };
+	return input;
+}
+
 const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const line = (out: ModelOutput): UnitEwrJitRun => {
 	const dr = out.summary.droughtRestriction;
@@ -102,6 +139,11 @@ export function unitEwrJitRun(input: ModelInput, i: number): UnitEwrJitRun {
 	return line(i % 5 === 0 ? runModelWithoutChecks(input) : runModelCapturing(input, SPLITS[i % SPLITS.length]!).output);
 }
 
+/** A run of the third catchment: always the forecast run, which runs the model with its self-checks twice (without the forecast days, then with them). */
+export function recordsJitRun(input: ModelInput): UnitEwrJitRun {
+	return line(runForecastChecked(input));
+}
+
 /** What differs between a run and the reference: the summary's parts by name (with the restriction rows when they are it), or nothing. */
 export function jitDifference(r: UnitEwrJitRun, ref: UnitEwrJitRun): string | null {
 	if (r.output === ref.output) return null;
@@ -113,6 +155,7 @@ export function jitDifference(r: UnitEwrJitRun, ref: UnitEwrJitRun): string | nu
 // Run as a script (the bundle's entry), not when the test imports the helpers.
 if (process.argv[1] && /unit-ewr-jit\.child\.m?js$/.test(process.argv[1])) {
 	const runs = Number(process.argv[2] ?? 6);
-	const input = process.argv[3] === 'restriction' ? restrictionJitInput() : unitEwrJitInput();
-	for (let i = 0; i < runs; i++) process.stdout.write(`${JSON.stringify(unitEwrJitRun(input, i))}\n`);
+	const records = process.argv[3] === 'records';
+	const input = records ? recordsJitInput() : process.argv[3] === 'restriction' ? restrictionJitInput() : unitEwrJitInput();
+	for (let i = 0; i < runs; i++) process.stdout.write(`${JSON.stringify(records ? recordsJitRun(input) : unitEwrJitRun(input, i))}\n`);
 }

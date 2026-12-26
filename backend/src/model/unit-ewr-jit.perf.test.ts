@@ -20,8 +20,12 @@
 // restriction on both farms, two Priority users with a fixed restriction %,
 // land cover and a Reserve rule table, so the summaries built from day loops
 // that the sweep reshaped run under the same stress (engine-audit.md § Day
-// loops and kept objects). The whole output is compared for both catchments,
-// and a difference names the parts of the summary it is in.
+// loops and kept objects). A third (recordsJitInput) has an observed flow
+// record, a WR2012 reference and a tail of forecast rain, and is run as a
+// forecast run, for the calibration statistics, the WR2012 report and the
+// forecast summary, which the other two never build. The whole output is
+// compared for every catchment, and a difference names the parts of the
+// summary it is in.
 //
 // In the `perf` project, not `pnpm test`, for assurance-jit.perf.test.ts's
 // reasons: the fault depends on JIT and GC timing, so the stress is
@@ -45,7 +49,7 @@ const RUNS = 60;
 let dir = '';
 let bundle = '';
 
-async function child(flags: string[], runs: number, catchment: 'plain' | 'restriction' = 'plain'): Promise<UnitEwrJitRun[]> {
+async function child(flags: string[], runs: number, catchment: 'plain' | 'restriction' | 'records' = 'plain'): Promise<UnitEwrJitRun[]> {
 	const { stdout } = await run(process.execPath, [...flags, bundle, String(runs), catchment], { timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
 	return stdout
 		.trim()
@@ -65,7 +69,7 @@ describe('unit EWR sums under V8 compaction stress (issue #973)', () => {
 
 	// Each catchment in turn (never both at once: the stress needs the machine to itself). The whole output is
 	// compared, so every float of every summary is; a difference names the summary's parts that differ.
-	it.each(['plain', 'restriction'] as const)(`every stressed run of the %s catchment, captured or not, is the unstressed run to the bit (${CHILDREN} children × ${RUNS} runs)`, async (catchment) => {
+	it.each(['plain', 'restriction', 'records'] as const)(`every stressed run of the %s catchment, captured or not, is the unstressed run to the bit (${CHILDREN} children × ${RUNS} runs)`, async (catchment) => {
 		// The reference is a child on the same binary: Math.tanh and ** may differ in the last bit between Node versions.
 		const [ref] = await child([], 1, catchment);
 		const results = await Promise.all(Array.from({ length: CHILDREN }, async (_, c) => ({ c, runs: await child(c % 2 ? ['--stress-compaction', '--single-threaded-gc'] : ['--stress-compaction'], RUNS, catchment) })));
