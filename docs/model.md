@@ -15272,13 +15272,19 @@ carried from row to row, beside the model's numbers and a daily largest
 difference (`verify/audit.ts`, api.md § Export). The formulas come from one
 expression tree that renders to Excel text and evaluates in the engine;
 `verify/audit.test.ts` holds them to `runModel` on every supported farm of
-random networks, and the parameters are resolved by the same helpers as
+random networks (a river pump, a release rule, boreholes, river off-takes
+and demand objects among them), and the parameters are resolved by the same helpers as
 `checkWorkings` (`verify/workings.ts`). A dam's release rule (§2.7a item 3)
 is in the formulas (2026-12-25): X as written there, before irrigation, with
 G, P and U reading it. River off-takes (§2.6a) are in them too (2026-12-26):
 the volumes they move are inputs, as J is, and what a unit does with the
 water that arrives (used first, into the dam, flowing on) and its outflow
-after the off-takes from it are formulas. A farm with a feature the formulas
+after the off-takes from it are formulas. So are demand objects (§2.7f,
+2026-12-26): each object's demand from its month's amount, demand factor
+and schedule (inputs) and its basic-needs floor, D with them, G shared by
+supply level as `splitSupply` shares it, and T from each part's own return
+share; not under a full allocation's demand factor (§2.12a), nor beside a
+river abstraction (§2.7j), each refused by name. A farm with a feature the formulas
 don't carry yet is refused by name (docs/followups.md § Verification).
 
 **The ordering rule (engine ≥ 0.26.1).** Floating-point addition is not

@@ -226,10 +226,10 @@ describe('river off-takes', async () => {
 	// farm the network allows.)
 	const rule = (id: string, fromNodeId: string, toNodeId: string, over: object) => ({ id, fromNodeId, toNodeId, months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], maxRateM3s: 0.01, dailyCapM3: null, minStoragePct: 0, enabled: true, priority: 0, source: 'river' as const, handsOffM3Day: null, handsOffEwr: false, lossPct: 0.2, sizing: 'capacity' as const, ...over });
 	const others = fx.input.model.nodes.filter((n) => n.kind === 'farm' && n.id !== fx.nodeId).map((n) => n.id);
-	const build = async (audited: (other: string) => string, keys: string[]) => {
+	const build = async (audited: (other: string) => string, keys: string[], topUpDam = true) => {
 		for (const other of others) {
 			const input = structuredClone(fx.input);
-			input.model.transfers = [rule('in', other, fx.nodeId, { topUpDam: true, lossReturnPct: 0.5 })] as typeof input.model.transfers;
+			input.model.transfers = [rule('in', other, fx.nodeId, { topUpDam, lossReturnPct: 0.5 })] as typeof input.model.transfers;
 			const out = runModel(input);
 			const nodeId = audited(other);
 			if (!keys.every((key) => out.series.some((s) => s.nodeId === nodeId && s.key === key && s.values.some((v) => v > 0)))) continue;
@@ -246,6 +246,8 @@ describe('river off-takes', async () => {
 	};
 	const into = await build(() => fx.nodeId, ['offtake_in']);
 	const from = await build((other) => other, ['offtake_out', 'offtake_loss_return']);
+	// The same off-take without a top-up rule: what the demand leaves flows on.
+	const passing = await build(() => fx.nodeId, ['offtake_in'], false);
 	const headers = (audit: string) => [...audit.matchAll(/<c r="[A-Z]+1"[^>]*><v>(.*?)<\/v><\/c>/g)].map((m) => unescape(m[1]!));
 	const stored = (x: typeof into, key: string) => x.out.series.find((s) => s.nodeId === x.nodeId && s.key === key)!.values;
 
@@ -295,6 +297,83 @@ describe('river off-takes', async () => {
 		expect(into.about).toContain(', and what river off-takes deliver into the unit (settled between the units, as the transfer J is)');
 		expect(from.about).toContain('What the off-takes from this unit take leaves the flow leaving it after the unit’s own use');
 		expect(from.about).toContain('what they take from the flow leaving it, their conveyance losses seeping back to the river below it');
+	});
+
+	it('says on the About sheet that a farm without a top-up rule lets the rest flow on, and writes nothing into its dam', () => {
+		const { plan, about, audit, L } = passing;
+		const sentence = (x: string) => unescape(x).match(/Water a river off-take delivers into the unit[^<]*/)![0];
+		expect(sentence(about)).toBe(
+			'Water a river off-take delivers into the unit meets its demand first: MIN(what arrived, D). What is left flows on with the outflow (its rules don’t top up the dam). The unit’s own sources (the dam) are asked for the demand left, and G is the off-take water used plus what they gave. How much each off-take takes is decided between the units (the flow at its source, its capacity, what its destination needs), so those volumes are inputs here; the model checks them in its own verification.'
+		);
+		expect(about).not.toContain('goes into the dam before the release');
+		// The farm with a top-up rule gets the other sentence, and only that one.
+		expect(sentence(into.about)).toContain('What is left goes into the dam before the release and the irrigation (its rules top up the dam); a full dam spills it.');
+		expect(into.about).not.toContain('What is left flows on with the outflow');
+		expect(headers(audit)).toContain('River off-take water that went into the dam (none: its rules don’t top up the dam) (m³/day)');
+		expect(formulaOf(audit, `${L('offtake_to_dam')}5`)).toBe('0');
+		expect(formulaOf(audit, `${L('interim_storage')}5`)).not.toContain(L('offtake_to_dam'));
+		expect(Math.max(...evaluateAudit(plan).largestDifference)).toBeLessThan(1e-6);
+	});
+});
+
+describe('demand objects', async () => {
+	// Two objects on the fixture's farm: a town supplied first (per person, with a basic-needs floor, 60 % returning)
+	// and a works sharing with the crops, off at weekends.
+	const input = structuredClone(fx.input);
+	const object = (over: object) => ({ nodeId: fx.nodeId, category: 'industrial', sizing: 'monthly', monthlyM3Day: Array(12).fill(40), count: null, litresPerUnitDay: null, lossPct: 0, monthlyFactor: null, returnPct: 0, priority: 'shared', destination: 'internal', enabled: true, waterSource: null, ...over });
+	input.model.demandObjects = [
+		...(input.model.demandObjects ?? []).filter((o) => o.nodeId !== fx.nodeId),
+		object({ id: 'audit-a', name: '=Town', category: 'municipal', sizing: 'perUnit', monthlyM3Day: null, count: 300, litresPerUnitDay: 80, returnPct: 0.6, priority: 'first' }),
+		object({ id: 'audit-b', name: 'Works', returnPct: 0.1, schedule: [{ label: 'Weekends', span: 'always', from: null, to: null, easterFrom: null, easterTo: null, weekdays: [6, 7], factor: 0 }] })
+	] as typeof input.model.demandObjects;
+	const out = runModel(input);
+	const planned = farmAuditPlan(auditRunOf(input, out, fx.nodeId), fx.nodeId);
+	if (!('plan' in planned)) throw new Error(`unsupported: ${planned.unsupported.join(', ')}`);
+	const plan = planned.plan;
+	const bytes = await buildAuditWorkbook({ plan, run: { label: 'Baseline', engineVersion: '9.9.9' } });
+	const [about, params, audit, model] = await Promise.all([2, 3, 4, 5].map((i) => text(bytes, `xl/worksheets/sheet${i}.xml`)));
+	const { letter, differenceLetter } = auditLayout(plan);
+	const L = (key: string) => letter.get(key)!;
+	const paramCell = (id: string) => `${SHEETS.params}!$B$${plan.params.findIndex((p) => p.id === id) + 2}`;
+	const stored = (key: string) => out.series.find((s) => s.nodeId === fx.nodeId && s.key === key)!.values;
+
+	it('takes each object’s month’s demand, factor and schedule as inputs and writes its demand, its supply and the return flow as formulas', () => {
+		for (const k of ['object_1_amount', 'object_1_factor', 'object_2_amount', 'object_2_factor', 'object_2_schedule']) expect(formulaOf(audit, `${L(k)}5`), k).toBeNull();
+		expect(valueOf(audit, `${L('object_2_amount')}5`)).toBe(40);
+		expect(formulaOf(audit, `${L('object_demand@audit-a')}5`)).toBe(`IF(${L('object_1_factor')}5<1,MAX(${L('object_1_amount')}5*${L('object_1_factor')}5,MIN(${paramCell('object_1_floor')},${L('object_1_amount')}5)),${L('object_1_amount')}5*${L('object_1_factor')}5)`);
+		expect(formulaOf(audit, `${L('object_demand@audit-b')}5`)).toBe(`${L('object_2_amount')}5*${L('object_2_factor')}5*${L('object_2_schedule')}5`);
+		expect(formulaOf(audit, `${L('demand')}5`)).toBe(`${L('crop_demand')}5+(${L('object_demand@audit-a')}5+${L('object_demand@audit-b')}5)`);
+		expect(formulaOf(audit, `${L('supply_level_2_asks')}5`)).toBe(`${L('crop_demand')}5+${L('object_demand@audit-b')}5`);
+		expect(formulaOf(audit, `${L('supply_level_2_left')}5`)).toBe(`IF(${L('supply_level_1_left')}5<${L('supply_level_1_asks')}5,0,${L('supply_level_1_left')}5-${L('supply_level_1_asks')}5)`);
+		expect(formulaOf(audit, `${L('object_supplied@audit-b')}5`)).toBe(`IF(${L('supplied')}5<${L('demand')}5,IF(${L('supply_level_2_left')}5<${L('supply_level_2_asks')}5,${L('object_demand@audit-b')}5*(${L('supply_level_2_left')}5/${L('supply_level_2_asks')}5),${L('object_demand@audit-b')}5),${L('object_demand@audit-b')}5)`);
+		expect(formulaOf(audit, `${L('return_flow')}5`)).toBe(`${paramCell('return')}*${L('crops_supplied')}5+${paramCell('object_1_return')}*${L('object_supplied@audit-a')}5+${paramCell('object_2_return')}*${L('object_supplied@audit-b')}5`);
+		const { values, largestDifference } = evaluateAudit(plan);
+		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
+		expect(stored('object_supplied@audit-a').some((v) => v > 0)).toBe(true);
+		expect(valueOf(audit, `${L('object_supplied@audit-a')}5`)).toBe(values.get('object_supplied@audit-a')![3]);
+		expect(valueOf(model, `${L('object_supplied@audit-a')}5`)).toBe(stored('object_supplied@audit-a')[3]);
+		// Working columns: blank on the Model sheet, out of the difference; the compared ones are in it.
+		for (const k of ['crop_demand', 'crops_supplied', 'supply_level_1_asks', 'supply_level_2_left']) {
+			expect(cellXml(model, `${L(k)}5`), k).toBeNull();
+			expect(formulaOf(audit, `${differenceLetter}5`), k).not.toContain(`${SHEETS.model}!${L(k)}5`);
+		}
+		for (const k of ['object_demand@audit-a', 'object_supplied@audit-a', 'object_demand@audit-b', 'object_supplied@audit-b', 'basic_needs']) expect(formulaOf(audit, `${differenceLetter}5`), k).toContain(`${SHEETS.model}!${L(k)}5`);
+	});
+
+	it('heads the columns and the parameters with each object’s name defused, and explains them on the About sheet', () => {
+		const header = [...audit.matchAll(/<c r="[A-Z]+1"[^>]*><v>(.*?)<\/v><\/c>/g)].map((m) => unescape(m[1]!));
+		expect(header).toContain('Demand object "Works": supplied (m³/day)');
+		expect(header).toContain('Supply level 2 asks (the crops, Works) (m³/day)');
+		expect(header).toContain('From the run: Works: its schedule’s factor (0 = off that day)');
+		expect(header.some((h) => h.includes('=Town'))).toBe(true);
+		expect(header.some((h) => h.startsWith('='))).toBe(false);
+		const labels = [...params.matchAll(/<c r="A\d+"[^>]*><v>(.*?)<\/v><\/c>/g)].map((m) => unescape(m[1]!));
+		expect(labels.some((l) => l.includes('=Town: basic-needs floor'))).toBe(true);
+		expect(labels.some((l) => l.startsWith('='))).toBe(false);
+		expect(about).toContain('G, is shared by supply level, level 1 first');
+		expect(about).toContain('a factor below 1 never takes a domestic or municipal object below its basic-needs floor');
+		expect(about).toContain('and for each demand object its month’s demand, its demand factor and its schedule’s factor when it has one, as the model has them');
+		expect(about).toContain('each demand object’s supply level and whether it has a schedule or a floor');
 	});
 });
 
