@@ -2340,9 +2340,10 @@ shared days and 50 mm of reference rain for a month's own ratio, else the
 pooled ratio over all months) and the result is clamped to 0.25–4. The
 catchment side uses only trusted days: outside every rain-source period, off
 the suspect days of §2.4b/§2.4c/§2.4d (listed missing, flagged zero runs
-not kept dry, accumulation windows), and outside the low-vs-CHIRPS years. A
+not kept dry, accumulation windows but a reading kept under
+`keepReadings`), and outside the low-vs-CHIRPS years. A
 month with neither ratio has no factor, and its days fall through. Four
-points of the fit, each pinned by a test
+points of the fit (a fifth, the run window, is at the end of this section), each pinned by a test
 (`rainSourcePeriods.fitGaps.test.ts`) and a probe of the cross-check
 (`verify/probes.py` `rain_source_fit_gaps`):
 
@@ -2352,7 +2353,11 @@ points of the fit, each pinned by a test
   ratio on that side, so no month has a factor: the period stays, every
   day of it falls through to its fallback, and the primary series' readings
   there are still not used. A ratio from under three months of shared days
-  would say more about those weeks' storms than about the two gauges.
+  would say more about those weeks' storms than about the two gauges. The
+  50 mm holds on its own: 100 shared days on which the reference totals
+  49.9 mm have no pooled ratio, and exactly 50 mm is enough (a test; the
+  probes `rain-source-fit-pool-mm-under` and `-over` do the same at 101
+  days, 49.49 and 50.5 mm).
 - **A ratio of 0.** A month whose own sample is big enough and whose ratio
   is 0 keeps that 0: the pooled ratio stands in for a sample that is too
   small, not for one that reads nothing. When it is the period's side (the
@@ -2363,12 +2368,32 @@ points of the fit, each pinned by a test
   its zeros into a dry month. When it is the reference era's side (the
   primary series recorded none), the factor is 0, clamped to 0.25 like any
   other factor below the range.
+
+  **Provisional 2026-12-26, to be confirmed by the client's hydrologist**
+  (the reference era's side only). What the engine does today: a month in
+  which the primary gauge recorded 0 mm on at least 90 trusted days of the
+  reference era, while the reference recorded at least 50 mm, gets the
+  factor 0.25, and the alternative gauge's rain in that month of the period
+  runs at a quarter. The two sides are not treated alike: the same evidence
+  about the alternative gauge is read as "the gauge was not reading" and
+  gives no factor, and here it is read as a ratio. No hydrological reason
+  for the difference is recorded; the engine was built this way and the
+  text and tests pin it as built. In the test's data every other month's
+  factor is 1.25 and that month's is 0.25, and the run's warning lists it
+  as "Mar 0.25", with nothing to say it was clamped from 0. The
+  alternative is to give such a month no factor, so its days fall through
+  to the fallback, as on the period's side. Changing it is a change to the
+  engine's results (an `ENGINE_VERSION` bump), so it waits for the answer.
 - **Accumulations run as recorded** (`accumulationMode: 'asRecorded'`,
   §2.4d) change what the run does with a window's reading, not what the fit
   trusts: a window's days are left out of the catchment side in either
   mode, as they are left out of the §2.4b fit. The reading is several days'
   rain on one day, and its blank days share no day with the reference, so
-  it would count against one day's reference rain.
+  it would count against one day's reference rain. The one exception, in
+  either mode, is a reading the hydrologist confirms under `keepReadings`
+  (§2.4d): it is one day's rain, so it stays on its day and enters the
+  catchment side, as it enters the §2.4b fit (`fitExcludedWindows` in
+  `accumulation.ts` leaves out every window but a kept one).
 - **A `provenance` on a fitted period** is a contradiction (a fit records
   its own windows; a provenance says someone fixed the factors), so the
   period is not valid: the API refuses the settings (400), and the engine
