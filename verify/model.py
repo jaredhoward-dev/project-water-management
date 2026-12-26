@@ -502,6 +502,70 @@ def rain_source_provenance_ok(pv) -> bool:
     return a is not None and b is not None and a <= b
 
 
+RAIN_SOURCE_FIT_SERIES = ("rain_reanalysis_mm", "rain_chirps_mm")
+
+
+def rain_source_fit_reference_ok(fr) -> bool:
+    """api.md (settings.rainSource): a 'fit' period's fitReference is exactly
+    { series, fromWaterYear, toWaterYear }, the series rain_reanalysis_mm or
+    rain_chirps_mm, the water years whole numbers 1800–2200, from ≤ to."""
+    if not isinstance(fr, dict) or sorted(fr) != ["fromWaterYear", "series", "toWaterYear"]:
+        return False
+    a, b = fr["fromWaterYear"], fr["toWaterYear"]
+    if not all(isinstance(x, int) and not isinstance(x, bool) and 1800 <= x <= 2200 for x in (a, b)):
+        return False
+    return fr["series"] in RAIN_SOURCE_FIT_SERIES and a <= b
+
+
+def _own_or_pooled(num: list, den: list, n: list) -> list:
+    """§2.4e 'fit': one side's ratio per calendar month (index 1..12) with
+    the §2.4b minimum sample: the month's own Σ ÷ Σ reference with 90 shared
+    days and 50 mm of reference rain, else the pooled ratio over all months
+    (the same minimums), else None. Not clamped: §2.4e clamps the result."""
+    pn, pd_ = sum(n), sum(den)
+    pooled = sum(num) / pd_ if pn >= FIT_MIN_DAYS and pd_ >= FIT_MIN_MM else None
+    return [None] + [num[m] / den[m] if n[m] >= FIT_MIN_DAYS and den[m] >= FIT_MIN_MM else pooled for m in range(1, 13)]
+
+
+def fit_rain_source_factors(p: dict, c: Series, alt: Series, ref: Series, untrusted: set[int], low_years: set[int]) -> list:
+    """§2.4e 'fit': factor(m) = (Σ catchment ÷ Σ reference, month m, the
+    reference era's water years) ÷ (Σ alternative ÷ Σ reference, month m,
+    over the period), each ratio with the §2.4b minimum sample, the result
+    clamped to 0.25–4. The catchment side reads only trusted days (outside
+    every period, off the suspect days, outside the low-vs-CHIRPS years). A
+    month with neither ratio on a side has no factor (None)."""
+    fr = p["fitReference"]
+    y0, y1 = fr["fromWaterYear"], fr["toWaterYear"]
+    sc, sr, n = [0.0] * 13, [0.0] * 13, [0] * 13
+    if c and ref:
+        for i, v in enumerate(c.values):
+            o = c.start + i
+            y = water_year(o)
+            if not (y0 <= y <= y1) or o in untrusted or y in low_years:
+                continue
+            w = ref.get(o)
+            if valid(v) and valid(w):
+                m = cal_month(o)
+                sc[m] += v
+                sr[m] += w
+                n[m] += 1
+    sa, sr2, n2 = [0.0] * 13, [0.0] * 13, [0] * 13
+    if alt and ref:
+        for o in range(iso_to_ord(p["start"]), iso_to_ord(p["end"]) + 1):
+            v, w = alt.get(o), ref.get(o)
+            if valid(v) and valid(w):
+                m = cal_month(o)
+                sa[m] += v
+                sr2[m] += w
+                n2[m] += 1
+    era, own = _own_or_pooled(sc, sr, n), _own_or_pooled(sa, sr2, n2)
+    out: list = [None] * 13
+    for m in range(1, 13):
+        if era[m] is not None and own[m] is not None and own[m] > 0:
+            out[m] = min(FACTOR_MAX, max(FACTOR_MIN, era[m] / own[m]))
+    return out
+
+
 def rain_source_unsupported(doc: dict) -> list[str]:
     """What an input's rain-source periods (§2.4e) use beyond the part
     verify/ models: fixed factors on the alternative series, its gaps going
@@ -531,7 +595,11 @@ def rain_source_unsupported(doc: dict) -> list[str]:
         if any(k not in RAIN_SOURCE_KEYS for k in p):
             out.append("rain-source periods the API would refuse (an unknown key)")
         if p.get("factors") == "fit" or "fitReference" in p:
-            out.append("rain-source periods with fitted factors ('fit')")
+            # 'fit' is modelled with the fitReference api.md describes; anything else about it the API refuses.
+            if p.get("factors") != "fit" or not rain_source_fit_reference_ok(p.get("fitReference")):
+                out.append("rain-source periods the API would refuse (fitReference)")
+            elif "provenance" in p:
+                out.append("rain-source periods with fitted factors and a provenance")
         if "fallback" in p:
             out.append("rain-source periods with a named reanalysis fallback")
         if "quantileMap" in p:
@@ -563,10 +631,6 @@ def rain_source_unsupported(doc: dict) -> list[str]:
         out.append("rain-source periods under the catchment's rainfall station")
     if any(isinstance(v, dict) and v.get("isCatchmentGauge") for v in (doc.get("stations") or {}).values()):
         out.append("rain-source periods with a rainfall station that is the catchment gauge")
-    ur = s.get("unitRain") or {}
-    if ur.get("gaugeMapMm") is not None or ur.get("reference"):
-        # §2.4h: rule 2's gauge rain and the reference fit read a period's series days; not modelled yet.
-        out.append("rain-source periods with a gauge MAP (rule 2) or a reference gauge")
     if doc.get("scenarioOps"):
         out.append("rain-source periods under a scenario op")
     alt = (doc.get("series") or {}).get(RAIN_SOURCE_SERIES) or {}
@@ -582,6 +646,10 @@ def rain_source_periods(settings: dict) -> list[tuple[int, int, list]]:
     out = []
     for p in settings.get("rainSource") or []:
         f = p["factors"]
+        if f == "fit":
+            # Fitted in prepare_rain, which fills this list (index 1..12) once the trusted days are known.
+            out.append((iso_to_ord(p["start"]), iso_to_ord(p["end"]), [None] * 13))
+            continue
         by_month = [None] + [float(f[(m - 10) % 12]) for m in range(1, 13)]
         out.append((iso_to_ord(p["start"]), iso_to_ord(p["end"]), by_month))
     return out
@@ -649,6 +717,15 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     # 'spread' mode its day is set aside (CHIRPS, then forecast, fill it).
     factors = fit_chirps_factors(c, h, base_left_out | window_days | set(outage_readings), low_years, ranges)
 
+    # §2.4e 'fit': the catchment side reads the days the §2.4b fit trusts (outside every period, off the listed
+    # missing days, the flagged zero runs not kept dry and the accumulation windows, outside the low-vs-CHIRPS years).
+    fitted_months = unfitted_months = 0
+    for p_, (_, _, fm_) in zip(settings.get("rainSource") or [], periods):
+        if p_["factors"] == "fit":
+            fm_[:] = fit_rain_source_factors(p_, c, alt, Series(series.get(p_["fitReference"]["series"])), base_left_out | window_days | set(outage_readings), low_years)
+            fitted_months += sum(1 for x in fm_[1:] if x is not None)
+            unfitted_months += sum(1 for x in fm_[1:] if x is None)
+
     set_aside = ((flagged_days - kept_dry - chirps_dry) if mode == "missing" else set()) | missing_days
     set_aside -= window_days - missing_days
     if acc_mode != "asRecorded":
@@ -679,7 +756,7 @@ def prepare_rain(settings: dict, series: dict) -> dict:
         if fm is not None:
             # A negative value is no reading of the alternative series: the day falls through (probe `rain-source-periods`).
             v = alt.get(o)
-            if v is not None and v >= 0:
+            if v is not None and v >= 0 and fm[cal_month(o)] is not None:
                 return v * fm[cal_month(o)], 1
         elif o in spread:
             return spread[o], 0
@@ -716,6 +793,8 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     # §2.4e: the window extends to the alternative series' first and last reading inside a period (a value below 0
     # is no reading of it).
     inside = [alt.start + i for i, v in enumerate(alt.values) if (alt.start + i) in replaced and v is not None and math.isfinite(v) and v >= 0]
+    # A day in a month without a fitted factor falls through (§2.4e), so it is no rain the run can use (§2.1).
+    inside = [o for o in inside if o not in period_of or period_of[o][cal_month(o)] is not None]
     if inside:
         cands.append((inside[0], inside[-1]))
     first = min(a for a, _ in cands) if cands else None
@@ -734,6 +813,9 @@ def prepare_rain(settings: dict, series: dict) -> dict:
         "rain_source_periods": len(periods),
         "rain_source_series_days": len(inside),
         "rain_source_gap_days": len(replaced) - len(inside),
+        # §2.4e 'fit': months of fitted periods with a factor, and without one.
+        "rain_source_fitted_months": fitted_months,
+        "rain_source_unfitted_months": unfitted_months,
     }
     return {
         "diag": diag,
@@ -746,6 +828,8 @@ def prepare_rain(settings: dict, series: dict) -> dict:
         "last": last,
         "chirps": h,
         "bias_on": bias_on,
+        # §2.4e: the days inside a rain-source period.
+        "replaced": replaced,
     }
 
 
@@ -1096,6 +1180,13 @@ def unsupported(doc: dict) -> list[str]:
         out.extend(rain_source_unsupported(doc))
     if s.get("gapRain"):
         out.append("gap-filling rain products")
+    # api.md (settings.unitRain): a gauge MAP needs its source, 1–600 characters. The API refuses one without it and
+    # runModel drops the per-unit rain setting with a warning, which model.py doesn't model.
+    ur_ = s.get("unitRain")
+    if isinstance(ur_, dict) and ur_.get("gaugeMapMm") is not None:
+        src_ = ur_.get("gaugeMapSource")
+        if not (isinstance(src_, str) and src_.strip() and len(src_) <= 600):
+            out.append("a gauge MAP without its source (unitRain.gaugeMapMm without gaugeMapSource)")
     if s.get("arealRain"):
         out.append("areal rainfall correction")
     if s.get("ewrRules"):
@@ -1544,8 +1635,10 @@ def reference_factors(ur: dict, settings: dict, series: dict, rain: dict, units:
         out_of_fit = rain["fit_window_days"]
 
         def gauge(o):
+            # §2.4h: the fit reads the checked catchment rain over its whole record, including the days a §2.4e
+            # period sets from its series (source 1), not the days the period's CHIRPS fallback fills.
             v, s_ = rain["pick"](o)
-            return v if s_ == 0 and o not in out_of_fit else None
+            return v if s_ in (0, 1) and o not in out_of_fit else None
 
         stored = Series(series.get("rain_catchment_mm"))
     else:
@@ -1652,8 +1745,11 @@ def unit_rain_forcing(ur: dict, settings: dict, series: dict, rain: dict, days: 
         own = unit_gauge_checked(settings, series, f"rain_catchment_mm@{uid}", diag) if has_g else (lambda o: None)
 
         def gauge(o):
+            # Rule 2's gauge rain is the prepared catchment rain "on the days it has a value": after §2.4c–§2.4d
+            # and the rain-source periods (§2.4e: a period's series × its factor, source 1), before the CHIRPS
+            # infill (a period day its series lacks is no gauge rain: the chain's next link).
             v, src = rain["pick"](o)
-            return v if src == 0 else None
+            return v if src in (0, 1) else None
 
         if driven:
             # Rule 3 whatever else the unit has: its own gauge isn't read.

@@ -91,6 +91,8 @@ COVERAGE_KEYS = (
     "chirps_fit_ranges", "chirps_fit_range_pooled_months", "chirps_fit_range_record_months", "chirps_fit_outside_range_days",
     # Rain-source periods (§2.4e), fixed factors.
     "rain_source_periods", "rain_source_series_days", "rain_source_gap_days",
+    # §2.4e 'fit': months with a fitted factor, and without one (probes rain-source-fit*).
+    "rain_source_fitted_months", "rain_source_unfitted_months",
 )
 
 
@@ -247,7 +249,24 @@ class Generator(unittest.TestCase):
 
         self.assertEqual(of(p), [])
         self.assertEqual(of(p, {**p, "start": "2011-01-01", "end": "2011-03-01"}), [])
-        self.assertEqual(of({**p, "factors": "fit", "fitReference": {"series": "rain_chirps_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}), ["rain-source periods with fitted factors ('fit')"])
+        # 'fit' with the fitReference api.md describes is modelled (probes rain-source-fit*); the generator doesn't draw it.
+        fit = {k: v for k, v in p.items() if k != "provenance"} | {"factors": "fit", "fitReference": {"series": "rain_chirps_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}
+        self.assertEqual(of(fit), [])
+        self.assertEqual(of({**fit, "fitReference": {**fit["fitReference"], "series": "rain_reanalysis_mm"}}), [])
+        self.assertEqual(of({**fit, "fitReference": {**fit["fitReference"], "toWaterYear": 2001}}), [])
+        bad_ref = ["rain-source periods the API would refuse (fitReference)"]
+        for fr in (
+            None, [], "rain_chirps_mm", {}, {**fit["fitReference"], "series": "rain_catchment_mm"}, {**fit["fitReference"], "note": 1},
+            {**fit["fitReference"], "fromWaterYear": 2006}, {**fit["fitReference"], "fromWaterYear": 1799}, {**fit["fitReference"], "toWaterYear": 2201},
+            {**fit["fitReference"], "fromWaterYear": 2001.5}, {**fit["fitReference"], "toWaterYear": True}, {"series": "rain_chirps_mm", "fromWaterYear": 2001},
+        ):
+            self.assertEqual(of({**fit, "fitReference": fr}), bad_ref, repr(fr))
+        self.assertEqual(of({k: v for k, v in fit.items() if k != "fitReference"}), bad_ref)
+        self.assertEqual(of({**p, "fitReference": fit["fitReference"]}), bad_ref)  # fixed factors with a fit's reference
+        self.assertEqual(of({**fit, "provenance": prov}), ["rain-source periods with fitted factors and a provenance"])
+        self.assertEqual(of({**fit, "gaugeInChirps": True}), ["rain-source periods whose gauge reports to CHIRPS"])
+        self.assertEqual(of({**fit, "fallback": {"series": "rain_reanalysis_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}), ["rain-source periods with a named reanalysis fallback"])
+        self.assertEqual(of({**fit, "quantileMap": {"fromWaterYear": 2001, "toWaterYear": 2005, "wetDayMm": 1}}), ["rain-source periods with a quantile map"])
         self.assertEqual(of({**p, "fallback": {"series": "rain_reanalysis_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}), ["rain-source periods with a named reanalysis fallback"])
         self.assertEqual(of({**p, "quantileMap": {"fromWaterYear": 2001, "toWaterYear": 2005, "wetDayMm": 1}}), ["rain-source periods with a quantile map"])
         self.assertEqual(of({**p, "gaugeInChirps": True}), ["rain-source periods whose gauge reports to CHIRPS"])
@@ -262,7 +281,7 @@ class Generator(unittest.TestCase):
         self.assertEqual(of({**p, "start": "2010-13-01"}), refuse)
         self.assertEqual(of(7), refuse)
         # A key that is there counts whatever its value: the API documents each as absent or an object.
-        self.assertEqual(of({**p, "fitReference": None}), ["rain-source periods with fitted factors ('fit')"])
+        self.assertEqual(of({**p, "fitReference": None}), bad_ref)
         self.assertEqual(of({**p, "fallback": None}), ["rain-source periods with a named reanalysis fallback"])
         self.assertEqual(of({**p, "quantileMap": None}), ["rain-source periods with a quantile map"])
         self.assertEqual(of({**p, "gaugeInChirps": False}), [])
@@ -289,8 +308,11 @@ class Generator(unittest.TestCase):
         self.assertEqual(of(p, stations={"a": {"isCatchmentGauge": False}}), [])
         self.assertEqual(of(p, scenarioOps=[{"op": "climate.delta"}]), ["rain-source periods under a scenario op"])
         self.assertEqual(model.rain_source_periods({"rainSource": [{**p, "factors": list(range(1, 13))}]})[0][2][1:], [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 1.0, 2.0, 3.0])
-        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600}}), ["rain-source periods with a gauge MAP (rule 2) or a reference gauge"])
-        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}), ["rain-source periods with a gauge MAP (rule 2) or a reference gauge"])
+        # Beside a gauge MAP (§2.4h rule 2) or a reference gauge, periods are modelled (probes rain-source-gauge-map and
+        # rain-source-reference); the generator doesn't draw them together yet.
+        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "invented"}}), [])
+        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}), [])
+        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600}}), ["a gauge MAP without its source (unitRain.gaugeMapMm without gaugeMapSource)"])
         self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit"}}), [])
         for dense in (False, True):
             docs = [generate.random_input(seed, dense) for seed in range(1, 101)]
@@ -322,6 +344,28 @@ class Generator(unittest.TestCase):
         self.assertEqual(model.unsupported({"settings": {"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}, "model": {}}), [])
         self.assertEqual(len(model.unsupported({"settings": {"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u", "pinnedFactors": [1] * 12}}}, "model": {}})), 1)
         self.assertEqual(len(model.unsupported({"settings": {}, "model": {}, "series": {"rain_forecast_mm@u": {"startDate": "2020-01-01", "values": [1]}}})), 1)
+
+    def test_gauge_map_without_its_source_is_refused(self):
+        # api.md: unitRain.gaugeMapMm needs gaugeMapSource (1–600 characters). The API refuses it without, and
+        # runModel drops the per-unit rain setting with a warning (verify/README.md § Findings), so the harness
+        # refuses the input by name instead of comparing it. Every probe and generated network gives the source.
+        name = ["a gauge MAP without its source (unitRain.gaugeMapMm without gaugeMapSource)"]
+
+        def of(ur):
+            return model.unsupported({"settings": {"unitRain": ur}, "model": {"nodes": []}})
+
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "invented"}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "x" * 600}), [])
+        self.assertEqual(of({"mode": "perUnit"}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": None}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapSource": "invented"}), [])
+        self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600}), name)
+        self.assertEqual(of({"mode": "catchment", "gaugeMapMm": 600}), name)
+        for src in (None, "", "   ", 7, ["invented"], "x" * 601):
+            self.assertEqual(of({"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": src}), name, repr(src))
+        for seed in range(1, 101):
+            for dense in (False, True):
+                self.assertNotIn(name[0], model.unsupported(generate.random_input(seed, dense)), (seed, dense))
 
     def test_chirps_fit_ranges_are_in_scope(self):
         # §2.4b *Fit period* is modelled (phase 2b): listed ranges are cross-checked, and the generator makes some.

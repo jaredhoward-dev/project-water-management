@@ -353,8 +353,8 @@ MUTANTS = [
     ("a unit's CHIRPS without a MAP runs raw (no §2.4b factors)", "has_bias = fac.any()", "has_bias = False"),
     ("rule 1 skips the unit's CHIRPS", "chain = [own, lev] +", "chain = [own] +"),
     ("rule 2 never falls to the unit's CHIRPS", "else v * r, lev]", "else v * r]"),
-    ("the gauge rain G includes the CHIRPS infill", "            return v if src == 0 else None", "            return v"),
-    ("a negative catchment reading lets the unit's CHIRPS fill a gauge-MAP day", "            return v if src == 0 else None", "            return v if src == 0 and v >= 0 else None"),
+    ("the gauge rain G includes the CHIRPS infill", "            return v if src in (0, 1) else None", "            return v"),
+    ("a negative catchment reading lets the unit's CHIRPS fill a gauge-MAP day", "            return v if src in (0, 1) else None", "            return v if src in (0, 1) and v >= 0 else None"),
     ("the catchment's rain fills a unit's gap × 1, not × its MAP ratio", "                    v = cr * ratio", "                    v = cr"),
     # The reference gauge (§2.4h, engine 1.80.0, issue #500).
     ("the reference factor isn't clamped", "out.append(_clamp(g[m] / c[m], diag))", "out.append(g[m] / c[m])"),
@@ -572,7 +572,7 @@ MUTANTS = [
     ("CHIRPS fit ranges: the accumulation check reads CHIRPS at the whole-record factors", "    det_factors = fit_chirps_factors(c, h, base_left_out, low_years, ranges)", "    det_factors = fit_chirps_factors(c, h, base_left_out, low_years, None)"),
     # Rain-source periods (§2.4e), fixed factors.
     ("rain-source periods: the periods are ignored", "        out.append((iso_to_ord(p[\"start\"]), iso_to_ord(p[\"end\"]), by_month))\n", "        pass\n"),
-    ("rain-source periods: a negative value of the alternative series is a reading", "            if v is not None and v >= 0:\n                return v * fm", "            if v is not None:\n                return v * fm"),
+    ("rain-source periods: a negative value of the alternative series is a reading", "            if v is not None and v >= 0 and fm[cal_month(o)] is not None:\n                return v * fm", "            if v is not None and fm[cal_month(o)] is not None:\n                return v * fm"),
     ("rain-source periods: the alternative series is read without its factor", "                return v * fm[cal_month(o)], 1", "                return v, 1"),
     ("rain-source periods: the factors are read Jan … Dec, not Oct … Sep", "by_month = [None] + [float(f[(m - 10) % 12]) for m in range(1, 13)]", "by_month = [None] + [float(f[m - 1]) for m in range(1, 13)]"),
     ("rain-source periods: a period's last day is not in it", "        for o in range(a_, b_ + 1):\n            period_of[o] = fm_", "        for o in range(a_, b_):\n            period_of[o] = fm_"),
@@ -586,4 +586,23 @@ MUTANTS = [
     ("rain-source periods: the run window doesn't follow the alternative series", "    if inside:\n        cands.append((inside[0], inside[-1]))\n", ""),
     ("rain-source periods: a unit's own gauge is checked with the catchment's periods", "    prep = prepare_rain({**settings, \"zeroRainRuns\": zr, \"rainSource\": []}", "    prep = prepare_rain({**settings, \"zeroRainRuns\": zr}"),
     ("rain-source periods: a rainfall station's record is checked with the catchment's periods", "self.prep = prepare_rain({**settings, \"zeroRainRuns\": zr, \"rainSource\": []}", "self.prep = prepare_rain({**settings, \"zeroRainRuns\": zr}"),
+    # Rain-source periods beside a gauge MAP (§2.4h rule 2) and a reference gauge (probes rain-source-gauge-map, rain-source-reference).
+    ("rain-source periods beside a gauge MAP: rule 2 reads the gauge alone, so a period's series day goes to the chain's next link", '            return v if src in (0, 1) else None', "            return v if src == 0 else None"),
+    ("rain-source periods beside a gauge MAP: a period day filled from the CHIRPS fallback is gauge rain to rule 2", '            return v if src in (0, 1) else None', "            return v if src in (0, 1) or (src == 2 and o in rain.get(\"replaced\", ())) else None"),
+    ("rain-source periods beside a gauge MAP: rule 2 reads the gauge's own reading inside a period", '            return v if src in (0, 1) else None', "            return (Series(c_raw).get(o) if src == 1 else v) if src in (0, 1) else None"),
+    ("rain-source periods beside a reference gauge: the fit leaves a period's series days out", '            return v if s_ in (0, 1) and o not in out_of_fit else None', "            return v if s_ == 0 and o not in out_of_fit else None"),
+    ("rain-source periods beside a reference gauge: the fit reads the period days filled from the CHIRPS fallback", '            return v if s_ in (0, 1) and o not in out_of_fit else None', "            return v if (s_ in (0, 1) or (s_ == 2 and o in rain.get(\"replaced\", ()))) and o not in out_of_fit else None"),
+    ("rain-source periods beside a reference gauge: the fit compares the gauge's own readings inside a period with the cell", '            return v if s_ in (0, 1) and o not in out_of_fit else None', "            return (stored.get(o) if s_ == 1 else v) if s_ in (0, 1) and o not in out_of_fit else None"),
+    # Rain-source periods with fitted factors (§2.4e 'fit'; probes rain-source-fit*).
+    ("rain-source fit: the catchment side reads the days no fit trusts (another period's, the accumulation windows')", '            if not (y0 <= y <= y1) or o in untrusted or y in low_years:', "            if not (y0 <= y <= y1) or y in low_years:"),
+    ("rain-source fit: the catchment side reads the low-vs-CHIRPS years", '            if not (y0 <= y <= y1) or o in untrusted or y in low_years:', "            if not (y0 <= y <= y1) or o in untrusted:"),
+    ("rain-source fit: the catchment side reads the whole record, not the reference era", '            if not (y0 <= y <= y1) or o in untrusted or y in low_years:', "            if o in untrusted or y in low_years:"),
+    ("rain-source fit: the alternative side reads the series' whole record, not the period", '        for o in range(iso_to_ord(p["start"]), iso_to_ord(p["end"]) + 1):\n            v, w = alt.get(o), ref.get(o)', "        for o in range(alt.start, alt.end + 1):\n            v, w = alt.get(o), ref.get(o)"),
+    ("rain-source fit: a month short of the minimum sample takes a ratio of 1, not the pooled one", "den[m] >= FIT_MIN_MM else pooled for m in range(1, 13)]", "den[m] >= FIT_MIN_MM else 1.0 for m in range(1, 13)]"),
+    ("rain-source fit: a month's own ratio needs no minimum sample", "[num[m] / den[m] if n[m] >= FIT_MIN_DAYS and den[m] >= FIT_MIN_MM else pooled", "[num[m] / den[m] if n[m] > 0 and den[m] > 0 else pooled"),
+    ("rain-source fit: the factor isn't clamped to 0.25–4", "            out[m] = min(FACTOR_MAX, max(FACTOR_MIN, era[m] / own[m]))", "            out[m] = era[m] / own[m]"),
+    ("rain-source fit: the factor is the period's ratio over the reference era's", "max(FACTOR_MIN, era[m] / own[m]))", "max(FACTOR_MIN, own[m] / era[m]))"),
+    ("rain-source fit: the reference is CHIRPS whatever series fitReference names", 'Series(series.get(p_["fitReference"]["series"])), base_left_out', "h, base_left_out"),
+    ("rain-source fit: a month without a factor runs the series unscaled", "            if v is not None and v >= 0 and fm[cal_month(o)] is not None:\n                return v * fm[cal_month(o)], 1", "            if v is not None and v >= 0:\n                return v * (fm[cal_month(o)] or 1.0), 1"),
+    ("rain-source fit: the pooled ratio needs no minimum sample", "pooled = sum(num) / pd_ if pn >= FIT_MIN_DAYS and pd_ >= FIT_MIN_MM else None\n    return [None] + [num[m]", "pooled = sum(num) / pd_ if pn > 0 and pd_ > 0 else None\n    return [None] + [num[m]"),
 ]
