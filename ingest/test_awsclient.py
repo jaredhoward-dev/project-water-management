@@ -1,14 +1,21 @@
 """awsclient.py: every boto3 client is built there, with timeouts and
 attempts whose worst case for one call fits what a job keeps to end cleanly.
 
-- the arithmetic: `WORST_CALL_S` is the numbers' own product and is inside
-  polite.MIN_FINISH_S;
+- the arithmetic: the worst case of one call, built here from the phases an
+  attempt goes through (a connect for each address that times out, the TLS
+  handshake under the connect timeout again, the wait for 100 Continue, the
+  read), is `WORST_CALL_S` for the one address the module assumes and is
+  inside polite.MIN_FINISH_S; two addresses are not, as the module says;
 - a built client carries them (read back off its `meta.config`), whatever
   AWS_MAX_ATTEMPTS and AWS_RETRY_MODE say, and an override replaces only what
   it names;
 - behaviour, over loopback: an endpoint that accepts the connection and never
   answers is asked exactly `TOTAL_ATTEMPTS` times and the call then raises
   botocore's read timeout (the count is the server's own, not a stopwatch);
+  one addressed over https that accepts and never answers the ClientHello is
+  cut in the handshake by the *connect* timeout (the error names that
+  number, with a read timeout a hundred times longer), and so is one that
+  trickles its handshake, while it is still trickling;
 - structure, read from the sources: no module but awsclient.py imports boto3
   or names `boto3.client(` / `boto3.resource(`, and the Lambda's modules use
   `client`, never the command line tools' `operator_client`.
@@ -72,14 +79,72 @@ def settings(c) -> tuple:
     return (cfg.connect_timeout, cfg.read_timeout, cfg.retries)
 
 
+def phases(addresses: int) -> list[tuple[str, float]]:
+    """What one attempt can wait for, phase by phase, with `addresses` of the endpoint's addresses timing out
+    on connect (awsclient's docstring gives the urllib3 and botocore lines for each). Written out here, not
+    taken from awsclient's own sum, so a phase dropped from either side shows."""
+    a = awsclient
+    return [
+        *[(f"connect, address {i + 1}", a.CONNECT_TIMEOUT_S) for i in range(addresses)],
+        ("the TLS handshake, under the connect timeout again", a.CONNECT_TIMEOUT_S),
+        ("the wait for 100 Continue", a.EXPECT_CONTINUE_WAIT_S),
+        ("the silence before the response", a.READ_TIMEOUT_S),
+    ]
+
+
+def call_s(addresses: int) -> float:
+    a = awsclient
+    attempt = sum(seconds for _, seconds in phases(addresses))
+    return a.TOTAL_ATTEMPTS * attempt + (a.TOTAL_ATTEMPTS - 1) * a.RETRY_PAUSE_MAX_S
+
+
 class TheArithmetic(unittest.TestCase):
-    def test_the_worst_call_is_the_numbers_product(self):
+    def test_the_worst_call_counts_every_phase(self):
         a = awsclient
-        self.assertEqual(a.WORST_CALL_S, a.TOTAL_ATTEMPTS * (a.CONNECT_TIMEOUT_S + a.READ_TIMEOUT_S) + (a.TOTAL_ATTEMPTS - 1) * a.RETRY_PAUSE_MAX_S)
-        self.assertEqual(a.WORST_CALL_S, 28.0)
+        self.assertEqual(a.ADDRESSES_ASSUMED, 1)
+        self.assertEqual(a.WORST_CALL_S, call_s(a.ADDRESSES_ASSUMED))
+        self.assertEqual(a.WORST_CALL_S, 28.0)  # 2 x (2 + 2 + 1 + 6) + 6, the docstring's and the README's
+        for n in (1, 2, 3, 6):
+            with self.subTest(addresses=n):
+                self.assertEqual(a.worst_call_s(n), call_s(n))
+                self.assertEqual(a.worst_attempt_s(n), sum(seconds for _, seconds in phases(n)))
+
+    def test_the_handshake_and_each_address_are_in_the_sum(self):
+        """Not the product connect + read: an attempt is longer than that by the handshake's connect timeout
+        and the 100 Continue wait, and each more address adds one connect timeout to every attempt."""
+        a = awsclient
+        self.assertEqual(a.worst_attempt_s(1) - (a.CONNECT_TIMEOUT_S + a.READ_TIMEOUT_S), a.CONNECT_TIMEOUT_S + a.EXPECT_CONTINUE_WAIT_S)
+        self.assertEqual(a.worst_call_s(2) - a.worst_call_s(1), a.TOTAL_ATTEMPTS * a.CONNECT_TIMEOUT_S)
+        with unittest.mock.patch.object(a, "CONNECT_TIMEOUT_S", a.CONNECT_TIMEOUT_S + 1):  # a second on the connect timeout is two an attempt
+            self.assertEqual(a.worst_call_s(1) - a.WORST_CALL_S, a.TOTAL_ATTEMPTS * 2)
 
     def test_one_call_fits_what_a_job_keeps_to_end_cleanly(self):
         self.assertLessEqual(awsclient.WORST_CALL_S, polite.MIN_FINISH_S)
+
+    def test_the_fit_is_for_the_assumed_addresses_only(self):
+        """What the module and the README say outright: with two addresses timing out the sum is past
+        MIN_FINISH_S. When this fails the numbers have room for more, and both texts need the new count."""
+        self.assertGreater(awsclient.worst_call_s(awsclient.ADDRESSES_ASSUMED + 1), polite.MIN_FINISH_S)
+        self.assertEqual([awsclient.worst_call_s(n) for n in (2, 3, 6)], [32.0, 36.0, 48.0])
+
+    def test_the_wait_for_100_continue_is_botocores(self):
+        """EXPECT_CONTINUE_WAIT_S against the installed botocore: the wait is a literal in the connection's
+        `_send_output`, and only a body with `read` gets the header (bytes, which the ingest code puts, do not)."""
+        import inspect
+
+        from botocore import awsrequest, handlers
+
+        self.assertIn(f"wait_for_read(self.sock, {awsclient.EXPECT_CONTINUE_WAIT_S:g})", inspect.getsource(awsrequest.AWSConnection._send_output))
+
+        class Put:
+            http = {"method": "PUT"}
+
+        import io
+
+        for body, expected in ((b"bytes", None), (io.BytesIO(b"a file"), "100-continue")):
+            params = {"body": body, "headers": {}}
+            handlers.add_expect_header(Put, params)
+            self.assertEqual(params["headers"].get("Expect"), expected)
 
     def test_the_numbers_are_real_bounds(self):
         self.assertGreater(awsclient.CONNECT_TIMEOUT_S, 0)
@@ -125,7 +190,7 @@ class WhatAClientCarries(unittest.TestCase):
             for service in ("s3", "secretsmanager", "cloudwatch"):
                 with self.subTest(service=service):
                     # AWS_MAX_ATTEMPTS=9 and AWS_RETRY_MODE=adaptive are in the environment: the Config's own win.
-                    self.assertEqual(settings(awsclient.client(service)), (3.0, 8.0, {"total_max_attempts": 2, "mode": "standard"}))
+                    self.assertEqual(settings(awsclient.client(service)), (2.0, 6.0, {"total_max_attempts": 2, "mode": "standard"}))
 
     def test_the_constants_are_what_is_passed(self):
         with offline_env(), unittest.mock.patch.multiple(awsclient, CONNECT_TIMEOUT_S=1.5, READ_TIMEOUT_S=2.5, TOTAL_ATTEMPTS=4):
@@ -134,7 +199,7 @@ class WhatAClientCarries(unittest.TestCase):
     def test_an_override_replaces_only_what_it_names(self):
         with offline_env():
             c = awsclient.client("s3", region_name="eu-west-1", read_timeout=1.0, user_agent_extra="x")
-            self.assertEqual(settings(c), (3.0, 1.0, {"total_max_attempts": 2, "mode": "standard"}))
+            self.assertEqual(settings(c), (2.0, 1.0, {"total_max_attempts": 2, "mode": "standard"}))
             self.assertEqual((c.meta.region_name, c.meta.config.user_agent_extra), ("eu-west-1", "x"))
 
     def test_the_operators_client_keeps_botocores_defaults_written_out(self):
@@ -240,6 +305,100 @@ class AnEndpointThatNeverAnswers(unittest.TestCase):
             with self.assertRaises(ReadTimeoutError):
                 c.describe_secret(SecretId="made-up")
         self.assertEqual(len(asked), 1)
+
+
+class AHandshakeThatNeverFinishes(unittest.TestCase):
+    """The phase the product connect + read leaves out. A loopback listener
+    accepts the TCP connection (so connecting succeeds at once) and is
+    addressed over https, so the client sends its ClientHello and waits in
+    the TLS handshake. The read timeout is 30 s and the connect timeout a
+    fraction of a second: what ends the attempt, and the number the error
+    names, say which timeout the handshake ran under. No time is measured;
+    were the handshake under the read timeout, or under none, the error
+    would name 30 or the test would hang."""
+
+    CONNECT_S = 0.3
+    READ_S = 30.0
+
+    def listener(self, after_hello):
+        """Accepts each connection, notes what the client sent first, then runs `after_hello(conn)`."""
+        stop = threading.Event()
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(0.1)
+        first: list[bytes] = []
+        held = []
+
+        def accept():
+            while not stop.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    return
+                held.append(conn)
+                conn.settimeout(5)
+                try:
+                    first.append(conn.recv(65536))
+                    after_hello(conn)
+                except OSError:
+                    first.append(b"")
+
+        thread = threading.Thread(target=accept, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: [c.close() for c in held])
+        self.addCleanup(listener.close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(stop.set)
+        return f"https://127.0.0.1:{listener.getsockname()[1]}", first
+
+    def assert_cut_by_the_connect_timeout(self, raised):
+        text = str(raised.exception.kwargs["error"])  # urllib3's own error, which botocore's wraps and does not quote
+        self.assertIn(f"read timeout={self.CONNECT_S}", text)  # urllib3 words it as a read, with the connect number
+        self.assertNotIn(f"timeout={self.READ_S}", text)
+
+    def test_a_silent_handshake_ends_on_the_connect_timeout_in_every_attempt(self):
+        from botocore.exceptions import ReadTimeoutError
+
+        url, first = self.listener(lambda conn: None)
+        with offline_env():
+            c = awsclient.client("secretsmanager", endpoint_url=url, connect_timeout=self.CONNECT_S, read_timeout=self.READ_S)
+            with self.assertRaises(ReadTimeoutError) as raised:
+                c.describe_secret(SecretId="made-up")
+        self.assert_cut_by_the_connect_timeout(raised)
+        # Each attempt connected anew and got as far as its ClientHello (a TLS handshake record), never to a request.
+        self.assertEqual(len(first), awsclient.TOTAL_ATTEMPTS)
+        self.assertTrue(all(hello[:1] == b"\x16" for hello in first), [h[:8] for h in first])
+        self.assertFalse(any(b"HTTP/1.1" in hello for hello in first))
+
+    def test_a_trickled_handshake_has_the_timeout_as_a_whole(self):
+        """The handshake's timeout is one deadline, not one per record: a server that answers the ClientHello
+        with the start of a handshake record and then a byte every 50 ms (each well inside the timeout) is cut
+        all the same, while it still has most of its bytes to send."""
+        from botocore.exceptions import ReadTimeoutError
+
+        TRICKLE, EVERY_S = 200, 0.05  # ten seconds of trickle against a 0.3 s timeout
+        sent, done = [], threading.Event()
+
+        def trickle(conn):
+            conn.sendall(b"\x16\x03\x03\x40\x00")  # a handshake record that says 16384 bytes follow
+            for _ in range(TRICKLE):
+                if done.wait(EVERY_S):
+                    return
+                conn.sendall(b"\x02")
+                sent.append(1)
+
+        self.addCleanup(done.set)
+        url, first = self.listener(trickle)
+        with offline_env():
+            c = awsclient.client("secretsmanager", endpoint_url=url, connect_timeout=self.CONNECT_S, read_timeout=self.READ_S, retries={"total_max_attempts": 1, "mode": "standard"})
+            with self.assertRaises(ReadTimeoutError) as raised:
+                c.describe_secret(SecretId="made-up")
+            still_to_send = TRICKLE - len(sent)
+        self.assert_cut_by_the_connect_timeout(raised)
+        self.assertGreater(len(sent), 0)  # the server was trickling: each byte reset a per-read timeout, had there been one
+        self.assertGreater(still_to_send, TRICKLE // 2)  # and the client gave up with the server not half done
+        self.assertEqual(len(first), 1)
 
 
 #: Any import of boto3, and any client or resource built from it (whatever the module was imported as is
