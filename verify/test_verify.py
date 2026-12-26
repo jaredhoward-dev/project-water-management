@@ -186,7 +186,8 @@ class Structure(unittest.TestCase):
 
     def test_named_regressions(self):
         # Every named regression network is one of the cases build_cases makes, under its name, whatever the
-        # sweep's seeds; its input is the generator's for that seed, in scope, and the mutants leave it out.
+        # sweep's seeds; its input is the kept file (the network its seed drew when it was found, which a later
+        # generator feature may no longer draw), in scope, and the mutants leave it out.
         cases = dict(diff.regression_inputs())
         self.assertEqual(len(cases), len(diff.REGRESSIONS), "a named regression is listed twice")
         for kind, k, what in diff.REGRESSIONS:
@@ -195,12 +196,15 @@ class Structure(unittest.TestCase):
             self.assertIsInstance(k, int, what)
             self.assertTrue(what.strip(), name)
             self.assertIn(name, cases, what)
-            self.assertEqual(json.dumps(cases[name]), json.dumps(generate.random_input(k, dense=kind == "dense")), name)
+            self.assertEqual(cases[name], json.loads(diff.regression_file(kind, k).read_text()), name)
             self.assertEqual(model.unsupported(cases[name]), [], name)
             self.assertFalse(diff.is_mutant_case(name, 1, 10**9, 10**9), name)
             # `--probes` filters them by name; '' keeps none.
             self.assertEqual([n for n, _ in diff.regression_inputs([name])], [name])
         self.assertEqual(diff.regression_inputs([]), [])
+        # No kept file without its entry.
+        kept = sorted(f.name for f in diff.regression_file("dense", 0).parent.glob("*.json"))
+        self.assertEqual(kept, sorted(f"{kind}-{k}.json" for kind, k, _ in diff.REGRESSIONS))
 
     def test_mutant_cases(self):
         # The examples, the probes and the first networks of each kind from the seed.
@@ -314,7 +318,7 @@ class Generator(unittest.TestCase):
         self.assertEqual(of(p, scenarioOps=[{"op": "climate.delta"}]), ["rain-source periods under a scenario op"])
         self.assertEqual(model.rain_source_periods({"rainSource": [{**p, "factors": list(range(1, 13))}]})[0][2][1:], [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 1.0, 2.0, 3.0])
         # Beside a gauge MAP (§2.4h rule 2) or a reference gauge, periods are modelled (probes rain-source-gauge-map and
-        # rain-source-reference); the generator doesn't draw them together yet.
+        # rain-source-reference), and the generator draws them together (test_rain_source_cases_drawn).
         self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "invented"}}), [])
         self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}), [])
         self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600}}), ["a gauge MAP without its source (unitRain.gaugeMapMm without gaugeMapSource)"])
@@ -327,6 +331,64 @@ class Generator(unittest.TestCase):
             for d in docs:
                 self.assertEqual("rain_catchment_alt_mm" in d["series"], bool(d["settings"].get("rainSource")))
 
+    def test_rain_source_cases_drawn(self):
+        # The generator draws the rest of §2.4e that model.py runs: fitted periods (on CHIRPS and on the reanalysis
+        # series), and periods beside a gauge MAP and beside a reference gauge. It never draws what
+        # rain_source_unsupported refuses by name.
+        for dense in (False, True):
+            seen = {"fixed": 0, "fit": 0, "fit on rain_chirps_mm": 0, "fit on rain_reanalysis_mm": 0, "gauge MAP": 0, "reference": 0, "fixed and fit": 0}
+            for seed in range(1, 201):
+                d = generate.random_input(seed, dense)
+                s, series = d["settings"], d["series"]
+                periods = s.get("rainSource") or []
+                fits = [p for p in periods if p["factors"] == "fit"]
+                # The reanalysis series is there only as a fitted period's reference.
+                self.assertEqual("rain_reanalysis_mm" in series, any(p["fitReference"]["series"] == "rain_reanalysis_mm" for p in fits), seed)
+                if not periods:
+                    continue
+                self.assertEqual(model.rain_source_unsupported(d), [], seed)
+                self.assertFalse(((s.get("rainStations") or {}).get("catchment") or {}).get("stationId"), seed)
+                self.assertFalse(any(v.get("isCatchmentGauge") for v in (d.get("stations") or {}).values()), seed)
+                spans = sorted((p["start"], p["end"]) for p in periods)
+                self.assertTrue(all(a <= b for a, b in spans) and all(x[1] < y[0] for x, y in zip(spans, spans[1:])), seed)
+                for p in periods:
+                    self.assertFalse({"fallback", "quantileMap", "gaugeInChirps"} & set(p), seed)
+                    if p["factors"] == "fit":
+                        # api.md: a fitted period carries its fitReference and no provenance.
+                        self.assertEqual(sorted(p), ["end", "factors", "fitReference", "reason", "series", "start"], seed)
+                        self.assertTrue(model.rain_source_fit_reference_ok(p["fitReference"]), seed)
+                        self.assertIn(p["fitReference"]["series"], series, seed)
+                        seen["fit on " + p["fitReference"]["series"]] += 1
+                    else:
+                        self.assertEqual(sorted(p), ["end", "factors", "provenance", "reason", "series", "start"], seed)
+                ur = s.get("unitRain") or {}
+                seen["fit"] += bool(fits)
+                seen["fixed"] += len(fits) < len(periods)
+                seen["fixed and fit"] += 0 < len(fits) < len(periods)
+                seen["gauge MAP"] += ur.get("gaugeMapMm") is not None
+                seen["reference"] += bool(ur.get("reference"))
+            print(f"rain-source cases in 200 {'dense' if dense else 'random'} networks: {seen}")
+            for what, n in seen.items():
+                self.assertGreater(n, 0, f"{what} ({'dense' if dense else 'random'})")
+        # The fitted periods come from a stream of their own: without it the first stream draws the same alternative
+        # gauge and only fixed factors, so a network whose periods all stay fixed is the one that stream alone drew.
+        start, days, fitted = generate.dt.date(2010, 10, 1), 1500, 0
+        for k in range(1, 41):
+            def draw(fit_rng):
+                doc = {"settings": {}, "series": {"rain_catchment_mm": {"startDate": start.isoformat(), "values": [1.0] * days}}}
+                generate.add_rain_source_periods(generate.random.Random(k), doc, start, days, True, fit_rng)
+                return doc
+            plain, both = draw(None), draw(generate.random.Random(k + 1000))
+            self.assertEqual(plain["series"].get("rain_catchment_alt_mm"), both["series"].get("rain_catchment_alt_mm"), k)
+            ps, pb = plain["settings"].get("rainSource") or [], both["settings"].get("rainSource") or []
+            self.assertTrue(all(isinstance(p["factors"], list) and "provenance" in p for p in ps), k)
+            if any(p["factors"] == "fit" for p in pb):
+                fitted += 1
+                # No CHIRPS in this input, so the reference is the reanalysis series, drawn with it.
+                self.assertIn("rain_reanalysis_mm", both["series"], k)
+            else:
+                self.assertEqual(plain, both, k)
+        self.assertGreater(fitted, 0)
 
     def test_in_scope_and_seeded(self):
         for seed in range(1, 200):
