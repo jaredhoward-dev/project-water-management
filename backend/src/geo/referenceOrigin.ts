@@ -18,6 +18,13 @@
 // columns on the same row, the originals as one `{ prefix }` entry (a folder
 // under originals/<kind>/, not hashed: the migrate role can't read
 // originals/, infra/map_data.tf). Without them the row is as before, both null.
+// A load may instead name an originals manifest (`originals_manifest` and its
+// SHA-256): a file bin/upload-originals.sh wrote to reference/<kind>/ listing
+// each original's key, SHA-256 and size (TABLE_ORIGINALS_FORMAT,
+// parseTableOriginals). The load reads it under the one grant it has, checks
+// it against the approved hash and stores the list as `{ key, sha256, bytes }`
+// entries, a tile archive's shape. The hashes are the operator's statement at
+// upload: nothing here reads the originals themselves.
 //
 // Tile archives (248). The tiles bucket serves four archives (TILE_ARCHIVES);
 // backend/scripts/tiles-upload.ts hashes each one it uploads, keeps the
@@ -46,9 +53,11 @@ export interface ReferenceOrigin {
 	upstreamVersion?: string | null;
 	/** Where a table load's original downloads are kept: a folder under originals/<kind>/ (tableOriginalsProblem's shape); absent or null: not recorded. */
 	originalsPrefix?: string | null;
+	/** A table load's original downloads, file by file, from its approved manifest (parseTableOriginals); absent, null or empty: not recorded. Stored in place of the folder. */
+	originalFiles?: OriginalFile[] | null;
 }
 
-/** A table load's originals, as reference_load.originals holds them: one folder in the reference bucket (a tile archive's entries are files, OriginalFile). */
+/** A table load's originals, as reference_load.originals holds them when the load named a folder only: one folder in the reference bucket (with a manifest, and for a tile archive, the entries are files, OriginalFile). */
 export interface OriginalsFolder {
 	/** originals/<kind>/ or a folder under it, ending in a slash. */
 	prefix: string;
@@ -91,7 +100,9 @@ export async function recordReferenceOrigin(client: pg.ClientBase, kind: Referen
 	await client.query('DELETE FROM reference_load WHERE kind = $1 AND dataset = $2', [kind, dataset]);
 	if (origin) {
 		// Null is unknown, never empty (248): a load that gave neither leaves both columns null, as before the inputs existed.
-		const originals: OriginalsFolder[] | null = origin.originalsPrefix ? [{ prefix: origin.originalsPrefix }] : null;
+		// A manifest's files when the load approved one (each under the folder, if it named one too: referenceLoad.ts), else the folder alone.
+		const files = origin.originalFiles?.length ? origin.originalFiles.map(({ key, sha256, bytes }) => ({ key, sha256, bytes })) : null;
+		const originals: OriginalFile[] | OriginalsFolder[] | null = files ?? (origin.originalsPrefix ? [{ prefix: origin.originalsPrefix }] : null);
 		await client.query('INSERT INTO reference_load (kind, dataset, source_key, source_sha256, upstream_version, originals) VALUES ($1, $2, $3, $4, $5, $6)', [
 			kind,
 			dataset,
@@ -191,7 +202,7 @@ export const TILE_PROVENANCE_FORMAT = 'wm-tile-provenance/1';
 
 /** One original download kept in the reference bucket. */
 export interface OriginalFile {
-	/** originals/<archive>/<file> in the reference bucket. */
+	/** originals/<archive>/<file> in the reference bucket (a table load's: originals/<kind>/…/<file>). */
 	key: string;
 	sha256: string;
 	bytes: number;
@@ -251,6 +262,49 @@ export function parseTileProvenance(raw: unknown): TileProvenance | string {
 		originals.push({ key: f.key, sha256: f.sha256, bytes: f.bytes as number });
 	}
 	return { archive, sha256: r.sha256, bytes: r.bytes as number, upstream: { url, version, etag, lastModified }, originals };
+}
+
+// ---------------------------------------------------------------------------
+// A table load's originals manifest
+// ---------------------------------------------------------------------------
+
+/** The originals manifest's format tag (bin/upload-originals.sh writes it, a table load reads it). */
+export const TABLE_ORIGINALS_FORMAT = 'wm-table-originals/1';
+
+/** The largest originals manifest a load reads: 50 entries are under 20 KiB. */
+export const MAX_ORIGINALS_MANIFEST_BYTES = 64 * 1024;
+
+/** The most files a manifest lists (reference_load.originals' own limit, 248). */
+export const MAX_ORIGINAL_FILES = 50;
+
+/** A table original's key: originals/<kind>/, up to four folders (tableOriginalsProblem's), then a file. */
+export const tableOriginalKeyShape = (kind: string) => new RegExp(`^originals/${kind}/(?:[A-Za-z0-9][A-Za-z0-9._-]{0,99}/){0,4}[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`);
+
+/**
+ * An originals manifest's contents for a load of `kind`, checked; a string
+ * names the first problem (fixed text, never the input). 1 to 50 files, each
+ * key under originals/<kind>/ for the load's own kind with no `..`, none twice.
+ */
+export function parseTableOriginals(kind: string, raw: unknown): OriginalFile[] | string {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'not an object';
+	const r = raw as Record<string, unknown>;
+	if (r.format !== TABLE_ORIGINALS_FORMAT) return `format is not ${TABLE_ORIGINALS_FORMAT}`;
+	if (kind === 'tiles') return 'tiles takes no originals manifest';
+	if (r.kind !== kind) return 'kind is not the kind being loaded';
+	if (!Array.isArray(r.originals) || r.originals.length < 1 || r.originals.length > MAX_ORIGINAL_FILES) return `originals is not a list of 1 to ${MAX_ORIGINAL_FILES} files`;
+	const shape = tableOriginalKeyShape(kind);
+	const seen = new Set<string>();
+	const originals: OriginalFile[] = [];
+	for (const o of r.originals as unknown[]) {
+		const f = o as Record<string, unknown> | null;
+		if (!f || typeof f !== 'object' || typeof f.key !== 'string' || f.key.length > 400 || f.key.includes('..') || !shape.test(f.key)) return `each original's key is originals/${kind}/<file>, or in a folder under it`;
+		if (seen.has(f.key)) return 'an original is listed twice';
+		seen.add(f.key);
+		if (typeof f.sha256 !== 'string' || !HEX64.test(f.sha256)) return "each original's sha256 is 64 lowercase hex digits";
+		if (!Number.isSafeInteger(f.bytes) || (f.bytes as number) < 0) return "each original's bytes is a whole number";
+		originals.push({ key: f.key, sha256: f.sha256, bytes: f.bytes as number });
+	}
+	return originals;
 }
 
 /** The provenance file tiles-upload.ts writes (a TileProvenance with its format tag). */

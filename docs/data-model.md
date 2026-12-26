@@ -5258,8 +5258,17 @@ its run gave them (`load-reference.yml`'s optional `originals` and
 `parseLoadRequest`; `recordReferenceOrigin` writes them in the replace's
 transaction): `upstream_version`, and `originals` as one `{prefix}` entry,
 the folder under `originals/<kind>/` that keeps its downloads (a name
-only: the migrate role can't read `originals/`, so no file list or hashes).
-Without them both stay null, and its dataset row carries its source and
+only: the migrate role can't read `originals/`). A run that also gives its
+originals manifest (`originals_manifest` with `originals_manifest_sha256`:
+the file `bin/upload-originals.sh` wrote to `reference/<kind>/`, format
+`wm-table-originals/1`) stores the manifest's files instead, 1 to 50
+`{key, sha256, bytes}` entries with each key under `originals/<kind>/`, the
+shape a tile archive's row has. The load checks the manifest against the
+approved SHA-256 and never reads the originals, so those hashes record what
+the operator hashed at upload, not what is in the bucket now. So a table
+row's `originals` is null, one `{prefix}`, or a list of files; a reader
+tells them apart by the entry's keys.
+Without any of these inputs both columns stay null, and its dataset row carries its source and
 version as before ([deployment.md § Refreshing a
 dataset](./deployment.md#refreshing-a-dataset)). The kind `tiles` records the archives
 the tiles bucket serves, one row each, its dataset the archive's name

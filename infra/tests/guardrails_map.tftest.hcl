@@ -815,7 +815,7 @@ run "map_data" {
       aws_iam_role_policy.migrate_reference.role == aws_iam_role.migrate_lambda.id &&
       aws_lambda_function.migrate.environment[0].variables["REFERENCE_BUCKET"] == aws_s3_bucket.reference.bucket
     )
-    error_message = "The migrate role may only read reference files (reference/*, the tile provenance files under reference/tiles/ included): never originals/, no list, put or delete, and it knows the bucket (REFERENCE_BUCKET)."
+    error_message = "The migrate role may only read reference files (reference/*, the tile provenance files under reference/tiles/ included): never originals/ (a table load's originals are recorded from an operator-written manifest under reference/<kind>/), no list, put or delete, and it knows the bucket (REFERENCE_BUCKET)."
   }
   assert {
     condition     = aws_lambda_function.migrate.timeout == 900 && aws_lambda_function.migrate.memory_size == var.migrate_memory_mb && var.migrate_memory_mb == 3008 && aws_lambda_function.migrate.reserved_concurrent_executions == 1 && aws_lambda_function.migrate.environment[0].variables["NODE_OPTIONS"] == "--max-old-space-size=2556"
