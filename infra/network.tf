@@ -42,9 +42,11 @@
 # pins all of this, and every security group's description.
 #
 # A NAT gateway would be ~$33/month + data before any traffic; an interface
-# endpoint is ~$7.30/month per AZ. If a future feature needs outbound calls
-# to another AWS service, add that service's VPC endpoint, and only reach for
-# a NAT for genuinely external hosts.
+# endpoint is ~$7.30/month per AZ (us-east-1 prices; ~$45 and ~$9.56 in
+# af-south-1, docs/deployment-tiers.md § Interface endpoint price). If a
+# future feature needs outbound calls to another AWS service, add that
+# service's VPC endpoint, and only reach for a NAT for genuinely external
+# hosts.
 #
 # Two subnets in two AZs because an RDS subnet group requires >= 2 AZs, and
 # the Lambdas get ENIs in both so an AZ outage doesn't take the API down with

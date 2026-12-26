@@ -7598,7 +7598,7 @@ assume, the questions for counsel); these are the actions, with triggers.
       the endpoint's private DNS, which a gateway endpoint doesn't need.
       A swap can keep the policy word for word (gateway endpoints take the
       same document, and all five buckets are in the stack's region), and
-      saves the hourly charge (about $9.40 a month an AZ) and the $0.01/GB.
+      saves the hourly charge (about $9.56 a month an AZ) and the $0.01/GB.
       What it changes, and why it waits for a yes:
       (1) the three Lambda groups' egress to `vpce_s3` becomes 443 to S3's
       managed prefix list, the first rule in the root module that isn't
@@ -7621,7 +7621,7 @@ assume, the questions for counsel); these are the actions, with triggers.
       `s3_endpoint_az_count`, and changes the network guardrail to allow
       exactly `aws_vpc_endpoint.s3.prefix_list_id` on those three rules,
       with a plan test for the stripe-egress association. **Recommendation:**
-      keep the interface endpoint unless the $9.40 matters more than the
+      keep the interface endpoint unless the $9.56 matters more than the
       group-to-group rule; SES, SQS and Secrets Manager stay either way
       (no gateway type exists for them). **Trigger:** the owner's yes on
       #967, or a cost review of the VPC endpoint line.

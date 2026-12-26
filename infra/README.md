@@ -546,7 +546,7 @@ change would have retired them.
 This follows the estate. project-flakey uses the same RDS-managed master plus
 app secrets from sops. The master is kept out of state because it is the one
 credential that bypasses RLS. The cost of that choice is the Secrets Manager
-VPC endpoint (~$7.30/month). The alternative, a sops-supplied master password
+VPC endpoint (~$9.56/month in af-south-1, ~$7.30 in us-east-1). The alternative, a sops-supplied master password
 in the migrate Lambda's env, would save that but put the owner credential in
 the Lambda config. The runtime secrets now share that endpoint.
 
@@ -721,9 +721,11 @@ Runbooks](../docs/deployment.md#runbooks), Request flood.
 
 **af-south-1** has higher RDS, endpoint and storage rates (RDS
 `db.t4g.micro` $0.021/h against $0.016, gp3 $0.151/GiB against $0.115, an
-interface endpoint $0.01309/h against $0.01), which comes to **≈ $77/month**
+interface endpoint $0.01309/h against $0.01, so $9.56 a month per AZ against
+$7.30), which comes to **≈ $77/month**
 (with the database's KMS key and the four endpoints;
-[docs/deployment-tiers.md](../docs/deployment-tiers.md) has the line items).
+[docs/deployment-tiers.md](../docs/deployment-tiers.md) has the line items
+and how the endpoint price is worked out).
 Check the AWS pricing calculator before you commit to it. The default
 `budget_monthly_usd = 110` is set for af-south-1: its ACTUAL 80% alert ($88)
 sits above that idle, so it shouldn't fire every month (in us-east-1, ~85 is

@@ -186,8 +186,9 @@ resource "aws_cloudfront_origin_access_control" "packs" {
 # like SQS, SES and Secrets Manager: security-group rules reference groups
 # only, and the endpoint policy (s3_endpoint below) allows each Lambda only
 # its own reads, statement by statement, so it is the only S3 path from the
-# VPC. One AZ (~$7.30/month, plus $0.01/GB processed and cross-AZ transfer
-# for the API's DEM and water reads): both subnets still reach it.
+# VPC. One AZ (~$9.56/month in af-south-1, ~$7.30 in us-east-1, plus
+# $0.01/GB processed and cross-AZ transfer for the API's DEM and water
+# reads): both subnets still reach it.
 # A free S3 gateway endpoint would need a prefix-list egress rule, which the
 # network guardrails refuse (tests/guardrails_network.tftest.hcl, run "network").
 
