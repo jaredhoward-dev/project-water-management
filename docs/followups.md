@@ -3635,7 +3635,7 @@ Still open:
       dense 3021 would have lost the shape it pinned, 179 volume days
       become 171). The five points §2.4e left open are written into it,
       each with a probe (`rain-source-fit-pool-90`, `-zero-ratio`,
-      `-as-recorded`, `-provenance`, `-window-no-factor`); 355 mutants in
+      `-as-recorded`, `-provenance`, `-window-no-factor`); 356 mutants in
       all. No engine change. Open beside it:
       (a) no generated network of seeds 1–200, random or dense, reaches a
       fitted period whose alternative ÷ reference ratio is 0; only its
