@@ -10533,7 +10533,7 @@ out, 365 days in stretches being the least; the low-flow slope by hand
 (a doubled flow has no slope bias, Q^0.4 −60 %, Q² +100 %; none where either
 curve is at the floor at Q95, a model that dries out or an intermittent river); the held-out skill by hand (1, 0, −3), pooled over the held-out
 days rather than averaged per segment, with the log RMSE and the law's score;
-no segments, nothing judged. `run.invariants.test.ts` checks on random
+no segments, nothing judged. `recession/analysis.noise.test.ts` checks the fit's weights on seeded noisy recessions. `run.invariants.test.ts` checks on random
 networks that both indices stay in [0, 1], Q70 ≥ Q95, the held-out count is
 a third of the segments, a skill never exceeds 1, and that removing the
 observed records leaves the simulated outflow bit-identical.
@@ -14779,6 +14779,9 @@ Tests: `outlook.test.ts` (*the season month by month*: the calendar and the
 days, the months adding up to the totals, a month's storage and EWR read
 from the member run's own series, the statistics' order, a lower level never
 asking for more in a month, null for old members and too few years),
+`outlook.months.test.ts` (each month's demand and supply by hand: a partial
+first and last month, month and year boundaries, February, a month with no
+demand, the level's percentiles),
 `outlook.invariants.test.ts` (on random networks: the months add up to the
 season and the EWR carried never exceeds the requirement).
 

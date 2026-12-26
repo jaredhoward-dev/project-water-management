@@ -23,8 +23,10 @@
 #     tiles/ like the rest, so /tiles/* serves it by bounded ranges too (JRC
 #     Global Surface Water allows that: docs/maps.md § Sources).
 #   - reference: the operator's pre-processed reference datasets
-#     (reference/<kind>/…), private. The migrate Lambda reads one object per
-#     load (lambda-migrate.ts, geo/referenceLoad.ts) and writes it into RDS
+#     (reference/<kind>/…), private. The migrate Lambda reads the load's
+#     file and, when given, its originals manifest (two objects under
+#     reference/<kind>/, each approved by its SHA-256; lambda-migrate.ts,
+#     geo/referenceLoad.ts) and writes the file into RDS
 #     as the schema owner, through .github/workflows/load-reference.yml,
 #     which only runs in the `production` environment. Only the kinds
 #     docs/maps.md § Sources marks allowed load; the code refuses the rest.
@@ -355,8 +357,9 @@ resource "aws_s3_bucket_policy" "reference" {
   policy = data.aws_iam_policy_document.reference_bucket_policy.json
 }
 
-# The migrate Lambda reads one reference file per load (GetObject only: no
-# list, put or delete). It reaches S3 through the interface endpoint in
+# The migrate Lambda reads a load's reference file and, when given, its
+# originals manifest, both under reference/* (GetObject only: no list, put
+# or delete). It reaches S3 through the interface endpoint in
 # packs.tf, whose policy allows the same read.
 data "aws_iam_policy_document" "migrate_reference" {
   statement {
