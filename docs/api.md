@@ -3694,7 +3694,8 @@ what](./allocations.md#who-sees-what)).
   `'fullAllocation'`; `RunSummary.allocations` is the run's own
   comparison ([model.md §2.12a](./model.md#212a-allocations-and-full-allocation-runs-engine--1180-issue-72)).
   In a cap run each of its sources carries `capReached: [{ waterYear,
-  budgetM3, usedM3 }]` (the years the volume was used up) and, engine ≥
+  budgetM3, usedM3 }]` (the years the volume was used up; `usedM3` is the
+  run's own count of the year's use, engine ≥ 1.126.3) and, engine ≥
   1.40.0, `limitBound: [{ waterYear, days, volumeDays, rateDays, monthsDays
   }]` (the days per year the licence limit held use back, by limit; only
   years with one). A capped source whose licence states months or a rate has
