@@ -569,7 +569,8 @@ def fit_rain_source_factors(p: dict, c: Series, alt: Series, ref: Series, untrus
 def rain_source_unsupported(doc: dict) -> list[str]:
     """What an input's rain-source periods (§2.4e) use beyond the part
     verify/ models: fixed factors on the alternative series, its gaps going
-    to CHIRPS × the §2.4b factors, then the forecast. A fitted period, a
+    to CHIRPS × the §2.4b factors, then the forecast, and fitted factors
+    (a fitted period with a provenance is dropped, rain_source_kept). A
     named reanalysis fallback, the quantile map, a gauge that reports to
     CHIRPS (which needs a named fallback), a list the API would refuse
     (api.md: over 100 periods, an unknown key, a provenance that isn't its
@@ -598,8 +599,7 @@ def rain_source_unsupported(doc: dict) -> list[str]:
             # 'fit' is modelled with the fitReference api.md describes; anything else about it the API refuses.
             if p.get("factors") != "fit" or not rain_source_fit_reference_ok(p.get("fitReference")):
                 out.append("rain-source periods the API would refuse (fitReference)")
-            elif "provenance" in p:
-                out.append("rain-source periods with fitted factors and a provenance")
+            # A fitted period with a `provenance` is dropped (§2.4e, rain_source_kept): modelled, so not refused.
         if "fallback" in p:
             out.append("rain-source periods with a named reanalysis fallback")
         if "quantileMap" in p:
@@ -639,12 +639,20 @@ def rain_source_unsupported(doc: dict) -> list[str]:
     return out
 
 
+def rain_source_kept(settings: dict) -> list[dict]:
+    """The periods of `settings.rainSource` a run keeps (§2.4e): a fitted
+    period that also carries a `provenance` (null included: the key is
+    there) is dropped with a warning, and its days run as if it weren't
+    listed. Every other list `unsupported()` lets through is kept whole."""
+    return [p for p in settings.get("rainSource") or [] if not (p["factors"] == "fit" and "provenance" in p)]
+
+
 def rain_source_periods(settings: dict) -> list[tuple[int, int, list]]:
     """`settings.rainSource` (§2.4e) as (first day, last day, factors by
     calendar month, index 1–12): the period is inclusive and its 12 fixed
     factors are listed Oct … Sep."""
     out = []
-    for p in settings.get("rainSource") or []:
+    for p in rain_source_kept(settings):
         f = p["factors"]
         if f == "fit":
             # Fitted in prepare_rain, which fills this list (index 1..12) once the trusted days are known.
@@ -720,7 +728,7 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     # §2.4e 'fit': the catchment side reads the days the §2.4b fit trusts (outside every period, off the listed
     # missing days, the flagged zero runs not kept dry and the accumulation windows, outside the low-vs-CHIRPS years).
     fitted_months = unfitted_months = 0
-    for p_, (_, _, fm_) in zip(settings.get("rainSource") or [], periods):
+    for p_, (_, _, fm_) in zip(rain_source_kept(settings), periods):
         if p_["factors"] == "fit":
             fm_[:] = fit_rain_source_factors(p_, c, alt, Series(series.get(p_["fitReference"]["series"])), base_left_out | window_days | set(outage_readings), low_years)
             fitted_months += sum(1 for x in fm_[1:] if x is not None)

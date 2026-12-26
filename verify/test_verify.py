@@ -263,7 +263,12 @@ class Generator(unittest.TestCase):
             self.assertEqual(of({**fit, "fitReference": fr}), bad_ref, repr(fr))
         self.assertEqual(of({k: v for k, v in fit.items() if k != "fitReference"}), bad_ref)
         self.assertEqual(of({**p, "fitReference": fit["fitReference"]}), bad_ref)  # fixed factors with a fit's reference
-        self.assertEqual(of({**fit, "provenance": prov}), ["rain-source periods with fitted factors and a provenance"])
+        # A fitted period with a provenance is modelled as §2.4e states it: dropped, the others kept (probe
+        # rain-source-fit-provenance). A null provenance is one too (the key is there).
+        self.assertEqual(of({**fit, "provenance": prov}), [])
+        later = {**fit, "start": "2011-01-01", "end": "2011-03-01"}
+        self.assertEqual(model.rain_source_kept({"rainSource": [{**fit, "provenance": prov}, p, {**later, "provenance": None}, later]}), [p, later])
+        self.assertEqual(model.rain_source_kept({}), [])
         self.assertEqual(of({**fit, "gaugeInChirps": True}), ["rain-source periods whose gauge reports to CHIRPS"])
         self.assertEqual(of({**fit, "fallback": {"series": "rain_reanalysis_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}), ["rain-source periods with a named reanalysis fallback"])
         self.assertEqual(of({**fit, "quantileMap": {"fromWaterYear": 2001, "toWaterYear": 2005, "wetDayMm": 1}}), ["rain-source periods with a quantile map"])

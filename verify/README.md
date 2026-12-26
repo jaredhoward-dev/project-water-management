@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 348 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 355 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -84,7 +84,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-348 mutants, each running the cases in order until its first disagreement
+355 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -706,7 +706,18 @@ of a seed is unchanged), with probes and mutants:
   `rain-source-fit-reanalysis` and `rain-source-fit-thin`; 11 mutants;
   coverage counts `rain_source_fitted_months` and
   `rain_source_unfitted_months`. The random networks draw no fitted
-  period.
+  period. The five points §2.4e had left open, written into it the same
+  day and each with its probe (`rain_source_fit_gaps`) and 7 more mutants:
+  a pooled sample of exactly 90 shared days is fitted
+  (`rain-source-fit-pool-90`); a period ratio of 0 gives the month no
+  factor and a reference-era ratio of 0 the clamp's 0.25, neither taking
+  the pooled ratio (`rain-source-fit-zero-ratio`); with accumulations as
+  recorded a window's days still stay out of the catchment side
+  (`rain-source-fit-as-recorded`); a fitted period with a `provenance` is
+  dropped and its days run as unlisted (`rain-source-fit-provenance`,
+  `model.py` `rain_source_kept`); and the run window doesn't follow the
+  alternative series' days in a month without a factor
+  (`rain-source-fit-window-no-factor`).
 
   **Still refused, by name** (`rain_source_unsupported`): a named
   reanalysis fallback, the quantile map, a gauge that reports to CHIRPS
@@ -799,7 +810,7 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (348
+`test_verify.py` breaks `model.py` one documented rule at a time (355
 mutants; phase 2b's 123 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
 land cover's 9, development during a run's 19, drought restrictions' 27,
@@ -1321,13 +1332,17 @@ new probes agreed on every compared column at its first run.
   a month's own ratio at exactly 90 shared days is fitted (April and June
   of the reference era); the catchment side leaves out a low-vs-CHIRPS
   year and another period's days. Eleven mutants, each caught.
-  **Not pinned** (no case reaches it; §2.4e doesn't say): whether the run
-  window follows the alternative series' days in a month without a factor
-  (`model.py` reads §2.1: no, they are no rain the run can use); a period
-  whose alternative ÷ reference ratio is 0 (`model.py`: no factor); the
-  catchment side's trusted days when accumulations run as recorded; and
-  what a fitted period that also carries a `provenance` does (refused by
-  name).
+  Those four points, and the pooled sample at exactly 90 days, are pinned
+  since (same day, engine 1.126.x): §2.4e now states the pooled ratio's minimum
+  sample, the run window in a month without a factor (it doesn't follow
+  the alternative series there), a ratio of 0 (the period's: no factor;
+  the reference era's: 0.25), the trusted days when accumulations run as
+  recorded (the windows stay out) and a `provenance` on a fitted period
+  (the period is dropped; `model.py` had refused it by name and now drops
+  it too). The engine agreed with `model.py`'s reading on each of the five
+  new probes at its first run, and each behaviour was judged sound before
+  it was written down (the reasons are in §2.4e). Seven mutants, each
+  caught.
 
 The random networks draw only usable lists. A unit's own gauge and a
 rainfall station run their §2.4c–d checks with the same setting; no probe

@@ -2899,6 +2899,90 @@ def climate_delta() -> dict:
     return _climate(doc, CLIMATE_RAIN, CLIMATE_EVAP)
 
 
+def rain_source_fit_gaps(variant: str) -> dict:
+    """Five points §2.4e left open about fitted factors, each on
+    `rain_source_fit`'s network (or `rain_source_window`'s). All invented.
+
+    'pool-90': the fitted period starts on 3 July 2016, 90 days. No month
+    of it has 90 shared days, and the pooled sample is exactly 90 (and well
+    past 50 mm of reference rain): the pooled ratio is fitted, so July,
+    August and September each have a factor (the reference era's own ratio
+    for the month ÷ the period's pooled one). One day fewer and none has
+    (`rain-source-fit-thin`, 83 days).
+
+    'zero-ratio': the alternative gauge reads 0 on every December day of
+    the fitted period (124 shared days, the reference rains on all of
+    them): its own December ratio is 0, a sample big enough, so the pooled
+    ratio doesn't stand in and December has no factor: its days fall
+    through to CHIRPS × the §2.4b factor, not to 0 mm of gauge rain. And
+    the catchment gauge reads 0 in March 2006, 2007 and 2010 (the 93
+    trusted March days of the reference era): the era's March ratio is 0, a
+    factor of 0, clamped to 0.25 like any other.
+
+    'as-recorded': accumulations run as recorded. From 13 to 19 October
+    2006 (the reference era) the gauge is blank and on the 20th it reads
+    70 mm; CHIRPS reads 6 mm a day from the 13th to the 18th and nothing
+    from the 19th to the 21st, so the eight days are a detected window. As
+    recorded, the 70 mm stays on the 20th in the run, and the window is
+    still left out of the fit's catchment side, as §2.4d leaves it out of
+    the §2.4b fit: October's ratio doesn't carry 70 mm against no
+    reference rain.
+
+    'provenance': the fitted period also carries a `provenance`. The run
+    drops that period: its days run on the catchment gauge (10 × CHIRPS
+    there) as if it weren't listed, the §2.4b fit reads them, and the 2008
+    period stays.
+
+    'window-no-factor': `rain-source-window-gauge-past-alt` with the period
+    fitted, from 1 May 2015: 61 shared days with CHIRPS, so no month has a
+    factor. The alternative gauge reads to 10 August, past CHIRPS' last day
+    (30 June), but a day in a month without a factor falls through, so it
+    is no rain the run can use: the run ends on 30 June, and the gauge's
+    own readings inside the period (to 30 September) don't hold it either."""
+    if variant == "window-no-factor":
+        doc = rain_source_window("gauge-past-alt")
+        doc["series"]["rain_catchment_alt_mm"]["values"][-1] = 4.0
+        p = doc["settings"]["rainSource"][0]
+        del p["provenance"]
+        p.update(start="2015-05-01", factors="fit", fitReference={"series": "rain_chirps_mm", "fromWaterYear": 2014, "toWaterYear": 2014})
+        return doc
+    doc = rain_source_fit("thin" if variant == "pool-90" else "")
+    fitted = doc["settings"]["rainSource"][1]
+    start = dt.date(2004, 10, 1)
+    catch = doc["series"]["rain_catchment_mm"]["values"]
+    ch = doc["series"]["rain_chirps_mm"]["values"]
+    alt = doc["series"]["rain_catchment_alt_mm"]["values"]
+    a0 = dt.date(2008, 1, 1)
+    if variant == "pool-90":
+        fitted["start"] = "2016-07-03"
+    elif variant == "zero-ratio":
+        for k in range(len(alt)):
+            d = a0 + dt.timedelta(days=k)
+            if d.month == 12 and d >= dt.date(2012, 10, 1):
+                alt[k] = 0.0
+        for k in range(len(catch)):
+            d = start + dt.timedelta(days=k)
+            if d.month == 3 and d.year in (2006, 2007, 2010):
+                catch[k] = 0.0
+    elif variant == "as-recorded":
+        r = (dt.date(2006, 10, 20) - start).days
+        for j in range(r - 7, r):
+            catch[j] = None
+        catch[r] = 70.0
+        for j in range(r - 7, r - 1):
+            ch[j] = 6.0
+        for j in (r - 1, r, r + 1):
+            ch[j] = 0.0
+        doc["settings"]["zeroRainRuns"] = {
+            "mode": "missing", "keepDry": [], "missing": [], "accumulationMode": "asRecorded", "keepReadings": [], "addAccumulations": [],
+        }
+    elif variant == "provenance":
+        fitted["provenance"] = {"source": "invented", "fittedFrom": "2005-10-01", "fittedTo": "2010-09-30", "method": "invented"}
+    else:
+        raise ValueError(variant)
+    return doc
+
+
 PROBES = {
     "forecast-tail-warmup": forecast_tail_warmup(),
     "band-and-room": band_and_room(),
@@ -2944,6 +3028,13 @@ PROBES = {
     "rain-source-fit": rain_source_fit(),
     "rain-source-fit-reanalysis": rain_source_fit("reanalysis"),
     "rain-source-fit-thin": rain_source_fit("thin"),
+    # What §2.4e left open about a fit (2026-12-26): the pooled minimum, a zero ratio, accumulations as
+    # recorded, a provenance on a fitted period, and the run window in a month without a factor.
+    "rain-source-fit-pool-90": rain_source_fit_gaps("pool-90"),
+    "rain-source-fit-zero-ratio": rain_source_fit_gaps("zero-ratio"),
+    "rain-source-fit-as-recorded": rain_source_fit_gaps("as-recorded"),
+    "rain-source-fit-provenance": rain_source_fit_gaps("provenance"),
+    "rain-source-fit-window-no-factor": rain_source_fit_gaps("window-no-factor"),
     "zero-catchment-area": zero_catchment_area(),
     "binding-site-tie": binding_site_tie(),
     "scaled-no-demand-tail-year": scaled_no_demand_tail_year(),
