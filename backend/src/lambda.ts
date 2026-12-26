@@ -1,6 +1,7 @@
 import { assertEdgeSecret, createApp } from './app.js';
 import { streamingHandler } from './http/lambdaStream.js';
 import { assertLambdaEnv } from './config/production.js';
+import { logNodeVersion } from './config/nodeVersion.js';
 import { loadRuntimeSecrets } from './config/runtimeSecrets.js';
 import { assertDownloadSigner } from './reports/storage.js';
 
@@ -13,6 +14,8 @@ await loadRuntimeSecrets('api');
 assertEdgeSecret();
 // And every other setting production needs (config/production.ts).
 assertLambdaEnv('api');
+// The Node patch AWS's managed runtime gave this cold start (config/nodeVersion.ts, issue #973).
+logNodeVersion('api');
 // The report-download key pair: sops holds the private half, Terraform the
 // public one, and only here can the two be compared (reports/storage.ts).
 assertDownloadSigner();

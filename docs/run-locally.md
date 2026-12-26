@@ -5,8 +5,11 @@ docker, the API on Node, and the site on Vite.
 
 ## Prerequisites
 
-- **Node.js 24** (`.tool-versions`; `node --version`). On this workstation it
-  comes from nvm.
+- **Node.js 24, at 24.23.0 or later** (`.tool-versions` names the release;
+  `node --version`). Older 24 releases have a V8 fault that can corrupt one
+  of the engine's summaries (issue #973), so `pnpm check:pins` and
+  `pnpm test:guards` fail on them. On this workstation it comes from nvm
+  (`nvm install 24`, then `corepack enable` for that release).
 - **pnpm 10** via Corepack (`corepack enable`). Don't `npm install -g` it.
 - **Docker** with the compose plugin (`docker compose version`).
 - *(Only for importing workbooks)* **Python 3.14** with `openpyxl` in a virtual

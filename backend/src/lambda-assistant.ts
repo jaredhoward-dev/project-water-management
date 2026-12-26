@@ -29,6 +29,7 @@ import { assertEdgeSecret, createApp } from './app.js';
 import { assistantOnly } from './http/assistantOnly.js';
 import { streamingHandler } from './http/lambdaStream.js';
 import { assertLambdaEnv } from './config/production.js';
+import { logNodeVersion } from './config/nodeVersion.js';
 import { loadRuntimeSecrets } from './config/runtimeSecrets.js';
 
 // As lambda.ts: the runtime secret first (once per cold start), then the
@@ -37,4 +38,6 @@ import { loadRuntimeSecrets } from './config/runtimeSecrets.js';
 await loadRuntimeSecrets('assistant');
 assertEdgeSecret();
 assertLambdaEnv('assistant');
+// The Node patch AWS's managed runtime gave this cold start (config/nodeVersion.ts, issue #973).
+logNodeVersion('assistant');
 export const handler = streamingHandler(assistantOnly(createApp()));
