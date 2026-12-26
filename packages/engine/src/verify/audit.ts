@@ -49,8 +49,7 @@ import { resolveDamCurve, resolveRelease } from '../network/dam';
 import { demandObjectsByNode } from '../network/demandObjects';
 import { riverSourcesOf } from '../network/riverSource';
 import { isRiverOfftake } from '../network/offtake';
-import { canMove } from '../network/transferSeries';
-import { expandTransferSplits } from '../network/transferSplits';
+import { canMove, farmRules } from '../network/transferSeries';
 import { BASEFLOW_GAIN_SERIES, BASEFLOW_LOSS_SERIES } from '../network/baseflow';
 import { onRiverDam, operatingOf, supplyOf } from '../network/supply';
 import { runReturnFlow, type ModelInput, type NetworkNode } from '../project';
@@ -331,7 +330,9 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		if (xIn && !run.farm.has(k)) why.add(`no ${k} column (a run saved by an older engine)`);
 		if (!xIn && run.farm.has(k)) why.add(`a ${k} column without an offtake_in column`);
 	}
-	const into = xIn ? expandTransferSplits(model.transfers).filter((tr) => tr.enabled && isRiverOfftake(tr) && tr.toNodeId === n.id && canMove(tr)) : [];
+	// Only the rules the run ran (farmRules, which asks planOfftakes: not one from a gauge or whose destination drains
+	// into its source) and that can move water: a skipped rule's top-up flag says nothing of the water that arrived.
+	const into = xIn ? farmRules(model.transfers, model.nodes).filter((tr) => isRiverOfftake(tr) && tr.toNodeId === n.id && canMove(tr)) : [];
 	const topUp = into.some((tr) => tr.topUpDam === true);
 	if (topUp && into.some((tr) => tr.topUpDam !== true)) why.add(AUDIT_MIXED_TOP_UP);
 	if (!run.catchment.has('rain_final')) why.add('no catchment rain column (a run saved by an older engine)');
