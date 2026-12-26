@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 331 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 348 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -84,7 +84,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-331 mutants, each running the cases in order until its first disagreement
+348 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -669,24 +669,62 @@ of a seed is unchanged), with probes and mutants:
   own gauge and a rainfall station are checked without the periods. Probes `rain-source-periods` and
   `rain-source-periods-ends-before`; 15 mutants; coverage counts
   `rain_source_periods`, `rain_source_series_days` and
-  `rain_source_gap_days`. **Still refused, by name**
-  (`rain_source_unsupported`): a fitted period (`'fit'`), a named
+  `rain_source_gap_days`. The run window
+  under a period has probes of its own, `rain-source-window-alt-past-period`
+  and `rain-source-window-gauge-past-alt`, and three of those mutants (§
+  Findings).
+
+- **Rain-source periods beside a gauge MAP or a reference gauge** (§2.4e
+  with §2.4h; 2026-12-26; `model.py` `unit_rain_forcing` and
+  `reference_factors`): rule 2's gauge rain, and the checked catchment
+  rain the reference fit reads, are the prepared catchment rain on the
+  days it has a value, after the periods and before the CHIRPS infill. So
+  a period day its series reads is gauge rain (the series × the period's
+  factor, then × the unit's MAP ratio, or summed against the cell), and a
+  period day the series lacks, which only the CHIRPS fallback fills, is
+  not: a rule 2 unit goes on to its own CHIRPS there, and the reference
+  fit leaves the day out. Probes `rain-source-gauge-map` (a unit with its
+  own CHIRPS, at a level the catchment's never is, which is what tells the
+  series from the fallback; a rule 1 unit whose third link reads the
+  period's series) and `rain-source-reference` (the bias correction off,
+  so the fallback is at no gauge's level); 6 mutants. The random networks
+  still draw no period beside either (`add_rain_source_periods`): only
+  the probes reach this.
+
+- **Rain-source periods with fitted factors** (§2.4e `'fit'`; 2026-12-26;
+  `model.py` `fit_rain_source_factors`, `rain_source_fit_reference_ok`):
+  factor(m) = (Σ catchment ÷ Σ reference over month m of the reference
+  era's water years) ÷ (Σ alternative ÷ Σ reference over month m of the
+  period), each ratio a month's own with 90 shared days and 50 mm of
+  reference rain, else the pooled ratio over all months with the same
+  minimums, else none; the result clamped to 0.25–4; the catchment side
+  on the days the §2.4b fit trusts (outside every period, off the listed
+  missing days, the flagged zero runs not kept dry and the accumulation
+  windows, outside the low-vs-CHIRPS years); the reference
+  `rain_chirps_mm` or `rain_reanalysis_mm`; a month without a factor
+  falls through to the CHIRPS fallback. Probes `rain-source-fit`,
+  `rain-source-fit-reanalysis` and `rain-source-fit-thin`; 11 mutants;
+  coverage counts `rain_source_fitted_months` and
+  `rain_source_unfitted_months`. The random networks draw no fitted
+  period.
+
+  **Still refused, by name** (`rain_source_unsupported`): a named
   reanalysis fallback, the quantile map, a gauge that reports to CHIRPS
-  (it needs a named fallback), a list the API would refuse (api.md
+  (it needs a named fallback), a fitted period that also carries a
+  provenance, a list the API would refuse (api.md
   `rainSource`: more than 100 periods, a key it doesn't list, a provenance
   that isn't exactly its four valid fields, a `gaugeInChirps` that isn't a
-  boolean, and a `fitReference`, `fallback` or `quantileMap` key that is
-  there at all, `null` included, since the API documents each as absent or
-  an object; what a run does with such a list isn't settled here, so none
-  is compared), and periods beside the catchment's
-  rainfall station, a station that is the catchment gauge, §2.4h's gauge
-  MAP (rule 2) or reference gauge (both read a period's series days as
-  gauge rain: written, but the cases could not tell it from the fallback,
-  so it is out until a probe with a unit's own CHIRPS shows it), a scenario
-  op or unreliable periods on the alternative gauge. The run window
-  under a period has probes of its own, `rain-source-window-alt-past-period`
-  and `rain-source-window-gauge-past-alt`, and three more mutants (§
-  Findings).
+  boolean, a `fitReference` that isn't exactly the three fields api.md
+  gives or that sits on fixed factors, and a `fallback` or `quantileMap`
+  key that is there at all, `null` included, since the API documents each
+  as absent or an object; what a run does with such a list isn't settled
+  here, so none is compared), and periods beside the catchment's
+  rainfall station, a station that is the catchment gauge, a scenario
+  op or unreliable periods on the alternative gauge. Beside these,
+  `unsupported()` refuses **a gauge MAP given without its source**
+  (`unitRain.gaugeMapMm` with no `gaugeMapSource` of 1–600 characters):
+  the API refuses it and `runModel` drops the per-unit rain setting with
+  a warning, which `model.py` doesn't model (§ Findings).
 
 ## Phase 2b (not covered yet)
 
@@ -709,9 +747,10 @@ docs/followups.md § Verification ("`verify/` phase 2b").
   § What phase 2b covers so far);
 - gap-filling rain products (`settings.gapRain`: ERA5-Land and IMERG Late
   in CHIRPS' place, §2.4b *Gap-filling product*, engine ≥ 1.101.0);
-- the rest of rain-source periods (§2.4e: fitted factors, the named
+- the rest of rain-source periods (§2.4e: the named
   reanalysis fallback, the quantile map, a gauge in CHIRPS, and periods
-  beside a catchment station, a gauge MAP, a reference gauge or a scenario op; fixed factors are covered,
+  beside a catchment station or a scenario op; fixed and fitted factors, and periods beside a gauge MAP or a
+  reference gauge, are covered,
   § What phase 2b covers so far), the areal rainfall correction (§2.4g),
   the CHIRPS quantile
   map (CR-23), keep-dry periods and the keep-dry guard, listed and kept
@@ -760,11 +799,11 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (331
-mutants; phase 2b's 106 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (348
+mutants; phase 2b's 123 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
 land cover's 9, development during a run's 19, drought restrictions' 27,
-CHIRPS fit ranges' 21 and rain-source periods' 15). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+CHIRPS fit ranges' 21 and rain-source periods' 32). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the

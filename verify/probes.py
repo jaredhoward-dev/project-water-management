@@ -454,11 +454,10 @@ def rain_source_reference() -> dict:
     which nothing uses, are those of every other year. The alternative gauge is far wetter (5–10
     mm every other day, × 0.6 to 2.0), so each month's factor moves with the
     period's thirteen months in the sums. It is blank from 1 February to
-    31 March 2014: February keeps three years of shared days (85, under the
-    90 the fit needs, so its factor is 1 with or without the fallback days
-    and March tells them apart), March four less one (124 − 31 = 93 days,
-    fitted). Units r, a (MAP 800) and b (no MAP) each run on their own
-    CHIRPS × f × k_unit."""
+    31 March 2014, where the catchment has only its raw CHIRPS (the bias
+    correction is off), which is no reading: February and March are fitted
+    on the other four years' days alone. Units r, a (MAP 800) and b (no
+    MAP) each run on their own CHIRPS × f × k_unit."""
     start, n, series, periods = _rain_source_units_base((dt.date(2014, 2, 1), dt.date(2014, 3, 31)))
     gauge = series["rain_catchment_mm"]["values"]
     series["rain_chirps_cell_mm@r"] = {"startDate": start.isoformat(), "values": [round(g * 0.5, 2) if g > 0 else 1.0 for g in gauge]}
@@ -473,6 +472,87 @@ def rain_source_reference() -> dict:
     ]
     ur = {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "r"}, "mapPeriod": {"start": "2012-01-01", "end": "2015-12-31"}}
     return _net(nodes, series, rainSource=periods, unitRain=ur, chirpsBiasCorrection="none")
+
+
+def rain_source_fit(variant: str = "") -> dict:
+    """A rain-source period with fitted factors (§2.4e 'fit'): factor(m) =
+    (Σ catchment ÷ Σ reference, month m, the reference era) ÷ (Σ alternative
+    ÷ Σ reference, month m, over the period), each ratio with the §2.4b
+    minimum sample (90 shared days and 50 mm, else the pooled ratio), the
+    result clamped to 0.25–4. All invented.
+
+    October 2004 to September 2016. CHIRPS, the reference, 2–6 mm a day; the
+    catchment gauge CHIRPS × (1.5 + 0.1 × the calendar month), × 1.25 more
+    from October 2010. The reference era is water years 2005–2009 (October
+    2005 to September 2010), so the wetter last years, and water year 2004,
+    are outside it. The catchment side's trusted days: water year 2008 runs
+    at a fifth of its level, a low-vs-CHIRPS year, left out; January to June
+    2008 is a second period, on fixed factors, where the gauge reads 10 ×
+    CHIRPS, left out; that leaves February 84 shared days (pooled) and April
+    and June exactly 90 (their own ratio); August is blank in 2007 and 2010,
+    which with the low year's leaves 2006's and 2008's: 62 days, pooled.
+
+    The fitted period is October 2012 to September 2016, where the gauge
+    reads 10 × CHIRPS, never used. The alternative gauge is CHIRPS × (0.8 +
+    0.05 × month), × 0.2 in November (a factor past 4, clamped), blank in
+    June 2013, 2014 and 2015: June's 30 shared days take the pooled ratio,
+    and those blank days the CHIRPS × the §2.4b factor. In the 2008 period
+    the alternative gauge reads 3 × CHIRPS, which the fit of the later
+    period must not read.
+
+    `variant` 'reanalysis': the reference is `rain_reanalysis_mm`, a series
+    that is no multiple of the CHIRPS. 'thin': the fitted period starts on
+    10 July 2016, 83 days, so neither the months nor the pool reach the
+    minimum sample: no month has a factor and every day of the period falls
+    through to the CHIRPS fallback (the gauge's 10 × CHIRPS there is still
+    never used)."""
+    start = dt.date(2004, 10, 1)
+    end = dt.date(2016, 9, 30)
+    n = (end - start).days + 1
+    p0 = dt.date(2016, 7, 10) if variant == "thin" else dt.date(2012, 10, 1)
+    ch: list = []
+    catch: list = []
+    re: list = []
+    for k in range(n):
+        d = start + dt.timedelta(days=k)
+        h = 2.0 + (k % 5)
+        ch.append(h)
+        re.append(3.0 + (k % 3) + (1.0 if d.month in (12, 1, 2) else 0.0))
+        v = h * (1.5 + 0.1 * d.month) * (1.25 if d >= dt.date(2010, 10, 1) else 1.0)
+        if dt.date(2008, 10, 1) <= d <= dt.date(2009, 9, 30):
+            v *= 0.2
+        if dt.date(2008, 1, 1) <= d <= dt.date(2008, 6, 30) or d >= dt.date(2012, 10, 1):
+            v = 10 * h
+        if d.month == 8 and d.year in (2007, 2010):
+            v = None
+        catch.append(None if v is None else round(v, 3))
+    a0 = dt.date(2008, 1, 1)
+    alt: list = []
+    for k in range((end - a0).days + 1):
+        d = a0 + dt.timedelta(days=k)
+        h = ch[(d - start).days]
+        if d <= dt.date(2008, 6, 30):
+            alt.append(3 * h)
+        elif d < dt.date(2012, 10, 1) or (d.month == 6 and d.year in (2013, 2014, 2015)):
+            alt.append(None)
+        else:
+            alt.append(round(h * (0.2 if d.month == 11 else 0.8 + 0.05 * d.month), 3))
+    prov = {"source": "invented", "fittedFrom": "2005-10-01", "fittedTo": "2007-09-30", "method": "invented"}
+    ref = "rain_reanalysis_mm" if variant == "reanalysis" else "rain_chirps_mm"
+    periods = [
+        {"start": "2008-01-01", "end": "2008-06-30", "series": "rain_catchment_alt_mm", "factors": [1.2] * 12, "provenance": prov, "reason": "invented: the gauge was moved for a season"},
+        {"start": p0.isoformat(), "end": "2016-09-30", "series": "rain_catchment_alt_mm", "factors": "fit",
+         "fitReference": {"series": ref, "fromWaterYear": 2005, "toWaterYear": 2009}, "reason": "invented: the gauge closed"},
+    ]
+    series = {
+        "rain_catchment_mm": {"startDate": start.isoformat(), "values": catch},
+        "rain_chirps_mm": {"startDate": start.isoformat(), "values": ch},
+        "rain_catchment_alt_mm": {"startDate": a0.isoformat(), "values": alt},
+    }
+    if variant == "reanalysis":
+        series["rain_reanalysis_mm"] = {"startDate": start.isoformat(), "values": re}
+    nodes = [_node("o", "gauge", None), _node("f1", "farm", "o", areaKm2=5), _node("f2", "farm", "o", areaKm2=3)]
+    return _net(nodes, series, rainSource=periods, unitRain={"mode": "perUnit"})
 
 
 def rain_source_window(variant: str) -> dict:
@@ -2860,6 +2940,10 @@ PROBES = {
     # Periods beside a gauge MAP (§2.4h rule 2) and beside a reference gauge.
     "rain-source-gauge-map": rain_source_gauge_map(),
     "rain-source-reference": rain_source_reference(),
+    # Fitted factors ('fit').
+    "rain-source-fit": rain_source_fit(),
+    "rain-source-fit-reanalysis": rain_source_fit("reanalysis"),
+    "rain-source-fit-thin": rain_source_fit("thin"),
     "zero-catchment-area": zero_catchment_area(),
     "binding-site-tie": binding_site_tie(),
     "scaled-no-demand-tail-year": scaled_no_demand_tail_year(),

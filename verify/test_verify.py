@@ -91,6 +91,8 @@ COVERAGE_KEYS = (
     "chirps_fit_ranges", "chirps_fit_range_pooled_months", "chirps_fit_range_record_months", "chirps_fit_outside_range_days",
     # Rain-source periods (§2.4e), fixed factors.
     "rain_source_periods", "rain_source_series_days", "rain_source_gap_days",
+    # §2.4e 'fit': months with a fitted factor, and without one (probes rain-source-fit*).
+    "rain_source_fitted_months", "rain_source_unfitted_months",
 )
 
 
@@ -247,7 +249,24 @@ class Generator(unittest.TestCase):
 
         self.assertEqual(of(p), [])
         self.assertEqual(of(p, {**p, "start": "2011-01-01", "end": "2011-03-01"}), [])
-        self.assertEqual(of({**p, "factors": "fit", "fitReference": {"series": "rain_chirps_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}), ["rain-source periods with fitted factors ('fit')"])
+        # 'fit' with the fitReference api.md describes is modelled (probes rain-source-fit*); the generator doesn't draw it.
+        fit = {k: v for k, v in p.items() if k != "provenance"} | {"factors": "fit", "fitReference": {"series": "rain_chirps_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}
+        self.assertEqual(of(fit), [])
+        self.assertEqual(of({**fit, "fitReference": {**fit["fitReference"], "series": "rain_reanalysis_mm"}}), [])
+        self.assertEqual(of({**fit, "fitReference": {**fit["fitReference"], "toWaterYear": 2001}}), [])
+        bad_ref = ["rain-source periods the API would refuse (fitReference)"]
+        for fr in (
+            None, [], "rain_chirps_mm", {}, {**fit["fitReference"], "series": "rain_catchment_mm"}, {**fit["fitReference"], "note": 1},
+            {**fit["fitReference"], "fromWaterYear": 2006}, {**fit["fitReference"], "fromWaterYear": 1799}, {**fit["fitReference"], "toWaterYear": 2201},
+            {**fit["fitReference"], "fromWaterYear": 2001.5}, {**fit["fitReference"], "toWaterYear": True}, {"series": "rain_chirps_mm", "fromWaterYear": 2001},
+        ):
+            self.assertEqual(of({**fit, "fitReference": fr}), bad_ref, repr(fr))
+        self.assertEqual(of({k: v for k, v in fit.items() if k != "fitReference"}), bad_ref)
+        self.assertEqual(of({**p, "fitReference": fit["fitReference"]}), bad_ref)  # fixed factors with a fit's reference
+        self.assertEqual(of({**fit, "provenance": prov}), ["rain-source periods with fitted factors and a provenance"])
+        self.assertEqual(of({**fit, "gaugeInChirps": True}), ["rain-source periods whose gauge reports to CHIRPS"])
+        self.assertEqual(of({**fit, "fallback": {"series": "rain_reanalysis_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}), ["rain-source periods with a named reanalysis fallback"])
+        self.assertEqual(of({**fit, "quantileMap": {"fromWaterYear": 2001, "toWaterYear": 2005, "wetDayMm": 1}}), ["rain-source periods with a quantile map"])
         self.assertEqual(of({**p, "fallback": {"series": "rain_reanalysis_mm", "fromWaterYear": 2001, "toWaterYear": 2005}}), ["rain-source periods with a named reanalysis fallback"])
         self.assertEqual(of({**p, "quantileMap": {"fromWaterYear": 2001, "toWaterYear": 2005, "wetDayMm": 1}}), ["rain-source periods with a quantile map"])
         self.assertEqual(of({**p, "gaugeInChirps": True}), ["rain-source periods whose gauge reports to CHIRPS"])
@@ -262,7 +281,7 @@ class Generator(unittest.TestCase):
         self.assertEqual(of({**p, "start": "2010-13-01"}), refuse)
         self.assertEqual(of(7), refuse)
         # A key that is there counts whatever its value: the API documents each as absent or an object.
-        self.assertEqual(of({**p, "fitReference": None}), ["rain-source periods with fitted factors ('fit')"])
+        self.assertEqual(of({**p, "fitReference": None}), bad_ref)
         self.assertEqual(of({**p, "fallback": None}), ["rain-source periods with a named reanalysis fallback"])
         self.assertEqual(of({**p, "quantileMap": None}), ["rain-source periods with a quantile map"])
         self.assertEqual(of({**p, "gaugeInChirps": False}), [])
