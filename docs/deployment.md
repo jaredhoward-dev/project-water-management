@@ -1127,10 +1127,27 @@ issue #973, and expect AWS's next runtime update to clear it. Lambda's own
 `INIT_START Runtime Version: nodejs:24.vNN` platform line names AWS's
 runtime build, not the Node release, so it does not answer the question.
 
-The renderer is a container image, so its Node is ours: the Playwright
-image's, pinned by digest (26.15.1 with Playwright 1.66.1, past the Node 26
-fix in 26.12.0). Its Chromium, which runs the engine in the report page,
-passes V8's regression test for the fault (161.0.8219.4, checked 2026-12-26).
+The other three log no such line, because none of them runs the model. That
+was read from their imports on 2026-12-26, every module each entry point
+reaches, and `backend/src/config/nodeVersion.test.ts` reads them again on
+every run: it fails when one of the three comes to import anything from the
+engine that is not listed here, and the fix is then the same cold-start line
+in that entry point.
+
+| Lambda | What it takes from the engine | Why that is harmless |
+|---|---|---|
+| fetcher (`lambda-fetcher.ts`) | the subpaths `calendar`, `dws`, `provenance`, `station-format`, `sentinel-credit` | dates as day numbers, the DWS table and station answer parsers, two source labels and a credit line: one file each, importing at most the calendar |
+| renderer (`lambda-renderer.ts`) | the same five (through the job transport, which imports the feeds' fetch module) and `retention` | as above, and one constant, the days a report PDF is kept |
+| migrate (`lambda-migrate.ts`) | `languages`, `plans`, `calendar`, `provenance`, `station-format`, `dws`; from the root, `oneLineName`, `donorSetCanonical` and `GR4J_PARAMS` | the reference loads clean a name, write the GR4J donor set as canonical JSON for its hash and check its parameters against the table of bounds; the owner actions and read-only checks are SQL. The root import puts the model in the bundle's reach, but nothing here calls `runModel`, a forecast, a summary or a fit |
+
+The fault needs a day loop or summary hot enough for V8 to optimise, so
+model code that is never called cannot show it.
+
+The renderer is a container image, so its Node is ours, not AWS's: the
+Playwright image's, which `backend/renderer.Dockerfile` names by tag and
+digest in both `FROM` lines (`pnpm check:pins` refuses an unpinned one;
+26.15.1 with Playwright 1.66.1, past the Node 26 fix in 26.12.0). Its
+Chromium, which runs the engine in the report page, passes V8's regression test for the fault (161.0.8219.4, checked 2026-12-26).
 Neither is checked by a guard: on a Playwright bump, the upstream page's
 `check.js` is the check.
 
