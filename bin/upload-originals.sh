@@ -16,7 +16,9 @@
 #
 # At most 50 files. A space in a file name becomes '-' in its key. A file already up with the same
 # SHA-256 is skipped, and one up with a different hash, or none recorded, is refused: a new
-# delivery takes a new version. It ends by printing the manifest's SHA-256 and the three inputs
+# delivery takes a new version. Every key is checked before any file goes up, and a check that
+# fails for any reason but "no such key" (an expired sign-in, 403, a throttle) stops the script
+# with nothing uploaded. It ends by printing the manifest's SHA-256 and the three inputs
 # for load-reference.yml (originals, originals_manifest, originals_manifest_sha256). --dry-run
 # prints the keys, hashes and the manifest and uploads nothing; with REFERENCE_BUCKET set it needs
 # no AWS login. The bucket comes from `terraform -chdir=infra output -raw reference_bucket` (after
@@ -69,7 +71,38 @@ case $bucket in
 	*) echo "No reference bucket (got: '${bucket}'). Run terraform init in infra/, or set REFERENCE_BUCKET." >&2; exit 1 ;;
 esac
 
+# What is at a key already: prints "absent", or the SHA-256 recorded on the object ("None" when it
+# has none). Only S3's own 404 answer to HeadObject counts as absent (the AWS CLI exits 254 for an
+# error the service returned, `aws help return-codes`, and names the status in "An error occurred
+# (404) when calling the HeadObject operation: Not Found"). Any other failure (a sign-in that
+# expired, 403, a throttle, no network) stops the script: taking it for "absent" would upload over
+# a file that is already there. The CLI's own error text is not printed, only its exit code and
+# the error code it named.
+remote_sha256() {
+	local key=$1 out rc=0 code
+	out=$(aws s3api head-object --bucket "$bucket" --key "$key" --query 'Metadata.sha256' --output text 2>"$work/head.err") || rc=$?
+	if [ "$rc" = 0 ]; then
+		if [[ "$out" =~ ^[0-9a-f]{64}$ || "$out" = None ]]; then
+			printf '%s\n' "$out"
+			return 0
+		fi
+		echo "Could not check $key: the recorded SHA-256 is not one (expected 64 hex digits). Nothing was uploaded." >&2
+		return 1
+	fi
+	if [ "$rc" = 254 ] && grep -Eq '^An error occurred \(404\) when calling the HeadObject operation' "$work/head.err"; then
+		echo absent
+		return 0
+	fi
+	code=$(sed -nE 's/^An error occurred \(([A-Za-z0-9._]{1,60})\) when calling the HeadObject operation.*/\1/p' "$work/head.err" | head -n 1)
+	echo "Could not check whether $key is already up: aws s3api head-object failed (exit $rc${code:+, error $code}). Nothing was uploaded." >&2
+	echo "If the sign-in expired, run: awsp water-management. A 403 can also be a role that may not list the bucket." >&2
+	return 1
+}
+
+# Hash every file and check every key before anything is uploaded, so a refusal leaves the bucket
+# as it was.
 i=0
+todo=()
 for f in "$@"; do
 	key="$prefix${names[$i]}"
 	i=$((i + 1))
@@ -80,22 +113,26 @@ for f in "$@"; do
 		echo "would upload  $hex  s3://$bucket/$key"
 		continue
 	fi
-	have=$(aws s3api head-object --bucket "$bucket" --key "$key" --query 'Metadata.sha256' --output text 2>/dev/null || true)
-	if [ "$have" = "$hex" ]; then
-		echo "already up    $hex  $key"
-		continue
-	fi
-	if [ "$have" = None ]; then
-		echo "Refusing $key: it is already up, with no SHA-256 recorded. Compare it by hand:" >&2
-		echo "  aws s3 cp s3://$bucket/$key - --profile water-management | sha256sum   (this file's: $hex)" >&2
-		exit 1
-	fi
-	if [ -n "$have" ]; then
-		echo "Refusing $key: it is already up with SHA-256 $have, not $hex. A new delivery takes a new version." >&2
-		exit 1
-	fi
-	aws s3 cp --only-show-errors "$f" "s3://$bucket/$key" --metadata "sha256=$hex"
-	echo "uploaded      $hex  $key"
+	have=$(remote_sha256 "$key")
+	case $have in
+		absent) todo+=("$f" "$key" "$hex") ;;
+		"$hex") echo "already up    $hex  $key" ;;
+		None)
+			echo "Refusing $key: it is already up, with no SHA-256 recorded. Nothing was uploaded. Compare it by hand:" >&2
+			echo "  aws s3 cp s3://$bucket/$key - --profile water-management | sha256sum   (this file's: $hex)" >&2
+			exit 1
+			;;
+		*)
+			echo "Refusing $key: it is already up with SHA-256 $have, not $hex. Nothing was uploaded. A new delivery takes a new version." >&2
+			exit 1
+			;;
+	esac
+done
+j=0
+while [ "$j" -lt "${#todo[@]}" ]; do
+	aws s3 cp --only-show-errors "${todo[$j]}" "s3://$bucket/${todo[$((j + 1))]}" --metadata "sha256=${todo[$((j + 2))]}"
+	echo "uploaded      ${todo[$((j + 2))]}  ${todo[$((j + 1))]}"
+	j=$((j + 3))
 done
 
 # The manifest: one line of JSON, its files in key order, so the same files always give the same

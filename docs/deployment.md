@@ -5163,8 +5163,14 @@ bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
 - Each file goes to `originals/<kind>/<version>/<file>` (a space in its
   name becomes `-`), with its SHA-256 as the object's `sha256` metadata. A
   file already up with the same hash is skipped; one with another hash, or
-  none recorded, is refused: a new delivery takes a new version. At most 50
-  files; `<kind>` is the load's own kind, never `tiles`.
+  none recorded, is refused: a new delivery takes a new version. Every key
+  is checked before any file goes up, so a refusal uploads nothing. Only
+  S3's 404 for the key counts as "not up yet": a check that fails any other
+  way (an expired sign-in, a 403, a throttle) stops the script with nothing
+  uploaded and prints the CLI's exit code and error code, not its text; sign
+  in again (`awsp water-management`) and re-run. At most 50 files; `<kind>`
+  is the load's own kind, never `tiles`
+  (`scripts/release/upload-originals.test.mjs` runs it against a fake `aws`).
 - It then writes `reference/<kind>/<version>.originals.json`, one line of
   JSON in the format `wm-table-originals/1`
   (`{"format": …, "kind": "<kind>", "originals": [{"key", "sha256", "bytes"}, …]}`,
