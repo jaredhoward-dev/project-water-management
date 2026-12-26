@@ -1188,7 +1188,8 @@ class RedirectsUnderTheDeadline(unittest.TestCase):
             def do_GET(self):
                 asked.append(self.path)
                 if self.path != "/hop":
-                    return super().do_GET()
+                    super().do_GET()
+                    return
                 t.now += takes  # the client is waiting for this answer, so it next looks at the clock after it
                 self.send_response(302)
                 self.send_header("Location", "/small")

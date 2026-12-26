@@ -133,7 +133,7 @@ describe('the Lambda entry points that log no Node version', () => {
 			const rest = source.slice(m.index + m[0].length);
 			const arg = DYNAMIC_ARG.exec(rest);
 			const named = DYNAMIC_CONST.exec(rest)?.[1];
-			const held = named ? [...source.matchAll(new RegExp(String.raw`\bconst\s+${named.replace(/\$/g, '\\$')}\s*=\s*(['"])([^'"\n]+)\1\s*;`, 'g'))] : [];
+			const held = named ? [...source.matchAll(new RegExp(String.raw`\bconst\s+${named.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\s*=\s*(['"])([^'"\n]+)\1\s*;`, 'g'))] : [];
 			if (arg) found.push({ at: m.index, clause: '', specifier: arg[2]!, dynamic: true });
 			else if (m[1] !== '' || rest.startsWith('\\')) continue;
 			else if (held.length === 1) found.push({ at: m.index, clause: '', specifier: held[0]![2]!, dynamic: true });
