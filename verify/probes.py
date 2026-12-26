@@ -2910,7 +2910,18 @@ def rain_source_fit_gaps(variant: str) -> dict:
     for the month ÷ the period's pooled one). One day fewer and none has
     (`rain-source-fit-thin`, 83 days).
 
-    'zero-ratio': the alternative gauge reads 0 on every December day of
+    'pool-mm-under', 'pool-mm-over': the 50 mm on its own. The fitted
+    period is the record's last 101 days (from 2016-06-22), under 90 in any
+    one month, so only the millimetres decide. The reference is CHIRPS, set
+    to 0.49 mm on every day of the period (49.49 mm in all: no pooled
+    ratio, no month has a factor, every day falls through to CHIRPS × the
+    §2.4b factor) or 0.5 mm (50.5 mm in all: the
+    pooled ratio is fitted and June to September each have a factor), the
+    alternative gauge the same multiple of it as before.
+
+    'zero-ratio' pins both sides as the engine does today; the reference
+    era's side is provisional (§2.4e, for the client's hydrologist to
+    confirm). The alternative gauge reads 0 on every December day of
     the fitted period (124 shared days, the reference rains on all of
     them): its own December ratio is 0, a sample big enough, so the pooled
     ratio doesn't stand in and December has no factor: its days fall
@@ -2946,7 +2957,7 @@ def rain_source_fit_gaps(variant: str) -> dict:
         del p["provenance"]
         p.update(start="2015-05-01", factors="fit", fitReference={"series": "rain_chirps_mm", "fromWaterYear": 2014, "toWaterYear": 2014})
         return doc
-    doc = rain_source_fit("thin" if variant == "pool-90" else "")
+    doc = rain_source_fit("thin" if variant in ("pool-90", "pool-mm-under", "pool-mm-over") else "")
     fitted = doc["settings"]["rainSource"][1]
     start = dt.date(2004, 10, 1)
     catch = doc["series"]["rain_catchment_mm"]["values"]
@@ -2955,6 +2966,14 @@ def rain_source_fit_gaps(variant: str) -> dict:
     a0 = dt.date(2008, 1, 1)
     if variant == "pool-90":
         fitted["start"] = "2016-07-03"
+    elif variant in ("pool-mm-under", "pool-mm-over"):
+        fitted["start"] = "2016-06-22"
+        h = 0.49 if variant == "pool-mm-under" else 0.5
+        d = dt.date(2016, 6, 22)
+        while d <= dt.date(2016, 9, 30):
+            ch[(d - start).days] = h
+            alt[(d - a0).days] = round(h * (0.8 + 0.05 * d.month), 4)
+            d += dt.timedelta(days=1)
     elif variant == "zero-ratio":
         for k in range(len(alt)):
             d = a0 + dt.timedelta(days=k)
@@ -3031,6 +3050,9 @@ PROBES = {
     # What §2.4e left open about a fit (2026-12-26): the pooled minimum, a zero ratio, accumulations as
     # recorded, a provenance on a fitted period, and the run window in a month without a factor.
     "rain-source-fit-pool-90": rain_source_fit_gaps("pool-90"),
+    "rain-source-fit-pool-mm-under": rain_source_fit_gaps("pool-mm-under"),
+    "rain-source-fit-pool-mm-over": rain_source_fit_gaps("pool-mm-over"),
+    # As the engine does today; the reference-era side is provisional (§2.4e).
     "rain-source-fit-zero-ratio": rain_source_fit_gaps("zero-ratio"),
     "rain-source-fit-as-recorded": rain_source_fit_gaps("as-recorded"),
     "rain-source-fit-provenance": rain_source_fit_gaps("provenance"),

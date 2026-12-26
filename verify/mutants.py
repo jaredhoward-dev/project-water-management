@@ -610,7 +610,10 @@ MUTANTS = [
     ("rain-source fit: the run window follows the alternative series' days in a month without a factor", "    inside = [o for o in inside if o not in period_of or period_of[o][cal_month(o)] is not None]\n", ""),
     ("rain-source fit: a month whose own ratio is 0 takes the pooled ratio", "[num[m] / den[m] if n[m] >= FIT_MIN_DAYS and den[m] >= FIT_MIN_MM else pooled", "[(num[m] / den[m] or pooled) if n[m] >= FIT_MIN_DAYS and den[m] >= FIT_MIN_MM else pooled"),
     ("rain-source fit: a period ratio of 0 gives the largest factor, 4, not none", "        if era[m] is not None and own[m] is not None and own[m] > 0:\n            out[m] = min(FACTOR_MAX, max(FACTOR_MIN, era[m] / own[m]))", "        if era[m] is not None and own[m] is not None:\n            out[m] = min(FACTOR_MAX, max(FACTOR_MIN, era[m] / own[m])) if own[m] > 0 else FACTOR_MAX"),
+    # The next one pins the reference era's side as the engine does today (provisional: §2.4e leaves it to the client's hydrologist).
     ("rain-source fit: a reference-era ratio of 0 gives no factor, not the smallest, 0.25", "        if era[m] is not None and own[m] is not None and own[m] > 0:", "        if era[m] and own[m] is not None and own[m] > 0:"),
     ("rain-source fit: with accumulations as recorded the catchment side reads the window days", 'base_left_out | window_days | set(outage_readings), low_years)\n            fitted_months', 'base_left_out | (set() if acc_mode == "asRecorded" else window_days | set(outage_readings)), low_years)\n            fitted_months'),
     ("rain-source fit: a fitted period that carries a provenance is kept and fitted", 'if not (p["factors"] == "fit" and "provenance" in p)]', "]"),
+    # The pooled ratio's 50 mm alone, at about 100 shared days (probes rain-source-fit-pool-mm-under, -over).
+    ("rain-source fit: the pooled ratio needs 90 shared days but no 50 mm of reference rain", "pooled = sum(num) / pd_ if pn >= FIT_MIN_DAYS and pd_ >= FIT_MIN_MM else None\n    return [None] + [num[m]", "pooled = sum(num) / pd_ if pn >= FIT_MIN_DAYS and pd_ > 0 else None\n    return [None] + [num[m]"),
 ]
