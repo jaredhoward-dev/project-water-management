@@ -710,6 +710,28 @@ function chirpsShareOver(chirps: DailySeries, mean: readonly number[], from: num
 }
 
 /**
+ * The run of zeros that starts at index `i`: where it ends (`j`, exclusive),
+ * its wet-season days and the rain its days usually bring. zeroRainRuns'
+ * loop over a run's days, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects).
+ */
+function zeroRunOver(values: DailySeries['values'], i: number, d0: number, wet: readonly boolean[], mean: readonly number[] | null) {
+	let j = i;
+	let wetDays = 0;
+	let usual = 0;
+	for (; j < values.length && values[j] === 0; j++) {
+		const m = monthOfEpochDay(d0 + j);
+		if (wet[m]) wetDays++;
+		if (mean) usual += mean[m]!;
+	}
+	return { j, wetDays, usual };
+}
+
+/** A zero run's row, built in a frame with no loop (the same rule: zeroRainRuns walks the whole record). */
+function zeroRunRow(from: number, to: number, days: number, wetDays: number, usualMm: number | null): ZeroRun {
+	return { startDate: fromEpochDay(from), endDate: fromEpochDay(to), days, wetDays, usualMm };
+}
+
+/**
  * Runs of consecutive zero catchment rain long enough to look like missing
  * data, under settings.dataQuality (`opts.dq`, the defaults without it). By
  * default ('wetDays'): zeroRunMinWetDays of them in the wet half of the year.
@@ -749,16 +771,9 @@ export function zeroRainRuns(s: DailySeries, opts: ZeroRunOptions = {}): ZeroRai
 			i++;
 			continue;
 		}
-		let j = i;
-		let wetDays = 0;
-		let usual = 0;
-		for (; j < s.values.length && s.values[j] === 0; j++) {
-			const m = monthOfEpochDay(d0 + j);
-			if (wet[m]) wetDays++;
-			if (mean) usual += mean[m]!;
-		}
+		const { j, wetDays, usual } = zeroRunOver(s.values, i, d0, wet, mean);
 		if (flagged(j - i, wetDays, usual)) {
-			const run: ZeroRun = { startDate: fromEpochDay(d0 + i), endDate: fromEpochDay(d0 + j - 1), days: j - i, wetDays, usualMm: mean ? usual : null };
+			const run = zeroRunRow(d0 + i, d0 + j - 1, j - i, wetDays, mean ? usual : null);
 			if (chirps) {
 				const share = chirpsMean ? chirpsShareOver(chirps, chirpsMean, d0 + i, d0 + j - 1) : null;
 				run.chirpsShare = share;

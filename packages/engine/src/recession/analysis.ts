@@ -67,6 +67,17 @@ const WEIGHT_FLOOR = 1e-18;
 /** Least-squares line y = a + b·x through (x, y), with its R² (TOSSH util_FitLinear). */
 function fitLinear(x: readonly number[], y: readonly number[]): { slope: number; r2: number } {
 	const n = x.length;
+	const { sx, sy, sxy, sxx } = linearSumsOver(x, y);
+	const slope = (sxy - (sx * sy) / n) / (sxx - (sx * sx) / n);
+	const icpt = sy / n - slope * (sx / n);
+	const my = sy / n;
+	const { ssr, sst } = residualsOver(x, y, icpt, slope, my);
+	return { slope, r2: 1 - ssr / sst };
+}
+
+// fitLinear's two loops over the recession days, in their own functions (the day-loop rule, engine-audit.md § Day loops and kept objects).
+function linearSumsOver(x: readonly number[], y: readonly number[]) {
+	const n = x.length;
 	let sx = 0;
 	let sy = 0;
 	let sxy = 0;
@@ -77,16 +88,17 @@ function fitLinear(x: readonly number[], y: readonly number[]): { slope: number;
 		sxy += x[i]! * y[i]!;
 		sxx += x[i]! * x[i]!;
 	}
-	const slope = (sxy - (sx * sy) / n) / (sxx - (sx * sx) / n);
-	const icpt = sy / n - slope * (sx / n);
-	const my = sy / n;
+	return { sx, sy, sxy, sxx };
+}
+function residualsOver(x: readonly number[], y: readonly number[], icpt: number, slope: number, my: number) {
+	const n = x.length;
 	let ssr = 0;
 	let sst = 0;
 	for (let i = 0; i < n; i++) {
 		ssr += (y[i]! - (icpt + slope * x[i]!)) ** 2;
 		sst += (y[i]! - my) ** 2;
 	}
-	return { slope, r2: 1 - ssr / sst };
+	return { ssr, sst };
 }
 
 /** The segment's exponential decay rate γ, semilog through its first day (TOSSH util_FitExponential 'semilog'). */
@@ -142,9 +154,8 @@ export function recessionPoints(flowM3s: ArrayLike<number | null>, segments: rea
 	return out;
 }
 
-/** −dQ/dt = a·Q^b by weighted least squares in log–log space (TOSSH util_FitPowerLaw 'linear'); null with too few points, flows spanning less than RECESSION_MIN_Q_RANGE, or a fit that isn't finite. */
-export function fitRecession(points: readonly RecessionPoint[]): RecessionFit | null {
-	if (points.length < RECESSION_MIN_POINTS) return null;
+/** The weighted sums and flow range of the recession points: fitRecession's loop (one pass per recession day), in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function recessionSumsOver(points: readonly RecessionPoint[]) {
 	// Rows scaled by w: minimise Σ w²·(log r − c − b·log Q)².
 	let sw = 0;
 	let sx = 0;
@@ -165,6 +176,13 @@ export function fitRecession(points: readonly RecessionPoint[]): RecessionFit | 
 		minQ = Math.min(minQ, p.qM3s);
 		maxQ = Math.max(maxQ, p.qM3s);
 	}
+	return { sw, sx, sy, sxx, sxy, minQ, maxQ };
+}
+
+/** −dQ/dt = a·Q^b by weighted least squares in log–log space (TOSSH util_FitPowerLaw 'linear'); null with too few points, flows spanning less than RECESSION_MIN_Q_RANGE, or a fit that isn't finite. */
+export function fitRecession(points: readonly RecessionPoint[]): RecessionFit | null {
+	if (points.length < RECESSION_MIN_POINTS) return null;
+	const { sw, sx, sy, sxx, sxy, minQ, maxQ } = recessionSumsOver(points);
 	const det = sw * sxx - sx * sx;
 	if (!(det > 1e-12 * sw * sw) || !(maxQ >= RECESSION_MIN_Q_RANGE * minQ)) return null;
 	const b = (sw * sxy - sx * sy) / det;

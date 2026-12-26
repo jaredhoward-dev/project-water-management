@@ -293,6 +293,9 @@ after it: the first with a drought restriction on both farms, two Priority
 users with a fixed restriction %, land cover and a Reserve rule table, so
 the other summaries built from day loops are stressed too
 ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973)).
+A third runs last: the first with an observed flow record, a WR2012
+reference and 400 days of forecast rain, as a forecast run, for the
+calibration statistics, the WR2012 report and the forecast summary.
 Since 2026-12-26 the repo's Node is held at 24.23.0 or later, which has the
 V8 fix, so on it this stress passes with the old form too (0 wrong runs of
 480): it can no longer show that a reshaped builder was needed, only that

@@ -248,12 +248,8 @@ function pearson(x: number[], y: number[]): number | null {
 	return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null;
 }
 
-/**
- * The donor's ratio and correlation over the days both records have a reading,
- * a reading above its day's low-flow threshold (either record's) not counting
- * as one.
- */
-export function fitDonor(record: DailySeries, donor: DailySeries, kind: GapFillDonor, lowFlow: GapFillLowFlow | null = null): DonorFit {
+/** The shared days' readings and their two sums: fitDonor's day loop, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function donorSumsOver(record: DailySeries, donor: DailySeries, lowFlow: GapFillLowFlow | null) {
 	const r0 = toEpochDay(record.startDate);
 	const d0 = toEpochDay(donor.startDate);
 	const x: number[] = [];
@@ -271,7 +267,27 @@ export function fitDonor(record: DailySeries, donor: DailySeries, kind: GapFillD
 		sr += a;
 		sd += b;
 	}
+	return { x, y, sr, sd };
+}
+
+/**
+ * The donor's ratio and correlation over the days both records have a reading,
+ * a reading above its day's low-flow threshold (either record's) not counting
+ * as one.
+ */
+export function fitDonor(record: DailySeries, donor: DailySeries, kind: GapFillDonor, lowFlow: GapFillLowFlow | null = null): DonorFit {
+	const { x, y, sr, sd } = donorSumsOver(record, donor, lowFlow);
 	return { kind, ratio: sd > 0 ? sr / sd : NaN, overlapDays: x.length, correlation: pearson(x, y) };
+}
+
+/** The record's highest trusted reading, the ceiling a donor fill is clamped to: fillFlowGaps' first pass over the days, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function clampOver(values: readonly (number | null)[], thr: Float64Array | null | undefined): number | null {
+	let clamp: number | null = null;
+	for (let i = 0; i < values.length; i++) {
+		const v = values[i] ?? null;
+		if (v !== null && !wrong(thr, i, v) && (clamp === null || v > clamp)) clamp = v;
+	}
+	return clamp;
 }
 
 const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(2));
@@ -293,11 +309,7 @@ export function fillFlowGaps(kind: GapFillKind, record: DailySeries, spec: FlowG
 		const v = values[i]!;
 		return wrong(thr, i, v) ? null : v;
 	};
-	let clamp: number | null = null;
-	for (let i = 0; i < n; i++) {
-		const v = values[i] ?? null;
-		if (v !== null && !wrong(thr, i, v) && (clamp === null || v > clamp)) clamp = v;
-	}
+	const clamp = clampOver(values, thr);
 	const summary: FlowFillSummary = {
 		kind,
 		spec: { ...spec },
