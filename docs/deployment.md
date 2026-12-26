@@ -1499,7 +1499,8 @@ runs in production as `JOB_TRANSPORT=sqs` (infra/jobs.tf):
   ([infra/README.md § Operator steps](../infra/README.md#operator-steps),
   step 10).
 - **Cost:** a few cents of Lambda and SQS at this volume (the tick is ~8 600
-  short invocations a month), plus the SQS endpoint's ~$7.30/month per AZ.
+  short invocations a month), plus the SQS endpoint's ~$9.56/month per AZ
+  in af-south-1 (~$7.30 in us-east-1).
 
 ## Data feeds
 
@@ -2109,8 +2110,8 @@ fails with `billing_provider_error`.
   and a transit gateway costs about as much as a NAT gateway before any
   traffic. A Lambda outside the VPC that makes only the Stripe calls,
   invoked through a Lambda interface endpoint, would keep the private VPC
-  without any route out and cost less (one endpoint, about $7.30 a month an
-  AZ), but it needs the backend's Stripe client to call that function
+  without any route out and cost less (one endpoint, about $9.56 a month an
+  AZ in af-south-1), but it needs the backend's Stripe client to call that function
   instead of `fetch`, a second deploy artifact and its own IAM; it remains
   the upgrade if the network allowance below ever matters
   ([followups.md § Billing](./followups.md)).
@@ -4328,7 +4329,7 @@ queues, and kept in a bucket of its own (infra/packs.tf):
   failed with why, nothing recorded), so a buggy or compromised renderer
   can't fix a wrong hash on a pack. The worker reaches S3 through an **S3
   interface endpoint** (`s3_endpoint_az_count`, one AZ by default,
-  ~$7.30/month; for the worker its policy allows only `s3:GetObject` on
+  ~$9.56/month in af-south-1; for the worker its policy allows only `s3:GetObject` on
   `packs/*`, and otherwise only the API's put of a pack bundle, the DEM and
   water reads and the migrate Lambda's reference reads) and holds that one
   grant. The renderer
@@ -4392,7 +4393,8 @@ queues, and kept in a bucket of its own (infra/packs.tf):
   The pack keeps its recorded `pdfSha256`, and verify keeps answering it:
   say on the pack why its PDF is gone (withdraw it with that reason).
 - **Cost:** a PDF is ~1 MB kept for 10 years, ≈ $0.0003/month each at S3
-  Standard (orphans included); the S3 interface endpoint ~$7.30/month idle.
+  Standard (orphans included); the S3 interface endpoint ~$9.56/month idle
+  in af-south-1 (~$7.30 in us-east-1).
 
 ## The Map tab
 
@@ -6454,7 +6456,8 @@ CloudFront, S3, Lambda and SES sending are cents. WAF is $10/month (the ACL
 and its five rules). The DB is the main cost: RDS t4g.micro and its 20 GiB
 at ~$14/month in us-east-1, ~$18 in af-south-1. The VPC Lambdas' four
 interface endpoints (Secrets Manager, SES API, SQS, S3) cost $7.30/month each
-per AZ in us-east-1 ($9.56 in af-south-1), which is still cheaper than a NAT
+per AZ in us-east-1 ($9.56 in af-south-1;
+[deployment-tiers.md § Interface endpoint price](./deployment-tiers.md#interface-endpoint-price)), which is still cheaper than a NAT
 (~$33/month plus data); the data feeds' fetcher and the report renderer run
 outside the VPC for the same reason. In production the fetcher and the
 mirror-ingest job leave through the fixed egress instead (about $13/month,

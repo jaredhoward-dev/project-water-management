@@ -25,12 +25,40 @@ The rates that set the bill, per month:
 | Interface endpoint, per AZ | $7.30 | $9.56 |
 | CloudWatch alarm (standard) | $0.10 | $0.10 |
 
+### Interface endpoint price
+
+This is the one place the price is worked out; every other mention in
+`docs/` and `infra/` quotes these two figures. An interface endpoint bills
+by the hour for each AZ it has a network interface in, plus $0.01 per GB it
+carries (both regions):
+
+| | Hourly, per endpoint per AZ | × 730 h = a month |
+| --- | --- | --- |
+| af-south-1 (production; `AFS1-VpcEndpoint-Hours`) | $0.01309 | **$9.56** |
+| us-east-1 (`USE1-VpcEndpoint-Hours`) | $0.01 | **$7.30** |
+
+Read on 2026-12-26 from the AWS Price List API's AmazonVPC offer files
+(publication 2026-12-14), for
+[af-south-1](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/af-south-1/index.json)
+and
+[us-east-1](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-east-1/index.json);
+AWS's own page for it is
+[AWS PrivateLink pricing](https://aws.amazon.com/privatelink/pricing/).
+Each endpoint sits in the first `<name>_endpoint_az_count` private subnets
+(default 1, at most 2), so the minimal tier's four endpoints are 4 × 1 AZ
+($38.22 in af-south-1, $29.20 in us-east-1) and the full tier's 4 × 2 AZs
+($76.45, $58.40). The hours are 730 (8,760 / 12), as for every fixed line
+here: a 30-day month's 720 h gives $9.42 in af-south-1, which some notes
+rounded to "about $9.40", and a 31-day month's 744 h gives $9.74. The
+`scripts/guards/endpoint_price.mjs` guard fails `pnpm test:guards` when a
+monthly endpoint price in these files is neither figure.
+
 ## Summary
 
 | | Minimal | Full |
 | --- | --- | --- |
-| **af-south-1** (the decided region) | **≈ $77 / month** | **≈ $166 / month** |
-| **us-east-1** (only with `data_outside_south_africa`) | **≈ $63 / month** | **≈ $133 / month** |
+| **af-south-1** (the decided region) | **≈ $78 / month** | **≈ $167 / month** |
+| **us-east-1** (only with `data_outside_south_africa`) | **≈ $64 / month** | **≈ $134 / month** |
 | Features | All of them | All of them |
 | Database | 1 instance, 1 AZ, `db.t4g.micro` | Multi-AZ standby, `db.t4g.small` |
 | VPC interface endpoints (Secrets Manager, SES, SQS, S3) | 1 AZ each | 2 AZs each |
@@ -99,7 +127,7 @@ Cost:
 | --- | --- | --- |
 | RDS `db.t4g.micro` single-AZ | 15.33 | 11.70 |
 | RDS gp3 storage, 20 GiB | 3.02 | 2.30 |
-| 4 interface endpoints × 1 AZ (Secrets Manager, SES, SQS, S3; S3's also $0.01/GB processed for the DEM, water and reference reads) | 38.23 | 29.20 |
+| 4 interface endpoints × 1 AZ (Secrets Manager, SES, SQS, S3; S3's also $0.01/GB processed for the DEM, water and reference reads) | 38.22 | 29.20 |
 | WAF (ACL + 6 rules; billed globally) | 11.00 | 11.00 |
 | CloudWatch: 44 alarms (41 until the renderer exists; 4 more, ≈ $0.40, with `dam_observations_enabled`: the two dam pass heartbeats and the WOfS and Waterbodies recencies), logs, RDS log export | ~4.80 | ~4.30 |
 | 2 KMS keys (sops; the database's, `rds_customer_managed_key`), Route 53 zone, 4 Secrets Manager secrets (the RDS master + 3 runtime secrets) | 4.10 | 4.10 |
@@ -180,7 +208,7 @@ Each upgrade is independent. Monthly deltas over minimal, us-east-1
 | `db_multi_az = true` (on micro) | +$14 | DB failover, AZ resilience for the data |
 | `db_instance_class = "db.t4g.small"` (single-AZ) | +$11.70 | 2 GiB RAM |
 | Both of the above | +$38 | |
-| Each endpoint to 2 AZs (`secretsmanager_`, `ses_`, `sqs_`, `s3_endpoint_az_count`) | +$7.30 each (+$29.20 for all four) | Cold starts, email, job wake-ups, pack bundles, delineation and reference loads survive an AZ loss |
+| Each endpoint to 2 AZs (`secretsmanager_`, `ses_`, `sqs_`, `s3_endpoint_az_count`) | +$7.30 each (+$29.20 for all four); af-south-1 +$9.56 each (+$38.22) | Cold starts, email, job wake-ups, pack bundles, delineation and reference loads survive an AZ loss |
 | `db_backup_retention_days = 14` | ~+$1 | Longer PITR window |
 | `db_max_allocated_storage_gb` | Only billed when used ($0.115/GiB, ×2 Multi-AZ) | Headroom |
 
