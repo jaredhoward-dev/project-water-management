@@ -722,7 +722,7 @@ Runbooks](../docs/deployment.md#runbooks), Request flood.
 **af-south-1** has higher RDS, endpoint and storage rates (RDS
 `db.t4g.micro` $0.021/h against $0.016, gp3 $0.151/GiB against $0.115, an
 interface endpoint $0.01309/h against $0.01, so $9.56 a month per AZ against
-$7.30), which comes to **≈ $77/month**
+$7.30), which comes to **≈ $78/month**
 (with the database's KMS key and the four endpoints;
 [docs/deployment-tiers.md](../docs/deployment-tiers.md) has the line items
 and how the endpoint price is worked out).
@@ -761,16 +761,17 @@ defaults to `assistant_budget_monthly_usd` ($100, 50 M weighted tokens) at
 that price, and the Anthropic workspace's monthly spend limit, set to the
 same figure, is the bill's backstop. **With the assistant on, raise
 `budget_monthly_usd` by ~$10 (≈ $120 on the defaults)** for the fixed cost
-above: the idle becomes ≈ $87, a dollar under the $110 budget's ACTUAL 80%
-line. The worst case AWS bounds is the assistant's own Lambda at its
+above: the idle becomes ≈ $89, a dollar over the $110 budget's ACTUAL 80%
+line ($88), which would then mail every month. The worst case AWS bounds
+is the assistant's own Lambda at its
 reserved concurrency (2 × 1 GB all month, ≈ $106 with requests) plus the
 proxy's (2 × 256 MB, ≈ $27); the model spend is bounded by the app's caps
 and the workspace limit, and `assistant-tokens-hourly` reports it within
 the hour.
 
 These are the minimal (default) figures. The full, highly available
-configuration (Multi-AZ `db.t4g.small`, endpoints in 2 AZs, ≈ $166 in
-af-south-1, ≈ $133 in us-east-1) is costed in
+configuration (Multi-AZ `db.t4g.small`, endpoints in 2 AZs, ≈ $167 in
+af-south-1, ≈ $134 in us-east-1) is costed in
 [docs/deployment-tiers.md](../docs/deployment-tiers.md).
 
 ### Budget alerts
@@ -783,7 +784,7 @@ alarms are what bound and report a runaway while it happens.
 
 | Alert | Fires when | Notes |
 | --- | --- | --- |
-| Daily budget, ACTUAL 100% | a single day costs more than `budget_daily_usd` (default `ceil(budget_monthly_usd × 2.25 / 30)` = **$9** on $110, ~3.5× af-south-1's ~$2.55/day idle) | The first-month guard: works from day one. Daily budgets support ACTUAL only, no FORECASTED. At most one mail a day. |
+| Daily budget, ACTUAL 100% | a single day costs more than `budget_daily_usd` (default `ceil(budget_monthly_usd × 2.25 / 30)` = **$9** on $110, ~3.5× af-south-1's ~$2.60/day idle) | The first-month guard: works from day one. Daily budgets support ACTUAL only, no FORECASTED. At most one mail a day. |
 | Monthly, ACTUAL 80% | the month's spend passes $88 (on the default $110) | Early warning, set above the idle so it doesn't fire every month. |
 | Monthly, ACTUAL 100% | the month's spend passes the budget | |
 | Monthly, FORECASTED 100% | AWS forecasts the month past the budget | Needs ~5 weeks of cost history, so it is silent through the first month. |

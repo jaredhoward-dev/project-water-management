@@ -123,12 +123,12 @@ resource "aws_sns_topic_policy" "alerts" {
 #
 # - Monthly: FORECASTED 100% once AWS has ~5 weeks of cost history (it is
 #   inert before that, i.e. through the first deploy), ACTUAL 80% as the
-#   early warning (above the af-south-1 idle of ~$59–64 on the $90 default,
+#   early warning (above the af-south-1 idle of ~$78 on the $110 default,
 #   so it doesn't fire every month) and ACTUAL 100%.
 # - Daily: ACTUAL only (daily budgets don't support FORECASTED). This is the
 #   first-month guard: from day one, a day costing more than
-#   budget_daily_usd (default monthly × 2.25 / 30, rounded up: $7 on $90,
-#   ~3.5× the ~$2/day af-south-1 idle) pages when billing data next refreshes
+#   budget_daily_usd (default monthly × 2.25 / 30, rounded up: $9 on $110,
+#   ~3.5× the ~$2.60/day af-south-1 idle) pages when billing data next refreshes
 #   (at least daily), so a runaway is caught in about a day, not after it has
 #   burned half the month.
 #

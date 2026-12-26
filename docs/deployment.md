@@ -139,7 +139,7 @@ What was checked (September 2026):
 | API latency from SA | ~20–50 ms | ~150–200 ms | ~230+ ms |
 | SES API + VPC endpoint | Yes (no SMTP; not needed) | Yes | Yes |
 | Opt-in region | Yes: enable first (operator step 2) | No | No |
-| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04) | ≈ $77/month | ≈ $67/month | ≈ $63/month |
+| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04) | ≈ $78/month | ≈ $67/month | ≈ $64/month |
 | SES sending reputation | Separate per region; a new account starts in the sandbox anywhere | same | same |
 
 Tradeoffs of af-south-1 to accept: ~30% higher prices on RDS, endpoints
@@ -810,7 +810,7 @@ push run on `main` checks the merged result. Dependabot's PRs get the same run.
 | `ci.yml` `test` | `pnpm test:scripts`, `pnpm check`, `pnpm test`, `pnpm build`, the CSP meta policy, the **bundle budget** (`pnpm check:bundle`) and `infra/scripts/package-lambdas.sh` (the packaging the backend release runs) |
 | `ci.yml` `db-test` | `pnpm test:backend:db` against a Postgres 17 service container |
 | `ci.yml` `e2e-build`, `e2e`, `e2e-report` | Playwright (Chromium) in 14 shards: the site is built once and shared, each shard runs its time-balanced `--test-list` (from `e2e/shard-timings.json`) against its own Postgres, and the shards' blob reports merge into one HTML `playwright-report`, where the report job also checks every test ran on exactly one shard and uploads the `e2e-timings` artifact ([e2e/README.md § CI](../e2e/README.md#ci-14-shards)) |
-| `ci.yml` `claude-tooling` | `pnpm check:claude`'s guard and the one-interface-endpoint-price guard (`scripts/guards/endpoint_price.mjs`); no `changes` gate, so it runs on docs-only PRs too |
+| `ci.yml` `claude-tooling` | `pnpm check:claude`'s guard, the one-interface-endpoint-price guard (`scripts/guards/endpoint_price.mjs`) and the tier totals guard (`scripts/guards/tier_totals.mjs`: each tier's total in [deployment-tiers.md](./deployment-tiers.md) is the sum of its line items, and every total stated in `docs/` or `infra/` is one of them); no `changes` gate, so it runs on docs-only PRs too |
 | `ci.yml` `workflow-lint` | actionlint (the release pinned in `scripts/ci/actionlint.pin`, [§ The actionlint pin](#the-actionlint-pin)), the workflow guard, the pin guards and the unit tests of every guard (`pnpm test:guards`) |
 | `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires; on the prebuilt deps image when `backend/renderer-deps/image.json` pins one for the current inputs, § Reports), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
 | `ci.yml` `env-isolation` | committed env files point only at the local stack (`pnpm check:env`) |
@@ -6512,8 +6512,8 @@ Rehearsed: not yet.
 
 ## Costs (rough, idle to light use)
 
-CloudFront, S3, Lambda and SES sending are cents. WAF is $10/month (the ACL
-and its five rules). The DB is the main cost: RDS t4g.micro and its 20 GiB
+CloudFront, S3, Lambda and SES sending are cents. WAF is $11/month (the ACL
+and its six rules). The DB is the main cost: RDS t4g.micro and its 20 GiB
 at ~$14/month in us-east-1, ~$18 in af-south-1. The VPC Lambdas' four
 interface endpoints (Secrets Manager, SES API, SQS, S3) cost $7.30/month each
 per AZ in us-east-1 ($9.56 in af-south-1;
@@ -6527,8 +6527,8 @@ those two. The shared CHIRPS cell cache
 cell-year: a 100-cell project over 1981–2026 is about 7 MB, and the 20 GiB
 volume holds thousands of such projects; a project over cells another
 already read adds nothing and downloads nothing. The database's customer-managed KMS key
-(§ Decide before the first apply) adds $1–3. Total ≈ $77/month in
-af-south-1, ≈ $63 in us-east-1; the breakdown is in
+(§ Decide before the first apply) adds $1–3. Total ≈ $78/month in
+af-south-1, ≈ $64 in us-east-1; the breakdown is in
 [deployment-tiers.md](./deployment-tiers.md) and
 [infra/README.md § Cost](../infra/README.md#cost). CloudFront and WAF
 request charges have no ceiling, and nor does egress (the map's tiles are
@@ -6546,7 +6546,7 @@ alerts topic to `budget_alert_email`:
 
 - **Daily budget, ACTUAL 100%** (`budget_daily_usd`, default
   `ceil(budget_monthly_usd × 2.25 / 30)` = $9/day on $110, about 3.5× the
-  ~$2.55/day af-south-1 idle): a single day cost more than that. This is the
+  ~$2.60/day af-south-1 idle): a single day cost more than that. This is the
   one that works in the **first month**, when the monthly forecast has no
   history. Daily budgets support ACTUAL notifications only.
 - **Monthly, ACTUAL 80%** ($88 on the default $110, above the

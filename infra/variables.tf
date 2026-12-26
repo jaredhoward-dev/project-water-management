@@ -439,7 +439,7 @@ variable "login_failed_alarm_per_15min" {
 }
 
 variable "budget_monthly_usd" {
-  description = "Monthly AWS spend ceiling in USD. Notifications (to the us-east-1 alerts topic): ACTUAL 80%, ACTUAL 100% and FORECASTED 100%. The default 110 sits above af-south-1's ~$77 idle (infra/README.md § Cost), so ACTUAL 80% ($88) doesn't fire at idle; ~85 fits us-east-1 (~$63 idle), ~220 the full tier in af-south-1 and ~180 in us-east-1 (docs/deployment-tiers.md). With assistant_enabled, raise it by ~$10 for the assistant's fixed cost (the Lambda interface endpoint and two runtime secrets; the model spend itself is billed by Anthropic, not AWS, and capped by the workspace's spend limit, assistant_budget_monthly_usd): ~120, which keeps af-south-1's idle (~$87) off the ACTUAL 80% line. Set to 0 to skip the account budgets until billing access is enabled (NOT for prod)."
+  description = "Monthly AWS spend ceiling in USD. Notifications (to the us-east-1 alerts topic): ACTUAL 80%, ACTUAL 100% and FORECASTED 100%. The default 110 sits above af-south-1's ~$78 idle (infra/README.md § Cost), so ACTUAL 80% ($88) doesn't fire at idle; ~85 fits us-east-1 (~$64 idle), ~220 the full tier in af-south-1 and ~180 in us-east-1 (docs/deployment-tiers.md). With assistant_enabled, raise it by ~$10 for the assistant's fixed cost (the Lambda interface endpoint and two runtime secrets; the model spend itself is billed by Anthropic, not AWS, and capped by the workspace's spend limit, assistant_budget_monthly_usd): ~120, since on the default 110 af-south-1's idle with the assistant (~$89) is a dollar over the ACTUAL 80% line ($88) and that alert would mail every month. Set to 0 to skip the account budgets until billing access is enabled (NOT for prod)."
   type        = number
   default     = 110
 
@@ -452,7 +452,7 @@ variable "budget_monthly_usd" {
 # The daily budget is the first-month guard: the monthly FORECASTED alert needs
 # ~5 weeks of history, and daily budgets support ACTUAL notifications only.
 variable "budget_daily_usd" {
-  description = "Daily AWS spend ceiling in USD (ACTUAL 100% → the us-east-1 alerts topic, at most one mail a day). null (default) derives it from the monthly: ceil(budget_monthly_usd × 2.25 / 30), i.e. $9 on $110, ~3.5× af-south-1's ~$2.55/day idle. 0 skips only the daily budget. Must be below budget_monthly_usd."
+  description = "Daily AWS spend ceiling in USD (ACTUAL 100% → the us-east-1 alerts topic, at most one mail a day). null (default) derives it from the monthly: ceil(budget_monthly_usd × 2.25 / 30), i.e. $9 on $110, ~3.5× af-south-1's ~$2.60/day idle. 0 skips only the daily budget. Must be below budget_monthly_usd."
   type        = number
   default     = null
 

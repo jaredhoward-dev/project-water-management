@@ -15,6 +15,17 @@ endpoints, WAF, alarms, KMS, Secrets Manager, Route 53) are list price times
 estimates, marked ~. Check them in the
 [AWS Pricing Calculator](https://calculator.aws/) before you commit.
 
+The two cost tables below ([§ Minimal deployment](#minimal-deployment),
+[§ Full deployment](#full-deployment)) are the one place a tier's total is
+worked out: each Total row is the sum of the line items above it, rounded
+to the dollar, and every other statement of a total or an idle cost (the
+summary here, [deployment.md](./deployment.md),
+[infra/README.md](../infra/README.md), the Terraform variable descriptions
+and comments) repeats those figures. Change a line item and the
+`scripts/guards/tier_totals.mjs` guard (`pnpm test:guards`, and CI's
+`claude-tooling` job on a docs-only PR) fails until the Total rows and each
+of those places follow.
+
 The rates that set the bill, per month:
 
 | | us-east-1 | af-south-1 |
@@ -57,8 +68,8 @@ monthly endpoint price in these files is neither figure.
 
 | | Minimal | Full |
 | --- | --- | --- |
-| **af-south-1** (the decided region) | **≈ $77 / month** | **≈ $166 / month** |
-| **us-east-1** (only with `data_outside_south_africa`) | **≈ $63 / month** | **≈ $133 / month** |
+| **af-south-1** (the decided region) | **≈ $78 / month** | **≈ $167 / month** |
+| **us-east-1** (only with `data_outside_south_africa`) | **≈ $64 / month** | **≈ $134 / month** |
 | Features | All of them | All of them |
 | Database | 1 instance, 1 AZ, `db.t4g.micro` | Multi-AZ standby, `db.t4g.small` |
 | VPC interface endpoints (Secrets Manager, SES, SQS, S3) | 1 AZ each | 2 AZs each |
@@ -189,6 +200,7 @@ Cost:
 | SQS polling, ECR image, S3 (incl. the map tiles and reference buckets, ~$0.10), SES, Lambda, CloudFront | ~3.00 | ~2.50 |
 | **Total** | **≈ $167** | **≈ $134** |
 | *With the assistant:* the Lambda interface endpoint × 2 AZs (`lambda_endpoint_az_count = 2`), two runtime secrets, 8 alarms + 3 log metrics | + ≈ 20.50 (19.11 + 0.80 + ~0.60) | + ≈ 16.00 (14.60 + 0.80 + ~0.60) |
+| *Total with the assistant*, before model spend | **≈ $188** | **≈ $150** |
 
 What it buys:
 
@@ -242,7 +254,8 @@ monthly spend limit at Anthropic is the hard stop.
 
 Raise `budget_monthly_usd` by the assistant's fixed cost when you turn it
 on (≈ $11 minimal, ≈ $21 full, af-south-1): on minimal it alone puts the
-idle (≈ $89) on the default budget's ACTUAL 80% line. The model spend
+idle (≈ $89) a dollar over the default $110 budget's ACTUAL 80% line
+($88), so on the default that alert would mail every month. The model spend
 isn't on the AWS bill, so the AWS budgets no longer count it.
 
 ## What grows with use
@@ -326,7 +339,7 @@ applied from the same code. That keeps each country's data under its own
 law, with no cross-border replication to justify. Don't build multi-region
 support before a second country is signed: each new jurisdiction needs its
 own legal review (residency, privacy notice, sub-processors) anyway, and
-the per-stack cost is the minimal tier's ~$63–77 a month, depending on the
+the per-stack cost is the minimal tier's ~$64–78 a month, depending on the
 region.
 
 ## Before choosing
