@@ -289,8 +289,11 @@ class Generator(unittest.TestCase):
         self.assertEqual(of(p, stations={"a": {"isCatchmentGauge": False}}), [])
         self.assertEqual(of(p, scenarioOps=[{"op": "climate.delta"}]), ["rain-source periods under a scenario op"])
         self.assertEqual(model.rain_source_periods({"rainSource": [{**p, "factors": list(range(1, 13))}]})[0][2][1:], [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 1.0, 2.0, 3.0])
-        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "invented"}}), ["rain-source periods with a gauge MAP (rule 2) or a reference gauge"])
-        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}), ["rain-source periods with a gauge MAP (rule 2) or a reference gauge"])
+        # Beside a gauge MAP (§2.4h rule 2) or a reference gauge, periods are modelled (probes rain-source-gauge-map and
+        # rain-source-reference); the generator doesn't draw them together yet.
+        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600, "gaugeMapSource": "invented"}}), [])
+        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "reference": {"gauge": "rain_catchment_mm", "unitId": "u"}}}), [])
+        self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit", "gaugeMapMm": 600}}), ["a gauge MAP without its source (unitRain.gaugeMapMm without gaugeMapSource)"])
         self.assertEqual(of(p, settings={"unitRain": {"mode": "perUnit"}}), [])
         for dense in (False, True):
             docs = [generate.random_input(seed, dense) for seed in range(1, 101)]

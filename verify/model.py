@@ -563,10 +563,6 @@ def rain_source_unsupported(doc: dict) -> list[str]:
         out.append("rain-source periods under the catchment's rainfall station")
     if any(isinstance(v, dict) and v.get("isCatchmentGauge") for v in (doc.get("stations") or {}).values()):
         out.append("rain-source periods with a rainfall station that is the catchment gauge")
-    ur = s.get("unitRain") or {}
-    if ur.get("gaugeMapMm") is not None or ur.get("reference"):
-        # §2.4h: rule 2's gauge rain and the reference fit read a period's series days; not modelled yet.
-        out.append("rain-source periods with a gauge MAP (rule 2) or a reference gauge")
     if doc.get("scenarioOps"):
         out.append("rain-source periods under a scenario op")
     alt = (doc.get("series") or {}).get(RAIN_SOURCE_SERIES) or {}
@@ -746,6 +742,8 @@ def prepare_rain(settings: dict, series: dict) -> dict:
         "last": last,
         "chirps": h,
         "bias_on": bias_on,
+        # §2.4e: the days inside a rain-source period.
+        "replaced": replaced,
     }
 
 
@@ -1551,8 +1549,10 @@ def reference_factors(ur: dict, settings: dict, series: dict, rain: dict, units:
         out_of_fit = rain["fit_window_days"]
 
         def gauge(o):
+            # §2.4h: the fit reads the checked catchment rain over its whole record, including the days a §2.4e
+            # period sets from its series (source 1), not the days the period's CHIRPS fallback fills.
             v, s_ = rain["pick"](o)
-            return v if s_ == 0 and o not in out_of_fit else None
+            return v if s_ in (0, 1) and o not in out_of_fit else None
 
         stored = Series(series.get("rain_catchment_mm"))
     else:
@@ -1659,8 +1659,11 @@ def unit_rain_forcing(ur: dict, settings: dict, series: dict, rain: dict, days: 
         own = unit_gauge_checked(settings, series, f"rain_catchment_mm@{uid}", diag) if has_g else (lambda o: None)
 
         def gauge(o):
+            # Rule 2's gauge rain is the prepared catchment rain "on the days it has a value": after §2.4c–§2.4d
+            # and the rain-source periods (§2.4e: a period's series × its factor, source 1), before the CHIRPS
+            # infill (a period day its series lacks is no gauge rain: the chain's next link).
             v, src = rain["pick"](o)
-            return v if src == 0 else None
+            return v if src in (0, 1) else None
 
         if driven:
             # Rule 3 whatever else the unit has: its own gauge isn't read.
