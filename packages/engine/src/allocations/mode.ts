@@ -289,6 +289,19 @@ export function outsideMonths(allocs: readonly AllocationEntry[], source: Alloca
 }
 
 /**
+ * `seed` + Σ demand over run days `from` … `to`, added in day order.
+ * fullAllocationFactors' loops over a water year's days, in a function of
+ * their own (the day-loop rule, docs/engine-audit.md § Day loops and kept
+ * objects): the year's row is built by the caller, which has no day loop
+ * (it fills the factor with Float64Array.fill).
+ */
+function demandOver(demand: ArrayLike<number>, from: number, to: number, seed = 0): number {
+	let d = seed;
+	for (let k = from; k <= to; k++) d += demand[k]!;
+	return d;
+}
+
+/**
  * `fullAllocation`: the factor each run day's demand is scaled by, one per
  * water year: the registered volume (both sources) in force over the run's
  * days of the year ÷ the unit's abstraction demand over them (`demand`,
@@ -340,23 +353,21 @@ export function fullAllocationFactors(
 		// abstraction date (engine ≥ 1.30.0) on its days from then.
 		const fit = t < historyDays && last >= historyDays ? historyDays - 1 : last;
 		const a = Math.max(t, from);
-		let d = 0;
-		for (let k = a; k <= fit; k++) d += demand[k]!;
+		const d = demandOver(demand, a, fit);
 		const pinned = t === 0 && pinnedFirst !== undefined;
 		// No allocation in force on any of the days it is fitted on (engine ≥ 1.70.0, #90 Q24): the unit keeps its
 		// modelled demand there (factor 1), as a unit with no allocation does, and the year isn't listed as scaled.
 		if (!pinned && a <= fit && !inForceOver(allocs, start + a, start + fit)) {
 			unlicensed.push(wy);
-			for (let k = t; k <= last; k++) factor[k] = 1;
+			factor.fill(1, t, last + 1);
 			t = last + 1;
 			continue;
 		}
 		const reg = a > fit ? 0 : registeredOver(allocs, wy, start + a, start + fit);
 		const f = pinned ? pinnedFirst : d > 0 ? reg / d : 0;
 		if (!pinned && !(d > 0) && reg > 0) unscaled.push(wy);
-		for (let k = t; k <= last; k++) factor[k] = f;
-		let all = d;
-		for (let k = fit + 1; k <= last; k++) all += demand[k]!;
+		factor.fill(f, t, last + 1);
+		const all = demandOver(demand, fit + 1, last, d);
 		// A pinned year was scaled to the capture run's volume for the whole of it, and a year cut by
 		// the forecast tail to its historical days' volume: record what its days got. A year with no
 		// demand to scale lists the volume registered over the days it would have been scaled on, the
@@ -385,8 +396,7 @@ function factorBefore(allocs: readonly AllocationEntry[], demand: ArrayLike<numb
 	const a = Math.max(t0, from);
 	// No allocation in force on those days: the modelled demand, as fullAllocationFactors has it (engine ≥ 1.70.0).
 	if (a <= fit && !inForceOver(allocs, start + a, start + fit)) return 1;
-	let d = 0;
-	for (let k = a; k <= fit; k++) d += demand[k]!;
+	const d = demandOver(demand, a, fit);
 	const reg = a > fit ? 0 : registeredOver(allocs, wy, start + a, start + fit);
 	return d > 0 ? reg / d : 0;
 }
@@ -486,6 +496,29 @@ export function matchAllocations(
 }
 
 /**
+ * D × factor, day by day, in place. scaleDemandToAllocation's day loop, in
+ * its own function: it stores an object the plan keeps (the day-loop rule,
+ * docs/engine-audit.md § Day loops and kept objects).
+ */
+function scaleOver(D: Float64Array, factor: Float64Array, days: number): void {
+	for (let t = 0; t < days; t++) D[t]! *= factor[t]!;
+}
+
+/** A farm's abstraction demand, F ÷ e + its objects' (planAllocations' day loop, in its own function: the same rule). */
+function abstractionDemandOver(demand: Float64Array, e: number, objectsTotal: Float64Array | null, days: number): Float64Array {
+	const D = new Float64Array(days);
+	for (let t = 0; t < days; t++) D[t] = demand[t]! / e + (objectsTotal ? objectsTotal[t]! : 0);
+	return D;
+}
+
+/** The demand objects' total per day, added in the objects' order (planAllocations' day loop, in its own function: the same rule). */
+function totalOver(demand: readonly Float64Array[], days: number): Float64Array {
+	const total = new Float64Array(days);
+	for (const d of demand) for (let t = 0; t < days; t++) total[t]! += d[t]!;
+	return total;
+}
+
+/**
  * 'fullAllocation': scale node `i`'s abstraction demand `D` (m³/day) in
  * place to its registered volume, year by year, and record it in
  * `plan.scaled`. A water user's demand is scaled this way before its senior
@@ -496,7 +529,7 @@ export function scaleDemandToAllocation(plan: AllocationPlan, i: number, D: Floa
 	const allocs = plan.byNode.get(i);
 	if (plan.mode !== 'fullAllocation' || !allocs || days <= 0) return null;
 	const f = fullAllocationFactors(allocs, D, start, days, plan.pinned?.get(i), plan.historyDays ?? days, plan.abstractFrom?.get(i) ?? 0, plan.asOf);
-	for (let t = 0; t < days; t++) D[t]! *= f.factor[t]!;
+	scaleOver(D, f.factor, days);
 	plan.scaled.set(i, { factor: f.factor, years: f.years, ...(f.before !== undefined ? { before: f.before } : {}) });
 	if (f.unlicensed.length) (plan.unlicensed ??= new Map()).set(i, f.unlicensed);
 	if (f.unscaled.length) warnings.push(`full allocation: "${name}" has no demand in water year${f.unscaled.length === 1 ? '' : 's'} ${f.unscaled.join(', ')}, so it takes none of its registered volume there`);
@@ -562,13 +595,7 @@ export function planAllocations(
 		if (nodes[i]!.kind !== 'farm') continue;
 		// The demand the factor is fitted on: before the demand factors (engine ≥ 1.70.0); without one, the plan's.
 		const base = hooks.baseDemand?.(i);
-		let D: Float64Array;
-		if (base) D = Float64Array.from(base);
-		else {
-			const e = p.irrigationEfficiency;
-			D = new Float64Array(days);
-			for (let t = 0; t < days; t++) D[t] = p.demand[t]! / e + (p.objects ? p.objects.total[t]! : 0);
-		}
+		const D = base ? Float64Array.from(base) : abstractionDemandOver(p.demand, p.irrigationEfficiency, p.objects ? p.objects.total : null, days);
 		const factor = scaleDemandToAllocation(ap, i, D, start, days, nodes[i]!.name, warnings)!;
 		// The crop requirement already carries its demand factor: × k is factor × k × F₀.
 		p.demand = Float64Array.from(p.demand, (v, t) => v * factor[t]!);
@@ -578,8 +605,7 @@ export function planAllocations(
 			if (again) p.objects = { ...p.objects, demand: again.demand, total: again.total };
 			else {
 				const demand = p.objects.demand.map((d) => Float64Array.from(d, (v, t) => v * factor[t]!));
-				const total = new Float64Array(days);
-				for (const d of demand) for (let t = 0; t < days; t++) total[t]! += d[t]!;
+				const total = totalOver(demand, days);
 				p.objects = { ...p.objects, demand, total };
 			}
 		}
