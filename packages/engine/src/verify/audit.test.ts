@@ -5,12 +5,12 @@
 // tree's order of operations.
 import { describe, expect, it } from 'vitest';
 import { monthOfEpochDay, toEpochDay } from '../calendar';
-import type { Borehole, ModelInput, ModelOutput, NetworkNode, Transfer } from '../project';
+import type { Borehole, DemandObject, ModelInput, ModelOutput, NetworkNode, Transfer } from '../project';
 import { runModel } from '../run';
 import { supplyOf } from '../network/supply';
 import { randomInput } from '../testing/fuzz';
 import { FARM_COLUMNS } from './columns';
-import { AUDIT_MIXED_TOP_UP, AUDIT_REQUIRED_SERIES, AUDIT_UNSUPPORTED_SERIES, auditFormula, evaluateAudit, farmAuditPlan, isFormula, type AuditExpr, type AuditRun } from './audit';
+import { AUDIT_MIXED_TOP_UP, AUDIT_OBJECTS_FULL_ALLOCATION, AUDIT_REQUIRED_SERIES, AUDIT_UNSUPPORTED_SERIES, auditFormula, evaluateAudit, farmAuditPlan, isFormula, type AuditExpr, type AuditRun } from './audit';
 
 function auditRun(input: ModelInput, out: ModelOutput, nodeId: string): AuditRun {
 	const of = (id: string | null) => new Map(out.series.filter((s) => s.nodeId === id).map((s) => [s.key, s.values]));
@@ -223,6 +223,10 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		// Farms audited with river off-take water (model.md §2.6a): that met the demand, topped up the dam, flowed on;
 		// farms off-takes took from, and farms their seepage came back below; those with a pump or boreholes that gave water too.
 		const offtaken = { used: 0, toDam: 0, passed: 0, out: 0, returned: 0, withPump: 0, withBoreholes: 0 };
+		// Farms audited with demand objects (model.md §2.7f): any; with an object that got less than its demand on a day
+		// it got something (a level shared pro rata), one that got nothing on a day it asked (a later level cut off), more
+		// than one supply level besides the crops', a schedule, a basic-needs floor, and a return share that returned water.
+		const objected = { any: 0, shared: 0, cutOff: 0, levels: 0, scheduled: 0, floored: 0, returned: 0 };
 		/** Audits every supported farm of one run; returns their ids. */
 		const audit = (input: ModelInput, where: string): string[] => {
 			const out = runModel(input);
@@ -258,6 +262,19 @@ describe('farmAuditPlan + evaluateAudit', () => {
 				if (some('offtake_loss_return')) offtaken.returned++;
 				if (some('offtake_in') && some('river_abstraction')) offtaken.withPump++;
 				if (some('offtake_in') && (some('groundwater_used') || some('groundwater_to_dam'))) offtaken.withBoreholes++;
+				const objs = (input.model.demandObjects ?? []).filter((o) => o.nodeId === n.id && o.enabled !== false);
+				for (const o of objs) for (const key of [`object_demand@${o.id}`, `object_supplied@${o.id}`]) expect(r.plan.columns.some((c) => c.key === key && isFormula(c) && !!c.model), `${where} ${n.id} ${key}`).toBe(true);
+				expect(r.plan.columns.some((c) => c.key === 'crops_supplied'), `${where} ${n.id}`).toBe(objs.length > 0);
+				if (objs.length) {
+					objected.any++;
+					const pairs = objs.map((o) => [out.series.find((s) => s.nodeId === n.id && s.key === `object_demand@${o.id}`)!.values, out.series.find((s) => s.nodeId === n.id && s.key === `object_supplied@${o.id}`)!.values] as const);
+					if (pairs.some(([d, g]) => d.some((v, t) => g[t]! > 1e-6 && g[t]! < v - 1e-6))) objected.shared++;
+					if (pairs.some(([d, g]) => d.some((v, t) => v > 1e-6 && g[t] === 0))) objected.cutOff++;
+					if (r.plan.columns.filter((c) => /^supply_level_\d+_asks$/.test(c.key)).length > 2) objected.levels++;
+					if (r.plan.columns.some((c) => /^object_\d+_schedule$/.test(c.key))) objected.scheduled++;
+					if (r.plan.columns.some((c) => c.key === 'basic_needs')) objected.floored++;
+					if (objs.some((o, k) => o.destination !== 'external' && o.returnPct > 0 && pairs[k]![1].some((v) => v > 0))) objected.returned++;
+				}
 				const gw = out.series.some((s) => s.nodeId === n.id && s.key === 'groundwater_used');
 				expect(r.plan.columns.some((c) => c.key === 'groundwater_used'), `${where} ${n.id}`).toBe(gw);
 				if (some('groundwater_used') || some('groundwater_to_dam')) {
@@ -300,6 +317,10 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		const offs = Object.entries(offtaken).map(([k, v]) => `${k} ${v}`).join(', ');
 		console.info(`audit: farms with river off-take water: ${offs}`);
 		for (const v of Object.values(offtaken)) expect(v, offs).toBeGreaterThan(0);
+		// Nor do demand objects: shared pro rata, a later level cut off, several levels, a schedule, a floor, a return share.
+		const objd = Object.entries(objected).map(([k, v]) => `${k} ${v}`).join(', ');
+		console.info(`audit: farms with demand objects: ${objd}`);
+		for (const v of Object.values(objected)) expect(v, objd).toBeGreaterThan(0);
 		console.info(`audit: farms audited ${audited} (${plain} plain), refused ${refused}; river pumps that took water: ${reached}`);
 	});
 
@@ -420,7 +441,11 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		depletion_deficit: 'a formula column on a farm with boreholes',
 		depletion_store: 'a formula column on a farm with boreholes',
 		river_abstraction: 'a formula column on a farm with a supply rule that pumps from the river',
-		allocation_demand_factor: 'read into the demand factor input'
+		allocation_demand_factor: 'read into the demand factor input',
+		'object_demand@': 'a formula column on a farm with demand objects',
+		'object_supplied@': 'a formula column on a farm with demand objects',
+		// The basic-needs floor (engine 1.44.0) is written only on a unit with a floored demand object.
+		basic_needs: 'a formula column on a farm with a demand object that has a basic-needs floor'
 	};
 	// Diagnostics beside the balance, or already inside an input column (runoff I, transfer J).
 	const BESIDE: Record<string, string> = {
@@ -444,10 +469,6 @@ describe('farmAuditPlan + evaluateAudit', () => {
 	const WITH_REFUSED: Record<string, string> = {
 		passed_for_senior: 'senior_requirement',
 		senior_reach_loss: 'senior_requirement',
-		'object_demand@': 'demand objects',
-		'object_supplied@': 'demand objects',
-		// The basic-needs floor (engine 1.44.0) is written only on a unit with a demand object.
-		basic_needs: 'demand objects',
 		// River abstractions (engine 1.65.0) refuse the farm by the model itself.
 		'river_take@': 'river abstractions beside the dam',
 		'river_pool@': 'river abstractions beside the dam',
@@ -928,6 +949,148 @@ describe('farmAuditPlan: river off-takes', () => {
 		const legacy = auditRun(input, out, 'low');
 		legacy.farm = new Map([...legacy.farm].filter(([k]) => k !== 'offtake_used'));
 		expect(farmAuditPlan(legacy, 'low')).toEqual({ unsupported: ['no offtake_used column (a run saved by an older engine)'] });
+	});
+});
+
+// Demand objects (docs/model.md §2.7f): each object's demand, D with them, G shared by supply level, T by each part's return share.
+describe('farmAuditPlan: demand objects', () => {
+	const object = (over: Partial<DemandObject> & Pick<DemandObject, 'id' | 'name'>): DemandObject =>
+		({ nodeId: 'low', category: 'industrial', sizing: 'monthly', monthlyM3Day: Array(12).fill(300), count: null, litresPerUnitDay: null, lossPct: 0, monthlyFactor: null, returnPct: 0, priority: 'shared', destination: 'internal', enabled: true, ...over }) as DemandObject;
+	/**
+	 * The hand-built pair with five objects on the lower farm, four supply levels: a town first (per person, its
+	 * basic-needs floor above its demand in the months the unit's demand factor is 0.8, 60 % returning), a works
+	 * after it (rank 2, off at weekends), a feedlot and a second kraal sharing with the crops, and a plant piped out
+	 * of the catchment last (its return share ignored). The dam is small and takes little of the river, so it runs short.
+	 */
+	const withObjects = (over: (low: NetworkNode, input: ModelInput) => void = () => {}) => {
+		const input = handBuilt();
+		Object.assign(input.model.nodes[1]!, { damCapacityM3: 20_000, pctUpstreamToDam: 0.05, pctRunoffToDam: 0.1, divertCapacityM3Day: 150 });
+		input.model.demandObjects = [
+			object({ id: 'a-town', name: 'Town', category: 'municipal', sizing: 'perUnit', monthlyM3Day: null, count: 4000, litresPerUnitDay: 30, lossPct: 0.1, monthlyFactor: [1, 1, 1.3, 1.3, 1, 1, 1, 1, 1, 1, 1, 1], returnPct: 0.6, priority: 'first', rank: 1 }),
+			object({ id: 'b-works', name: 'Works', priority: 'first', rank: 2, monthlyM3Day: Array(12).fill(250), returnPct: 0.2, schedule: [{ label: 'Weekends', span: 'always', from: null, to: null, easterFrom: null, easterTo: null, weekdays: [6, 7], factor: 0 }] }),
+			object({ id: 'c-feedlot', name: 'Feedlot', category: 'livestock', monthlyM3Day: [200, 200, 260, 260, 260, 200, 150, 150, 150, 150, 200, 200], returnPct: 0.1 }),
+			object({ id: 'd-kraal', name: 'Kraal', category: 'livestock', monthlyM3Day: Array(12).fill(90) }),
+			object({ id: 'e-plant', name: 'Plant', priority: 'last', destination: 'external', returnPct: 0.5, monthlyM3Day: Array(12).fill(400) }),
+			object({ id: 'f-off', name: 'Not modelled', enabled: false })
+		];
+		over(input.model.nodes[1]!, input);
+		return input;
+	};
+	const planOf = (input: ModelInput, out: ModelOutput, id: string) => {
+		const r = farmAuditPlan(auditRun(input, out, id), id);
+		if (!('plan' in r)) throw new Error(`unsupported: ${r.unsupported.join(', ')}`);
+		return r.plan;
+	};
+	const of = (out: ModelOutput, id: string, key: string) => out.series.find((s) => s.nodeId === id && s.key === key)!.values as ArrayLike<number>;
+	const some = (xs: ArrayLike<number>, f: (v: number, t: number) => boolean) => Array.from(xs).some(f);
+
+	it('reproduces each object’s demand, the supply shared by level and each part’s own return share', () => {
+		const input = withObjects();
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		expect(disagreement(input, out, 'up')).toBeNull();
+		const plan = planOf(input, out, 'low');
+		// Compared with the model: each enabled object's demand and supply, and the unit's basic-needs floor.
+		for (const id of ['a-town', 'b-works', 'c-feedlot', 'd-kraal', 'e-plant']) for (const what of ['demand', 'supplied']) expect(plan.columns.some((c) => c.key === `object_${what}@${id}` && isFormula(c) && !!c.model), `${what} ${id}`).toBe(true);
+		expect(plan.columns.some((c) => c.key.endsWith('@f-off'))).toBe(false);
+		expect(plan.columns.some((c) => c.key === 'basic_needs' && !!c.model)).toBe(true);
+		// The cases the formulas must take: the floor holding the town's demand above its factor's cut, the schedule
+		// switching the works off, a level shared pro rata (both kraals short by the same share on a day), a later
+		// level cut off while an earlier one is supplied, and a day everything is met.
+		const d = (id: string) => of(out, 'low', `object_demand@${id}`);
+		const g = (id: string) => of(out, 'low', `object_supplied@${id}`);
+		const floor = plan.params.find((p) => p.id === 'object_1_floor')!.value;
+		expect(floor).toBeCloseTo((4000 * 25) / 1000 / 0.9, 9);
+		expect(some(d('a-town'), (v) => v === floor)).toBe(true);
+		expect(some(d('a-town'), (v) => v > floor)).toBe(true);
+		expect(some(d('b-works'), (v) => v === 0)).toBe(true);
+		expect(some(d('b-works'), (v) => v === 250)).toBe(true);
+		expect(some(g('c-feedlot'), (v, t) => v > 1e-6 && v < d('c-feedlot')[t]! - 1e-6 && Math.abs(v / d('c-feedlot')[t]! - g('d-kraal')[t]! / d('d-kraal')[t]!) < 1e-12)).toBe(true);
+		expect(some(g('e-plant'), (v, t) => v === 0 && g('a-town')[t]! > 0)).toBe(true);
+		expect(some(g('e-plant'), (v, t) => v === d('e-plant')[t] && v > 0)).toBe(true);
+		// The crops' part is a working column: G less what the objects got.
+		const crops = evaluateAudit(plan).values.get('crops_supplied')!;
+		const G = of(out, 'low', 'supplied');
+		for (let t = 0; t < out.days; t++) {
+			const objects = ['a-town', 'b-works', 'c-feedlot', 'd-kraal', 'e-plant'].reduce((a, id) => a + g(id)[t]!, 0);
+			expect(Math.abs(crops[t]! + objects - G[t]!)).toBeLessThan(tol(G[t]!));
+		}
+		// The external plant returns nothing, whatever its return share says.
+		expect(plan.params.find((p) => p.id === 'object_5_return')!.value).toBe(0);
+		expect(plan.params.find((p) => p.id === 'object_1_return')!.value).toBe(0.6);
+	});
+
+	it('reproduces objects beside a river pump, a release rule, boreholes and off-take water, under a category’s own factor and before an abstraction date', () => {
+		const offtake = { id: 'o1', fromNodeId: 'up', toNodeId: 'low', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], maxRateM3s: 0.002, dailyCapM3: null, minStoragePct: 0, enabled: true, priority: 0, source: 'river', handsOffM3Day: null, handsOffEwr: false, lossPct: 0.2, lossReturnPct: 0.5, sizing: 'capacity', topUpDam: true } as Transfer;
+		const cases: [string, (low: NetworkNode, input: ModelInput) => void][] = [
+			['river first', (low) => Object.assign(low, { supplyRule: 'riverFirst', pumpCapacityM3Day: 300 })],
+			['trigger beside a fixed release', (low) => Object.assign(low, { supplyRule: 'trigger', supplyTriggerPct: 0.5, supplyStopPct: 0.8, damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(20) })],
+			['run of river', (low) => Object.assign(low, { supplyRule: 'runOfRiver', damCapacityM3: 0, pumpCapacityM3Day: 800 })],
+			['boreholes', (low) => Object.assign(low, { boreholeCapacityM3Day: 200, boreholeRule: 'supplemental', streamDepletionFrac: 0.25, streamDepletionLagDays: 10 })],
+			['off-take water', (_low, input) => void (input.model.transfers = [offtake])],
+			['a category’s own factor', (low) => Object.assign(low, { partDemandFactor: { municipal: [0.5, 0.5, 0.5, 1, 1, 1, 1, 1, 1, 0.9, 0.9, 0.9], livestock: Array(12).fill(1.5) } })],
+			['an abstraction date', (low) => Object.assign(low, { abstractionFrom: '2020-06-15' })],
+			['a demand factor from a date', (_low, input) => void (input.settings.demandFactorFrom = '2020-03-01')]
+		];
+		for (const [name, over] of cases) {
+			const input = withObjects(over);
+			const out = runModel(input);
+			expect(disagreement(input, out, 'low'), name).toBeNull();
+			expect(some(of(out, 'low', 'object_supplied@c-feedlot'), (v) => v > 0), name).toBe(true);
+		}
+		// Before the abstraction date an object asks nothing; after it, its month's amount.
+		const dated = withObjects((low) => Object.assign(low, { abstractionFrom: '2020-06-15' }));
+		const datedOut = runModel(dated);
+		const amount = planOf(dated, datedOut, 'low').columns.find((c) => c.key === 'object_4_amount')!.values!;
+		expect(amount[0]).toBe(0);
+		expect(amount[datedOut.days - 1]).toBe(90);
+	});
+
+	it('writes the object columns in Excel as documented', () => {
+		const input = withObjects();
+		const out = runModel(input);
+		const plan = planOf(input, out, 'low');
+		const text = (key: string) => auditFormula(plan.columns.find((c) => c.key === key)!.expr!, (col, before) => `${col}${before ? '[t-1]' : ''}`, (id) => `$${id}`);
+		// A floored object: never below MIN(floor, its demand without the factor) while the factor is below 1.
+		expect(text('object_demand@a-town')).toBe('IF(object_1_factor<1,MAX(object_1_amount*object_1_factor,MIN($object_1_floor,object_1_amount)),object_1_amount*object_1_factor)');
+		expect(text('object_demand@b-works')).toBe('object_2_amount*object_2_factor*object_2_schedule');
+		expect(text('object_demand@d-kraal')).toBe('object_4_amount*object_4_factor');
+		expect(text('basic_needs')).toBe('MIN($object_1_floor,object_demand@a-town)');
+		expect(text('crop_demand')).toBe('crop_requirement/$efficiency');
+		expect(text('demand')).toBe('crop_demand+(object_demand@a-town+object_demand@b-works+object_demand@c-feedlot+object_demand@d-kraal+object_demand@e-plant)');
+		// Four levels: the town, the works, the crops with the feedlot and the kraal, the plant.
+		expect(plan.columns.filter((c) => /^supply_level_\d+_asks$/.test(c.key)).map((c) => c.key)).toEqual(['supply_level_1_asks', 'supply_level_2_asks', 'supply_level_3_asks', 'supply_level_4_asks']);
+		expect(text('supply_level_1_asks')).toBe('object_demand@a-town');
+		expect(text('supply_level_3_asks')).toBe('crop_demand+object_demand@c-feedlot+object_demand@d-kraal');
+		expect(text('supply_level_1_left')).toBe('MAX(supplied,0)');
+		expect(text('supply_level_3_left')).toBe('IF(supply_level_2_left<supply_level_2_asks,0,supply_level_2_left-supply_level_2_asks)');
+		expect(text('object_supplied@c-feedlot')).toBe('IF(supplied<demand,IF(supply_level_3_left<supply_level_3_asks,object_demand@c-feedlot*(supply_level_3_left/supply_level_3_asks),object_demand@c-feedlot),object_demand@c-feedlot)');
+		expect(text('crops_supplied')).toBe('IF(supplied<demand,IF(supply_level_3_left<supply_level_3_asks,crop_demand*(supply_level_3_left/supply_level_3_asks),crop_demand),crop_demand)');
+		expect(text('return_flow')).toBe('$return*crops_supplied+$object_1_return*object_supplied@a-town+$object_2_return*object_supplied@b-works+$object_3_return*object_supplied@c-feedlot+$object_4_return*object_supplied@d-kraal+$object_5_return*object_supplied@e-plant');
+		// A farm without objects keeps the plain columns.
+		const up = planOf(input, out, 'up');
+		expect(up.columns.some((c) => c.key === 'crop_demand' || c.key === 'crops_supplied')).toBe(false);
+		expect(auditFormula(up.columns.find((c) => c.key === 'return_flow')!.expr!, (col) => col, (id) => `$${id}`)).toBe('$return*supplied');
+	});
+
+	it('refuses by name what the object formulas cannot express: a full allocation’s factor, a river abstraction beside the dam, a run without an object’s columns', () => {
+		const input = withObjects();
+		const out = runModel(input);
+		// A full allocation scales an object's demand before its factor and floor: its factor column on the run refuses the farm.
+		const allocated = auditRun(input, out, 'low');
+		allocated.farm = new Map([...allocated.farm, ['allocation_demand_factor', new Float64Array(out.days).fill(0.9)]]);
+		expect(farmAuditPlan(allocated, 'low')).toEqual({ unsupported: [AUDIT_OBJECTS_FULL_ALLOCATION] });
+		// An object on a river abstraction of its own: still refused, by its own name.
+		const river = withObjects((_low, inp) => Object.assign(inp.model.demandObjects![2]!, { waterSource: 'river', riverPumpM3Day: 100 }));
+		expect(farmAuditPlan(auditRun(river, runModel(river), 'low'), 'low')).toEqual({ unsupported: ['river abstractions beside the dam'] });
+		const legacy = auditRun(input, out, 'low');
+		legacy.farm = new Map([...legacy.farm].filter(([k]) => k !== 'object_supplied@d-kraal' && k !== 'basic_needs'));
+		expect(farmAuditPlan(legacy, 'low')).toEqual({ unsupported: ['no object_supplied@d-kraal column (a run saved by an older engine)', 'no basic_needs column (a run saved by an older engine)'] });
+		// A stored object column the run's model has no enabled object for.
+		const gone = structuredClone(input);
+		gone.model.demandObjects = gone.model.demandObjects!.filter((o) => o.id !== 'e-plant');
+		const r = farmAuditPlan(auditRun(gone, out, 'low'), 'low');
+		expect('unsupported' in r && r.unsupported).toEqual(['an object_demand@e-plant column without that demand object in the run’s model', 'an object_supplied@e-plant column without that demand object in the run’s model']);
 	});
 });
 

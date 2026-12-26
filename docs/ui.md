@@ -7608,8 +7608,14 @@ and seep back below it are input columns (those volumes are settled between
 the units), and formula columns show what the unit does with the water that
 arrives: what meets its demand first, what tops up its dam, what flows on and
 the demand left for its own sources; the outflow is less what the off-takes
-took, plus the seepage back. A unit
-whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects, river abstractions beside the dam, priority users below, an allocation cap, a
+took, plus the seepage back. So are demand objects (2026-12-26): each
+object's month's demand, demand factor and schedule are input columns, and
+formula columns show its demand (with its basic-needs floor), the unit's
+demand with the objects in it, the supply shared level by level between the
+crops and the objects (two working columns per supply level: what it asks and
+what is left for it), what each object was supplied, and the return flow from
+each part's own return share. A unit
+whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects under a full allocation's demand factor, river abstractions beside the dam, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
 failed: The audit workbook can't recompute *unit* yet: …" naming each, never a
