@@ -272,7 +272,11 @@ def compare_summary(py: dict, eng: dict | None) -> tuple[dict, list[str]]:
 
 # Networks a wider sample found the two sides apart on, kept as named cases
 # (`regress-<kind>-<seed>`) so every run of the guard reaches them whatever
-# seeds its sweep takes: (kind, seed, what it pinned). One case each in the
+# seeds its sweep takes: (kind, seed, what it pinned). Each one's input is the
+# file regressions/<kind>-<seed>.json, the network as its seed drew it when it
+# was found: a later generator feature moves what a seed draws (the fitted
+# rain-source periods of 2026-12-26 took dense 3021's 179 volume days to 171),
+# and the case must keep the shape it pinned. One case each in the
 # agreement sweep (about a second); the mutation self-test leaves them out.
 REGRESSIONS: list[tuple[str, int, str]] = [
     # The summary's limitBound read 32 volume days for 179 (docs/model.md §2.12a, followups.md
@@ -298,8 +302,14 @@ def regression_inputs(probe_filter: list[str] | None = None) -> list[tuple[str, 
         name = regression_name(kind, k)
         if probe_filter is not None and not any(f in name for f in probe_filter):
             continue
-        out.append((name, generate.random_input(k, dense=kind == "dense")))
+        out.append((name, json.loads(regression_file(kind, k).read_text())))
     return out
+
+
+def regression_file(kind: str, k: int) -> Path:
+    """Where a named regression network's input is kept (synthetic, like
+    every generated network)."""
+    return Path(__file__).resolve().parent / "regressions" / f"{kind}-{k}.json"
 
 
 def is_mutant_case(name: str, seed: int, n_random: int, n_dense: int) -> bool:

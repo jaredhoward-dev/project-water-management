@@ -62,7 +62,10 @@ job (`--probes ''` keeps no probe).
 sweep (seeds 1–200 of each kind) is kept as a named case in `diff.py`'s
 `REGRESSIONS` (`regress-<kind>-<seed>`, e.g. `regress-dense-3021`), so the
 agreement test reaches it on every run without widening the sweep: one case
-each, about a second, in shard 1 only. The mutation self-test leaves them
+each, about a second, in shard 1 only. Its input is kept as a file
+(`regressions/<kind>-<seed>.json`, the network the seed drew when it was
+found, synthetic like every generated one), since a new generator feature
+moves what a seed draws: write it with the entry. The mutation self-test leaves them
 out (a rule gets its own probe and mutant instead), so they add nothing to
 the mutants' time. `--probes` filters them by name like the probes.
 
@@ -654,8 +657,9 @@ of a seed is unchanged), with probes and mutants:
 - **Rain-source periods with fixed factors** (§2.4e, engine ≥ 0.30.0;
   `generate.py` `add_rain_source_periods`, a quarter of the random networks
   with a catchment gauge and 60 % of the dense ones, less those with the
-  catchment's station, a station that is the catchment gauge, a gauge MAP
-  or a reference gauge: 22 and 28 of seeds 1–100; `model.py`
+  catchment's station or a station that is the catchment gauge: 26 and 44
+  of seeds 1–100, some of their periods fitted and some beside a gauge MAP
+  or a reference gauge, as the two entries below say; `model.py`
   `rain_source_periods`, `rain_source_unsupported` and `prepare_rain`):
   over each period (inclusive) a day's catchment rain is
   `rain_catchment_alt_mm` × the period's factor for the day's calendar
@@ -688,8 +692,10 @@ of a seed is unchanged), with probes and mutants:
   series from the fallback; a rule 1 unit whose third link reads the
   period's series) and `rain-source-reference` (the bias correction off,
   so the fallback is at no gauge's level); 6 mutants. The random networks
-  still draw no period beside either (`add_rain_source_periods`): only
-  the probes reach this.
+  draw periods beside both since 2026-12-26 (`add_rain_source_periods` no
+  longer leaves out a network with a gauge MAP or a reference gauge):
+  beside a gauge MAP in 2 random and 12 dense networks of seeds 1–100,
+  beside a reference gauge in 4 and 8.
 
 - **Rain-source periods with fitted factors** (§2.4e `'fit'`; 2026-12-26;
   `model.py` `fit_rain_source_factors`, `rain_source_fit_reference_ok`):
@@ -705,8 +711,39 @@ of a seed is unchanged), with probes and mutants:
   falls through to the CHIRPS fallback. Probes `rain-source-fit`,
   `rain-source-fit-reanalysis` and `rain-source-fit-thin`; 11 mutants;
   coverage counts `rain_source_fitted_months` and
-  `rain_source_unfitted_months`. The random networks draw no fitted
-  period.
+  `rain_source_unfitted_months`. The random networks draw fitted periods
+  since 2026-12-26 (`generate.py` `fit_period`, from a stream of its own:
+  30 % of the periods, 45 % in the dense networks; 16 of 39 periods in the
+  random seeds 1–100 and 29 of 63 in the dense): `'fit'` with a
+  `fitReference` and no provenance, the reference the catchment's CHIRPS
+  or a `rain_reanalysis_mm` drawn for it (in 8 and 13 networks), its era
+  one to four water years on the record or, now and then, off it (no
+  factor in any month), and half of them stretched to 2–4 years so a
+  month's own ratio can reach its 90 shared days. The generator draws
+  nothing of the list below (`test_rain_source_cases_drawn`).
+
+  **This moved some seeds' networks** (2026-12-26): a network that gained
+  a period beside a gauge MAP or a reference gauge, or whose period became
+  a fitted one, is a different input from the one its seed made before:
+  28 of the random seeds 1–200 (22, 36, 38, 39, 44, 46, 62, 67, 71, 72,
+  76, 84, 86, 90, 92, 95, 97 and eleven past 100) and 65 of the dense
+  (2, 7, 8, 9 among the mutants' first twelve; none of the random first
+  twelve). Every other seed's network is byte for byte the one it was:
+  the fitted periods draw from their own stream, so the first stream's
+  draws don't move.
+  Both named regression seeds moved (dense 3021 gained a fitted period
+  over its whole record, and its farm's 179 volume days became 171; dense
+  144's second period became a fitted one), so the named regressions now
+  run kept inputs (§ Running it), the networks as they were found.
+  The fitted periods also reach a point § Findings lists as not pinned
+  by any case: on random seeds 95 and 196 and dense seeds 9, 78, 95 and
+  196 the run's window turns on whether the alternative series' days in a
+  month without a factor hold it. The engine agrees with `model.py` on
+  all six (they don't: dense 9 is refused by both for want of
+  evaporation inside the window, the others end 12 to 42 days earlier
+  or start 17 days later than they would). One mutant, caught by dense
+  seed 9 alone among the mutants' cases: it wants a probe of its own. No
+  generated network reaches the ratio of 0.
 
   **Still refused, by name** (`rain_source_unsupported`): a named
   reanalysis fallback, the quantile map, a gauge that reports to CHIRPS

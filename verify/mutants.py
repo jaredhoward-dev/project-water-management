@@ -605,4 +605,6 @@ MUTANTS = [
     ("rain-source fit: the reference is CHIRPS whatever series fitReference names", 'Series(series.get(p_["fitReference"]["series"])), base_left_out', "h, base_left_out"),
     ("rain-source fit: a month without a factor runs the series unscaled", "            if v is not None and v >= 0 and fm[cal_month(o)] is not None:\n                return v * fm[cal_month(o)], 1", "            if v is not None and v >= 0:\n                return v * (fm[cal_month(o)] or 1.0), 1"),
     ("rain-source fit: the pooled ratio needs no minimum sample", "pooled = sum(num) / pd_ if pn >= FIT_MIN_DAYS and pd_ >= FIT_MIN_MM else None\n    return [None] + [num[m]", "pooled = sum(num) / pd_ if pn > 0 and pd_ > 0 else None\n    return [None] + [num[m]"),
+    # Reached by the random networks' fitted periods (2026-12-26; dense seeds 9, 78, 95 and 196, random 95 and 196), no probe yet.
+    ("rain-source fit: the alternative series' days in a month without a factor hold the run window", "    inside = [o for o in inside if o not in period_of or period_of[o][cal_month(o)] is not None]\n", ""),
 ]
