@@ -273,7 +273,7 @@ class LiveCds:
         if isinstance(results, KeyError):
             raise CdsError(f"request {request_id} has no results (404)")
         # get_results may have taken its whole timeout: the time left is looked at again before the download
-        # starts. The client would refuse it too (a plain RetryLater); this says it was only the time.
+        # starts. The client would refuse it too (polite.NotAsked, which a run doesn't end cleanly on); this says it was only the time.
         timeout = getattr(self.http, "timeout", None)
         if self.budget is not None and isinstance(timeout, (int, float)) and not self.budget.fits(timeout):
             raise OutOfTime(f"{results.location} was not asked: under {polite.least_reserve(timeout):.0f} s of this invocation is left, and a request can hang for {timeout:.0f} s")

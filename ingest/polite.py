@@ -384,11 +384,13 @@ class BoundedHTTPSHandler(urllib.request.HTTPSHandler):
         return super().do_open(_BOUNDED.get(http_class, http_class), req, **http_conn_args)
 
 
-def bounded_opener(*handlers) -> Callable:
+def bounded_opener(*handlers, context: ssl.SSLContext | None = None) -> Callable:
     """urllib.request.urlopen's shape, with every response under the
     attempt's deadline (`within`). `handlers`: more urllib handlers (the
-    tests pass a ProxyHandler({}) to stay off the environment's proxy)."""
-    return urllib.request.build_opener(BoundedHTTPHandler, BoundedHTTPSHandler, *handlers).open
+    tests pass a ProxyHandler({}) to stay off the environment's proxy);
+    `context`: the TLS context for https (None: urllib's default, which
+    verifies; the tests pass one that trusts their throwaway certificate)."""
+    return urllib.request.build_opener(BoundedHTTPHandler, BoundedHTTPSHandler(context=context), *handlers).open
 
 
 #: The client's default opener: urllib.request.urlopen, bounded.

@@ -594,6 +594,96 @@ class FixturesRun(unittest.TestCase):
         self.assertEqual(caught.exception.status, 404)
 
 
+class ErrorNamesLeavingTheLambda(unittest.TestCase):
+    """Step Functions matches the Lambda's errorType, the exception's class
+    name, never a base class (infra/ingest_backfill.tf): a RetryLater
+    subclass without a rule of its own leaves the handler as a plain
+    RetryLater, whichever product raised it."""
+
+    def test_a_backfill_month_the_floor_refuses_leaves_as_a_plain_retry_later(self):
+        # Through the handler's own backfill path (CHC's slot taken and given back): the month ends on the client's
+        # refusal, as when the time runs down between run_backfill's own look at it and the request.
+        s3 = FakeS3()
+        asked = []
+
+        class Context:
+            def get_remaining_time_in_millis(self):
+                return 140_000
+
+        def opener(req, timeout=None):
+            asked.append(req.full_url)
+            raise AssertionError("nothing may be asked")
+
+        refused = polite.NotAsked("https://chc/f was not asked: under 150 s of this invocation is left")
+        with unittest.mock.patch.dict(os.environ, {"MIRROR_URL": "s3://mirror", "FEED_SOURCE": "fixtures"}), unittest.mock.patch.object(chirps_final, "run_backfill", side_effect=refused):
+            with self.assertRaises(polite.RetryLater) as caught:
+                lambda_handler.handler({"product": "rnl", "mode": "backfill", "month": "2024-01"}, Context(), s3_client=s3, opener=opener)
+        self.assertIs(type(caught.exception), polite.RetryLater)  # the name the state machine's rule matches
+        self.assertEqual(str(caught.exception), str(refused))
+        self.assertIs(caught.exception.__cause__, refused)
+        self.assertEqual(asked, [])
+
+    def test_the_clients_own_refusal_inside_a_backfill_month(self):
+        # Not mocked: a client at its floor, reached through chirps_final._download as run_backfill reaches it.
+        class Context:
+            def get_remaining_time_in_millis(self):
+                return 140_000
+
+        c = polite.PoliteClient(min_interval=0.0, budget=polite.Budget(Context(), 150.0), opener=lambda req, timeout=None: self.fail("asked"))
+
+        def run_backfill(mirror, product, month, run):
+            return chirps_final._download(c, "https://chc/f.nc", None, lambda r: None, lambda path, r: {})
+
+        with unittest.mock.patch.dict(os.environ, {"MIRROR_URL": "s3://mirror", "FEED_SOURCE": "fixtures"}), unittest.mock.patch.object(chirps_final, "run_backfill", run_backfill):
+            with self.assertRaises(polite.RetryLater) as caught:
+                lambda_handler.handler({"product": "rnl", "mode": "backfill", "month": "2024-01"}, Context(), s3_client=FakeS3())
+        self.assertIs(type(caught.exception), polite.RetryLater)
+        self.assertIsInstance(caught.exception.__cause__, polite.NotAsked)
+        self.assertRegex(str(caught.exception), "was not asked: under 150 s")
+
+    def test_every_dispatch_keeps_to_the_matched_names(self):
+        import cdsjob
+
+        class Later(polite.RetryLater):
+            """A subclass some later change adds."""
+
+        for raised, leaves in (
+            (polite.NotAsked("n"), polite.RetryLater),
+            (cdsjob.OutOfTime("o"), polite.RetryLater),
+            (Later("l"), polite.RetryLater),
+            (polite.RetryLater("r"), polite.RetryLater),
+            (polite.TruncatedDownload("t"), polite.TruncatedDownload),  # its own rule in the state machine
+            (lease.HostBusy("h"), lease.HostBusy),  # not a RetryLater: untouched
+            (polite.StopRun("https://x/f"), polite.StopRun),
+        ):
+            with self.subTest(raised=type(raised).__name__), unittest.mock.patch.object(lambda_handler, "_run", side_effect=raised):
+                with self.assertRaises(Exception) as caught:
+                    lambda_handler.handler({"product": "anything"})
+                self.assertIs(type(caught.exception), leaves)
+                self.assertEqual(str(caught.exception), str(raised))
+                if type(raised) is not leaves:
+                    self.assertIs(caught.exception.__cause__, raised)
+                else:
+                    self.assertIs(caught.exception, raised)
+
+    def test_the_names_kept_are_the_ones_the_state_machine_retries(self):
+        import inspect
+
+        import backfill_plan
+
+        kept = {c.__name__ for c in lambda_handler.NAMED_RETRIES}
+        self.assertEqual(kept, {"RetryLater", "TruncatedDownload"})
+        self.assertLessEqual(kept, set(backfill_plan.INGEST_RETRIES))
+        tf = (Path(lambda_handler.__file__).resolve().parents[1] / "infra" / "ingest_backfill.tf").read_text()
+        for name in kept:
+            self.assertIn(f'ErrorEquals     = ["{name}"]', tf)
+        self.assertNotIn("NotAsked", tf)  # were it given a rule of its own, NAMED_RETRIES is where it would be kept
+        # handler is the one way in (ingest/Dockerfile's CMD), and everything it runs is inside the try.
+        src = inspect.getsource(lambda_handler.handler)
+        self.assertIn("return _run(event, context, s3_client, opener, metrics, clock, sleep, today)", src)
+        self.assertIn('CMD ["lambda_handler.handler"]', (Path(lambda_handler.__file__).parent / "Dockerfile").read_text())
+
+
 class DailyRunWaits(unittest.TestCase):
     """A daily rnl/sat run that finds CHC's slot held waits for it, reserving the next turn (lease.hold_host_waiting)."""
 
