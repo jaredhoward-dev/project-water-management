@@ -902,6 +902,25 @@ describe('farmAuditPlan: river off-takes', () => {
 		// One rule that tops up the dam and one that doesn't: the share into the dam needs each rule's volume.
 		const mixed = withOfftakes([offtake(), offtake({ id: 'o2', topUpDam: false })]);
 		expect(farmAuditPlan(auditRun(mixed, runModel(mixed), 'low'), 'low')).toEqual({ unsupported: [AUDIT_MIXED_TOP_UP] });
+		// Nor does a rule the run skips (planOfftakes): one from a gauge, and one whose destination drains into its
+		// source. Their top-up flag says nothing of the water that arrived, all of it from a rule that doesn't top up.
+		const skipped = withOfftakes([offtake({ topUpDam: false }), offtake({ id: 'o2', fromNodeId: 'out' }), offtake({ id: 'o3', fromNodeId: 'bottom' })], (low, inp) => {
+			inp.model.nodes.push(node({ id: 'bottom', name: 'Bottom farm', kind: 'farm', downstreamNodeId: 'out' }));
+			low.downstreamNodeId = 'bottom';
+		});
+		const skippedOut = runModel(skipped);
+		expect(skippedOut.summary.warnings.filter((w) => /river off-take .*skipped/.test(w))).toHaveLength(2);
+		expect(disagreement(skipped, skippedOut, 'low')).toBeNull();
+		expect(some(of(skippedOut, 'low', 'offtake_in'), (v) => v > 0)).toBe(true);
+		expect(some(of(skippedOut, 'low', 'offtake_to_dam'), (v) => v !== 0)).toBe(false);
+		// The other way round: the skipped rules don't top up, the one that ran does, so what the demand leaves goes into the dam.
+		const skippedPass = withOfftakes([offtake(), offtake({ id: 'o2', fromNodeId: 'out', topUpDam: false }), offtake({ id: 'o3', fromNodeId: 'bottom', topUpDam: false })], (low, inp) => {
+			inp.model.nodes.push(node({ id: 'bottom', name: 'Bottom farm', kind: 'farm', downstreamNodeId: 'out' }));
+			low.downstreamNodeId = 'bottom';
+		});
+		const skippedPassOut = runModel(skippedPass);
+		expect(disagreement(skippedPass, skippedPassOut, 'low')).toBeNull();
+		expect(some(of(skippedPassOut, 'low', 'offtake_to_dam'), (v) => v > 0)).toBe(true);
 		// A disabled rule doesn't count.
 		const off = withOfftakes([offtake(), offtake({ id: 'o2', topUpDam: false, enabled: false })]);
 		const offOut = runModel(off);
