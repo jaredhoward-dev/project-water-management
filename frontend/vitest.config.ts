@@ -1,7 +1,7 @@
-import { availableParallelism } from 'node:os';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 import { testTimeZone } from '../scripts/test-tz.mjs';
+import { workerCap } from '../scripts/worker-cap.mjs';
 
 // Separate from vite.config.ts so the SvelteKit plugin (which needs a full
 // dev-server lifecycle) isn't pulled into the Vitest runtime. The plain Svelte
@@ -10,7 +10,7 @@ import { testTimeZone } from '../scripts/test-tz.mjs';
 // `vi.mock()` instead. `#lib/…` resolves through package.json `imports`.
 
 // At most four workers, leaving a core for vitest: the engine's and the
-// backend's rule (packages/engine/vitest.config.ts, backend/vitest.config.ts).
+// backend's rule (scripts/worker-cap.mjs, which all three configs call).
 // On CI's 4-core runners that is 3, vitest's own default (cores − 1), so CI is
 // unchanged. Both projects share it: vitest refuses two projects in one
 // `sequence.groupOrder` with different `maxWorkers`. Measured 2026-12-25 on 16
@@ -27,7 +27,7 @@ import { testTimeZone } from '../scripts/test-tz.mjs';
 // times, 2.3 GB under `heavy`'s 6 GB cap.
 // `--maxWorkers=<n>` on the command line still overrides it.
 // docs/testing.md § Memory.
-const workerCap = Math.max(1, Math.min(4, availableParallelism() - 1));
+const workers = workerCap();
 
 export default defineConfig({
 	plugins: [svelte({ compilerOptions: { runes: true } })],
@@ -38,8 +38,8 @@ export default defineConfig({
 		environment: 'node',
 		// A skewed time zone for every project (CLAUDE.md rule 7; scripts/test-tz.mjs).
 		env: { TZ: testTimeZone() },
-		// The memory cap (workerCap, above), for both projects.
-		maxWorkers: workerCap,
+		// The memory cap (workers, above), for both projects.
+		maxWorkers: workers,
 		// Coverage (`pnpm test:coverage`, CI's step summary): a report, not a
 		// gate. No thresholds, on purpose: a number to hit invites tests written
 		// for the number. Read it for what no test reaches (docs/testing.md

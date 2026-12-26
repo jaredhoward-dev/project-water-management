@@ -170,7 +170,8 @@ memory cap and was OOM-killed (20 workers; it passed with 4). The backend
 `unit` project, the engine's `unit` project and fuzz shards and the
 frontend's two projects therefore cap themselves at `min(4, cores − 1)`
 workers (`backend/vitest.config.ts`, `packages/engine/vitest.config.ts`,
-`frontend/vitest.config.ts`). A run killed with exit 137 or 143 and no
+`frontend/vitest.config.ts`, all three through one function, `workerCap()` in
+`scripts/worker-cap.mjs`). A run killed with exit 137 or 143 and no
 failing test printed is a memory limit, not the code; pass `--maxWorkers=2`
 to go lower.
 
@@ -205,11 +206,37 @@ and for a public repository GitHub documents that label as 4 cores and 16 GB
 a private repository's get 2). On 4 cores the formula gives 3, and vitest's
 own default is also 3 (cores − 1), so the engine, the backend and the
 frontend run with the workers they had before the caps, and no job is
-slower. That rests on the runner label, GitHub's table and vitest's source:
-no step prints the core count or the worker count, so a run's log neither
-confirms nor contradicts it (main's run 51738553359, 2026-12-25: engine
-542 s, backend 313 s, frontend 195 s in the `test-west` job, 16 GB of
-memory for at most 3 + 3 workers at once). Were a job ever moved to a
+slower (main's run 51738553359, 2026-12-25: engine 542 s, backend 313 s,
+frontend 195 s in the `test-west` job).
+
+That paragraph rests on the runner label, GitHub's table and vitest's source.
+Since 2026-12-26 each job that runs a suite also prints what it got: the
+step **Runner cores and memory** (`node scripts/ci/runner_report.mjs`, right
+after the install in `test`, `test-west`, `db-test`, every `e2e` shard and
+every `verify` shard) writes one log line,
+
+```
+runner-report: cores=<n> nproc=<n> cpus=<n> mem_total_mib=<n> mem_free_mib=<n> vitest_worker_cap=<n> node=<version> arch=<arch> cpu="<model>"
+```
+
+and the `test` job puts the same numbers in its step summary. `cores` is
+`os.availableParallelism()`, which vitest's default and the cap both start
+from; `vitest_worker_cap` is `workerCap(cores)`, the function the configs
+call, so it is the worker count the engine, backend `unit` and frontend
+suites ran with in that job (the backend's DB project stays at one worker,
+Playwright at 2 a shard, and the cross-check takes `min(4, cores)` by its own
+rule, `verify/diff.py`). `nproc` and `cpus` are printed beside it so a
+container CPU limit would show as a difference. Find it with
+`gh run view <run> --log | grep runner-report:`.
+
+**What it showed: to be read from the first run.** The step was added
+without a CI run to read, so the 4 cores and 16 GB above are still GitHub's
+table, not a measurement. When the first run with the step has finished,
+replace this paragraph with its line (run id, date, `cores`,
+`mem_total_mib`, `vitest_worker_cap`), and say so if any job differs from
+the others or from 4 cores, 3 workers.
+
+Were a job ever moved to a
 runner with more cores, the cap would hold it to 4 workers where the default
 would give more: pass `--maxWorkers` there, or have the configs read an
 environment variable, before changing the formula.

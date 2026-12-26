@@ -1,7 +1,7 @@
-import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import { coverageSlowdown as coverageFactor } from '../../scripts/coverage-slowdown.mjs';
 import { testTimeZone } from '../../scripts/test-tz.mjs';
+import { workerCap } from '../../scripts/worker-cap.mjs';
 
 // Three projects:
 //   unit — correctness only, no wall-clock assertions (`pnpm test`).
@@ -21,7 +21,7 @@ import { testTimeZone } from '../../scripts/test-tz.mjs';
 const coverageSlowdown = coverageFactor();
 
 // At most four workers, leaving a core for vitest, for the unit project and
-// the fuzz shards alike (backend/vitest.config.ts has the same rule). On CI's
+// the fuzz shards alike (scripts/worker-cap.mjs; the backend and frontend call it too). On CI's
 // 4-core runners that is 3, vitest's own default, so CI is unchanged. On a
 // many-core laptop the default (a worker a core) ran the unit project past
 // `heavy`'s 6 GB memory cap: measured 2026-12-25 on 16 cores (Node 24.15,
@@ -31,7 +31,7 @@ const coverageSlowdown = coverageFactor();
 // frontend and backend ran side by side), and at 3.7 GB once the frontend
 // took the same cap (frontend/vitest.config.ts). `--maxWorkers=<n>` on the
 // command line still overrides it. docs/testing.md § Memory.
-const workerCap = Math.max(1, Math.min(4, availableParallelism() - 1));
+const workers = workerCap();
 
 export default defineConfig({
 	test: {
@@ -64,8 +64,8 @@ export default defineConfig({
 					testTimeout: 120_000 * coverageSlowdown,
 					// Hooks keep vitest's 10 s, scaled the same way.
 					hookTimeout: 10_000 * coverageSlowdown,
-					// The memory cap (workerCap, above).
-					maxWorkers: workerCap
+					// The memory cap (workers, above).
+					maxWorkers: workers
 				}
 			},
 			{
@@ -88,7 +88,7 @@ export default defineConfig({
 					// 4-core CI runner, under coverage's instrumentation, shared the CPU and
 					// each ran past its hang guard (the Coverage workflow on #587;
 					// reproduced with `taskset -c 0-1`, 180–195 s a shard against ~12 s alone).
-					maxWorkers: workerCap,
+					maxWorkers: workers,
 					// Each shard sets its own timeout (shardTimeoutMs, times
 					// COVERAGE_SLOWDOWN); this is the rest's.
 					testTimeout: 120_000 * coverageSlowdown
