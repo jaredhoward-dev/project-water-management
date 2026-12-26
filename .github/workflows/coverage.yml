@@ -48,6 +48,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # What this runner gave the job (cores, memory, the vitest worker cap):
+      # the `runner-report:` log line ci.yml's test jobs print
+      # (docs/testing.md § Memory).
+      - name: Runner cores and memory
+        run: node scripts/ci/runner_report.mjs
+
       # The frontend's tsconfig extends the generated .svelte-kit one.
       - name: Sync SvelteKit
         run: pnpm -C frontend exec svelte-kit sync
@@ -92,6 +98,12 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # What this runner gave the job (cores, memory, the vitest worker cap):
+      # the `runner-report:` log line ci.yml's test jobs print
+      # (docs/testing.md § Memory).
+      - name: Runner cores and memory
+        run: node scripts/ci/runner_report.mjs
 
       # The report render tests fail, never skip, under CI without Chromium
       # and MinIO (docs/testing.md § Tests that need a service or a browser):

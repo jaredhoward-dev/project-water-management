@@ -104,20 +104,42 @@ test('run as CI runs it, it prints the line first and exits 0', () => {
 	assert.match(out.split('\n')[0], /^runner-report: cores=\d+ /);
 });
 
-test('each job that runs a suite prints the line, and one writes the summary', () => {
-	const ci = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+/** Each job's text in a workflow file, by job id. @param {string} file */
+function workflowJobs(file) {
+	const text = readFileSync(join(ROOT, '.github', 'workflows', file), 'utf8');
 	/** @type {Record<string, string>} */
 	const jobs = {};
 	let name = '';
-	for (const line of ci.slice(ci.indexOf('\njobs:')).split('\n')) {
+	for (const line of text.slice(text.indexOf('\njobs:')).split('\n')) {
 		const m = /^ {2}([a-z0-9-]+):\s*$/.exec(line);
 		if (m) name = m[1];
 		else if (name) jobs[name] = (jobs[name] ?? '') + line + '\n';
 	}
-	const calls = (/** @type {string} */ job) => [...(jobs[job] ?? '').matchAll(/run: node scripts\/ci\/runner_report\.mjs( --summary)?\n/g)];
+	return jobs;
+}
+/** The job's steps that run the report. @param {Record<string, string>} jobs @param {string} job */
+const reportCalls = (jobs, job) => [...(jobs[job] ?? '').matchAll(/run: node scripts\/ci\/runner_report\.mjs( --summary)?\n/g)];
+
+test('each job that runs a suite prints the line, and one writes the summary', () => {
+	const jobs = workflowJobs('ci.yml');
 	for (const job of ['test', 'test-west', 'db-test', 'e2e', 'verify']) {
-		assert.equal(calls(job).length, 1, `${job} prints the runner line once`);
+		assert.equal(reportCalls(jobs, job).length, 1, `${job} prints the runner line once`);
 	}
-	const withSummary = Object.keys(jobs).filter((job) => calls(job).some((c) => c[1]));
+	const withSummary = Object.keys(jobs).filter((job) => reportCalls(jobs, job).some((c) => c[1]));
 	assert.deepEqual(withSummary, ['test'], 'only the unit job writes the step summary (a matrix would write a copy a shard)');
+});
+
+test("the weekly coverage workflow's jobs print the line too, before their suite, and leave the summary to the coverage table", () => {
+	const jobs = workflowJobs('coverage.yml');
+	// Every job there runs vitest: a new one must print the line and be named here.
+	assert.deepEqual(Object.keys(jobs), ['unit', 'db']);
+	for (const [job, suite] of [['unit', 'run: pnpm test:coverage\n'], ['db', 'run: pnpm test:backend:db:coverage\n']]) {
+		const calls = reportCalls(jobs, job);
+		assert.equal(calls.length, 1, `${job} prints the runner line once`);
+		assert.equal(calls[0][1], undefined, `${job} writes no runner table: its step summary is the coverage report`);
+		const at = jobs[job].indexOf(suite);
+		assert.ok(at > 0, `${job} runs ${suite.trim()}`);
+		assert.ok(/** @type {number} */ (calls[0].index) < at, `${job} prints the line before its suite`);
+		assert.ok(jobs[job].indexOf('run: pnpm install --frozen-lockfile\n') < /** @type {number} */ (calls[0].index), `${job} prints the line after the install`);
+	}
 });

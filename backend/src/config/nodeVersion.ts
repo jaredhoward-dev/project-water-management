@@ -8,6 +8,8 @@
 // nothing in Terraform can pin it. So the entry points that run the model
 // log the version at init, where it can be read
 // (docs/deployment.md § The Lambdas' Node version), and warn below the floor.
+// The fetcher, migrate and renderer entry points reach no model code, so they
+// log nothing; nodeVersion.test.ts reads their imports and fails when one does.
 //
 // It warns and does not refuse to start: the engine's own workarounds
 // (`unitEwrOver` and the other `…Over` helpers) and the `checkUnitEwr`
