@@ -224,9 +224,35 @@ def _publish_lag(mirror, product: str, metrics, today: dt.date) -> int:
     return value
 
 
+#: The RetryLater classes that leave the Lambda under their own name, because
+#: something outside matches that exact name: the backfill state machine's
+#: retry rules (infra/ingest_backfill.tf; backfill_plan.INGEST_RETRIES has
+#: the same names). Step Functions matches the Lambda's errorType, the
+#: exception's class name, never a Python base class.
+NAMED_RETRIES = (polite.RetryLater, polite.TruncatedDownload)
+
+
 def handler(event, context=None, s3_client=None, opener=None, metrics=None, clock=None, sleep=None, today=None):
     """Run one event. `s3_client`, `opener` (polite's), `metrics` (a cloudwatch
-    sink), `clock`/`sleep` (pacing) and `today` (the lag's date) are for tests."""
+    sink), `clock`/`sleep` (pacing) and `today` (the lag's date) are for tests.
+
+    The one way out of the Lambda, so the one place its error names are
+    kept to what is matched outside: any other RetryLater subclass (the
+    client's NotAsked, cdsjob.OutOfTime, one a later change adds) leaves as
+    a plain RetryLater with its message, the original as its cause. A
+    backfill month the client's floor refused (NotAsked, nothing asked of
+    CHC) is so retried by the state machine's RetryLater rule, as it was
+    when the client raised RetryLater itself; without this it matched no
+    rule and failed the whole execution."""
+    try:
+        return _run(event, context, s3_client, opener, metrics, clock, sleep, today)
+    except polite.RetryLater as e:
+        if type(e) in NAMED_RETRIES:
+            raise
+        raise polite.RetryLater(str(e)) from e
+
+
+def _run(event, context, s3_client, opener, metrics, clock, sleep, today):
     # The backfill's last step: release its execution's hold on CHC's slot.
     if isinstance(event, dict) and event.get("mode") == "release_hold":
         return _release_hold(event, s3_client)

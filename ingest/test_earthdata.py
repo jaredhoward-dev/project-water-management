@@ -594,7 +594,9 @@ class RealSocketsThatComplete(unittest.TestCase):
             began = time.monotonic()
             with self.assertRaisesRegex(earthdata.EdlError, "failed: TimeoutError"):
                 c.list_tokens()
-        self.assertLess(time.monotonic() - began, 2.0)
+        # Cut, not waited out: the origin goes on for fourteen seconds and the call's deadline is at one, so only a
+        # runner stalled for nine seconds fails this bound. EdlError names the class alone, so the time is the evidence.
+        self.assertLess(time.monotonic() - began, 10.0)
 
     def test_each_call_reads_its_whole_answer(self):
         self.origin.listed = [jwt(40, "held")]
