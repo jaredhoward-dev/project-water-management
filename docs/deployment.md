@@ -4064,7 +4064,14 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
   `renderer-apt-snapshot` issue: it reads the snapshot's age every Monday,
   opens one issue (updated, never duplicated) once it is over 90 days old,
   with this procedure in the body, and closes it once a newer snapshot lands
-  on `main`. `pnpm check:apt-snapshot` prints the age locally.
+  on `main`. `pnpm check:apt-snapshot` prints the age locally. The issue is
+  written by `scripts/ci/renderer_apt_snapshot_issue.mjs` through the
+  helper the deps image's pin issue uses (`scripts/ci/tracking_issue.mjs`,
+  below): found by its label, opened when there is none, else its title
+  (which carries the age) and text replaced and a comment added, closed
+  with a comment. A Dockerfile whose snapshot can't be read fails the job
+  and is written to that issue; it is never read as fresh. The job holds
+  `issues: write` and nothing else.
 - **The prebuilt deps image (issue #987).** The Dockerfile's `deps` stage
   exists to produce three packages (the runtime client with the addon it
   compiles, its invoke store and playwright-core). Building it needs
@@ -4147,8 +4154,20 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
     publish job's `packages: write` token never writes issues (the workflow
     guard's `packages` rule refuses any other write scope beside it). The
     workflow creates the label on first use. The issue helper
-    (`scripts/ci/tracking_issue.mjs`) is shared with the disposable-domain
-    refresh.
+    (`scripts/ci/tracking_issue.mjs`) is shared with the apt snapshot's
+    weekly age check (above) and the disposable-domain refresh.
+  - **When the pin command is shown: only once the image has been read
+    without a login.** One function decides it (`pinCommand` in
+    `scripts/ci/renderer_deps_pin_issue.mjs`), for the issue and for the
+    publish job's run summary alike. The publish job's last step
+    (`renderer_deps_pin_issue.mjs summary`) reads the digest it just pushed
+    back with no login and then writes the summary: the digest and the
+    command when the read worked; the digest, the owner's visibility step
+    and no command when it didn't, and the job is red. Pushed is not
+    enough: a pin on a digest builds can't read fails every build that
+    uses it. (Until 2026-12-26 the summary printed the command straight
+    after the push, so the first run, with the package still private,
+    offered in its summary the command its issue withheld.)
   - **The first time (the pin is unset).** The issue is titled *Pin the
     renderer deps image (first time)* and carries three steps, ticked as
     the runs find them done: (1) the workflow's first run on `main`
@@ -4158,7 +4177,8 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
     runs the workflow again from `main`; (3) a PR pins the digest, with the
     command shown once step 2 is done. The first run's publish job is red
     until step 2 (its last step reads the image without a login); the
-    issue, not that failure, says what to do.
+    issue and the run summary both say what to do, and neither shows the
+    command before then.
   - **Who can write it.** Only `renderer-deps.yml`, only from `main`: the
     workflow guard's `packages` rule refuses `packages: write` in any other
     workflow, any trigger there but `push` and `workflow_dispatch`, and a

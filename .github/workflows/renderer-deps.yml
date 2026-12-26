@@ -19,6 +19,12 @@ name: Renderer deps image
 # steps. It closes the issue once the pin matches
 # (scripts/ci/renderer_deps_pin_issue.mjs; tests beside it).
 #
+# The pin command is shown, in that issue and in the publish job's run
+# summary alike, only once the pushed image has been read back without a
+# login (one function, `pinCommand` in that script). A new GHCR package starts
+# private, and a pin on a digest builds can't read fails them: until the owner
+# makes it public, both give the visibility step and no command.
+#
 # Who may push the package, of the workflows on `main`: this one only. (A
 # branch pushed to this repository can still run its own changed workflow
 # with `packages: write`; that is why a build reads a reviewed digest, below.)
@@ -121,32 +127,22 @@ jobs:
             *) echo "::error::Could not read the pushed image's digest (got '${pushed}')."; exit 1 ;;
           esac
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          {
-            echo "Pushed \`${ref}\` as \`${digest}\` from ${REVISION}."
-            echo
-            echo "Pin it in a pull request (docs/deployment.md § Reports):"
-            echo
-            echo '```'
-            echo "node scripts/guards/renderer_deps_image.mjs pin ${digest}"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice::Deps image for inputs ${HASH}: ${digest}. Pin it: node scripts/guards/renderer_deps_image.mjs pin ${digest}"
 
       # Builds read the image with no login (a pull request from a fork or
       # Dependabot has no token for it, and the release's build job has no
       # credentials on purpose), so the package must be public. A new GHCR
       # package starts private: the owner makes it public once.
-      - name: Check the image can be read without a login
+      #
+      # This step also writes the run summary, after the read and not after
+      # the push: the pin command is in it only when the read worked (the
+      # rule the tracking issue follows too, from the same function). When it
+      # didn't, the summary carries the owner's step and the job is red.
+      - name: Check the image can be read without a login, and write the summary
         if: steps.inputs.outputs.pinned == 'false'
         env:
-          REPO: ${{ github.repository }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          if ! docker buildx imagetools inspect "ghcr.io/${REPO}/renderer-deps@${DIGEST}" > /dev/null; then
-            echo "::error::The image was pushed but can't be read without a login. Owner step, once: make the package public (the repository's Packages → renderer-deps → Package settings → Change visibility → Public), then re-run this job. Don't pin the digest before this passes."
-            exit 1
-          fi
+          PUBLISH_DIGEST: ${{ steps.push.outputs.digest }}
+          REVISION: ${{ github.sha }}
+        run: node scripts/ci/renderer_deps_pin_issue.mjs summary
 
   # The prompt for the pin's pull request. It runs whatever the publish job
   # did (built, skipped the build, failed, was cancelled), on main only, with
