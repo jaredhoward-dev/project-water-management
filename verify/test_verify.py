@@ -19,6 +19,7 @@ python3 -m unittest discover -s verify
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -180,6 +181,19 @@ class CrossCheck(unittest.TestCase):
         self.assertEqual(diff.mutants_caught(cases, edits, 1), diff.mutants_caught(cases, edits, 2))
 
 
+def input_hash(doc: dict) -> str:
+    """A kept input's content, whatever its file's spacing, key order or line ends."""
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+# What each named regression's kept input (verify/regressions/) is: its content hash and the Structure
+# method that asserts the shape it exists to pin. A new entry in diff.REGRESSIONS needs both.
+REGRESSION_SHAPES: dict[tuple[str, int], tuple[str, str]] = {
+    ("dense", 3021): ("c3374b701ac6fcca856169b354a4e67a3d95e9a615a875cf5f7443c8b4facf5f", "shape_dense_3021"),
+    ("dense", 144): ("ecfe8509e4d5a54475ba21e955ffb8d182300cbbf8a21a4d70fa1235d8c775be", "shape_dense_144"),
+}
+
+
 class Structure(unittest.TestCase):
     """What the sweep and the self-test are built from, checked without an
     engine run (seconds): `python3 -m unittest test_verify.Structure` from verify/."""
@@ -196,7 +210,9 @@ class Structure(unittest.TestCase):
             self.assertIsInstance(k, int, what)
             self.assertTrue(what.strip(), name)
             self.assertIn(name, cases, what)
-            self.assertEqual(cases[name], json.loads(diff.regression_file(kind, k).read_text()), name)
+            # The case is the kept file, not whatever the seed draws today.
+            self.assertTrue(diff.regression_file(kind, k).is_file(), name)
+            self.assertIn((kind, k), REGRESSION_SHAPES, f"{name}: no shape and hash in REGRESSION_SHAPES, so nothing says what its kept input is for")
             self.assertEqual(model.unsupported(cases[name]), [], name)
             self.assertFalse(diff.is_mutant_case(name, 1, 10**9, 10**9), name)
             # `--probes` filters them by name; '' keeps none.
@@ -205,6 +221,66 @@ class Structure(unittest.TestCase):
         # No kept file without its entry.
         kept = sorted(f.name for f in diff.regression_file("dense", 0).parent.glob("*.json"))
         self.assertEqual(kept, sorted(f"{kind}-{k}.json" for kind, k, _ in diff.REGRESSIONS))
+
+    def test_named_regressions_keep_their_shape(self):
+        # A kept input is the network its seed drew when the disagreement was found (README § Running it,
+        # Named regression networks). What each one is for is read here from the file and from model.py's
+        # own run of it (no engine run; under a second), so a file that was regenerated, or edited until it
+        # no longer reaches the rule it pinned, fails here and not nowhere.
+        self.assertEqual(sorted(REGRESSION_SHAPES), sorted((kind, k) for kind, k, _ in diff.REGRESSIONS))
+        for (kind, k), (digest, shape) in REGRESSION_SHAPES.items():
+            with self.subTest(f"regress-{kind}-{k}"):
+                doc = json.loads(diff.regression_file(kind, k).read_text())
+                getattr(self, shape)(doc, model.run(doc))
+                # The shape holds, so the hash is only a tripwire for any other change to the file.
+                self.assertEqual(
+                    input_hash(doc),
+                    digest,
+                    f"regressions/{kind}-{k}.json is not the input that was kept. If it was regenerated from its seed by "
+                    "accident, restore it from git (the generator no longer draws the network the seed drew when it was found). "
+                    "If the change is meant, check that the shape asserted above still says what the case pins "
+                    "(README § Findings), and update the hash in REGRESSION_SHAPES.",
+                )
+
+    def shape_dense_3021(self, doc, out):
+        # README § Findings, "The summary's limitBound summed the year's use again": one farm uses up its
+        # surface volume, to the last bit, and then goes short on each of 179 days, every one a volume day.
+        self.assertFalse(doc["settings"].get("rainSource"), "the network as found has no rain-source period (today's seed draws a fitted one, and 171 days)")
+        self.assertEqual(doc["settings"]["allocationMode"], "cap")
+        farms = [n for n in doc["model"]["nodes"] if n["kind"] == "farm"]
+        self.assertEqual(len(farms), 1)
+        volumes = [a for a in doc["model"]["allocations"] if a["nodeId"] == farms[0]["id"] and a["waterSource"] == "surface" and a["volumeM3PerYear"]]
+        self.assertEqual(len(volumes), 1, "the farm's one surface volume")
+        summary = out["summary"][(farms[0]["id"], "surface")]
+        used_up = {r["waterYear"]: r for r in summary["capReached"] if r["usedM3"] == r["budgetM3"] == volumes[0]["volumeM3PerYear"]}
+        bound = {r["waterYear"]: r for r in summary["limitBound"]}
+        self.assertIn(2001, used_up, "the year's volume is used up exactly (the engine's second sum came 2.4e-9 m³ short of it)")
+        self.assertEqual({k_: v for k_, v in bound[2001].items() if k_ != "waterYear"}, {"days": 179, "volumeDays": 179, "rateDays": 0, "monthsDays": 0})
+
+    def shape_dense_144(self, doc, out):
+        # README § Findings, "The run window under a period": the gauge's record ends inside the second
+        # rain-source period (given factors, not a fitted one), two days past the forecast and months past
+        # the alternative series, so its last two readings must not hold the run's window.
+        periods = doc["settings"]["rainSource"]
+        self.assertEqual(len(periods), 2)
+        for p in periods:
+            self.assertIsInstance(p["factors"], list, "the network as found has given factors (today's seed draws its second period fitted)")
+            self.assertNotIn("fitReference", p)
+        second = periods[1]
+        self.assertGreater(second["start"], periods[0]["end"])
+
+        def last_reading(key):
+            sr = doc["series"][key]
+            start = model.iso_to_ord(sr["startDate"])
+            return max(start + i for i, v in enumerate(sr["values"]) if model.valid(v))
+
+        gauge, alt, forecast = last_reading("rain_catchment_mm"), last_reading(second["series"]), last_reading("rain_forecast_mm")
+        start, end = model.iso_to_ord(second["start"]), model.iso_to_ord(second["end"])
+        self.assertTrue(start <= alt < forecast < gauge < end, "alternative series, then forecast, then gauge, all ending inside the period")
+        self.assertEqual(gauge - forecast, 2, "the two days that hold only gauge readings the period never uses")
+        self.assertIsNone(doc["settings"].get("simulationEnd"), "nothing but the rain ends the run")
+        self.assertEqual(out["endDate"], model.ord_to_iso(forecast))
+        self.assertEqual((model.ord_to_iso(gauge), out["endDate"]), ("2006-05-27", "2006-05-25"))
 
     def test_mutant_cases(self):
         # The examples, the probes and the first networks of each kind from the seed.

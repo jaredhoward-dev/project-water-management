@@ -11,7 +11,8 @@
 //     (`nodejs 24` let asdf or mise keep an installed 24.15.0);
 //   - every workflow's `node-version` is the 24 line (`24`, `24.x`) or a
 //     release at or past the floor, never an older exact release: as a
-//     scalar, a one-line list (`[24.24.0, 22.x]`), a block list, or a
+//     scalar, a one-line list (`[24.24.0, 22.x]`), a block list, either of
+//     the first two inside a flow mapping (`with: { node-version: 24 }`), or a
 //     `${{ matrix.<axis> }}` whose axis values are held the same way; any
 //     other expression, and a form that cannot be read, fails. A
 //     `node-version-file` may only name .tool-versions (the check above);
@@ -84,29 +85,79 @@ const unquote = (s) => s.replace(/^(['"])(.*)\1$/, '$2');
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
+ * One value of a flow mapping (`{ key: value, … }`), read from `from` in a
+ * comment-free line: up to the `,` or `}` that ends it, with quotes, a flow
+ * list and a `${{ … }}` expression each taken whole. { text } or, for a quote
+ * or a list that does not close on the line, { open }.
+ */
+function flowValue(line, from) {
+	let i = from;
+	let depth = 0;
+	while (i < line.length) {
+		const c = line[i];
+		if (line.startsWith('${{', i)) {
+			const end = line.indexOf('}}', i + 3);
+			if (end < 0) return { open: 'an expression' };
+			i = end + 2;
+			continue;
+		}
+		if (c === '"' || c === "'") {
+			const end = line.indexOf(c, i + 1);
+			if (end < 0) return { open: 'a quote' };
+			i = end + 1;
+			continue;
+		}
+		if (c === '[') depth++;
+		else if (c === ']') depth--;
+		else if (depth === 0 && (c === ',' || c === '}')) break;
+		i++;
+	}
+	if (depth !== 0) return { open: 'a list' };
+	return { text: line.slice(from, i).trim() };
+}
+
+/** The entries of one value's text: a flow list's items, or the scalar. */
+function valueEntries(rest, line) {
+	if (rest.startsWith('[')) {
+		if (!rest.endsWith(']')) return [{ unreadable: `a list that does not close on its line (${rest})`, line }];
+		const items = rest.slice(1, -1).split(',').map((x) => unquote(x.trim()));
+		if (items.some((x) => x === '')) return [{ unreadable: `a list with an empty item (${rest})`, line }];
+		return items.map((value) => ({ value, line }));
+	}
+	return [{ value: unquote(rest), line }];
+}
+
+/**
  * The values a workflow gives `key`, wherever it is a mapping key (a step's
  * `with:`, a matrix axis, a matrix `include:` entry), in each form YAML
- * writes them: a scalar (`key: 24`), a flow list (`key: [24.24.0, 22.x]`) or
- * a block list (`key:` and `- 24` lines under it). Each is { value, line }
- * (1-based); a form that cannot be read is { unreadable, line }, never
- * skipped.
+ * writes them: a scalar (`key: 24`), a flow list (`key: [24.24.0, 22.x]`), a
+ * block list (`key:` and `- 24` lines under it), or any of the first two
+ * inside a flow mapping (`with: { key: 24 }`, `matrix: { key: [24] }`,
+ * `include: [{ key: 24 }]`: the key after a `{` or a `,`, on the mapping's
+ * first line or a later one). Each is { value, line } (1-based); a form that
+ * cannot be read is { unreadable, line }, never skipped.
  */
 export function yamlKeyValues(text, key) {
 	const lines = text.split(/\r?\n/);
 	const keyLine = new RegExp(`^(\\s*(?:-\\s+)?)(['"]?)${escapeRe(key)}\\2\\s*:(?:\\s+(.*))?$`);
+	// The key inside a flow mapping: after its `{` or a `,` (never at the line's start, which keyLine reads).
+	const flowKey = new RegExp(`[{,]\\s*(['"]?)${escapeRe(key)}\\1\\s*:`, 'g');
 	const out = [];
 	lines.forEach((raw, i) => {
 		const m = keyLine.exec(raw);
-		if (!m) return;
-		const rest = stripComment(m[3] ?? '');
-		if (rest.startsWith('[')) {
-			if (!rest.endsWith(']')) return void out.push({ unreadable: `a list that does not close on its line (${rest})`, line: i + 1 });
-			const items = rest.slice(1, -1).split(',').map((x) => unquote(x.trim()));
-			if (items.some((x) => x === '')) return void out.push({ unreadable: `a list with an empty item (${rest})`, line: i + 1 });
-			for (const value of items) out.push({ value, line: i + 1 });
+		if (!m) {
+			const line = stripComment(raw);
+			for (const f of line.matchAll(flowKey)) {
+				const v = flowValue(line, f.index + f[0].length);
+				if (v.open) out.push({ unreadable: `in a flow mapping, with ${v.open} that does not close on its line`, line: i + 1 });
+				else if (v.text === '') out.push({ unreadable: 'in a flow mapping, with no value', line: i + 1 });
+				else if (v.text.startsWith('{')) out.push({ unreadable: `a mapping (${v.text})`, line: i + 1 });
+				else out.push(...valueEntries(v.text, i + 1));
+			}
 			return;
 		}
-		if (rest !== '') return void out.push({ value: unquote(rest), line: i + 1 });
+		const rest = stripComment(m[3] ?? '');
+		if (rest !== '') return void out.push(...valueEntries(rest, i + 1));
 		// No value on the line: a block list under it (items at the key's indent or deeper).
 		const indent = m[1].length;
 		let found = 0;

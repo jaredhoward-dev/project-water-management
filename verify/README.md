@@ -72,7 +72,14 @@ the mutants' time. `--probes` filters them by name like the probes.
 **The structure tests** (`test_verify.Structure`) need no engine run, so
 they can be run alone: every named regression is one of the cases
 `build_cases` makes (`diff.regression_inputs`), under its name, in scope
-and left out of the mutants' cases (`diff.is_mutant_case`); every mutant
+and left out of the mutants' cases (`diff.is_mutant_case`); every kept
+input still has the shape it was kept for, read from the file and from
+`model.py`'s run of it (`REGRESSION_SHAPES`: dense 3021's farm uses its
+surface volume up exactly and is held back on 179 volume days; dense 144's
+gauge ends inside its second, given-factor period two days past the
+forecast, and the run ends with the forecast), and its content hash, so a
+regenerated file fails with what to check (a new entry in `REGRESSIONS`
+needs a shape and a hash there); every mutant
 has a description of its own and edits that each match `model.py` exactly
 once; every coverage count the sweep asserts (`COVERAGE_KEYS`) is one
 `model.py` writes; and every probe is in scope. Until 2026-12-25 the first
