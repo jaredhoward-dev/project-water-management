@@ -581,6 +581,21 @@ class RealSocketsThatComplete(unittest.TestCase):
 
         return earthdata.EdlClient(earthdata.Login(USER, PASSWORD), "ops@example.com", opener=self.direct, min_interval=0.0, budget=polite.Budget(Lambda(), imerg.REQUEST_RESERVE_S) if budget else None)
 
+    def test_an_answer_whose_headers_trickle_ends_at_the_calls_deadline(self):
+        # The call's deadline (one timeout from its start) is over the status line and headers too (polite.within):
+        # five bytes a second never trip the socket's 1 s timeout, and the server would go on for fourteen seconds.
+        import time
+
+        from test_polite import trickling_origin
+
+        url = trickling_origin(self, b"X-Slow: " + b"a" * 60 + b"\r\n", 0.2, prompt=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n")
+        with unittest.mock.patch.object(earthdata, "EDL", url.removesuffix("/f")):
+            c = earthdata.EdlClient(earthdata.Login(USER, PASSWORD), "ops@example.com", opener=self.direct, min_interval=0.0, timeout=1.0)
+            began = time.monotonic()
+            with self.assertRaisesRegex(earthdata.EdlError, "failed: TimeoutError"):
+                c.list_tokens()
+        self.assertLess(time.monotonic() - began, 2.0)
+
     def test_each_call_reads_its_whole_answer(self):
         self.origin.listed = [jwt(40, "held")]
         for budget in (True, False):  # a Lambda run and a command line run: the call sets a deadline either way

@@ -136,7 +136,10 @@ SLOT_TAKE_S = 10.0
 #: (up to ~885 s) can still outlast the wait: that day's run is then busy and
 #: the next one catches up. Should taking the slot run over SLOT_TAKE_S, the
 #: run doesn't ask for the listing only to be refused by the client as an
-#: error: it ends as it does when it gives up the wait (`busy`).
+#: error: it ends as it does when it gives up the wait (`busy`), whether the
+#: time ran out before the handler's look at it or between that look and the
+#: request (the client's floor at the request, polite.NotAsked, which
+#: chirps_final.run_monthly turns into the same ending).
 DAILY_RUN_WORK_S = LISTING_FLOOR_S + SLOT_TAKE_S
 MODES = ("monthly", "backfill")
 _MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
@@ -320,6 +323,10 @@ def handler(event, context=None, s3_client=None, opener=None, metrics=None, cloc
             if ev["mode"] == "monthly" and not run.budget.fits(run.client.timeout):
                 # The turn came (or the invocation started) too late for even
                 # the listing request: nothing was asked, as when the wait is given up.
+                # An early way out only, before the product's lease is taken: time
+                # passes between here and the request (that lease, the state read),
+                # so the client looks again at the request itself and run_monthly
+                # ends the run the same way (`busy`) if the floor refuses it there.
                 raise lease.HostBusy(f"the chc request slot came with {run.budget.remaining_s():.0f} s left, under the {polite.least_reserve(run.client.timeout):.0f} s the listing request needs")
             if ev["mode"] == "monthly":
                 out = chirps_final.run_monthly(mirror, product, run)

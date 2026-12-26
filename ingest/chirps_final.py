@@ -346,7 +346,16 @@ def run_monthly(mirror: zarrstore.Mirror, product: str, run: Run) -> dict:
     with lease.hold(mirror, product, run.clock):
         st = read_state(mirror, product)
         saved = st["listing"] or {}
-        res = run.client.get(listing_url(product), etag=saved.get("etag"), last_modified=saved.get("lastModified"))
+        try:
+            res = run.client.get(listing_url(product), etag=saved.get("etag"), last_modified=saved.get("lastModified"))
+        except polite.NotAsked as e:
+            # The run's first request, and the client's floor refused it: the
+            # time ran down between the handler's look at it (when CHC's slot
+            # came) and here, over this product's lease and the state read.
+            # The floor at the request is the check that counts, and nothing
+            # was asked, so the run ends as it does when its turn comes too
+            # late (`busy`, the next daily run catches up), not as an error.
+            raise lease.HostBusy(f"no time left for the listing request once the run was ready to ask ({e})") from None
         if res.not_modified:
             log.info("%s: the byMonth listing is unchanged (304)", product)
             return {"listing": "not-modified", "files": [], "pending": 0}

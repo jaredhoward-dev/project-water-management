@@ -2144,9 +2144,16 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
   besides one request (and for one timeout at least), then ends as a body
   that ended early. A download reaches its file only by a rename once it
   is whole, so a failed one leaves nothing behind, and Earthdata Login's
-  token calls (IMERG) are gated on the same budget. Still outside: boto3's
-  calls (botocore's own timeouts) and a server that trickles its response
-  headers ([ingest/README.md](../ingest/README.md), the time bound).
+  token calls (IMERG) are gated on the same budget. The attempt's deadline
+  is over the response's status line and headers as well (2026-12-26): a
+  server that accepts the connection and trickles them is cut there, as a
+  connection that timed out, not left to the Lambda's timeout. The floor is
+  looked at with the request (the pacing pause counted), and a daily CHIRPS
+  run that loses its margin between getting CHC's slot and the listing
+  request ends `busy` with nothing asked, not as an error. Still outside:
+  boto3's calls (botocore's own timeouts), the name lookup, and the connect
+  and TLS handshake, which are bounded per socket operation only
+  ([ingest/README.md](../ingest/README.md), the time bound).
 
   In the per-feed fetch, an HTTP 429 or 503 is a `FeedThrottledError` (a
   `FeedUnavailableError`, `throttled` in the fetcher's log): the fetch fails
