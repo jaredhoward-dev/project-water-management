@@ -13,6 +13,14 @@ export class ExportCancelled extends Error {
 	}
 }
 
+/** Code the worker loads on demand didn't download: only a page reload can fetch it (common/lazy.ts). */
+export class ExportChunkFailed extends Error {
+	constructor() {
+		super('the workbook download could not be loaded');
+		this.name = 'ExportChunkFailed';
+	}
+}
+
 export interface WorkbookExport {
 	result: Promise<{ blob: Blob; filename: string }>;
 	cancel(): void;
@@ -28,7 +36,7 @@ export function startWorkbookExport(request: WorkbookRequest, onProgress: (p: Ex
 			if (m.type === 'progress') return onProgress(m.progress);
 			worker.terminate();
 			if (m.type === 'done') resolve({ blob: new Blob([m.bytes], { type: XLSX_MIME }), filename: m.filename });
-			else rej(new Error(m.message));
+			else rej(m.type === 'chunk-failed' ? new ExportChunkFailed() : new Error(m.message));
 		};
 		worker.onerror = (e) => {
 			worker.terminate();

@@ -19,12 +19,13 @@ import {
 	measure,
 	parseEntry,
 	readBudgetEntries,
+	spreadsheetChunkViolations,
 	tabChunks,
 	tabModules,
 	violations,
 } from './check_web_bundle_budget.mjs';
 
-const budget = { totalCodeKb: 30, largestChunkKb: 5, largestTabChunkKb: 7, largestWorkerKb: 8, largestSpreadsheetWorkerKb: 12, largestAssetKb: 3, landingKb: 6, landingFirstLoadKb: 10, mapKb: 20 };
+const budget = { totalCodeKb: 30, largestChunkKb: 5, largestTabChunkKb: 7, largestWorkerKb: 8, largestSpreadsheetWorkerKb: 12, largestSpreadsheetChunkKb: 9, largestAssetKb: 3, landingKb: 6, landingFirstLoadKb: 10, mapKb: 20 };
 
 test('kb rounds up once, not per file', () => {
 	assert.equal(kb(0), 0);
@@ -119,6 +120,36 @@ test('a spreadsheet worker has its own ceiling, apart from the calibration worke
 	assert.match(big[0], /Spreadsheet worker _app\/immutable\/workers\/import\.worker-z\.js is 13 KB, over the 12 KB spreadsheet-worker budget/);
 	// Another worker named "…export…" is not a spreadsheet worker.
 	assert.equal(measure([{ path: '_app/immutable/workers/csvexport.worker-z.js', gzipBytes: 1024 }]).largestSpreadsheetWorker.kb, 0);
+});
+
+test('a chunk a spreadsheet worker loads on demand has its own ceiling, and still counts in the total', () => {
+	const m = measure([
+		{ path: '_app/immutable/workers/export.worker-abc.js', gzipBytes: 4 * 1024 },
+		{ path: '_app/immutable/workers/chunks/BGFC4YU.js', gzipBytes: 9 * 1024 },
+	]);
+	assert.deepEqual(m.largestSpreadsheetChunk, { path: '_app/immutable/workers/chunks/BGFC4YU.js', kb: 9 });
+	assert.equal(m.largestWorker.kb, 0, 'not a calibration or preview worker');
+	assert.equal(m.totalCodeKb, 13);
+	assert.deepEqual(violations(m, budget), []);
+	const big = violations(measure([{ path: '_app/immutable/workers/chunks/z.js', gzipBytes: 10 * 1024 }]), budget);
+	assert.equal(big.length, 1);
+	assert.match(big[0], /Spreadsheet worker chunk _app\/immutable\/workers\/chunks\/z\.js is 10 KB, over the 9 KB budget/);
+});
+
+test('the audit workbook must stay a chunk the export worker loads on demand', () => {
+	const file = (name, text) => ({ path: `_app/immutable/workers/${name}`, text });
+	// As Rolldown writes them: the dynamic import in backticks, the chunk importing what it shares from the worker's file.
+	const lazy = file('export.worker-x.js', 'const l=()=>import(`./chunks/BGFC4YU.js`);self.onmessage=()=>{};export{l as a};');
+	const chunk = file('chunks/BGFC4YU.js', 'import{a as e}from"../export.worker-x.js";export{e as auditDownload};');
+	const reader = file('import.worker-y.js', 'self.onmessage=()=>{}');
+	assert.deepEqual(spreadsheetChunkViolations([lazy, chunk, reader]), []);
+	const inside = spreadsheetChunkViolations([file('export.worker-x.js', 'self.onmessage=()=>{}'), reader]);
+	assert.equal(inside.length, 1);
+	assert.match(inside[0], /export\.worker-x\.js loads no chunk on demand/);
+	const eager = spreadsheetChunkViolations([lazy, chunk, file('import.worker-y.js', 'import{r}from"./chunks/Q1.js";self.onmessage=()=>{}')]);
+	assert.equal(eager.length, 1);
+	assert.match(eager[0], /import\.worker-y\.js imports a chunk of its own build statically/);
+	assert.match(spreadsheetChunkViolations([reader])[0], /Expected one export worker .* found 0/);
 });
 
 test("the calibration and preview workers must share the page build's chunks, and the map worker be one of its entries (issue #9, WP-1.17, issue #288)", () => {
@@ -240,6 +271,7 @@ test('the committed budget is internally sane', () => {
 		assert.ok(b.largestTabChunkKb < b.totalCodeKb);
 		assert.ok(b.largestWorkerKb < b.totalCodeKb);
 		assert.ok(b.largestSpreadsheetWorkerKb < b.totalCodeKb);
+		assert.ok(b.largestSpreadsheetChunkKb < b.totalCodeKb);
 		assert.ok(Object.isFrozen(b));
 	}
 });

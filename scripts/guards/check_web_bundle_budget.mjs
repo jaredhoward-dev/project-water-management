@@ -68,6 +68,16 @@
 //                   when someone asks for a workbook, so they keep a ceiling
 //                   of their own rather than lifting the calibration worker's.
 //                   Still counted in totalCodeKb; not in largestWorkerKb.
+//   largestSpreadsheetChunkKb
+//                   the largest chunk a spreadsheet worker loads on demand
+//                   (workers/chunks/, from the workers' own ES-module builds):
+//                   today one, the audit workbook's plan and layout
+//                   (lib/spreadsheet/audit/download.ts), which only an audit
+//                   download fetches. The guard also fails if the export worker
+//                   loads nothing on demand (the plan is back inside it) or a
+//                   spreadsheet worker imports such a chunk statically (weight
+//                   every export loads, hidden from the worker's ceiling).
+//                   Also in totalCodeKb.
 //   largestAssetKb  the largest single non-JS/CSS file (fonts, images, HTML,
 //                   the manifest). Per file and never summed: a visitor loads
 //                   one favicon, one font weight at a time.
@@ -139,19 +149,12 @@ export const BUDGET = Object.freeze({
 	largestChunkKb: 42,
 	largestTabChunkKb: 60,
 	largestWorkerKb: 21,
-	// 34 from issue #455: the b023 import's [EWR options] reader (spreadsheet/import/ewrOptions.ts, ~1 KB gzipped, no library).
-	// 36 on 2026-12-26: the export worker builds the audit workbook's plan, which now reads the engine's own list of the
-	// river off-take rules a run ran (verify/audit.ts -> network/transferSeries.ts farmRules and its off-take planning),
-	// so the workbook and the run can't disagree about which rules moved water. 36 KB measured in CI and locally; engine
-	// code, no library.
-	// 39 on 2026-12-26: the plan carries demand objects, read from the engine's own demand-object, schedule and
-	// development modules (verify/audit.ts -> network/demandObjects.ts, demandSchedule.ts, development.ts). 39 KB measured
-	// locally; engine code, no library.
-	// 41 on 2026-12-26: the plan carries demand objects under a full allocation and river abstractions beside the dam
-	// (verify/audit.ts: formula text and labels, no new engine module). 41 KB measured locally; engine code, no library.
-	// Three raises in two days (34 -> 41) for one feature: the next step is the audit workbook's plan in a chunk of its
-	// own, loaded only for an audit download (docs/followups.md), not another raise.
-	largestSpreadsheetWorkerKb: 41,
+	// The import worker, measured 33 KB (32.9). 34 from issue #455 (the b023 import's [EWR options] reader); 36, 39 and 41
+	// on 2026-12-26 while the export worker carried the audit workbook's plan, now a chunk of its own (below): the
+	// export worker is 14 KB without it.
+	largestSpreadsheetWorkerKb: 33,
+	// The audit workbook's chunk: the engine's farmAuditPlan with the network modules it reads, and the layout. Measured 28 KB (27.1).
+	largestSpreadsheetChunkKb: 28,
 	largestAssetKb: 100,
 	landingKb: 25,
 	// Measured 2026-10-25 (issue #92): 115 KB, welcome.html 25 KB with its inlined CSS + 41 preloaded modules 90 KB.
@@ -313,6 +316,14 @@ const PAGE_BUILD_WORKERS = [
 const SHARED_CHUNK_IMPORT = /(?:\bfrom|\bimport)\s*["']\.\.\/chunks\//;
 /** A spreadsheet worker: lib/spreadsheet's export.worker.ts / import.worker.ts (Vite names the bundle after the source). */
 const SPREADSHEET_WORKER = /(^|\/)workers\/(export|import)\.worker-[^/]*$/;
+/** The export worker's own file. */
+const EXPORT_WORKER = /(^|\/)workers\/export\.worker-[^/]*\.js$/;
+/** A chunk split off a spreadsheet worker's build (SvelteKit names a worker build's chunks workers/chunks/<hash>.js; the page build's workers use chunks/). */
+const SPREADSHEET_CHUNK = /(^|\/)workers\/chunks\//;
+/** A static import of such a chunk from a worker's file. */
+const STATIC_WORKER_CHUNK = /(?:\bfrom|\bimport)\s*["'`]\.\/chunks\//;
+/** A dynamic import of such a chunk. */
+const LAZY_WORKER_CHUNK = /\bimport\(\s*["'`]\.\/chunks\//;
 
 const CODE = /\.(m?js|css)$/;
 
@@ -497,6 +508,7 @@ export function measure(files, tabFiles = new Set(), landingFiles = new Set(), m
 	let tabCount = 0;
 	let largestWorker = { path: '', gzipBytes: 0 };
 	let largestSpreadsheetWorker = { path: '', gzipBytes: 0 };
+	let largestSpreadsheetChunk = { path: '', gzipBytes: 0 };
 	let largestAsset = { path: '', gzipBytes: 0 };
 	for (const f of files) {
 		if (landingFiles.has(f.path)) landingBytes += f.gzipBytes;
@@ -509,6 +521,8 @@ export function measure(files, tabFiles = new Set(), landingFiles = new Set(), m
 			codeCount += 1;
 			if (SPREADSHEET_WORKER.test(f.path)) {
 				if (f.gzipBytes > largestSpreadsheetWorker.gzipBytes) largestSpreadsheetWorker = f;
+			} else if (SPREADSHEET_CHUNK.test(f.path)) {
+				if (f.gzipBytes > largestSpreadsheetChunk.gzipBytes) largestSpreadsheetChunk = f;
 			} else if (WORKER.test(f.path)) {
 				if (f.gzipBytes > largestWorker.gzipBytes) largestWorker = f;
 			} else if (tabFiles.has(f.path)) {
@@ -528,6 +542,7 @@ export function measure(files, tabFiles = new Set(), landingFiles = new Set(), m
 		largestTabChunk: { path: largestTabChunk.path, kb: kb(largestTabChunk.gzipBytes) },
 		largestWorker: { path: largestWorker.path, kb: kb(largestWorker.gzipBytes) },
 		largestSpreadsheetWorker: { path: largestSpreadsheetWorker.path, kb: kb(largestSpreadsheetWorker.gzipBytes) },
+		largestSpreadsheetChunk: { path: largestSpreadsheetChunk.path, kb: kb(largestSpreadsheetChunk.gzipBytes) },
 		largestAsset: { path: largestAsset.path, kb: kb(largestAsset.gzipBytes) },
 		landingKb: kb(landingBytes),
 		mapKb: kb(mapBytes),
@@ -568,6 +583,11 @@ export function violations(m, budget = BUDGET) {
 	if (m.largestSpreadsheetWorker.kb > budget.largestSpreadsheetWorkerKb) {
 		out.push(
 			`Spreadsheet worker ${m.largestSpreadsheetWorker.path} is ${m.largestSpreadsheetWorker.kb} KB, over the ${budget.largestSpreadsheetWorkerKb} KB spreadsheet-worker budget. Neither spreadsheet worker carries a spreadsheet library (the import has its own reader, the export its own writer, frontend/src/lib/spreadsheet/); check a new import (above all SheetJS, ~85 KB) is needed before raising the ceiling.`,
+		);
+	}
+	if (m.largestSpreadsheetChunk.kb > budget.largestSpreadsheetChunkKb) {
+		out.push(
+			`Spreadsheet worker chunk ${m.largestSpreadsheetChunk.path} is ${m.largestSpreadsheetChunk.kb} KB, over the ${budget.largestSpreadsheetChunkKb} KB budget for code a spreadsheet worker loads on demand (the audit workbook, frontend/src/lib/spreadsheet/audit/download.ts). Check a new import is needed there before raising the ceiling.`,
 		);
 	}
 	if (m.landingKb > budget.landingKb) {
@@ -620,6 +640,25 @@ export function pageBuildWorkerViolations(workers) {
 	});
 }
 
+/**
+ * The audit workbook's code must stay a chunk the export worker loads on
+ * demand (frontend/src/lib/spreadsheet/export/job.ts), and no spreadsheet
+ * worker may import a chunk of its build statically: that chunk would load with
+ * every workbook while largestSpreadsheetWorkerKb measures the entry alone.
+ * @param {{ path: string, text: string }[]} workers the files under workers/
+ * @returns {string[]}
+ */
+export function spreadsheetChunkViolations(workers) {
+	const out = workers
+		.filter((f) => SPREADSHEET_WORKER.test(f.path) && STATIC_WORKER_CHUNK.test(f.text))
+		.map((f) => `The spreadsheet worker ${f.path} imports a chunk of its own build statically, so that chunk loads with it but isn't in its measured size. Keep shared code in the worker's file, or count the chunk with it here.`);
+	const entry = workers.filter((f) => EXPORT_WORKER.test(f.path));
+	if (entry.length !== 1) out.push(`Expected one export worker (workers/export.worker-*.js) in the build, found ${entry.length}.`);
+	else if (!LAZY_WORKER_CHUNK.test(entry[0].text))
+		out.push(`The export worker ${entry[0].path} loads no chunk on demand: the audit workbook's code is back inside it, or moved where this guard doesn't look. frontend/src/lib/spreadsheet/export/job.ts imports it dynamically, which needs worker.format 'es' (frontend/vite.config.ts).`);
+	return out;
+}
+
 /** @param {string} dir */
 function walk(dir) {
 	return readdirSync(dir).flatMap((name) => {
@@ -670,6 +709,7 @@ function main() {
 		[`Largest tab chunk (${m.largestTabChunk.path || 'none'}; ${m.tabCount} tab files)`, `${m.largestTabChunk.kb} KB`, `${budget.largestTabChunkKb} KB`],
 		[`Largest worker (${m.largestWorker.path || 'none'})`, `${m.largestWorker.kb} KB`, `${budget.largestWorkerKb} KB`],
 		[`Largest spreadsheet worker (${m.largestSpreadsheetWorker.path || 'none'})`, `${m.largestSpreadsheetWorker.kb} KB`, `${budget.largestSpreadsheetWorkerKb} KB`],
+		[`Largest spreadsheet worker chunk, on demand (${m.largestSpreadsheetChunk.path || 'none'})`, `${m.largestSpreadsheetChunk.kb} KB`, `${budget.largestSpreadsheetChunkKb} KB`],
 		[`Largest other asset (${m.largestAsset.path || 'none'})`, `${m.largestAsset.kb} KB`, `${budget.largestAssetKb} KB`],
 		[`Landing page (${landing.files.size} files)`, `${m.landingKb} KB`, `${budget.landingKb} KB`],
 		[`Landing first load (${LANDING_HTML} + ${firstLoad.modules} preloaded modules; not in the total)`, `${m.landingFirstLoadKb} KB`, `${budget.landingFirstLoadKb} KB`],
@@ -687,7 +727,7 @@ function main() {
 	const stale = tabs.errors.length === 0 && m.tabCount !== tabs.files.size
 		? [`The chunk map names ${tabs.files.size} tab files, but ${m.tabCount} of them are in ${buildDir}: the map is from another build. Run pnpm build:frontend again.`]
 		: [];
-	const bad = [...tabs.errors, ...landing.errors, ...firstLoad.errors, ...map.errors, ...stale, ...violations(m, budget), ...pageBuildWorkerViolations(workers)];
+	const bad = [...tabs.errors, ...landing.errors, ...firstLoad.errors, ...map.errors, ...stale, ...violations(m, budget), ...pageBuildWorkerViolations(workers), ...spreadsheetChunkViolations(workers)];
 	for (const v of bad) console.error(`::error::${v}`);
 	process.exit(bad.length ? 1 : 0);
 }
