@@ -1067,7 +1067,8 @@ alongside teams, e.g. to give an outside client `viewer` access.
   whole by a `PATCH`: `{ start, end, series, factors, provenance?,
   fitReference?, fallback?, gaugeInChirps?, quantileMap?, reason }`. `start` ≤ `end` are
   `YYYY-MM-DD`; `series` is `rain_catchment_alt_mm`; `reason` 1–500
-  characters, trimmed. `factors` is either 12 numbers (Oct … Sep, each
+  characters once trimmed (the length is checked on the trimmed text and a
+  run uses it trimmed; the API stores it as sent). `factors` is either 12 numbers (Oct … Sep, each
   0.25–4) with `provenance: { source, fittedFrom, fittedTo, method }`
   (source and method 1–200 characters, the dates `YYYY-MM-DD`, from ≤ to),
   or `'fit'` with `fitReference: { series, fromWaterYear, toWaterYear }`
