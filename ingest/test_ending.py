@@ -9,7 +9,10 @@
 - power_et0 through lambda_handler.handler on a fake clock: its days and
   manifest saved, the ending starting with under awsclient.GATE_S left. The
   run succeeds with null lag fields and warnings, and the next run finds
-  everything held; the control, at a comfortable time, publishes the lag.
+  everything held; the control, at a comfortable time, publishes the lag;
+- a CDS submit starts only if the save of its request id can still start
+  inside the gate: one too late is not made, the run ends resumable and the
+  next submits once; read from the sources too.
 
 No AWS, no network: fakes3.FakeS3 and the fake POWER.
 
@@ -18,6 +21,7 @@ No AWS, no network: fakes3.FakeS3 and the fake POWER.
 
 import ast
 import datetime as dt
+import inspect
 import json
 import os
 import sys
@@ -31,13 +35,20 @@ sys.path.insert(0, str(HERE / "fixtures"))
 sys.path.insert(0, str(HERE / "fixtures" / "chirps"))
 
 import awsclient  # noqa: E402
+import cdsjob  # noqa: E402
 import cloudwatch  # noqa: E402
+import era5land  # noqa: E402
+import fakecds  # noqa: E402
 import lambda_handler  # noqa: E402
 import lease  # noqa: E402
 import nasapower  # noqa: E402
+import polite  # noqa: E402
 from fakes3 import FakeS3  # noqa: E402
 from test_chirps_final import Clock, Context  # noqa: E402
 from test_time_bounds import job_sources  # noqa: E402
+
+#: The day the fake CDS runs are made on (test_era5land.py's).
+CDS_TODAY = dt.date(2024, 4, 20)
 
 #: Every module that runs a product in the Lambda, and the products it runs.
 JOBS = {
@@ -106,6 +117,68 @@ class EveryJobEndsThroughTheHelpers(unittest.TestCase):
                 bare = [ast.unparse(c) for c in ast.walk(fn) if isinstance(c, ast.Call) and ast.unparse(c.func) in reads and id(c) not in helped]
                 with self.subTest(module=stem, function=fn.name):
                     self.assertEqual(bare, [], f"{stem}.{fn.name} reads the copy outside cloudwatch.publish_lag / cloudwatch.answer")
+
+
+class ASubmitsAnswerIsSaved(unittest.TestCase):
+    """The CDS submit is the one call whose answer (the request id) must be
+    saved for a run to be resumable: lost, the next run submits the same
+    request again. So it starts only with its timeout, the gate and the
+    state write left (cdsjob.SUBMIT_FLOOR_S). era5l through its handler into
+    FakeS3, inside the invocation's gate, on fakecds.TimedInvocation's clock."""
+
+    #: Each API call takes this long: a few seconds past its 60 s timeout, which is per socket read.
+    TAKES = cdsjob.CDS_TIMEOUT_S + 4.0
+
+    def test_the_floor_is_the_timeout_the_gate_and_the_state_write(self):
+        self.assertEqual(cdsjob.SUBMIT_FLOOR_S, cdsjob.CDS_TIMEOUT_S + awsclient.GATE_S + cdsjob.STATE_WRITE_S)
+        self.assertGreater(cdsjob.STATE_WRITE_S, self.TAKES - cdsjob.CDS_TIMEOUT_S)
+        self.assertGreater(cdsjob.SUBMIT_FLOOR_S, cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S)  # more than any other API call's floor
+
+    def test_every_submit_goes_through_it(self):
+        # Read from the sources: the only submit to the CDS client is LiveCds.submit's, after the floor;
+        # every job's submit is that method's (`r.cds.submit`), and a module that submits is listed here.
+        trees = {stem: ast.parse(src) for stem, src in job_sources().items()}
+        sites = {stem: sorted(c for c in _calls(tree) if c.endswith(".submit")) for stem, tree in trees.items() if stem != "fakecds"}
+        self.assertEqual({k: v for k, v in sites.items() if v}, {"cdsjob": ["r.cds.submit", "self.client.submit"], "c3s_seasonal": ["r.cds.submit"]})
+        src = inspect.getsource(cdsjob.LiveCds.submit)
+        self.assertEqual(src.count("self.client.submit("), 1)
+        self.assertLess(src.index("left < SUBMIT_FLOOR_S"), src.index("raise OutOfTime"))
+        self.assertLess(src.index("raise OutOfTime"), src.index("self._call("))
+        self.assertNotIn("self.client.submit(", inspect.getsource(cdsjob).replace(src, ""))
+
+    def run_job(self, s3, fake, after_the_search: float):
+        """One era5l run whose search of the account's jobs (the state has no id) leaves `after_the_search` seconds."""
+        inv = fakecds.TimedInvocation(fake, self.TAKES + after_the_search, era5land.COLLECT_RESERVE_S, takes=self.TAKES)
+        with unittest.mock.patch.dict(os.environ, {"MIRROR_URL": "s3://mirror", "FEED_SOURCE": "fixtures"}), awsclient.invocation(inv.context):
+            out = era5land.handler({"product": "era5l", "mode": "monthly"}, inv.context, s3_client=s3, cds=inv.cds, metrics=cloudwatch.LocalSink(), today=lambda: CDS_TODAY)
+        return inv, out
+
+    def months(self, s3):
+        return json.loads(s3.objects[("mirror", era5land.state_key())])["months"]
+
+    def test_a_submit_whose_id_could_not_be_saved_is_not_made_and_the_next_run_submits_once(self):
+        s3, fake = FakeS3(), fakecds.FakeCds(today=CDS_TODAY, ready_after=0)
+        # 91 s left: enough for an API call's plain floor (90 s), but the answer would come with 27 s left, under the gate.
+        inv, out = self.run_job(s3, fake, cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 1)
+        self.assertEqual((inv.api, fake.submits), (["get_jobs"], []))
+        self.assertEqual((out["stopped"], out["submitted"], out["inFlight"]), ("deadline", [], 0))
+        (entry,) = self.months(s3).values()
+        self.assertEqual((entry["requestId"], entry["submittedAt"]), (None, None))  # resumable: no id, no intent to search for
+        # The next run, with time: one submit, its id saved. One in total across both runs.
+        inv, out = self.run_job(s3, fake, 600.0)
+        self.assertEqual(len(fake.submits), 1)
+        self.assertEqual(inv.api.count("submit"), 1)
+        (entry,) = self.months(s3).values()
+        self.assertEqual(entry["requestId"], out["submitted"][0]["requestId"])
+
+    def test_the_control_at_the_floor_it_submits_once_and_the_id_is_saved(self):
+        s3, fake = FakeS3(), fakecds.FakeCds(today=CDS_TODAY, ready_after=0)
+        inv, out = self.run_job(s3, fake, cdsjob.SUBMIT_FLOOR_S)
+        self.assertEqual((inv.api, len(fake.submits)), (["get_jobs", "submit"], 1))
+        self.assertGreaterEqual(inv.left(), awsclient.GATE_S)  # the answer came with the gate's time still left
+        (entry,) = self.months(s3).values()
+        self.assertEqual(entry["requestId"], out["submitted"][0]["requestId"])
+        self.assertIsNotNone(entry["requestId"])
 
 
 class Left:

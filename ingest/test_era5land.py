@@ -504,8 +504,8 @@ class OutOfTime(Base):
         self.assert_clean(out)
         self.assertEqual((inv.api, fake.calls), ([], []))
         self.assertEqual(self.state()["2024-03"]["submittedAt"], None)
-        # Control: with the floor left the CDS is asked (the state now exists, with no intent: no search first).
-        inv, out = self.run_timed(fake, self.FLOOR)
+        # Control: with a submit's floor left (the save of its id counted) the CDS is asked (the state now exists, with no intent: no search first).
+        inv, out = self.run_timed(fake, cdsjob.SUBMIT_FLOOR_S)
         self.assertNotIn("stopped", out)
         self.assertEqual((inv.api, fake.submits), (["submit"], ["2024-03"]))
 

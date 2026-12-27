@@ -193,6 +193,15 @@ def write_state(mirror, product: str, st: dict) -> None:
 
 #: The CDS API session's timeout, per call (ecmwf-datastores-client's `timeout`).
 CDS_TIMEOUT_S = 60
+#: What a submit's answer needs after it: the request id must reach the state, or the next run submits the same
+#: request again (a duplicate job in the CDS queue). 1 s for the pacing pause before the call, about 2 s for the
+#: state's one small put (tens of milliseconds when S3 is well), and 7 s for a call that outlasts its timeout
+#: (CDS_TIMEOUT_S is per socket read, so an answer that dribbles in can).
+STATE_WRITE_S = 10.0
+#: No submit starts with less than this of the invocation left: the call's own timeout, then the gate every AWS
+#: call must start inside (awsclient.GATE_S, 28 s), then STATE_WRITE_S: 60 + 28 + 10 = 98 s. The other API calls
+#: (status, jobs, results) leave nothing that must be saved and keep the plain floor (CDS_TIMEOUT_S + polite.MIN_FINISH_S).
+SUBMIT_FLOOR_S = CDS_TIMEOUT_S + awsclient.GATE_S + STATE_WRITE_S
 
 
 class LiveCds:
@@ -245,6 +254,12 @@ class LiveCds:
             raise CdsError(f"the CDS answered HTTP {status} to {what}") from None
 
     def submit(self, dataset: str, request: dict) -> str:
+        # The one call whose answer must be saved for the run to be resumable (the request id): it starts only
+        # if the state write after it can still start inside the gate (SUBMIT_FLOOR_S). Else nothing is
+        # submitted and the run ends as any run out of time does; the next one submits.
+        left = self.budget.remaining_s() if self.budget is not None else None
+        if left is not None and left < SUBMIT_FLOOR_S:
+            raise OutOfTime(f"{CDS_URL} (submit) was not asked: {left:.0f} s of this invocation is left, under the {SUBMIT_FLOOR_S:.0f} s a submit and the save of its request id need")
         out = self._call("submit", lambda: self.client.submit(dataset, request).request_id)
         if isinstance(out, KeyError):
             raise CdsError(f"the CDS has no dataset {dataset} (404)")

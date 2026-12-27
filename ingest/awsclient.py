@@ -151,8 +151,11 @@ healthy ending (tens of milliseconds a call) runs whole from
 `GATE_S` left, so every job's reserve holds, besides one request timeout,
 `GATE_S` and the time its work after the last download takes (each
 module's `AFTER_DOWNLOAD_S`, the arithmetic beside its reserve;
-test_time_bounds.py computes it for every job). What a refused call leaves,
-in the order an ending makes them:
+test_time_bounds.py computes it for every job). One call's answer cannot
+be had again, the CDS submit's request id: it starts only with its own
+timeout, `GATE_S` and the state write's time left (cdsjob.SUBMIT_FLOOR_S),
+so the write that saves the id can always start. What a refused call
+leaves, in the order an ending makes them:
 
 - *The state or manifest write* raises `NotCalled`: the invocation fails as
   a `RetryLater` (the backfill state machine retries it; a scheduled run's

@@ -475,8 +475,9 @@ class CdsNearTheDeadline(unittest.TestCase):
                 with self.assertRaises(polite.RetryLater):
                     call(live)
                 self.assertEqual(live.client.calls, [])
-                # Control: with a few seconds more (find paces its three calls a second apart), the call is made.
-                live, t, ctx, _ = self.live(cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 5)
+                # Control: with a few seconds more (find paces its three calls a second apart), the call is made;
+                # a submit needs its own floor (test_ending.py: the save of its request id).
+                live, t, ctx, _ = self.live(cdsjob.SUBMIT_FLOOR_S if name == "submit" else cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 5)
                 live.http = unittest.mock.Mock(get=lambda url, dest=None: type("R", (), {"size": None})())
                 live.request_month = lambda request: (2024, 3)  # find's job is ours: it ends at the first one
                 if name == "download":
