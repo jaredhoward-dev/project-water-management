@@ -10,6 +10,7 @@ import {
 	budgetProblems,
 	check,
 	countAlarms,
+	defaultOf,
 	derivedProblems,
 	findProblems,
 	HOME,
@@ -257,7 +258,34 @@ const RATED_TF = [
 	'resource "aws_cloudwatch_log_metric_filter" "assistant_free_pool" {\n  for_each       = local.assistant_enabled && local.alarms_essential ? toset(["50", "80"]) : toset([])\n  name = "x"\n}\n',
 	alarm('assistant_free_pool', 'for_each            = aws_cloudwatch_log_metric_filter.assistant_free_pool')
 ].join('\n');
+// What infra's variables and locals give the fixture's terms on the defaults.
+const variable = (name, value) => `variable "${name}" {\n  description = "x"\n  type        = string\n  default     = ${value}\n}\n`;
+const TF_DEFAULTS = [
+	variable('alarm_tier', '"full"'),
+	variable('station_api_feeds', 'false'),
+	variable('chirps_source', '"chc"'),
+	variable('dws_source', '"live"'),
+	variable('renderer_image_tag', '""'),
+	variable('assistant_enabled', 'false'),
+	variable('era5l_enabled', 'false'),
+	variable('dam_observations_enabled', 'false'),
+	'locals {',
+	'  alarms_essential = var.alarm_tier != "none"',
+	'  alarms_full      = var.alarm_tier == "full"',
+	'}',
+	'',
+	'locals {',
+	'  # Feeds one by one.',
+	'  per_feed_fetching = var.station_api_feeds || !(var.chirps_source == "mirror" && var.dws_source == "store")',
+	'  renderer_enabled  = var.renderer_image_tag != "" # by its image',
+	'  assistant_enabled = var.assistant_enabled',
+	'  dams_enabled      = var.dam_observations_enabled',
+	'}',
+	''
+].join('\n');
+const withDefaults = (tf, changes = (s) => s) => ({ 'infra/defaults.tf': changes(TF_DEFAULTS), 'infra/x.tf': tf });
 const RATED_FILES = {
+	'infra/defaults.tf': TF_DEFAULTS,
 	[HOME]: RATED,
 	[README]: RATED_README,
 	'infra/alarms.tf': RATED_TF,
@@ -339,13 +367,80 @@ describe('assistantFixed', () => {
 
 describe('countAlarms', () => {
 	it('counts the alarms the defaults create, the renderer\'s and the assistant\'s apart, and leaves optional ones out', () => {
-		assert.deepEqual(countAlarms({ 'infra/alarms.tf': RATED_TF }), { base: 4, renderer: 1, assistant: 10, problems: [] });
+		assert.deepEqual(countAlarms({ 'infra/defaults.tf': TF_DEFAULTS, 'infra/alarms.tf': RATED_TF }), { base: 4, renderer: 1, assistant: 10, problems: [] });
 	});
 
 	it('fails an alarm it cannot count, so a new shape is not silently left out', () => {
 		const r = countAlarms({ 'infra/x.tf': alarm('odd', 'count = length(var.things)') });
 		assert.match(r.problems[0], /^infra\/x\.tf: aws_cloudwatch_metric_alarm\.odd is created on "length\(var\.things\)", which this guard can't count/);
-		assert.match(countAlarms({ 'infra/x.tf': alarm('each', 'for_each = local.alarms_full ? local.some_map : {}') }).problems[0], /creates "local\.some_map" alarms/);
+		assert.match(countAlarms(withDefaults(alarm('each', 'for_each = local.alarms_full ? local.some_map : {}'))).problems[0], /creates "local\.some_map" alarms/);
+	});
+
+	// Before, a term the guard did not know made the alarm "optional": it was left out without a word, so a new
+	// alarm on `local.alarms_essential && var.x`, x true by default, left the stated counts passing.
+	it('fails a term that is not on its list, naming the resource and the term, whatever the term is by default', () => {
+		const on = countAlarms(withDefaults(`${variable('x', 'true')}${alarm('new_one', 'count = local.alarms_essential && var.x ? 1 : 0')}`));
+		assert.equal(on.problems.length, 1);
+		assert.match(on.problems[0], /^infra\/x\.tf: aws_cloudwatch_metric_alarm\.new_one is created on "var\.x", a term this guard does not know/);
+		assert.equal(on.base, 0);
+		const off = countAlarms(withDefaults(`${variable('y', 'false')}${alarm('other', 'count = var.y && local.alarms_full ? 1 : 0')}`));
+		assert.match(off.problems[0], /aws_cloudwatch_metric_alarm\.other is created on "var\.y", a term this guard does not know/);
+		// A known term written another way is another term.
+		assert.match(countAlarms(withDefaults(alarm('tier', 'count = var.alarm_tier == "full" ? 1 : 0'))).problems[0], /is created on "var\.alarm_tier == "full"", a term this guard does not know/);
+		// The page then fails with it.
+		assert.match(derived({ 'infra/jobs.tf': `${variable('x', 'true')}${alarm('new_one', 'count = local.alarms_essential && var.x ? 1 : 0')}` }).join('\n'), /infra\/jobs\.tf: aws_cloudwatch_metric_alarm\.new_one is created on "var\.x", a term this guard does not know/);
+	});
+
+	it('leaves out an alarm on a known term that is off by default, and counts one on a known term that is on (positive control)', () => {
+		assert.deepEqual(countAlarms(withDefaults(alarm('lag', 'count = var.era5l_enabled && local.alarms_essential ? 1 : 0'))), { base: 0, renderer: 0, assistant: 0, problems: [] });
+		assert.deepEqual(countAlarms(withDefaults(alarm('each', 'for_each = local.dams_enabled && local.alarms_essential ? local.dam_sources : toset([])'))), { base: 0, renderer: 0, assistant: 0, problems: [] });
+		assert.deepEqual(countAlarms(withDefaults(alarm('dlq', 'count = local.alarms_full && local.per_feed_fetching ? 1 : 0'))), { base: 1, renderer: 0, assistant: 0, problems: [] });
+		assert.deepEqual(countAlarms(withDefaults(alarm('r', 'count = local.renderer_enabled && local.alarms_full ? 1 : 0'))), { base: 0, renderer: 1, assistant: 0, problems: [] });
+	});
+
+	it("reads each term from the Terraform's own defaults, and fails when they are not what its list says", () => {
+		// era5l_enabled turned on by default: the list says off, so the count would be one short.
+		const flipped = countAlarms(withDefaults(alarm('lag', 'count = var.era5l_enabled && local.alarms_essential ? 1 : 0'), (s) => s.replace(variable('era5l_enabled', 'false'), variable('era5l_enabled', 'true'))));
+		assert.match(flipped.problems[0], /^infra\/x\.tf: aws_cloudwatch_metric_alarm\.lag is created on "var\.era5l_enabled", which is true on the Terraform defaults .* says it is off/);
+		// Both sources on our own copies by default: per-feed fetching is off, and its alarms with it.
+		const copies = countAlarms(withDefaults(alarm('dlq', 'count = local.alarms_full && local.per_feed_fetching ? 1 : 0'), (s) => s.replace('default     = "chc"', 'default     = "mirror"').replace('default     = "live"', 'default     = "store"')));
+		assert.match(copies.problems[0], /aws_cloudwatch_metric_alarm\.dlq is created on "local\.per_feed_fetching", which is false on the Terraform defaults .* says it is on/);
+		assert.equal(copies.base, 0);
+		// alarm_tier "essential" by default: the full tier's alarms are not created.
+		assert.match(countAlarms(withDefaults(alarm('d', 'count = local.alarms_full ? 1 : 0'), (s) => s.replace('"full"\n', '"essential"\n'))).problems[0], /"local\.alarms_full", which is false on the Terraform defaults/);
+	});
+
+	it('fails a known term it cannot work out: a variable that is gone, one with no default, a local it cannot read', () => {
+		assert.match(countAlarms({ 'infra/x.tf': alarm('a', 'count = local.alarms_full ? 1 : 0') }).problems[0], /aws_cloudwatch_metric_alarm\.a is created on "local\.alarms_full", which this guard cannot work out on the Terraform defaults \(local\.alarms_full is not in infra\/\*\.tf\)/);
+		const noDefault = countAlarms(withDefaults(alarm('a', 'count = local.alarms_full ? 1 : 0'), (s) => s.replace('  default     = "full"\n', '')));
+		assert.match(noDefault.problems[0], /cannot work out on the Terraform defaults \(local\.alarms_full = var\.alarm_tier == "full": var\.alarm_tier has no default\)/);
+		const odd = countAlarms(withDefaults(alarm('a', 'count = local.alarms_full ? 1 : 0'), (s) => s.replace('var.alarm_tier == "full"', 'contains(["full"], var.alarm_tier)')));
+		assert.match(odd.problems[0], /cannot work out on the Terraform defaults \(local\.alarms_full = contains/);
+	});
+});
+
+describe('defaultOf', () => {
+	const env = { vars: new Map([['on', 'true'], ['tier', '"full"'], ['days', 'null'], ['n', '3'], ['required', null], ['list', '["a"]']]), locals: new Map([['mode', 'var.on ? var.tier : "off"'], ['loop', '!local.loop']]) };
+	it('works out literals, variables, locals and the operators conditions are written in', () => {
+		for (const [expr, value] of [
+			['var.on', true],
+			['!var.on', false],
+			['var.tier == "full"', true],
+			['var.tier != "none" && !(var.n == 4)', true],
+			['var.days != null', false],
+			['false || var.on', true],
+			['local.mode', 'full'],
+			['local.mode != "off" # a comment', true],
+			['(var.on ? 1 : 0) == 1', true]
+		]) {
+			assert.deepEqual(defaultOf(expr, env), { value }, expr);
+		}
+	});
+
+	it('says what it cannot read, and never guesses', () => {
+		for (const expr of ['var.gone', 'var.required', 'var.list', 'length(var.list) > 0', 'var.tier && var.on', '!var.n', 'var.on &&', 'local.loop', '"${var.tier}" == "full"', 'var.on var.on']) {
+			assert.equal(typeof defaultOf(expr, env).unread, 'string', expr);
+		}
 	});
 });
 

@@ -315,7 +315,12 @@ Counted from the `aws_cloudwatch_metric_alarm` resources under `infra/` and
 the condition each is created on; the guard recounts them and fails when
 this page or [infra/README.md § Cost](../infra/README.md#cost) says another
 number. The deployment tier doesn't change the count: only `alarm_tier`
-(default `"full"`) and the switches below do.
+(default `"full"`) and the switches below do. The guard keeps a list of
+every switch a condition may name and what it is by default (`ALARM_TERMS`),
+works each one out from the variables' own `default`s and the locals, and
+fails on a switch that is not listed or whose default is no longer what the
+list says: an alarm behind a new switch is never left out of the count
+unseen.
 
 | Alarms on the Terraform defaults (`alarm_tier = "full"`) | Count |
 | --- | --- |
