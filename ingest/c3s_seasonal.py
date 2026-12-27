@@ -164,8 +164,12 @@ MAX_IN_FLIGHT = 4
 BACKOFF_BASE_DAYS = 1
 BACKOFF_MAX_DAYS = 16
 MAX_ATTEMPTS = 5
-#: Don't start a download with less than this left (a hindcast is a few hundred MB and its write a few minutes).
+#: Don't start a download with less than this left (a hindcast is a few hundred MB and its write a few minutes):
+#: one request that hangs for the client's whole timeout (120 s), then the decoding and the write (AFTER_DOWNLOAD_S,
+#: four minutes), every AWS call of which must start with awsclient.GATE_S (28 s) left: 420 - 120 = 300 >= 28 + 240.
+#: Unchanged by the gate.
 COLLECT_RESERVE_S = 420.0
+AFTER_DOWNLOAD_S = 240.0
 #: A de-accumulated day below zero is packing noise down to this (mm), clamped to 0; further below fails the run.
 NEGATIVE_FAIL_MM = 5.0
 MAX_DAILY_MM = 2000.0
@@ -824,13 +828,9 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
     if metrics is None:
         metrics = cloudwatch.CloudWatchSink() if live else cloudwatch.LocalSink()
 
-    def publish():
-        lag = lag_days(read_index(mirror), today_d)
-        if lag is None:
-            log.info("c3s: the copy holds no complete init yet; no %s to publish (the alarm treats that as breaching)", cloudwatch.METRIC)
-        else:
-            metrics.publish(PRODUCT, lag)
-        return lag
+    def publish() -> int | None:
+        # None while the copy holds no complete init: nothing is sent, and the alarm treats that as breaching.
+        return cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(read_index(mirror), today_d))
 
     try:
         budget = chirps_final.Budget(context, COLLECT_RESERVE_S)
@@ -864,5 +864,5 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
 
 
 def _result(ev, source, mirror, out, lag) -> dict:
-    idx = read_index(mirror)
-    return {"product": PRODUCT, "mode": ev["mode"], "source": source, "newestInit": max(idx["inits"]) if idx["inits"] else None, "lagDays": lag, **out}
+    idx = cloudwatch.answer(PRODUCT, lambda: read_index(mirror))
+    return {"product": PRODUCT, "mode": ev["mode"], "source": source, "newestInit": max(idx["inits"]) if idx and idx["inits"] else None, "lagDays": lag, **out}

@@ -48,6 +48,45 @@ def lag_days(product: str, final_through: str | None, today: dt.date) -> int:
     return (today - through).days
 
 
+def best_effort(product: str, what: str, read, missing=None):
+    """A read or a call at a run's ending that the run's work does not depend
+    on: with under awsclient.GATE_S of the invocation left it is not made
+    (awsclient.NotCalled, or BodyTooSlow for a body cut at the Lambda's end),
+    and that is a warning and `missing`, never the run's failure. The work is
+    saved by then: the chunks, the manifest and the state are written before
+    any ending, and those writes are not best effort (they raise)."""
+    try:
+        return read()
+    except (awsclient.NotCalled, awsclient.BodyTooSlow) as e:
+        log.warning("%s: %s: %s", product, what, e)
+        return missing
+
+
+def publish_lag(product: str, metrics, lag) -> int | None:
+    """Publish MirrorLagDays{Product}: `lag()` reads the copy and returns the
+    days (None: the copy holds nothing to measure, and nothing is sent). The
+    one way a job publishes its lag (test_ending.py reads the sources): best
+    effort, so a run that saved its work with too little time left for the
+    manifest read ends as a success with `lagDays` null, and the lag alarm
+    sees one missing datapoint."""
+
+    def publish():
+        value = lag()
+        if value is None:
+            log.info("%s: the copy holds nothing to measure yet; no %s to publish (the alarm treats that as breaching)", product, METRIC)
+        else:
+            metrics.publish(product, value)
+        return value
+
+    return best_effort(product, f"{METRIC} not published", publish)
+
+
+def answer(product: str, read, missing=None):
+    """What a job's answer says about the copy (`read()`: its manifest or
+    index), best effort like the lag: `missing` when the read is not made."""
+    return best_effort(product, "the answer leaves out what the copy holds", read, missing)
+
+
 class CloudWatchSink:
     def __init__(self, client=None, namespace: str | None = None):
         if client is None:

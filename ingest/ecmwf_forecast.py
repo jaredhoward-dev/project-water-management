@@ -119,6 +119,7 @@ from typing import Callable
 
 import numpy as np
 
+import cloudwatch
 import lease
 import manifest
 import polite
@@ -158,7 +159,13 @@ ROUND_OFF_SLACK_MM = 1e-4
 # polite.MIN_FINISH_S left (polite.py, "The time bound"), and the step then
 # ends as RetryLater with the steps already saved. An issue is finished (the
 # statistics and ~1,500 chunk writes) only with FINISH_RESERVE_S left.
+#
+# What must still start once a step's last request has ended is its decoding
+# and the save of the step (AFTER_DOWNLOAD_S, about a minute of the 120 s
+# above), and every AWS call of it must start with awsclient.GATE_S (28 s)
+# left: 240 - 120 (one timeout) = 120 >= 28 + 60. Unchanged by the gate.
 STEP_RESERVE_S = 240.0
+AFTER_DOWNLOAD_S = 60.0
 FINISH_RESERVE_S = 300.0
 # The members a live issue must have in every step; fixtures have fewer.
 LIVE_MEMBERS = 50
@@ -850,27 +857,23 @@ def handle(event, context=None, *, mirror, live: bool, opener=None, metrics, tod
     client = polite.PoliteClient(contact=contact, min_interval=1.0 if live else 0.0, budget=polite.Budget(context, STEP_RESERVE_S), **kw)
     out = Outcome()
 
-    def publish(held):
-        lag = lag_days(held, today)
-        if lag is None:
-            log.info("ecmwf: the copy holds no issue yet; no %s to publish (the alarm treats that as breaching)", "MirrorLagDays")
-        else:
-            metrics.publish(PRODUCT, lag)
-        return lag
+    def publish(held) -> int | None:
+        # `held()`: the issues the copy holds. None while it holds none: nothing is sent, and the alarm treats that as breaching.
+        return cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(held(), today))
 
     try:
         out = run(mirror, client, today, context, expect_members=LIVE_MEMBERS if live else None)
     except lease.MirrorBusy as e:
         log.info("ecmwf: %s; the run holding it does this work", e)
         out.stopped = "busy"
-        out.held = read_index(mirror)["issues"]
+        out.held = cloudwatch.answer(PRODUCT, lambda: read_index(mirror)["issues"], [])
     except BaseException:
         try:
-            publish(read_index(mirror)["issues"])
+            cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(read_index(mirror)["issues"], today))
         except Exception:
             log.exception("ecmwf: could not publish MirrorLagDays while failing")
         raise
-    out.lag_days = publish(out.held)
+    out.lag_days = publish(lambda: out.held)
     result = {
         "product": PRODUCT,
         "mode": "daily",

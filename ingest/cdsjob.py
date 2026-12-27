@@ -273,11 +273,13 @@ class LiveCds:
         results = self._call("results", lambda: self.client.get_results(request_id))
         if isinstance(results, KeyError):
             raise CdsError(f"request {request_id} has no results (404)")
-        # get_results may have taken its whole timeout: the time left is looked at again before the download
-        # starts. The client would refuse it too (polite.NotAsked, which a run doesn't end cleanly on); this says it was only the time.
-        timeout = getattr(self.http, "timeout", None)
-        if self.budget is not None and isinstance(timeout, (int, float)) and not self.budget.fits(timeout):
-            raise OutOfTime(f"{results.location} was not asked: under {polite.least_reserve(timeout):.0f} s of this invocation is left, and a request can hang for {timeout:.0f} s")
+        # The status and get_results calls may each have taken their whole timeout since the run last looked at its
+        # reserve, so it is looked at again before the download starts: the reserve is what holds one request that
+        # hangs, the gate on every AWS call after it and the write (the product's AFTER_DOWNLOAD_S), and a download
+        # started under it could end with too little left to save what it fetched. The request stays in flight and
+        # the next run collects it.
+        if self.budget is not None and not self.budget.allows(0.0):
+            raise OutOfTime(f"{results.location} was not asked: under the {self.budget.reserve_s:.0f} s a download and its write need of this invocation is left")
         res = self.http.get(results.location, dest=dest)
         if res.size is not None and res.size != results.content_length:
             raise CdsError(f"request {request_id}: downloaded {res.size} bytes of {results.content_length}")
@@ -534,10 +536,8 @@ def handle(spec: CdsProduct, event, context=None, s3_client=None, metrics=None, 
     if metrics is None:
         metrics = cloudwatch.CloudWatchSink() if live else cloudwatch.LocalSink()
 
-    def publish() -> int:
-        value = spec.lag_days(manifest.read(mirror, spec.product), today_d)
-        metrics.publish(spec.product, value)
-        return value
+    def publish() -> int | None:
+        return cloudwatch.publish_lag(spec.product, metrics, lambda: spec.lag_days(manifest.read(mirror, spec.product), today_d))
 
     try:
         budget = chirps_final.Budget(context, spec.collect_reserve_s)
@@ -572,5 +572,5 @@ def handle(spec: CdsProduct, event, context=None, s3_client=None, metrics=None, 
 
 
 def _result(spec, ev, source, mirror, out, lag) -> dict:
-    m = manifest.read(mirror, spec.product)
+    m = cloudwatch.answer(spec.product, lambda: manifest.read(mirror, spec.product))
     return {"product": spec.product, "mode": ev["mode"], "source": source, "revision": m["revision"] if m else None, "finalThrough": m["finalThrough"] if m else None, "lagDays": lag, **out}

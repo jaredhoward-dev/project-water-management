@@ -529,7 +529,7 @@ class OutOfTime(Base):
         fake = fakecds.FakeCds(today=TODAY, ready_after=0)
         _, out = self.run_timed(fake, 900.0)
         rid = out["submitted"][0]["requestId"]
-        # The status (60 s) leaves the job's reserve; get_results (60 s more) leaves under the download's 150 s.
+        # The status (60 s) leaves the job's reserve; get_results (60 s more) leaves under the reserve, which the download needs again.
         inv, out = self.run_timed(fake, e5.COLLECT_RESERVE_S + 70, takes=60.0)
         self.assert_clean(out)
         self.assertEqual((inv.api, inv.downloads, out["collected"], out["inFlight"]), (["get_remote", "get_results"], [], [], 1))
