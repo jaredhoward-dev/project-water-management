@@ -125,12 +125,12 @@ loopback to see which timeout ends it.
   that takes a large body in dribbles is not cut, and one that stops
   reading for 2 s mid-body fails the attempt (the cost of the lower connect
   timeout: see ingest/README.md).
-- The response after its first byte: the read timeout is per socket read,
-  as polite.py's were before its attempt deadline, so a body that trickles
-  in under 6 s a read is not cut by the read timeout. A get_object body's
-  own deadline (below) cuts it; any other response's body (a listing page,
-  a secret, an error document), which botocore reads inside the call, has
-  no deadline. A paginator is one call a page.
+- The status line and headers after their first byte: the read timeout is
+  per socket read, so headers that trickle in under 6 s a read are not cut
+  (http.client reads them inside urllib3's `urlopen`, before any response
+  exists to reach the socket through). The body after them is bounded: by
+  the call's deadline when botocore reads it inside the call, by its own
+  when it is a get_object body (both below). A paginator is one call a page.
 
 **The invocation's gate** (`invocation`, `gated`, 2026-12-26). One call's
 bound is not a run's: a job's ending makes several calls (the state or
@@ -212,9 +212,39 @@ so its length check and S3's checksum (httpchecksum.py:292,
 have skipped them. A fake body without a socket is read as it is. Only
 `read` is bounded (each call its own deadline; every caller reads the body
 in one), not `iter_chunks` or `iter_lines`, which no module uses.
-test_aws_gate.py cuts a body that trickles a piece every 5 ms from a plain
-loopback endpoint; the same over TLS was tried once by hand, not in the
-suite.
+test_aws_gate.py cuts a body that trickles a piece every 5 ms from a
+loopback endpoint, plain and over TLS.
+
+**So does every body botocore reads itself** (`_Sender`): a listing page, a
+secret, a write's or a metric's answer, an error document (get_object's
+too). botocore reads these inside the call: `URLLib3Session.send` takes the
+whole body before it returns when the operation does not stream
+(httpsession.py:533-537), and `convert_to_response_dict` takes an error's
+(endpoint.py:65-66), both through `AWSResponse.content` (awsrequest.py:579,
+`raw.stream()`) with nothing but the per-read timeout, and nothing outside
+the call holds the response meanwhile. The seam used is botocore's
+documented `before-send` event (its docs, topics/events: the handler gets
+the finalized, signed request and may return the `AWSResponse` that
+fulfills it; endpoint.py:277-281). `client()` registers a handler that
+sends the request through a `URLLib3Session` of its own, botocore's own
+transport class built with the settings botocore gives its own
+(args.py:363 and :581-594, endpoint.py `EndpointCreator`; the test compares
+the two), asks it to leave the body unread (`stream_output` on a copy of
+the request, the flag `send` looks at), and reads the body here, under the
+timer that cuts a get_object body, **until `WORST_CALL_S` after the call
+began**. So the body adds nothing to the sum: a call whose headers came in
+time ends within the 28 s the gate held back for it, and `WORST_CALL_S` and
+`GATE_S` are as they were. A call (or page) that is cut raises
+`BodyTooSlow`, which botocore does not retry (retries/standard.py:470-473
+retries its own transport errors), so the cut ends the call and not just
+the attempt; a write that is cut may have landed, as with any read timeout.
+What a read raises short of the deadline is given the names `send` gives it
+(httpsession.py:540-560), and the length is checked as `send` has urllib3
+check it (:522), so a reset or a short body is retried as before. An empty
+body (a put's or delete's answer) has nothing to wait for and gets no
+timer. The two sessions' differences: ours is the only one that connects;
+`AWS_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` are read, a `ca_bundle` or
+`tcp_keepalive` in a shared config file is not (the Lambda has none).
 
 **The addresses: not bounded, stated.** Read again for this (urllib3 2.8.0
 util/connection.py:60-81): the walk over `getaddrinfo`'s answers gives each
@@ -250,8 +280,10 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import logging
+import os
 import socket
 import threading
+import time
 from typing import Callable
 
 import polite
@@ -283,8 +315,9 @@ def worst_attempt_s(addresses: int = ADDRESSES_ASSUMED) -> float:
 
 def worst_call_s(addresses: int = ADDRESSES_ASSUMED) -> float:
     """The longest one call can take: every attempt at `worst_attempt_s` and
-    the longest pause before each retry. Not counted: the name lookup, a
-    send that blocks, a response that trickles (module docstring)."""
+    the longest pause before each retry. A body botocore reads inside the
+    call is cut at this (_Sender). Not counted: the name lookup, a send that
+    blocks, headers that trickle (module docstring)."""
     return TOTAL_ATTEMPTS * worst_attempt_s(addresses) + (TOTAL_ATTEMPTS - 1) * RETRY_PAUSE_MAX_S
 
 
@@ -311,7 +344,8 @@ class NotCalled(polite.RetryLater):
 
 
 class BodyTooSlow(polite.RetryLater):
-    """A get_object body was still arriving at its deadline (BoundedBody)."""
+    """A response's body was still arriving at its deadline: a get_object
+    body's own (BoundedBody), or the call's (_Sender)."""
 
 
 #: The invocation being run: a callable giving its seconds left, or None outside one.
@@ -349,6 +383,73 @@ def gate(what: str) -> None:
         raise NotCalled(f"{what} was not called: {left:.0f} s of this invocation is left, under the {GATE_S:.0f} s one AWS call can take")
 
 
+def _socket_of(raw):
+    """The socket a urllib3 response is read from, where botocore's own
+    set_socket_timeout finds it (compat.py:70); None once the response has
+    let go of it (the body is all in)."""
+    try:
+        return raw._fp.fp.raw._sock
+    except AttributeError:
+        return None
+
+
+def _read_by(seconds: float, read: Callable[[], bytes], raw, closes, what: str) -> bytes:
+    """`read()`, which reads the urllib3 response `raw`, with its socket shut
+    down if it is still going after `seconds` (module docstring, "A body has a
+    deadline"): then BodyTooSlow, whatever the read made of the cut, and
+    `closes` closed."""
+    lock = threading.Lock()
+    done = was_cut = False
+    # The connection the body arrives on, held from before the read: urllib3's response drops its own reference when it releases it.
+    connection = getattr(raw, "_connection", None)
+
+    def cut():
+        nonlocal was_cut
+        with lock:
+            if done:
+                return
+            was_cut = True
+            sock = _socket_of(raw)
+            if sock is None:
+                log.info("%s: its socket was gone at the deadline, so the body is in", what)
+                return
+            try:
+                # A deadline, not a timeout: the read in flight ends now, however fast the pieces were coming.
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError as e:
+                log.info("%s: its socket was already down at the deadline (%s)", what, e)
+
+    def too_slow() -> BodyTooSlow:
+        """Close the cut connection (so the pool opens a new one, never reuses this) and name what happened."""
+        for closing in (closes, connection):
+            try:
+                if closing is not None:
+                    closing.close()
+            except Exception as e:  # the cut is what is reported; a close that fails leaves a socket already shut down
+                log.info("%s: closing its cut connection: %s", what, e)
+        return BodyTooSlow(f"{what} was still arriving {seconds:.0f} s into its read; the connection was cut")
+
+    timer = threading.Timer(seconds, cut)
+    timer.daemon = True
+    timer.start()
+    try:
+        data = read()
+    except Exception as e:
+        with lock:
+            done = True
+        if was_cut:
+            raise too_slow() from e
+        raise
+    finally:
+        with lock:
+            done = True
+        timer.cancel()
+    if was_cut:
+        # The deadline passed mid-read and the socket is shut, whatever the read made of it: never a partial body as a whole one.
+        raise too_slow()
+    return data
+
+
 class BoundedBody:
     """A get_object body whose `read` has a deadline (module docstring, "A
     body has a deadline"). Everything else is the body's own."""
@@ -365,66 +466,88 @@ class BoundedBody:
         left = time_left()
         return BODY_S if left is None else max(0.0, min(BODY_S, left - READ_TIMEOUT_S))
 
-    def _socket(self):
-        """The socket the body is read from, where botocore's own
-        set_socket_timeout finds it (compat.py:70); None once the response
-        has let go of it (the body is all in)."""
-        try:
-            return self._body._raw_stream._fp.fp.raw._sock
-        except AttributeError:
-            return None
-
     def read(self, amt=None):
-        lock = threading.Lock()
-        done = False
-        # The connection the body arrives on, held from before the read: urllib3's response drops its own reference when it releases it.
-        connection = getattr(getattr(self._body, "_raw_stream", None), "_connection", None)
-
-        def cut():
-            with lock:
-                if done:
-                    return
-                self.cut = True
-                sock = self._socket()
-                if sock is None:
-                    log.info("%s: its socket was gone at the deadline, so the body is in", self._what)
-                    return
-                try:
-                    # A deadline, not a timeout: the read in flight ends now, however fast the pieces were coming.
-                    sock.shutdown(socket.SHUT_RDWR)
-                except OSError as e:
-                    log.info("%s: its socket was already down at the deadline (%s)", self._what, e)
-
-        seconds = self._seconds()
-        timer = threading.Timer(seconds, cut)
-        timer.daemon = True
-        timer.start()
+        read = self._body.read if amt is None else lambda: self._body.read(amt)
         try:
-            data = self._body.read() if amt is None else self._body.read(amt)
-        except Exception as e:
-            with lock:
-                done = True
-            if self.cut:
-                raise self._too_slow(seconds, connection) from e
+            return _read_by(self._seconds(), read, getattr(self._body, "_raw_stream", None), self._body, self._what)
+        except BodyTooSlow:
+            self.cut = True
             raise
-        finally:
-            with lock:
-                done = True
-            timer.cancel()
-        if self.cut:
-            # The deadline passed mid-read and the socket is shut, whatever the read made of it: never a partial body as a whole one.
-            raise self._too_slow(seconds, connection)
-        return data
 
-    def _too_slow(self, seconds: float, connection) -> BodyTooSlow:
-        """Close the cut connection (so the pool opens a new one, never reuses this) and name what happened."""
-        for closes in (self._body, connection):
-            try:
-                if closes is not None:
-                    closes.close()
-            except Exception as e:  # the cut is what is reported; a close that fails leaves a socket already shut down
-                log.info("%s: closing its cut connection: %s", self._what, e)
-        return BodyTooSlow(f"{self._what} was still arriving {seconds:.0f} s into its read; the connection was cut")
+
+#: When the call being made must have its whole answer, on `_monotonic`'s clock; None outside a gated client's call.
+_CALL_ENDS: contextvars.ContextVar[float | None] = contextvars.ContextVar("awsclient_call_ends", default=None)
+#: The clock of a call's deadline (a test moves its own).
+_monotonic = time.monotonic
+
+
+@contextlib.contextmanager
+def _one_call():
+    """The block is one call (or one page): WORST_CALL_S from now for all of it."""
+    token = _CALL_ENDS.set(_monotonic() + WORST_CALL_S)
+    try:
+        yield
+    finally:
+        _CALL_ENDS.reset(token)
+
+
+class _Sender:
+    """The `before-send` handler that sends a client's requests, so that the
+    bodies botocore would read inside the call are read against the call's
+    deadline (module docstring, "So does every body botocore reads itself").
+    A streamed body (get_object's) is handed on unread, for BoundedBody."""
+
+    def __init__(self, client):
+        from botocore.httpsession import URLLib3Session
+        from botocore.utils import get_environ_proxies
+
+        config = client.meta.config
+        options = [(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)]
+        if config.tcp_keepalive:
+            options.append((socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1))
+        self.session = URLLib3Session(
+            verify=os.environ.get("AWS_CA_BUNDLE") or os.environ.get("REQUESTS_CA_BUNDLE") or True,
+            proxies=get_environ_proxies(client.meta.endpoint_url) if config.proxies is None else config.proxies,
+            timeout=(config.connect_timeout, config.read_timeout),
+            max_pool_connections=config.max_pool_connections,
+            socket_options=options,
+            client_cert=config.client_cert,
+            proxies_config=config.proxies_config,
+        )
+
+    def __call__(self, request, event_name: str = "the call", **_):
+        from botocore.awsrequest import AWSPreparedRequest
+
+        unread = AWSPreparedRequest(request.method, request.url, request.headers, request.body, True, request.context)
+        response = self.session.send(unread)
+        if request.stream_output and response.status_code < 300:
+            return response
+        raw = response.raw
+        raw.enforce_content_length = not request.stream_output  # what `send` asks of urllib3 when it reads the body itself
+        if raw.length_remaining != 0:
+            ends = _CALL_ENDS.get()
+            seconds = WORST_CALL_S if ends is None else max(0.0, ends - _monotonic())
+            what = f"{event_name.removeprefix('before-send.')}'s answer"
+            # `content` keeps what it read: botocore's own look at it finds the body in memory.
+            _read_by(seconds, lambda: self._content(request, response), raw, raw, what)
+        return response
+
+    @staticmethod
+    def _content(request, response) -> bytes:
+        """The body, a failed read under the names URLLib3Session.send gives it, which are the ones botocore retries."""
+        from botocore import exceptions
+        from urllib3.exceptions import ProtocolError, ReadTimeoutError, SSLError
+
+        try:
+            return response.content
+        except SSLError as e:
+            raise exceptions.SSLError(endpoint_url=request.url, error=e) from e
+        except ReadTimeoutError as e:
+            raise exceptions.ReadTimeoutError(endpoint_url=request.url, error=e) from e
+        except ProtocolError as e:
+            raise exceptions.ConnectionClosedError(error=e, request=request, endpoint_url=request.url) from e
+        except Exception as e:
+            raise exceptions.HTTPClientError(error=e) from e
 
 
 class _GatedPaginator:
@@ -436,7 +559,8 @@ class _GatedPaginator:
         while True:
             gate(self._what)  # each page is a call
             try:
-                page = next(pages)
+                with _one_call():
+                    page = next(pages)
             except StopIteration:
                 return
             yield page
@@ -461,7 +585,8 @@ class Gated:
 
         def call(*args, **kwargs):
             gate(what)
-            out = attr(*args, **kwargs)
+            with _one_call():
+                out = attr(*args, **kwargs)
             if isinstance(out, dict) and hasattr(out.get("Body"), "set_socket_timeout"):
                 out["Body"] = BoundedBody(out["Body"], f"{what}'s body")
             return out
@@ -488,12 +613,15 @@ def _build(service: str, base: dict, region_name: str | None, endpoint_url: str 
 
 
 def client(service: str, *, region_name: str | None = None, endpoint_url: str | None = None, **overrides):
-    """A boto3 client for `service` with the Lambda's time bound, behind the
-    invocation's gate (module docstring). `overrides`: other `botocore.config.Config` options; one
+    """A boto3 client for `service` with the Lambda's time bound, its answers
+    read against the call's deadline (_Sender), behind the invocation's gate
+    (module docstring). `overrides`: other `botocore.config.Config` options; one
     that names a timeout or `retries` replaces ours whole, so the caller
     then owns the arithmetic (none does today)."""
     base = {"connect_timeout": CONNECT_TIMEOUT_S, "read_timeout": READ_TIMEOUT_S, "retries": {"total_max_attempts": TOTAL_ATTEMPTS, "mode": "standard"}}
-    return gated(_build(service, base, region_name, endpoint_url, overrides), service)
+    built = _build(service, base, region_name, endpoint_url, overrides)
+    built.meta.events.register("before-send", _Sender(built))
+    return gated(built, service)
 
 
 def operator_client(service: str, *, region_name: str | None = None, endpoint_url: str | None = None, **overrides):
