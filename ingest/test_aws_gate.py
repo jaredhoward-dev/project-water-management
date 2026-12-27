@@ -1,0 +1,387 @@
+"""awsclient.py's gate and body deadline: a job's AWS calls inside the Lambda's
+time as a whole (the per-call bound is test_awsclient.py's).
+
+- the gate's arithmetic, and what it does not hold back (`overrun_s`);
+- no call, and no page of a listing, starts with under GATE_S left; outside
+  an invocation nothing is gated;
+- an ending that runs out of time: the lease is left to expire (and the
+  block's own error is not masked), the metric is skipped with a warning;
+- a daily run cut mid-upload by the gate ends as a plain RetryLater with no
+  manifest, and the next run, once the leases have expired, ends in exactly
+  the copy an uninterrupted run makes (fakes3.FakeS3, a fake clock);
+- a get_object body that trickles from a loopback endpoint is cut at its
+  deadline: asserted from the cut the body recorded and the bytes the
+  endpoint never got to send, not from a stopwatch.
+
+No AWS, no credentials: FakeS3, made-up keys, loopback only.
+
+    ingest/.venv/bin/python -m unittest test_aws_gate   (from ingest/)
+"""
+
+import gzip
+import json
+import os
+import socket
+import sys
+import threading
+import unittest
+import unittest.mock
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "fixtures"))
+sys.path.insert(0, str(HERE / "fixtures" / "chirps"))
+
+import awsclient  # noqa: E402
+import cloudwatch  # noqa: E402
+import lambda_handler  # noqa: E402
+import lease  # noqa: E402
+import manifest  # noqa: E402
+import polite  # noqa: E402
+import zarrstore  # noqa: E402
+from fakes3 import FakeS3  # noqa: E402
+from test_awsclient import call_s, offline_env  # noqa: E402
+from test_chirps_final import TODAY, Clock, Context, Opener  # noqa: E402
+
+
+class Left:
+    """A Lambda context with a settable time left."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+
+    def get_remaining_time_in_millis(self):
+        return int(self.seconds * 1000)
+
+
+class TheArithmetic(unittest.TestCase):
+    def test_the_gate_is_one_calls_worst_case(self):
+        self.assertEqual(awsclient.GATE_S, call_s(1))
+        # A healthy ending runs whole from what every job keeps to end cleanly.
+        self.assertLessEqual(awsclient.GATE_S, polite.MIN_FINISH_S)
+
+    def test_what_the_gate_does_not_hold_back_is_stated(self):
+        self.assertEqual(set(awsclient.ADDRESSES_SEEN), {"s3", "cloudwatch", "secretsmanager"})
+        for service, n in awsclient.ADDRESSES_SEEN.items():
+            with self.subTest(service=service):
+                self.assertEqual(awsclient.overrun_s(service), call_s(n) - awsclient.GATE_S)
+        # The numbers the docstring and README give.
+        self.assertEqual([awsclient.overrun_s(s) for s in ("s3", "cloudwatch", "secretsmanager")], [4.0, 8.0, 20.0])
+
+    def test_the_refusals_are_retry_laters(self):
+        # lambda_handler.handler re-raises them as a plain RetryLater, which the backfill state machine retries.
+        self.assertTrue(issubclass(awsclient.NotCalled, polite.RetryLater))
+        self.assertTrue(issubclass(awsclient.BodyTooSlow, polite.RetryLater))
+
+
+class TheGate(unittest.TestCase):
+    def setUp(self):
+        self.s3 = FakeS3()
+        self.mirror = zarrstore.Mirror.from_url("s3://mirror", s3_client=self.s3)
+        self.s3.objects[("mirror", "a.json")] = b"{}"
+
+    def test_no_call_starts_with_under_the_gate_left(self):
+        ctx = Left(awsclient.GATE_S - 0.5)
+        with awsclient.invocation(ctx):
+            for what, call in [
+                ("get", lambda: self.mirror.read_json("a.json")),
+                ("put", lambda: self.mirror.write_json("b.json", {})),
+                ("delete", lambda: self.mirror.client.delete_object(Bucket="mirror", Key="a.json")),
+                ("list", lambda: self.mirror._list("")),
+            ]:
+                with self.subTest(call=what), self.assertRaisesRegex(awsclient.NotCalled, "was not called: 28 s of this invocation is left"):
+                    call()
+        self.assertEqual(self.s3.calls, [])
+        self.assertEqual(self.s3.keys("mirror"), ["a.json"])
+
+    def test_the_control_a_call_at_the_gate_is_made(self):
+        with awsclient.invocation(Left(awsclient.GATE_S)):
+            self.assertEqual(self.mirror.read_json("a.json"), {})
+            self.assertEqual(self.mirror._list(""), ["a.json"])
+        self.assertEqual(self.s3.calls, [("get", "a.json")])
+
+    def test_outside_an_invocation_nothing_is_gated(self):
+        self.assertIsNone(awsclient.time_left())
+        self.assertEqual(self.mirror.read_json("a.json"), {})
+        with awsclient.invocation(None):  # a command line run: no context
+            self.assertEqual(self.mirror.read_json("a.json"), {})
+
+    def test_the_gate_ends_with_the_invocation(self):
+        with awsclient.invocation(Left(1)):
+            self.assertFalse(awsclient.fits())
+        self.assertTrue(awsclient.fits())
+
+    def test_each_page_of_a_listing_is_a_call(self):
+        ctx = Left(900)
+
+        class Pages:
+            exceptions = FakeS3.exceptions
+
+            def get_paginator(self, name):
+                class P:
+                    def paginate(self, **_):
+                        yield {"Contents": [{"Key": "one"}]}
+                        ctx.seconds = 5  # the first page used the time up
+                        yield {"Contents": [{"Key": "two"}]}
+
+                return P()
+
+        mirror = zarrstore.S3Mirror(Pages(), "mirror", "")
+        with awsclient.invocation(ctx), self.assertRaisesRegex(awsclient.NotCalled, "list_objects_v2"):
+            mirror._list("")
+
+    def test_a_client_is_wrapped_once_and_keeps_its_own_attributes(self):
+        self.assertIs(awsclient.gated(self.mirror.client, "s3"), self.mirror.client)
+        self.assertIs(self.mirror.client.exceptions, FakeS3.exceptions)
+        with offline_env():
+            c = awsclient.client("s3")
+            self.assertIsInstance(c, awsclient.Gated)
+            self.assertEqual(c.meta.config.read_timeout, awsclient.READ_TIMEOUT_S)
+            self.assertNotIsInstance(awsclient.operator_client("s3"), awsclient.Gated)  # no deadline, no gate
+
+
+class AnEndingOutOfTime(unittest.TestCase):
+    def setUp(self):
+        self.s3 = FakeS3()
+        self.mirror = zarrstore.Mirror.from_url("s3://mirror", s3_client=self.s3)
+        self.clock = Clock()
+
+    def test_a_lease_that_cannot_be_released_is_left_to_expire(self):
+        ctx = Left(900)
+        key = ("mirror", lease.lease_key("rnl"))
+        with awsclient.invocation(ctx), self.assertLogs("ingest", level="WARNING") as logs:
+            with lease.hold(self.mirror, "rnl", self.clock):
+                ctx.seconds = 10
+        self.assertTrue(any("rnl lease was not released and is left to expire" in r.getMessage() for r in logs.records))
+        held = json.loads(self.s3.objects[key])
+        self.assertEqual(held["expires"], self.clock() + lease.LEASE_SECONDS)
+        self.assertEqual([c for c in self.s3.calls if c[0] == "delete"], [])
+        # Still held until then, and taken over after: what a killed run leaves.
+        with self.assertRaises(lease.MirrorBusy):
+            with lease.hold(self.mirror, "rnl", self.clock):
+                pass
+        self.clock.t += lease.LEASE_SECONDS + 1
+        with lease.hold(self.mirror, "rnl", self.clock) as owner:
+            self.assertEqual(json.loads(self.s3.objects[key])["owner"], owner)
+        self.assertNotIn(key, self.s3.objects)
+
+    def test_the_blocks_own_error_is_not_masked(self):
+        ctx = Left(900)
+        with awsclient.invocation(ctx), self.assertLogs("ingest", level="WARNING"), self.assertRaisesRegex(ValueError, "the job's own"):
+            with lease.hold(self.mirror, "rnl", self.clock):
+                ctx.seconds = 10
+                raise ValueError("the job's own")
+
+    def test_the_metric_is_skipped_with_a_warning(self):
+        sent = []
+
+        class CloudWatch:
+            def put_metric_data(self, **kw):
+                sent.append(kw["MetricData"][0]["MetricName"])
+
+        sink = cloudwatch.CloudWatchSink(client=CloudWatch())
+        with awsclient.invocation(Left(awsclient.GATE_S - 1)), self.assertLogs("ingest", level="WARNING") as logs:
+            sink.publish("rnl", 3)
+            sink.publish_metric("EarthdataTokenDaysLeft", "imerg_late", 9)
+        self.assertEqual(sent, [])
+        self.assertEqual(sum("skipped" in r.getMessage() for r in logs.records), 2)
+        with awsclient.invocation(Left(awsclient.GATE_S)):  # the control
+            sink.publish("rnl", 3)
+            sink.publish_metric("EarthdataTokenDaysLeft", "imerg_late", 9)
+        self.assertEqual(sent, [cloudwatch.METRIC, "EarthdataTokenDaysLeft"])
+
+    def test_the_handlers_lag_and_answer_are_best_effort(self):
+        metrics = cloudwatch.LocalSink()
+        with awsclient.invocation(Left(5)), self.assertLogs("ingest", level="WARNING") as logs:
+            self.assertIsNone(lambda_handler._publish_lag(self.mirror, "rnl", metrics, TODAY))
+            out = lambda_handler._result({"product": "rnl", "mode": "monthly"}, "live", self.mirror, {"files": []}, None)
+        self.assertEqual(metrics.published, [])
+        self.assertEqual((out["revision"], out["finalThrough"], out["lagDays"]), (None, None, None))
+        self.assertEqual(len(logs.records), 2)
+        self.assertEqual(self.s3.calls, [])
+
+
+class CutShortS3(FakeS3):
+    """FakeS3 on which the invocation's time runs down to 20 s as the first chunk goes up."""
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+        self.context = None
+
+    def put_object(self, Bucket, Key, Body, **kw):
+        out = super().put_object(Bucket, Key, Body, **kw)
+        if self.context is not None and "/c/" in Key:
+            self.clock.t = self.context.deadline - 20
+            self.context = None
+        return out
+
+
+class ARunCutShortResumes(unittest.TestCase):
+    """The daily rnl run through lambda_handler.handler into FakeS3."""
+
+    def run_job(self, s3, clock, context):
+        with unittest.mock.patch.dict(os.environ, {"MIRROR_URL": "s3://mirror", "FEED_SOURCE": "live"}):
+            metrics = cloudwatch.LocalSink()
+            out = lambda_handler.handler({"product": "rnl", "mode": "monthly"}, context, s3_client=s3, opener=Opener(clock), metrics=metrics, clock=clock, sleep=clock.sleep, today=lambda: TODAY)
+            return out, metrics
+
+    def test_a_run_the_gate_stops_mid_upload_is_finished_by_the_next(self):
+        # The control: the same run, never short of time.
+        whole_clock = Clock()
+        whole = FakeS3()
+        whole_out, _ = self.run_job(whole, whole_clock, Context(whole_clock, 900))
+        self.assertTrue(whole_out["files"])
+
+        clock = Clock()
+        s3 = CutShortS3(clock)
+        s3.context = Context(clock, 900)
+        with self.assertLogs("ingest", level="WARNING") as logs, self.assertRaises(polite.RetryLater) as caught:
+            self.run_job(s3, clock, s3.context)
+        self.assertIs(type(caught.exception), polite.RetryLater)  # the name that leaves the Lambda
+        self.assertIsInstance(caught.exception.__cause__, awsclient.NotCalled)
+        text = "\n".join(r.getMessage() for r in logs.records)
+        self.assertIn("rnl lease was not released and is left to expire", text)
+        self.assertIn("chc request slot was not released and is left to expire", text)
+        self.assertIn(f"{cloudwatch.METRIC} not published", text)
+        # What it left: a chunk, no manifest, both leases; nothing was called once under the gate.
+        cut = s3.calls.index(next(c for c in s3.calls if c[0] == "put" and "/c/" in c[1]))
+        self.assertEqual(s3.calls[cut + 1 :], [])
+        self.assertNotIn("rnl/manifest.json", s3.keys("mirror"))
+        self.assertIn(lease.lease_key("rnl"), s3.keys("mirror"))
+        self.assertIn(lease.host_slot_key("chc"), s3.keys("mirror"))
+
+        # The next run, the product's lease not yet expired: busy, quietly, the copy untouched
+        # (it waits out CHC's slot, which expires with the dead run's deadline, and gives it back).
+        copy = lambda: {k: v for (b, k), v in s3.objects.items() if not k.startswith("ingest-state/hosts/")}  # noqa: E731
+        before = copy()
+        clock.t += 60
+        out, _ = self.run_job(s3, clock, Context(clock, 900))
+        self.assertIn("rnl lease", out["busy"])
+        self.assertEqual(copy(), before)
+
+        # And once they have: the whole copy, as the uninterrupted run made it.
+        clock.t += lease.LEASE_SECONDS + 1
+        out, metrics = self.run_job(s3, clock, Context(clock, 900))
+        self.assertEqual([(f["url"], f["outcome"]) for f in out["files"]], [(f["url"], f["outcome"]) for f in whole_out["files"]])
+        self.assertEqual(out["finalThrough"], whole_out["finalThrough"])
+        self.assertEqual(len(metrics.published), 1)
+        # Every chunk and zarr.json: the same keys and the same values (a chunk is gzip, whose header carries the time it was made).
+        opened = lambda k, v: gzip.decompress(v) if "/c/" in k else v  # noqa: E731
+        data = lambda fake: {k: opened(k, v) for (b, k), v in fake.objects.items() if not k.startswith("ingest-state/") and not k.endswith("manifest.json")}  # noqa: E731
+        self.assertTrue(any("/c/" in k for k in data(whole)))
+        self.assertEqual(data(s3), data(whole))
+        mine, theirs = manifest.read(zarrstore.Mirror.from_url("s3://mirror", s3_client=s3), "rnl"), manifest.read(zarrstore.Mirror.from_url("s3://mirror", s3_client=whole), "rnl")
+        self.assertEqual([(f["url"], f["valuesSha256"]) for f in mine["files"]], [(f["url"], f["valuesSha256"]) for f in theirs["files"]])
+        self.assertNotIn(lease.lease_key("rnl"), s3.keys("mirror"))
+        self.assertNotIn(lease.host_slot_key("chc"), s3.keys("mirror"))
+
+
+class ABodyThatTrickles(unittest.TestCase):
+    """A loopback endpoint that answers get_object's headers at once and then
+    sends the body `piece` bytes every `every` seconds until the client hangs up."""
+
+    LENGTH = 4000
+
+    def endpoint(self, piece: int, every: float):
+        stop = threading.Event()
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(0.1)
+        seen = {"sent": 0, "hung_up": False, "requests": 0}
+
+        def serve(conn):
+            with conn:
+                conn.settimeout(5)
+                try:
+                    conn.recv(65536)
+                    seen["requests"] += 1
+                    conn.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {self.LENGTH}\r\nContent-Type: binary/octet-stream\r\nETag: "made-up"\r\n\r\n'.encode())
+                    while seen["sent"] < self.LENGTH and not stop.is_set():
+                        n = min(piece, self.LENGTH - seen["sent"])
+                        conn.sendall(b"x" * n)
+                        seen["sent"] += n
+                        if seen["sent"] < self.LENGTH:
+                            stop.wait(every)
+                except OSError:
+                    seen["hung_up"] = True
+                    return
+
+        def accept():
+            while not stop.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    return
+                serve(conn)
+
+        thread = threading.Thread(target=accept, daemon=True)
+        thread.start()
+        self.addCleanup(listener.close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(stop.set)
+        return f"http://127.0.0.1:{listener.getsockname()[1]}", seen, thread
+
+    def test_a_trickled_body_is_cut_at_its_deadline(self):
+        # Each socket read is well inside the read timeout (the factory's own 6 s), so nothing but the
+        # body's deadline can end this: 4000 bytes at 10 every 50 ms would take 20 s.
+        url, seen, thread = self.endpoint(piece=10, every=0.05)
+        with offline_env(), unittest.mock.patch.object(awsclient, "BODY_S", 0.4):
+            mirror = zarrstore.S3Mirror(awsclient.client("s3", endpoint_url=url), "bucket", "")
+            got = mirror.client.get_object(Bucket="bucket", Key="chunk")
+            body = got["Body"]
+            self.assertIsInstance(body, awsclient.BoundedBody)
+            with self.assertRaisesRegex(awsclient.BodyTooSlow, "still arriving"):
+                body.read()
+        self.assertTrue(body.cut)
+        self.assertEqual(seen["requests"], 1)  # the body's read is not retried
+        body.close()
+        thread.join(5)
+        self.assertLess(seen["sent"], self.LENGTH)  # the endpoint never got to send the rest
+
+    def test_the_same_through_the_mirrors_read(self):
+        url, seen, _ = self.endpoint(piece=10, every=0.05)
+        with offline_env(), unittest.mock.patch.object(awsclient, "BODY_S", 0.4):
+            mirror = zarrstore.S3Mirror(awsclient.client("s3", endpoint_url=url), "bucket", "")
+            with self.assertRaises(awsclient.BodyTooSlow):
+                mirror.read_json("rnl/manifest.json")
+        self.assertLess(seen["sent"], self.LENGTH)
+
+    def test_inside_an_invocation_the_deadline_is_the_lambdas_end(self):
+        url, seen, _ = self.endpoint(piece=10, every=0.05)
+        ctx = Left(900)
+        with offline_env(), awsclient.invocation(ctx):
+            c = awsclient.client("s3", endpoint_url=url)
+            body = c.get_object(Bucket="bucket", Key="chunk")["Body"]
+            ctx.seconds = awsclient.READ_TIMEOUT_S + 0.3  # the headers came with this left
+            with self.assertRaises(awsclient.BodyTooSlow):
+                body.read()
+        self.assertTrue(body.cut)
+        self.assertLess(seen["sent"], self.LENGTH)
+
+    def test_the_control_a_body_that_arrives_is_read_whole(self):
+        url, seen, _ = self.endpoint(piece=self.LENGTH, every=0)
+        with offline_env():
+            body = awsclient.client("s3", endpoint_url=url).get_object(Bucket="bucket", Key="chunk")["Body"]
+            data = body.read()
+        self.assertEqual(data, b"x" * self.LENGTH)
+        self.assertFalse(body.cut)
+
+    def test_a_fakes_body_is_read_as_it_is(self):
+        s3 = FakeS3()
+        s3.objects[("mirror", "a.json")] = b"{}"
+        got = zarrstore.S3Mirror(s3, "mirror", "").client.get_object(Bucket="mirror", Key="a.json")
+        self.assertNotIsInstance(got["Body"], awsclient.BoundedBody)
+
+    def test_the_cut_goes_through_botocores_own_seam(self):
+        # BoundedBody relies on these two: the pinned botocore still has them.
+        from botocore.response import StreamingBody
+
+        self.assertTrue(callable(StreamingBody.set_socket_timeout))
+        self.assertTrue(callable(StreamingBody.read))
+
+
+if __name__ == "__main__":
+    unittest.main()

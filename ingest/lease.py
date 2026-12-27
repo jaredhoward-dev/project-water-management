@@ -21,6 +21,10 @@ held raises `MirrorBusy`: the daily monthly run then ends quietly (the
 backfill holding it is doing the same work), and a backfill invocation fails
 with that error name so the Step Functions map can wait and retry it.
 
+A run with too little of its invocation left for the release's two calls
+(awsclient.py, the gate: under one AWS call's worst case) does not make them:
+it logs a warning and leaves the lease to that expiry, as a killed run does.
+
 **The CHC request slot** (`hold_host`): CHC asked (2026-10-27) for one file at
 a time and about 1 request a second **in total across all our Lambdas**. This
 job and the Node fetcher Lambda (backend/src/feeds/hostSlot.ts) both ask CHC,
@@ -102,6 +106,7 @@ import time
 import uuid
 from typing import Callable
 
+import awsclient
 import zarrstore
 
 log = logging.getLogger("ingest")
@@ -373,7 +378,13 @@ def _hold(mirror: zarrstore.Mirror, ls: _Lease, now: Callable[[], float]):
     try:
         yield owner
     finally:
-        _release(mirror, ls, owner)
+        try:
+            _release(mirror, ls, owner)
+        except awsclient.NotCalled as e:
+            # Too little of the invocation left for the release's calls
+            # (awsclient.py, the gate): the lease expires on its own, as a
+            # killed run's does, and the block's own error is not masked.
+            log.warning("the %s was not released and is left to expire: %s", ls.label, e)
 
 
 def hold(mirror: zarrstore.Mirror, product: str, now: Callable[[], float] = time.time):
@@ -468,7 +479,13 @@ def hold_host_waiting(
     try:
         yield owner
     finally:
-        _release(mirror, ls, owner)
+        try:
+            _release(mirror, ls, owner)
+        except awsclient.NotCalled as e:
+            # Too little of the invocation left for the release's calls
+            # (awsclient.py, the gate): the lease expires on its own, as a
+            # killed run's does, and the block's own error is not masked.
+            log.warning("the %s was not released and is left to expire: %s", ls.label, e)
 
 
 @contextlib.contextmanager

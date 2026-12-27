@@ -32,6 +32,16 @@ error is re-raised). An invalid event, or a missing MIRROR_URL, can't name a
 product or read its manifest, so it publishes nothing: the errors alarm and
 the lag alarm's missing-data rule both see that run.
 
+**Every AWS call inside the Lambda's time** (awsclient.py, the gate): the
+handler runs each event inside `awsclient.invocation(context)`, so no S3,
+CloudWatch or Secrets Manager call starts with under one call's worst case
+(awsclient.GATE_S) left. In a run's ending that means, in order: a state or
+manifest write that no longer fits fails the invocation as RetryLater (the
+next run redoes the file); a lease that can't be released is left to expire;
+the lag metric, and the manifest reads for it and for the answer, are
+skipped with a warning (`lagDays`, `revision` and `finalThrough` are then
+null in the answer).
+
 **A 403 (polite.StopRun), an implausible value, a listing that doesn't match
 its files**: the error propagates, so the Lambda errors and the event lands
 in the DLQ. infra/ingest.tf sets no retries. A backfill whose product is
@@ -73,6 +83,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import awsclient  # noqa: E402
 import chirps_final  # noqa: E402
 import cloudwatch  # noqa: E402
 import imerg  # noqa: E402  (R4-D: IMERG Late, its own event)
@@ -217,8 +228,15 @@ def _release_hold(event, s3_client=None) -> dict:
     return {"mode": "release_hold", "holder": lease.backfill_holder(hold["execution"]), "released": released}
 
 
-def _publish_lag(mirror, product: str, metrics, today: dt.date) -> int:
-    m = manifest.read(mirror, product)
+def _publish_lag(mirror, product: str, metrics, today: dt.date) -> int | None:
+    """Publish the product's lag; best effort once the invocation has under
+    awsclient.GATE_S left: the manifest read is then not made (None), and the
+    sink skips its own call the same way."""
+    try:
+        m = manifest.read(mirror, product)
+    except awsclient.NotCalled as e:
+        log.warning("%s: %s not published: %s", product, cloudwatch.METRIC, e)
+        return None
     value = cloudwatch.lag_days(product, m["finalThrough"] if m else None, today)
     metrics.publish(product, value)
     return value
@@ -245,7 +263,10 @@ def handler(event, context=None, s3_client=None, opener=None, metrics=None, cloc
     when the client raised RetryLater itself; without this it matched no
     rule and failed the whole execution."""
     try:
-        return _run(event, context, s3_client, opener, metrics, clock, sleep, today)
+        # Every AWS call under the invocation's gate (awsclient.py): none starts
+        # with under awsclient.GATE_S of the Lambda's time left.
+        with awsclient.invocation(context):
+            return _run(event, context, s3_client, opener, metrics, clock, sleep, today)
     except polite.RetryLater as e:
         if type(e) in NAMED_RETRIES:
             raise
@@ -412,7 +433,12 @@ def _handle_ecmwf(event, context, s3_client, opener, metrics, clock, sleep, toda
 
 
 def _result(ev, source, mirror, out, lag) -> dict:
-    m = manifest.read(mirror, ev["product"])
+    try:
+        m = manifest.read(mirror, ev["product"])
+    except awsclient.NotCalled as e:
+        # The run's work is done and saved; only the answer's summary is lost.
+        log.warning("%s: the answer names no revision: %s", ev["product"], e)
+        m = None
     return {
         "product": ev["product"],
         "mode": ev["mode"],

@@ -15,7 +15,9 @@ Before any month is copied (`finalThrough` null) the lag counts from the day
 before the product's first month (rnl 1981-01, sat 2000-06): the copy holds
 nothing, and the alarm should say so.
 
-`CloudWatchSink` publishes through boto3 (live); `LocalSink` keeps the values
+`CloudWatchSink` publishes through boto3 (live), unless under
+awsclient.GATE_S of the invocation is left: then it logs a warning and sends
+nothing (best effort; a job's ending must fit the time left, awsclient.py); `LocalSink` keeps the values
 in memory and logs them (fixtures mode and tests).
 """
 
@@ -50,10 +52,20 @@ class CloudWatchSink:
     def __init__(self, client=None, namespace: str | None = None):
         if client is None:
             client = awsclient.client("cloudwatch")
-        self.client = client
+        self.client = awsclient.gated(client, "cloudwatch")
         self.namespace = namespace or os.environ.get("MIRROR_METRIC_NAMESPACE") or NAMESPACE
 
+    def _skip(self, metric: str, product: str, value: int) -> bool:
+        """Best effort at a run's end: with too little of the invocation left
+        for one AWS call (awsclient.GATE_S) the metric is not sent, and says so."""
+        if awsclient.fits():
+            return False
+        log.warning("skipped %s %s{Product=%s} = %s: %.0f s of the invocation is left, under the %.0f s one AWS call can take", self.namespace, metric, product, value, awsclient.time_left(), awsclient.GATE_S)
+        return True
+
     def publish(self, product: str, value: int) -> None:
+        if self._skip(METRIC, product, value):
+            return
         self.client.put_metric_data(
             Namespace=self.namespace,
             MetricData=[{"MetricName": METRIC, "Dimensions": [{"Name": "Product", "Value": product}], "Value": float(value), "Unit": "None"}],
@@ -62,6 +74,8 @@ class CloudWatchSink:
 
     def publish_metric(self, metric: str, product: str, value: int) -> None:
         """Another per-product metric in the same namespace (EarthdataTokenDaysLeft, earthdata.py)."""
+        if self._skip(metric, product, value):
+            return
         self.client.put_metric_data(
             Namespace=self.namespace,
             MetricData=[{"MetricName": metric, "Dimensions": [{"Name": "Product", "Value": product}], "Value": float(value), "Unit": "None"}],

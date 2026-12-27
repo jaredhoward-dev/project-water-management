@@ -106,7 +106,8 @@ class LocalMirror(Mirror):
 
 class S3Mirror(Mirror):
     def __init__(self, client, bucket: str, prefix: str):
-        self.client = client
+        #: Behind the invocation's gate, its get_object bodies under a deadline (awsclient.py).
+        self.client = awsclient.gated(client, "s3")
         self.bucket = bucket
         self.prefix = prefix
 

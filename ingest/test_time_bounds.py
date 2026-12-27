@@ -499,7 +499,7 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         "imerg": "wraps urlopen as the PoliteClient's opener (the Earthdata token header); every call goes through the client",
         "cdsjob": "the CDS client's requests session; every call goes through LiveCds._call",
         "earthdata": "Earthdata Login's token API, its own 30 s timeout; every call goes through EdlClient.call, gated on the budget the IMERG handlers give it",
-        "awsclient": "opens nothing itself: its docstring cites the urllib3 lines behind boto3's timeouts; the clients it builds are bounded per call by those timeouts and two attempts (test_awsclient.py), not by the budget",
+        "awsclient": "opens nothing itself: its docstring cites the urllib3 lines behind boto3's timeouts; the clients it builds are bounded per call by those timeouts and two attempts (test_awsclient.py), and inside lambda_handler.handler no call starts with under one call's worst case of the invocation left (awsclient.invocation, test_aws_gate.py)",
     }
     #: Command line tools: no Lambda context, so no budget (max_retries alone bounds them).
     COMMAND_LINE = {"apan_grid", "verify_copy"}
