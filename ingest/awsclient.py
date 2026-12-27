@@ -214,6 +214,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import logging
+import socket
 import threading
 from typing import Callable
 
@@ -258,10 +259,8 @@ WORST_CALL_S = worst_call_s()
 GATE_S = WORST_CALL_S
 #: The addresses each service's af-south-1 name had on 2026-12-26 (a laptop's lookup; the Lambda's resolver may differ). Not enforced.
 ADDRESSES_SEEN = {"s3": 2, "cloudwatch": 3, "secretsmanager": 6}
-#: How long one `read` of a get_object body may take before its socket's timeout is cut.
+#: How long one `read` of a get_object body may take before its socket is shut down.
 BODY_S = 30.0
-#: The socket timeout a body past its deadline is cut to (not 0, which would make the socket non-blocking).
-CUT_TIMEOUT_S = 0.05
 
 
 def overrun_s(service: str) -> float:
@@ -330,35 +329,66 @@ class BoundedBody:
         left = time_left()
         return BODY_S if left is None else max(0.0, min(BODY_S, left - READ_TIMEOUT_S))
 
+    def _socket(self):
+        """The socket the body is read from, where botocore's own
+        set_socket_timeout finds it (compat.py:70); None once the response
+        has let go of it (the body is all in)."""
+        try:
+            return self._body._raw_stream._fp.fp.raw._sock
+        except AttributeError:
+            return None
+
     def read(self, amt=None):
         lock = threading.Lock()
         done = False
+        # The connection the body arrives on, held from before the read: urllib3's response drops its own reference when it releases it.
+        connection = getattr(getattr(self._body, "_raw_stream", None), "_connection", None)
 
         def cut():
             with lock:
                 if done:
                     return
                 self.cut = True
-                try:
-                    self._body.set_socket_timeout(CUT_TIMEOUT_S)
-                except AttributeError:
-                    # botocore's own answer when the response has let go of its socket: the body is all in, nothing to cut.
+                sock = self._socket()
+                if sock is None:
                     log.info("%s: its socket was gone at the deadline, so the body is in", self._what)
+                    return
+                try:
+                    # A deadline, not a timeout: the read in flight ends now, however fast the pieces were coming.
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError as e:
+                    log.info("%s: its socket was already down at the deadline (%s)", self._what, e)
 
         seconds = self._seconds()
         timer = threading.Timer(seconds, cut)
         timer.daemon = True
         timer.start()
         try:
-            return self._body.read() if amt is None else self._body.read(amt)
+            data = self._body.read() if amt is None else self._body.read(amt)
         except Exception as e:
+            with lock:
+                done = True
             if self.cut:
-                raise BodyTooSlow(f"{self._what} was still arriving {seconds:.0f} s into its read; the connection was cut") from e
+                raise self._too_slow(seconds, connection) from e
             raise
         finally:
             with lock:
                 done = True
             timer.cancel()
+        if self.cut:
+            # The deadline passed mid-read and the socket is shut, whatever the read made of it: never a partial body as a whole one.
+            raise self._too_slow(seconds, connection)
+        return data
+
+    def _too_slow(self, seconds: float, connection) -> BodyTooSlow:
+        """Close the cut connection (so the pool opens a new one, never reuses this) and name what happened."""
+        for closes in (self._body, connection):
+            try:
+                if closes is not None:
+                    closes.close()
+            except Exception as e:  # the cut is what is reported; a close that fails leaves a socket already shut down
+                log.info("%s: closing its cut connection: %s", self._what, e)
+        return BodyTooSlow(f"{self._what} was still arriving {seconds:.0f} s into its read; the connection was cut")
 
 
 class _GatedPaginator:
