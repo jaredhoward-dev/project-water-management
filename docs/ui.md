@@ -2448,7 +2448,8 @@ width.
   whole tile is the click target (the label's link is stretched over it), and
   a focused tile gets an outline.
 - **Import record** (`project/ImportReportPanel.svelte`, 017_project_import),
-  under Project details, only for a project imported through the import dialog
+  under Project details, only for a project imported through the import dialog,
+  or whose import left something out ([api.md § Import report](./api.md#import-report))
   (it fetches `GET /projects/:id/import-report`; `{ report: null }` shows
   nothing, and no request fails for a project that wasn't imported). "Imported from the b023 workbook *file* on *date time* by
   *name*.", the importer and web build, then the review's two lists, shared

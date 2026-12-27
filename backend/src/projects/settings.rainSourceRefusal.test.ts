@@ -10,6 +10,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { resolveRainSource, resolveUnitRain } from '@water-management/engine';
 import { handleError } from '../http/errors.js';
+import { parsePatchBody } from './routes.js';
 import { FitRecord, mergeSettings, patchSettings, SettingsPatch } from './settings.js';
 
 const fixed = {
@@ -26,12 +27,12 @@ const fit = { ...noProvenance, factors: 'fit', fitReference: era };
 const other = { ...fixed, start: '2020-10-01', end: '2021-09-30' };
 const LABEL = '1 Oct 2012 to 30 Sep 2019';
 
-/** The save's answer to a body, through the app's error handler: what PATCH /projects/:id sends for a settings patch the schema refuses. */
+/** The save's answer to a settings patch: PATCH /projects/:id's own body check, through the app's error handler. */
 async function save(settings: unknown): Promise<{ status: number; body: { error?: string; code?: string; details?: { path: unknown[]; message: string }[] } }> {
 	const app = new Hono();
 	app.onError(handleError);
 	app.patch('/', async (c) => {
-		SettingsPatch.parse(await c.req.json());
+		parsePatchBody({ settings: await c.req.json() });
 		return c.json({ ok: true });
 	});
 	// A real JSON body: an `undefined` field is gone and a `null` one stays, as a client sends them.
@@ -76,10 +77,9 @@ describe('a save refuses each invalid rain-source period §2.4e names (400), whe
 		it(`${name}: 400 with the engine’s reason; stored, the engine drops it alone`, async () => {
 			const { status, body } = await save({ rainSource: [period, other] });
 			expect(status).toBe(400);
-			// The schema's refusal has no stable code: the body is the generic one, the reason in `details`.
 			expect(body.error).toBe('invalid request');
-			expect(body.code).toBeUndefined();
-			expect(body.details).toEqual([expect.objectContaining({ path: ['rainSource'], message: `Rain-source period 1 ${reason}` })]);
+			expect(body.code).toBe('invalid_settings');
+			expect(body.details).toEqual([expect.objectContaining({ path: ['settings', 'rainSource'], message: `Rain-source period 1 ${reason}` })]);
 			const warnings: string[] = [];
 			const used = resolveRainSource(JSON.parse(JSON.stringify([period, other])), warnings);
 			const label = (period as { start: string }).start === '2019-09-30' ? '30 Sep 2019 to 1 Oct 2012' : LABEL;
@@ -92,7 +92,7 @@ describe('a save refuses each invalid rain-source period §2.4e names (400), whe
 		const second = { ...fit, start: '2019-01-01', end: '2021-01-01' };
 		const { status, body } = await save({ rainSource: [fixed, second] });
 		expect(status).toBe(400);
-		expect(body.details).toEqual([expect.objectContaining({ path: ['rainSource'], message: 'Rain-source period 2 overlaps period 1' })]);
+		expect(body.details).toEqual([expect.objectContaining({ path: ['settings', 'rainSource'], message: 'Rain-source period 2 overlaps period 1' })]);
 		const warnings: string[] = [];
 		expect(resolveRainSource([fixed, second], warnings).map((p) => p.start)).toEqual([fixed.start]);
 		expect(warnings).toEqual([`rain-source period 1 Jan 2019 to 1 Jan 2021 overlaps ${LABEL}; ignored`]);
@@ -163,8 +163,8 @@ describe('unitRain.gaugeMapMm without its source (§2.4h)', () => {
 		const bad = { mode: 'perUnit', gaugeMapMm: 700 };
 		const { status, body } = await save({ unitRain: bad });
 		expect(status).toBe(400);
-		expect(body.error).toBe('invalid request');
-		expect(body.details).toEqual([expect.objectContaining({ path: ['unitRain'], message: 'unit rain: gauge a MAP needs its source' })]);
+		expect(body).toMatchObject({ error: 'invalid request', code: 'invalid_settings' });
+		expect(body.details).toEqual([expect.objectContaining({ path: ['settings', 'unitRain'], message: 'unit rain: gauge a MAP needs its source' })]);
 		const warnings: string[] = [];
 		expect(resolveUnitRain(bad, warnings).gaugeMapMm ?? null).toBeNull();
 		expect(warnings).toEqual(['the per-unit rain setting is ignored (gauge a MAP needs its source): each unit runs on its own rain with no gauge MAP, the default MAP period and no reference gauge']);

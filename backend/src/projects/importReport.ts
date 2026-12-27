@@ -10,6 +10,7 @@
 // frontend renders it as text only (docs/security.md § Import reports).
 //
 // Reached from lambda.ts through the routes: never import dotenv here.
+import { ENGINE_VERSION } from '@water-management/engine';
 import { z } from 'zod';
 import type { Db } from '../db/tx.js';
 
@@ -44,10 +45,13 @@ const where = { sheet: text(L.sheet).optional(), cell: text(L.cell).optional(), 
 
 /** ImportNote (frontend/src/lib/spreadsheet/import/report.ts). Unknown keys are dropped. */
 export const ImportReportNote = z.object({ code, severity: z.enum(['info', 'warning']), message: text(L.message).min(1), ...where });
+export type ImportReportNote = z.infer<typeof ImportReportNote>;
 /** UnmappedItem: `text` is the formula or cell text verbatim. */
 export const ImportReportUnmapped = z.object({ code, message: text(L.message).min(1), ...where, text: text(L.text).optional() });
 
-const omitted = z.number().int().min(0).max(1_000_000).default(0);
+/** Largest count of items not kept (017_project_import.sql CHECK). */
+const IMPORT_REPORT_OMITTED_MAX = 1_000_000;
+const omitted = z.number().int().min(0).max(IMPORT_REPORT_OMITTED_MAX).default(0);
 
 export const ImportReport = z
 	.object({
@@ -72,6 +76,43 @@ const ImportBodyReport = z.object({ importReport: ImportReport.optional() });
 /** The import body's report, validated; undefined when it has none. Throws ZodError (→ 400). */
 export function parseImportReport(raw: unknown): ImportReport | undefined {
 	return ImportBodyReport.parse(raw).importReport;
+}
+
+/**
+ * `report` with the server's own notes first (what the import left out,
+ * importRainSource.ts), or a report of just those when the client sent none;
+ * undefined = nothing to keep. The caps still hold: the client's items give
+ * way from the end of the longer list, counted as omitted, as the client
+ * trims its own.
+ */
+export function withServerNotes(report: ImportReport | undefined, own: readonly ImportReportNote[]): ImportReport | undefined {
+	if (!own.length) return report;
+	const base: ImportReport = report ?? {
+		source: 'project-file',
+		fileName: '(sent without a file name)',
+		importerVersion: `project file (server, engine ${ENGINE_VERSION})`,
+		notes: [],
+		unmapped: [],
+		notesOmitted: 0,
+		unmappedOmitted: 0
+	};
+	const notes = base.notes.slice(0, Math.max(0, IMPORT_REPORT_MAX_ITEMS - own.length));
+	const unmapped = [...base.unmapped];
+	const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
+	let size = bytes([...own, ...notes]) + bytes(unmapped);
+	while (size > IMPORT_REPORT_MAX_BYTES && (notes.length || unmapped.length)) {
+		const list: unknown[] = unmapped.length >= notes.length ? unmapped : notes;
+		// The item and its comma.
+		size -= bytes(list.pop()) + 1;
+	}
+	const omitted = (before: number, dropped: number) => Math.min(IMPORT_REPORT_OMITTED_MAX, before + dropped);
+	return {
+		...base,
+		notes: [...own, ...notes],
+		unmapped,
+		notesOmitted: omitted(base.notesOmitted, base.notes.length - notes.length),
+		unmappedOmitted: omitted(base.unmappedOmitted, base.unmapped.length - unmapped.length)
+	};
 }
 
 /** Store `report` for the project just created, inside the import's `withUser` transaction. */

@@ -4,7 +4,7 @@
 import { ZodError } from 'zod';
 import { describe, expect, it } from 'vitest';
 import { IMPORT_MAX_BYTES } from './import.js';
-import { IMPORT_REPORT_LIMITS, IMPORT_REPORT_MAX_BYTES, IMPORT_REPORT_MAX_ITEMS, ImportReport, parseImportReport } from './importReport.js';
+import { IMPORT_REPORT_LIMITS, IMPORT_REPORT_MAX_BYTES, IMPORT_REPORT_MAX_ITEMS, ImportReport, parseImportReport, withServerNotes } from './importReport.js';
 
 const note = { code: 'several-outlets', severity: 'info', message: 'more than one element drains nowhere', sheet: 'Network', cell: 'B4', element: 'Echo Farm' };
 const item = { code: 'transfer-inout-formula', message: 'hand-written InOut formula', sheet: 'Transfers', cell: 'T7', element: 'Echo Farm', text: '=S7*0.9-V7' };
@@ -104,5 +104,39 @@ describe('parseImportReport', () => {
 		} catch (e) {
 			expect((e as ZodError).issues.map((i) => i.path.join('.'))).toEqual(['importReport.source']);
 		}
+	});
+});
+
+describe('withServerNotes (what the import itself left out)', () => {
+	const own = { code: 'rain-source-period-left-out', severity: 'warning' as const, message: 'Left out of the settings: invented' };
+	const size = (r: ImportReport) => Buffer.byteLength(JSON.stringify(r.notes)) + Buffer.byteLength(JSON.stringify(r.unmapped));
+
+	it('changes nothing without notes, and makes a report the schema accepts when none was sent', () => {
+		const sent = ImportReport.parse(report());
+		expect(withServerNotes(sent, [])).toBe(sent);
+		expect(withServerNotes(undefined, [])).toBeUndefined();
+		const made = withServerNotes(undefined, [own])!;
+		expect(ImportReport.parse(made)).toEqual(made);
+		expect(made).toMatchObject({ source: 'project-file', notes: [own], unmapped: [] });
+	});
+
+	it('puts its notes first and keeps the caps, counting what of the client’s gives way', () => {
+		const full = ImportReport.parse(report({ notes: Array.from({ length: IMPORT_REPORT_MAX_ITEMS }, () => note), notesOmitted: 3 }));
+		const r = withServerNotes(full, [own, own])!;
+		expect(r.notes).toHaveLength(IMPORT_REPORT_MAX_ITEMS);
+		expect(r.notes.slice(0, 3)).toEqual([own, own, note]);
+		expect(r).toMatchObject({ notesOmitted: 5, unmapped: [item], unmappedOmitted: 0 });
+		expect(full.notes).toHaveLength(IMPORT_REPORT_MAX_ITEMS);
+
+		// The client's lists just under the size cap: its longer list is cut from the end until all fits.
+		const big = { ...item, text: 'x'.repeat(8000) };
+		const near = ImportReport.parse(report({ unmapped: Array.from({ length: 64 }, () => big) }));
+		const long = { ...own, message: 'y'.repeat(IMPORT_REPORT_LIMITS.message) };
+		const fitted = withServerNotes(near, Array.from({ length: 20 }, () => long))!;
+		expect(size(fitted)).toBeLessThanOrEqual(IMPORT_REPORT_MAX_BYTES);
+		expect(ImportReport.parse(fitted)).toEqual(fitted);
+		expect(fitted.notes).toHaveLength(21);
+		expect(fitted.unmappedOmitted).toBe(64 - fitted.unmapped.length);
+		expect(fitted.unmappedOmitted).toBeGreaterThan(0);
 	});
 });

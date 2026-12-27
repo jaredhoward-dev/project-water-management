@@ -156,6 +156,11 @@ export const ERROR_CODES = [
  *     the baseline the EWR is assessed and reported, never applied, so they
  *     run only in a scenario (issue #523 B4; projects/ewrRules.ts).
  *     `details` is one line per rule. The forms are English workspace pages.
+ *   invalid_settings (400): PATCH /projects/:id whose `settings` the schema
+ *     refuses (projects/routes.ts parsePatchBody): `error` is the generic
+ *     "invalid request" and `details` the zod issues, each with its path
+ *     (`settings`, then the field) and reason. The settings forms are English
+ *     workspace pages.
  *   allocation_series_withheld (403): such a viewer asked for a run's daily
  *     series worked out from a registered volume: an allocation series (a
  *     cap's room or what is left, a full allocation's factor), or any series,
@@ -249,6 +254,7 @@ export const MACHINE_ERROR_CODES = [
 	'job_collision',
 	'pack_volumes_withheld',
 	'ewr_rule_scenario_only',
+	'invalid_settings',
 	'allocation_series_withheld',
 	'yield_pattern_unit',
 	'yield_no_dam',
