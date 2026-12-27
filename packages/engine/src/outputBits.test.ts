@@ -16,8 +16,12 @@
 // comparison, the cap's years, a full allocation's factors) on the invented
 // catchment in each allocation mode, resumed from a snapshot, on the capped
 // network of fixtures/limit-bound-summing-noise.input.json and on seeded
-// random networks. Not covered: the builders outside a run (forecast, farm
-// projection, outlook, rain quality, gap filling, recession analysis).
+// random networks. The builders a run does not call (forecast summary, farm
+// projection, outlook member, rain quality, accumulations, gap filling, fit
+// scores, recession analysis, an ensemble member's measures, the limit-bound
+// replay) have their own cases and pins file further down ("The builders a
+// run does not call"). Not covered: classifyWaterYears, the run comparison's
+// sharedDaysChange and heavyDayShare.
 //
 // Three of the runs are there for paths of the allocation code the others
 // do not enter (`reaching` below): a full allocation with demand objects and
@@ -49,7 +53,10 @@
 //   OUTPUT_BITS=write pnpm -C packages/engine exec vitest run --project unit src/outputBits.test.ts
 //
 // and the diff of the pins file then shows which fields moved; say why in
-// the commit. Never regenerate to get a refactor through.
+// the commit. Never regenerate to get a refactor through. `write` rewrites
+// both pins files; OUTPUT_BITS=write-builders only the builders'. Run the
+// whole file when writing: a case a `-t` filter skips is dropped from the
+// pins.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { detectAccumulations, rainAccumulations } from './accumulation';
@@ -351,7 +358,9 @@ describe.skipIf(!(process.platform === 'linux' && process.arch === 'x64'))('the 
 // field against ../fixtures/output-bits.builders.pins.json, and each first
 // asserts on its own result that the moved loop ran. replayLimitBound
 // (allocations/limitBoundReplay.ts, test support that tests read `limitBound`
-// against) is pinned the same way, and was before its own loop moved.
+// against) is pinned the same way, and was before its own loop moved to
+// replayOver: a one-bit change to the room it sums again fails both of its
+// cases (tried once, 2026-12-26).
 //
 // These pins were written by running this file, unchanged, on origin/main at
 // d847c9b87, the engine before that sweep (and before replayLimitBound's
