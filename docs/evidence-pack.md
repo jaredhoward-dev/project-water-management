@@ -1683,7 +1683,7 @@ pnpm reproduce:pack path/to/pack-xxxx-xxxx-xxxx.zip [--expect <manifest hash>] [
 **The Node floor.** An older Node 24 lacks a V8 fix (issue #973,
 [engine-audit.md](./engine-audit.md) V2) and can miscompile the model's day
 loops, so a re-run on it can give other figures than the stored ones for no
-fault of the pack's. Two things follow.
+fault of the pack's. Three things follow.
 
 - *The command refuses to re-run below the floor.* On a Node without the fix
   `pnpm reproduce:pack` prints why, checks nothing and exits 2, never 1: its
@@ -1708,6 +1708,27 @@ fault of the pack's. Two things follow.
   command, so a checkout of a build from before 2026-12-26 (the commit an
   earlier pack's README names) does not have it: check `node --version`
   there yourself.
+- *The server's re-run stops below the floor too.* The worker Lambda runs
+  AWS's managed `nodejs24.x`, whose patch AWS picks
+  ([deployment.md § The Lambdas' Node version](./deployment.md#the-lambdas-node-version)),
+  and an outcome stands once per pack and engine, so a false "not
+  reproduced" would stay on the pack's page until the next engine. On a
+  Node without the fix (or one whose version can't be read) the
+  `pack_reproduce` job and each `pack_reproduce_part` job read no bundle,
+  check nothing and record nothing (`refuseRerunBelowFloor`,
+  `backend/src/evidence/packReproduceParts.ts`): the job is dead at once,
+  not retried, and logs `pack_reproduce_node_below_floor` at WARN with the
+  Node and the floor. The pack's bar then says the re-run couldn't be done
+  and why ("this server runs Node 24.22.0, below 24.23.0, …"), an outcome
+  recorded on an earlier engine stays in the table, and an editor runs it
+  again once the runtime has moved (Re-run on the server, below). The one
+  thing still recorded there is `no_bundle`, a fact of the pack's row with
+  nothing computed. The floor is `NODE_FLOOR` in
+  `backend/src/config/nodeVersion.ts` (`nodeCanRerun`), held to
+  `REPRODUCE_NODE_FLOOR` by `config/nodeFloor.test.ts` and to the guard's
+  by `nodeVersion.test.ts`. It is a dead job like any other, so the
+  `job_dead` alarm and the owners' failed-job alert fire: the runtime
+  needs the operator.
 
 `scripts/reproduce-pack/reproduce-pack.ts` runs the engine's
 `checkPackBundle` and prints each check:
@@ -1860,7 +1881,9 @@ case. A failed re-run is not an outcome (a worker that timed out is no
 evidence that the bundle doesn't reproduce, and an outcome stands once per
 engine): the bar says the re-run couldn't be done, with why, and an editor
 runs it again. A part on another engine than the re-run was planned on (a
-deploy mid-way) stops the same way, so one record never mixes two. The pack's page says what it found, in
+deploy mid-way) stops the same way, so one record never mixes two. So does
+either job on a Node below the floor (The Node floor, above), before it
+reads the bundle. The pack's page says what it found, in
 its bar (never printed): reproduced, with the engine and date; not
 reproduced, with each failed check; another engine; still re-running; or
 that the re-run couldn't be done, with why (`reproduction` on
@@ -1869,7 +1892,10 @@ It is **not on verify**: it is the app's own claim about its own stored
 bytes, not something the pack's hash covers, and an assessor repeats it
 with the bundle rather than trusting it. Tests:
 `jobs/handlers/pack-reproduce.test.ts` (each outcome, against a real bundle
-of the engine's synthetic pack, and the fan-out's parts),
+of the engine's synthetic pack, and the fan-out's parts; below the Node
+floor nothing read or recorded, with the Node handed in),
+`jobs/handlers/pack-reproduce-part.test.ts` (a part below the floor stores
+nothing; at the floor it runs),
 engine `evidence/bundleParts.test.ts` (the parts folded give the full
 re-run's checks; six dams, 24 searches; a tampered stored yield),
 `evidence/pack-reproduce-parts.db.test.ts` (six dams' 24 search jobs

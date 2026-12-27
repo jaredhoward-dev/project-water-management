@@ -3,8 +3,10 @@
 // stubbed and a real bundle of the engine's synthetic pack
 // (testing/packBundle.ts): what it records for a bundle that reproduces, one
 // whose stored bytes aren't the recorded ones, one missing from the store, a
-// pack without a bundle, and when it fails the job instead. The same against
-// Postgres and MinIO: evidence/packs.db.test.ts.
+// pack without a bundle, and when it fails the job instead; and on a Node
+// below the floor (issue #973), that it reads and records nothing. The Node is
+// handed in (AT_FLOOR, BELOW_FLOOR), never the one running the tests. The
+// same against Postgres and MinIO: evidence/packs.db.test.ts.
 import { buildPackBundle, ENGINE_VERSION, type BundleCheck } from '@water-management/engine';
 import { assessmentPackFixture, packBundleFixture } from '@water-management/engine/testing';
 import { createHash } from 'node:crypto';
@@ -15,10 +17,16 @@ vi.mock('../../reports/storage.js', async (orig) => ({
 	...(await orig<typeof import('../../reports/storage.js')>()),
 	getPackBundle: (k: string, m: number) => getPackBundle(k, m)
 }));
-vi.mock('../../logging/logEvent.js', () => ({ logEvent: () => {} }));
+const logEvent = vi.fn((_level: string, _fields: Record<string, unknown>) => {});
+vi.mock('../../logging/logEvent.js', () => ({ logEvent: (l: string, f: Record<string, unknown>) => logEvent(l, f) }));
 
-const { packReproduceHandler, reproductionOutcome, storedBundleCheck } = await import('./pack-reproduce.js');
+const { packReproduceHandler, reproductionOutcome, runPackReproduce, storedBundleCheck } = await import('./pack-reproduce.js');
 const { JobError } = await import('../errors.js');
+const { NODE_FLOOR } = await import('../../config/nodeVersion.js');
+
+/** The first Node the re-run is allowed on, and the last one it isn't. */
+const AT_FLOOR = NODE_FLOOR;
+const BELOW_FLOOR = '24.22.0';
 
 const hash = (d: string | Uint8Array) => createHash('sha256').update(d).digest('hex');
 const P = '00000000-0000-4000-8000-000000000002';
@@ -69,13 +77,7 @@ function fakeDb(pack: PackRow | null, recordedAlready = false) {
 	return { db, recorded, queued, fannedOut };
 }
 
-const run = (db: unknown, packId = K) =>
-	packReproduceHandler.run({
-		db: db as never,
-		job: { id: 'j1', projectId: P, kind: 'pack_reproduce', actingUserId: 'u1', leaseToken: 'l', attempts: 1, maxAttempts: 3 },
-		payload: { packId },
-		progress: async () => true
-	});
+const run = (db: unknown, packId = K, node: string = AT_FLOOR) => runPackReproduce({ db: db as never, job: { id: 'j1', projectId: P }, payload: { packId } }, node);
 
 let bundle: { bytes: Uint8Array<ArrayBuffer>; sha256: string; manifestSha256: string };
 beforeAll(async () => {
@@ -85,6 +87,7 @@ beforeAll(async () => {
 });
 afterEach(() => {
 	getPackBundle.mockReset();
+	logEvent.mockClear();
 	vi.restoreAllMocks();
 });
 
@@ -188,6 +191,69 @@ describe('pack_reproduce', () => {
 			expect((err as InstanceType<typeof JobError>).retry).toBe(false);
 			expect(recorded).toEqual([]);
 		}
+	});
+
+	it('below the Node floor reads, checks and records nothing: dead without a retry, the Node named, a warning logged (positive control: the first test, at the floor)', async () => {
+		for (const node of [BELOW_FLOOR, '24.22.9', '22.20.0', '25.9.0', '26.11.0']) {
+			logEvent.mockClear();
+			const { db, recorded, queued, fannedOut } = fakeDb(issued());
+			const err = await run(db, K, node).catch((e: unknown) => e);
+			expect(err, node).toBeInstanceOf(JobError);
+			expect((err as InstanceType<typeof JobError>).retry, node).toBe(false);
+			expect((err as Error).message).toContain(`this server runs Node ${node}, below ${NODE_FLOOR}`);
+			expect((err as Error).message).toContain('nothing was recorded');
+			expect((err as Error).message.length).toBeLessThanOrEqual(500);
+			expect(getPackBundle, node).not.toHaveBeenCalled();
+			expect([recorded, queued, fannedOut], node).toEqual([[], [], []]);
+			expect(logEvent.mock.calls, node).toEqual([
+				['warn', { event: 'pack_reproduce_node_below_floor', packId: K, projectId: P, jobId: 'j1', node, floor: NODE_FLOOR, engine: ENGINE_VERSION }]
+			]);
+		}
+	});
+
+	it('treats a Node version it can’t read as below the floor, and stores none of its text', async () => {
+		const { db, recorded, fannedOut } = fakeDb(issued());
+		const err = await run(db, K, 'v24.x <script>').catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(JobError);
+		expect((err as Error).message).toContain('this server runs Node unknown');
+		expect((err as Error).message).not.toContain('script');
+		expect(logEvent.mock.calls[0]![1]).toMatchObject({ event: 'pack_reproduce_node_below_floor', node: 'unknown' });
+		expect([recorded, fannedOut]).toEqual([[], []]);
+	});
+
+	it('re-runs on Node 24 from the floor up, on Node 26 from its own floor, and on later majors', async () => {
+		for (const node of [AT_FLOOR, '24.24.0', 'v24.23.1', '26.12.0', '27.0.0']) {
+			getPackBundle.mockResolvedValueOnce(bundle.bytes);
+			const { db, fannedOut } = fakeDb(issued());
+			await run(db, K, node);
+			expect(fannedOut, node).toHaveLength(1);
+		}
+		expect(logEvent.mock.calls.filter(([, f]) => f.event === 'pack_reproduce_node_below_floor')).toEqual([]);
+	});
+
+	it('below the floor still records no_bundle (a fact of the pack’s row, nothing computed) and leaves a recorded outcome standing', async () => {
+		const without = fakeDb({ ...issued(), bundleKey: null, bundleSha256: null });
+		await run(without.db, K, BELOW_FLOOR);
+		expect(without.recorded.map((r) => r.outcome)).toEqual(['no_bundle']);
+		const already = fakeDb(issued(), true);
+		await run(already.db, K, BELOW_FLOOR);
+		expect(already.recorded).toEqual([]);
+		expect(getPackBundle).not.toHaveBeenCalled();
+	});
+
+	it('the registered handler runs the same work on this runtime’s own Node', async () => {
+		// Whichever side of the floor the tests' Node is on, a pack the job can't see is dead before the Node matters.
+		const { db } = fakeDb(null);
+		const err = await packReproduceHandler
+			.run({
+				db: db as never,
+				job: { id: 'j1', projectId: P, kind: 'pack_reproduce', actingUserId: 'u1', leaseToken: 'l', attempts: 1, maxAttempts: 3 },
+				payload: { packId: K },
+				progress: async () => true
+			})
+			.catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(JobError);
+		expect((err as Error).message).toMatch(/is gone/);
 	});
 
 	it('accepts only a pack id', () => {
