@@ -5163,14 +5163,26 @@ bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
 - Each file goes to `originals/<kind>/<version>/<file>` (a space in its
   name becomes `-`), with its SHA-256 as the object's `sha256` metadata. A
   file already up with the same hash is skipped; one with another hash, or
-  none recorded, is refused: a new delivery takes a new version. Every key
-  is checked before any file goes up, so a refusal uploads nothing. Only
+  none recorded, is refused: a new delivery takes a new version. Every key,
+  the manifest's included, is checked before any file goes up, so a refusal
+  uploads nothing. Only
   S3's 404 for the key counts as "not up yet": a check that fails any other
   way (an expired sign-in, a 403, a throttle) stops the script with nothing
   uploaded and prints the CLI's exit code and error code, not its text; sign
-  in again (`awsp water-management`) and re-run. At most 50 files; `<kind>`
-  is the load's own kind, never `tiles`
+  in again (`awsp water-management`) and re-run. At most 50 files, each at
+  most 5 GiB (one PutObject's limit: split or re-pack a larger one);
+  `<kind>` is the load's own kind, never `tiles`
   (`scripts/release/upload-originals.test.mjs` runs it against a fake `aws`).
+- Each upload is conditional (`aws s3api put-object --if-none-match '*'`;
+  the AWS CLI 2.36 on the operator's workstation has the option), so S3 itself
+  refuses to write over a key that appeared between the check and the
+  upload. On that answer (412 PreconditionFailed) the script stops: it says
+  someone else uploaded that key just now, uploads nothing further and
+  writes no manifest. Files it uploaded before that point stay up; find out
+  who else is uploading that version, then run it again, which compares
+  hashes as above. Any other upload failure (S3's 409 for a concurrent
+  write, a 403, an older CLI that doesn't know the option) stops it the
+  same way, with the exit code and error code only.
 - It then writes `reference/<kind>/<version>.originals.json`, one line of
   JSON in the format `wm-table-originals/1`
   (`{"format": …, "kind": "<kind>", "originals": [{"key", "sha256", "bytes"}, …]}`,
@@ -5179,6 +5191,13 @@ bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
   load: `-f originals=originals/<kind>/<version>/`,
   `-f originals_manifest=reference/<kind>/<version>.originals.json` and
   `-f originals_manifest_sha256=<hex>`.
+- A manifest already at that key is never replaced. With the same bytes
+  (a re-run with the same files) the script says `already up, unchanged`
+  and prints the same inputs. With other bytes, or with no SHA-256
+  recorded, it refuses before any file goes up, because a load may already
+  have been approved against the old manifest's hash: upload the files
+  under a new version label. The manifest's own upload is conditional too,
+  so one that appears between the check and the upload stops the script.
 - `--dry-run` uploads nothing and prints the keys, the hashes and the
   manifest; with `REFERENCE_BUCKET` set it needs no AWS login.
 
@@ -5193,8 +5212,9 @@ more than 50, lists one twice, or names a key outside `originals/<kind>/`
 file's text). With `originals` given too, every file must sit under that
 folder. The row then holds `[{"key", "sha256", "bytes"}, …]` in place of the
 folder entry, the run's summary prints only "Originals recorded: N
-file(s)", never a key, and the `reference-provenance` check shows
-`originals: N`. A later load without a manifest clears it, as with the
+file(s)", never a key, the migrate Lambda's own log (CloudWatch) names the
+manifest's key, its SHA-256 and that count, and the `reference-provenance`
+check shows `originals: N`. A later load without a manifest clears it, as with the
 other two inputs.
 
 **What that record proves.** It proves what the operator's machine hashed

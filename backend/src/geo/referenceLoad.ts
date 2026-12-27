@@ -462,12 +462,20 @@ export function limitsFor(kind: AllowedKind): { object: number; text: number } {
 }
 
 /**
- * The files each request's approved originals manifest lists, read by
- * readReferenceText before anything is replaced and taken by
- * loadReferenceText. Keyed by the request itself, so a load that names a
- * manifest nobody read and verified has no entry and is refused.
+ * An originals manifest that readTableOriginals read and checked: its key,
+ * the approved SHA-256 its bytes matched, and the files it lists. Only
+ * readTableOriginals makes one (the class is not exported, its type is), and
+ * loadReferenceText takes it as an argument, so the files a load records
+ * are the ones checked for that very request.
  */
-const VERIFIED_ORIGINALS = new WeakMap<LoadRequest, OriginalFile[]>();
+class CheckedOriginals {
+	constructor(
+		readonly manifestKey: string,
+		readonly manifestSha256: string,
+		readonly files: readonly OriginalFile[]
+	) {}
+}
+export type VerifiedOriginals = CheckedOriginals;
 
 /**
  * The files `req`'s originals manifest lists, or null when it names none:
@@ -478,7 +486,7 @@ const VERIFIED_ORIGINALS = new WeakMap<LoadRequest, OriginalFile[]>();
  * the hashes are what the operator recorded at upload. Public reasons are
  * fixed text.
  */
-export async function readTableOriginals(req: LoadRequest, read: ReadObject): Promise<OriginalFile[] | null> {
+export async function readTableOriginals(req: LoadRequest, read: ReadObject): Promise<VerifiedOriginals | null> {
 	const key = req.originalsManifest;
 	if (!key) return null;
 	// parseLoadRequest refuses these; a request built any other way meets the same refusal here.
@@ -507,18 +515,17 @@ export async function readTableOriginals(req: LoadRequest, read: ReadObject): Pr
 	if (folder && got.some((f) => !f.key.startsWith(folder))) {
 		throw new LoadError(`${key}: a file outside ${folder}`, 'refused', 'the originals manifest lists a file outside the originals folder given');
 	}
-	return got;
+	return new CheckedOriginals(key, req.originalsManifestSha256, got);
 }
 
 /**
  * The object's text: present, under the caps, the bytes the operator hashed,
- * gunzipped when it is .gz. A load that names an originals manifest has it
- * read and checked first (readTableOriginals), so a bad manifest stops the
- * load before the file is downloaded and long before the replace.
+ * gunzipped when it is .gz. It does not read the originals manifest: a load
+ * that names one calls readTableOriginals first (lambda-migrate.ts
+ * loadReference), so a bad manifest stops the load before this file is
+ * downloaded, and hands what that returned to loadReferenceText.
  */
 export async function readReferenceText(req: LoadRequest, read: ReadObject, limits = limitsFor(req.kind)): Promise<string> {
-	const originalFiles = await readTableOriginals(req, read);
-	if (originalFiles) VERIFIED_ORIGINALS.set(req, originalFiles);
 	const mib = (n: number) => `${Math.round(n / 1024 / 1024)} MiB`;
 	const tooBig = (what: string, n: number) => new LoadError(`${req.key}: ${what} is ${n} bytes`, 'too_large', `the file is over ${mib(what === 'text' ? limits.text : limits.object)}${what === 'text' ? ' unzipped' : ''}`);
 	const obj = await read(req.key);
@@ -564,18 +571,29 @@ export interface LoadResult {
 /**
  * Parse `text` as `req.kind`'s file and replace `req.dataset` with it, as the
  * schema owner on `client` (each replace is one transaction). `log` gets the
- * skipped features' reasons (CloudWatch). A request that names an originals
- * manifest must be the one readReferenceText read it for.
+ * skipped features' reasons (CloudWatch). `originals` is what
+ * readTableOriginals returned for this request: a request that names an
+ * originals manifest is refused, with no query made, unless it is that
+ * manifest, checked against that hash; so is one handed files it never named.
  */
-export async function loadReferenceText(client: pg.ClientBase, req: LoadRequest, text: string, log: (line: string) => void = () => {}): Promise<LoadResult> {
-	const originalFiles = VERIFIED_ORIGINALS.get(req) ?? null;
-	if (req.originalsManifest && !originalFiles) {
-		throw new LoadError(`${req.originalsManifest} was not read and checked before the load`, 'load_failed', 'the originals manifest was not checked; nothing was loaded');
-	}
+export async function loadReferenceText(
+	client: pg.ClientBase,
+	req: LoadRequest,
+	text: string,
+	log: (line: string) => void = () => {},
+	originals: VerifiedOriginals | null = null
+): Promise<LoadResult> {
+	const unchecked = (detail: string) => new LoadError(detail, 'load_failed', 'the originals manifest was not checked; nothing was loaded');
+	if (req.originalsManifest) {
+		if (!(originals instanceof CheckedOriginals)) throw unchecked(`${req.originalsManifest} was not read and checked before the load`);
+		if (originals.manifestKey !== req.originalsManifest || originals.manifestSha256 !== req.originalsManifestSha256) {
+			throw unchecked(`${req.originalsManifest} was not the manifest read and checked (${originals.manifestKey})`);
+		}
+	} else if (originals) throw unchecked(`original files from ${originals.manifestKey} for a load that names no manifest`);
+	const originalFiles = originals ? [...originals.files] : null;
 	const result = await replaceFromText(client, req, text, originalFiles, log);
-	if (!originalFiles) return result;
-	log(`originals: ${originalFiles.length} file(s) recorded from ${req.originalsManifest} (SHA-256 ${req.originalsManifestSha256})`);
-	return { ...result, originalFiles: originalFiles.length };
+	// The caller logs the manifest's key, hash and this count (lambda-migrate.ts loadLogLines).
+	return originalFiles ? { ...result, originalFiles: originalFiles.length } : result;
 }
 
 async function replaceFromText(client: pg.ClientBase, req: LoadRequest, text: string, originalFiles: OriginalFile[] | null, log: (line: string) => void): Promise<LoadResult> {

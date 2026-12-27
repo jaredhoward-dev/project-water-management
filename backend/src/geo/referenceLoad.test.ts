@@ -26,9 +26,11 @@ import {
 	readReferenceText,
 	readTableOriginals,
 	REFERENCE_KINDS,
+	type LoadRequest,
 	type ReadObject,
 	type ReferenceDataset,
-	type ReferenceKind
+	type ReferenceKind,
+	type VerifiedOriginals
 } from './referenceLoad.js';
 import { MAX_ORIGINALS_MANIFEST_BYTES, TABLE_ORIGINALS_FORMAT } from './referenceOrigin.js';
 
@@ -546,8 +548,8 @@ describe('a table load’s originals manifest (reference_load.originals as files
 
 	it('reads the approved manifest from reference/<kind>/ and nothing else; no manifest named reads nothing', async () => {
 		const { read, reads } = bucket({ [KEY]: good });
-		expect(await readTableOriginals(named(good), read)).toEqual(files);
-		expect(await readTableOriginals(named(good, { originals: 'originals/rivers/v1.0/' }), read)).toEqual(files);
+		expect((await readTableOriginals(named(good), read))?.files).toEqual(files);
+		expect((await readTableOriginals(named(good, { originals: 'originals/rivers/v1.0/' }), read))?.files).toEqual(files);
 		expect(reads).toEqual([KEY, KEY]);
 		const none = bucket({});
 		expect(await readTableOriginals(parseLoadRequest({ ...rivers, originals: 'originals/rivers/v1.0/' }), none.read)).toBeNull();
@@ -583,7 +585,7 @@ describe('a table load’s originals manifest (reference_load.originals as files
 		expect((await thrownAsync(readTableOriginals(named(padded), lied))).code).toBe('too_large');
 		// Exactly at the cap is read (the positive control for the cap).
 		const atCap = Buffer.concat([good, Buffer.alloc(MAX_ORIGINALS_MANIFEST_BYTES - good.byteLength, 0x20)]);
-		expect(await readTableOriginals(named(atCap), bucket({ [KEY]: atCap }).read)).toEqual(files);
+		expect((await readTableOriginals(named(atCap), bucket({ [KEY]: atCap }).read))?.files).toEqual(files);
 	});
 
 	it.each<[string, Buffer, RegExp]>([
@@ -610,12 +612,11 @@ describe('a table load’s originals manifest (reference_load.originals as files
 		expect((await thrownAsync(readTableOriginals(named(sibling, { originals: 'originals/rivers/v1.0/' }), bucket({ [KEY]: sibling }).read))).code).toBe('refused');
 	});
 
-	it('a bad manifest stops the load before the dataset’s own file is read', async () => {
-		const data = Buffer.from('{}');
+	it('the dataset’s own read no longer reads the manifest: the caller reads it first (lambda-migrate.test.ts holds the order)', async () => {
+		const data = gzipSync('{}');
 		const { read, reads } = bucket({ [rivers.key]: data });
-		const e = await thrownAsync(readReferenceText(named(good, { sha256: sha(data) }), read));
-		expect(e.code).toBe('not_found');
-		expect(reads).toEqual([KEY]);
+		expect(await readReferenceText(named(good, { sha256: sha(data) }), read)).toBe('{}');
+		expect(reads).toEqual([rivers.key]);
 	});
 
 	/** A client that keeps what it was asked and answers every statement with no rows. */
@@ -625,11 +626,38 @@ describe('a table load’s originals manifest (reference_load.originals as files
 		return { client, calls };
 	};
 
-	it('a request that names a manifest nobody read and checked loads nothing', async () => {
+	it('a request that names a manifest nobody read and checked loads nothing, with no query made', async () => {
+		const { read } = bucket({ [KEY]: good });
+		const checked = await readTableOriginals(named(good), read);
+		const other = manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: [{ ...files[0]!, sha256: 'f'.repeat(64) }] });
+		const OTHER_KEY = 'reference/rivers/v2.0.originals.json';
+		const otherKey = parseLoadRequest({ ...rivers, originalsManifest: OTHER_KEY, originalsManifestSha256: sha(good) });
+		const attempts: [string, LoadRequest, unknown][] = [
+			['nothing handed over', named(good), undefined],
+			['null handed over', named(good), null],
+			// The same fields, not made by readTableOriginals.
+			['a look-alike object', named(good), { manifestKey: KEY, manifestSha256: sha(good), files }],
+			['the bare file list', named(good), files],
+			['another manifest’s check (other bytes, same key)', named(other), checked],
+			['another manifest’s check (same bytes, other key)', otherKey, checked],
+			['files for a load that names no manifest', parseLoadRequest(rivers), checked]
+		];
+		for (const [name, req, originals] of attempts) {
+			const { client, calls } = fake();
+			const e = await thrownAsync(loadReferenceText(client, req, '{}', undefined, originals as VerifiedOriginals | null));
+			expect(e.code, name).toBe('load_failed');
+			expect(e.publicReason, name).toBe('the originals manifest was not checked; nothing was loaded');
+			expect(calls, name).toEqual([]);
+		}
+	});
+
+	it('the manifest readTableOriginals checked for this request is taken (the positive control): the load goes on to the database', async () => {
 		const { client, calls } = fake();
-		const e = await thrownAsync(loadReferenceText(client, named(good), '{}'));
-		expect(e.code).toBe('load_failed');
-		expect(e.publicReason).toBe('the originals manifest was not checked; nothing was loaded');
-		expect(calls).toEqual([]);
+		const checked = await readTableOriginals(named(good), bucket({ [KEY]: good }).read);
+		expect(checked).toMatchObject({ manifestKey: KEY, manifestSha256: sha(good), files });
+		// An empty file is refused further on, by the rivers parser: past the manifest check, with the database asked.
+		const e = await thrownAsync(loadReferenceText(client, named(good), '{}', undefined, checked));
+		expect(e.publicReason).not.toBe('the originals manifest was not checked; nothing was loaded');
+		expect(calls.length).toBeGreaterThan(0);
 	});
 });
