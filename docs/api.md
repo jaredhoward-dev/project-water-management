@@ -1328,7 +1328,10 @@ into an environment with no database access, such as production (WP-1.8).
   period as the file had it). The imported project runs to the same results
   as the original. A fit record's own list (`fitRecord.forcing.rainSource`,
   and each calibration location's) is what the fit ran on and no run reads
-  it, so it is kept word for word, with a `fit-record-rain-source-kept` note.
+  it, so it is kept word for word, with a `fit-record-rain-source-kept` note,
+  when each period still has a period's fields and types (an unknown field, a
+  wrong type or a text over 500 characters is a `400`); the settings' 64,000
+  characters are counted with it back in.
   Still a `400`: a `rainSource` that isn't a list, an entry that isn't an
   object with real `start` and `end` dates, more than 100 periods, and a
   period too long for the report to hold in full (a note is at most 2000

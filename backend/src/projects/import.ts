@@ -25,7 +25,7 @@ import { insertImportReport, withServerNotes, type ImportReport, type ImportRepo
 import { normaliseBaselineEwrRules } from './ewrRules.js';
 import { remapSettingSeriesIds } from './flowMissingSettings.js';
 import { locatedSettings } from './calibrationSite.js';
-import { importedAutoFitError, mergeSettings, normaliseBaselineAllocationMode, remapSettingNodeIds, resolveZoneFitRecord } from './settings.js';
+import { importedAutoFitError, mergeSettings, normaliseBaselineAllocationMode, remapSettingNodeIds, resolveZoneFitRecord, SETTINGS_TOO_LARGE, settingsFit } from './settings.js';
 
 /**
  * Body cap for POST /projects/import: 5 MB, the same as the JSON export cap
@@ -57,6 +57,8 @@ export function parseProjectFile(raw: unknown): ParsedProjectFile {
 	const data = ProjectFile.parse(rain.raw);
 	rain.restore(data.settings as Record<string, unknown>);
 	const problems = projectFileProblems(data);
+	// The schema measured the settings without the fit records' lists.
+	if (!settingsFit(data.settings)) problems.push(SETTINGS_TOO_LARGE);
 	// An automated fit must match the file's own calibration rules, as a save must match the saved ones (issue #153).
 	const autoError = importedAutoFitError(data.settings as Record<string, unknown>);
 	if (autoError) problems.push(`settings.fitRecord: ${autoError}`);

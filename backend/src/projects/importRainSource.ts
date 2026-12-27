@@ -7,7 +7,9 @@
 // the period as the file had it. The save itself (SettingsPatch) stays strict.
 //
 // A fit record's forcing is different: no run reads it, it records what the
-// fit ran on, so its list is kept word for word and the report says so.
+// fit ran on, so its list is kept word for word and the report says so. It
+// skips the schema's rules, so each period must still have a period's shape
+// (KeptPeriod), and import.ts holds the settings to their size with it back in.
 //
 // Only a list whose every entry can be named (an object with two real dates)
 // is treated so; anything else is a malformed document, left as it is for the
@@ -16,6 +18,7 @@
 // Reached from lambda.ts through the routes: never import dotenv here.
 import { rainSourceError, resolveRainSource } from '@water-management/engine';
 import { isIsoDate } from '@water-management/engine/calendar';
+import { z } from 'zod';
 import { IMPORT_REPORT_LIMITS, IMPORT_REPORT_MAX_BYTES, ImportReportNote } from './importReport.js';
 
 type Json = Record<string, unknown>;
@@ -23,6 +26,24 @@ const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && 
 
 export const PERIOD_LEFT_OUT = 'rain-source-period-left-out';
 export const FIT_PERIOD_KEPT = 'fit-record-rain-source-kept';
+
+const word = z.string().max(500).refine((s) => !s.includes('\0'));
+const Era = z.object({ series: word, fromWaterYear: z.number(), toWaterYear: z.number() }).strict();
+/** A period's fields and their types (engine RainSourcePeriod), without the rules between them that a stored one may break. */
+const KeptPeriod = z
+	.object({
+		start: word,
+		end: word,
+		series: word,
+		factors: z.union([z.literal('fit'), z.array(z.number()).max(12)]),
+		provenance: z.object({ source: word, fittedFrom: word, fittedTo: word, method: word }).strict().optional(),
+		fitReference: Era.optional(),
+		fallback: Era.optional(),
+		gaugeInChirps: z.boolean().optional(),
+		quantileMap: z.object({ fromWaterYear: z.number(), toWaterYear: z.number(), wetDayMm: z.number() }).strict().optional(),
+		reason: word
+	})
+	.strict();
 
 /** Put the fit records' own lists back into the parsed settings. */
 type Restore = (settings: Json) => void;
@@ -86,6 +107,8 @@ export function readRainSource(raw: unknown): RainSourceImport {
 	const keepFit = (record: unknown, whose: string, find: (s: Json) => unknown): unknown => {
 		if (!isObj(record) || !isObj(record.forcing) || !namedPeriods(record.forcing.rainSource)) return record;
 		const list = record.forcing.rainSource;
+		// Not a period's shape: a malformed document, for the schema to refuse.
+		if (!KeptPeriod.array().safeParse(list).success) return record;
 		notes.push({
 			code: FIT_PERIOD_KEPT,
 			severity: 'warning',

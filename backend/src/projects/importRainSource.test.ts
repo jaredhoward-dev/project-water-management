@@ -132,6 +132,32 @@ describe('a fit record that names such a period', () => {
 		expect(ok.serverNotes).toEqual([]);
 	});
 
+	it.each([
+		['a value of the wrong type', { ...noProvenance, series: 5 }],
+		['factors that are not numbers', { ...noProvenance, factors: 'nonsense' }],
+		['a field a period never had', { ...noProvenance, extra: { nested: 1 } }],
+		['a reason that is not text', { ...noProvenance, reason: { toString: 1 } }],
+		['a NUL', { ...noProvenance, reason: 'a\0b' }],
+		['a text past any limit', { ...noProvenance, reason: 'x'.repeat(100_000) }]
+	])('is refused, not kept, with %s', (_what, bad) => {
+		expect(() => parseProjectFile(file({ fitRecord: fit([bad]) }))).toThrow();
+	});
+
+	it('is held to the settings’ size with its list back in', () => {
+		// 99 well-formed periods whose reasons a save refuses for their length, about 70,000 characters together.
+		const many = Array.from({ length: 99 }, (_, i) => ({ ...noProvenance, start: `${1900 + i}-10-01`, end: `${1901 + i}-09-30`, reason: 'x'.repeat(500) }));
+		const refusal = (list: unknown[]) => {
+			try {
+				parseProjectFile(file({ fitRecord: fit(list) }));
+				return null;
+			} catch (e) {
+				return JSON.stringify((e as { details?: unknown }).details);
+			}
+		};
+		expect(refusal(many)).toContain('settings too large');
+		expect(refusal(many.slice(0, 20))).toBeNull(); // the control: the same periods, fewer
+	});
+
 	it('the same for a calibration location’s own record', () => {
 		const nodeId = crypto.randomUUID();
 		const zone = { nodeId, enabled: true, calibrationStart: null, calibrationEnd: null, calibrationFlowKind: null, calibrationExclusions: [], qualityFlags: null, gr4j: null, fitRecord: fit([noProvenance]) };
