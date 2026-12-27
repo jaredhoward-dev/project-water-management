@@ -380,10 +380,11 @@ def _hold(mirror: zarrstore.Mirror, ls: _Lease, now: Callable[[], float]):
     finally:
         try:
             _release(mirror, ls, owner)
-        except awsclient.NotCalled as e:
-            # Too little of the invocation left for the release's calls
-            # (awsclient.py, the gate): the lease expires on its own, as a
-            # killed run's does, and the block's own error is not masked.
+        except (awsclient.NotCalled, awsclient.BodyTooSlow) as e:
+            # Too little of the invocation left for the release's calls, or an
+            # answer cut at its deadline (awsclient.py): the lease expires on
+            # its own, as a killed run's does (or is gone already), and the
+            # block's own error is not masked.
             log.warning("the %s was not released and is left to expire: %s", ls.label, e)
 
 
@@ -481,10 +482,11 @@ def hold_host_waiting(
     finally:
         try:
             _release(mirror, ls, owner)
-        except awsclient.NotCalled as e:
-            # Too little of the invocation left for the release's calls
-            # (awsclient.py, the gate): the lease expires on its own, as a
-            # killed run's does, and the block's own error is not masked.
+        except (awsclient.NotCalled, awsclient.BodyTooSlow) as e:
+            # Too little of the invocation left for the release's calls, or an
+            # answer cut at its deadline (awsclient.py): the lease expires on
+            # its own, as a killed run's does (or is gone already), and the
+            # block's own error is not masked.
             log.warning("the %s was not released and is left to expire: %s", ls.label, e)
 
 

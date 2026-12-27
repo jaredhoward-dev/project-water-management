@@ -233,6 +233,28 @@ class CutShortS3(FakeS3):
         return out
 
 
+class AReleaseThatIsCut(unittest.TestCase):
+    """A release whose answer is cut at its deadline is a warning: the block's own error leaves, not the cut's."""
+
+    def test_the_blocks_own_error_is_kept(self):
+        for what, held in (
+            ("rnl lease", lambda m: lease.hold(m, "rnl")),
+            ("chc request slot", lambda m: lease.hold_host_waiting(m, "chc", "a test", lambda: None, 0)),
+        ):
+            for failed in (True, False):
+                with self.subTest(held=what, failed=failed):
+                    m = zarrstore.Mirror.from_url("s3://mirror", s3_client=FakeS3())
+                    cut = unittest.mock.patch.object(lease, "_release", side_effect=awsclient.BodyTooSlow("cut"))
+                    with cut, self.assertLogs("ingest", level="WARNING") as logs:
+                        if failed:
+                            with self.assertRaisesRegex(ValueError, "the block's own"), held(m):
+                                raise ValueError("the block's own")
+                        else:
+                            with held(m):
+                                pass
+                    self.assertIn(f"{what} was not released and is left to expire: cut", logs.output[0])
+
+
 class ARunCutShortResumes(unittest.TestCase):
     """The daily rnl run through lambda_handler.handler into FakeS3."""
 
