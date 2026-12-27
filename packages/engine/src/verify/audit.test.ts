@@ -1345,9 +1345,13 @@ describe('farmAuditPlan: river abstractions beside the dam', () => {
 			}
 		// The keep is the run's EWR required here, and what the abstractions may take is the flow past the dam above it.
 		const Z = of(out, 'low', 'ewr_cumulative');
-		const [keep, past, free] = ['ewr_cumulative', 'river_flow_past', 'river_free'].map((k) => values.get(k)!);
+		const keep = values.get('ewr_cumulative')!;
+		const past = values.get('river_flow_past')!;
+		const free = values.get('river_free')!;
 		const levels = plan.columns.filter((c) => /^river_level_\d+_wants$/.test(c.key)).map((c) => c.key.replace(/_wants$/, ''));
-		const [wants, takes] = ['wants', 'takes'].map((k) => Array.from({ length: out.days }, (_, t) => levels.reduce((a, l) => a + values.get(`${l}_${k}`)![t]!, 0)));
+		const summed = (k: 'wants' | 'takes') => Array.from({ length: out.days }, (_, t) => levels.reduce((a, l) => a + values.get(`${l}_${k}`)![t]!, 0));
+		const wants = summed('wants');
+		const takes = summed('takes');
 		const modelTaken = Array.from({ length: out.days }, (_, t) => ['b-works', 'c-feedlot', 'd-kraal'].reduce((a, id) => a + of(out, 'low', `river_take@${id}`)[t]!, 0));
 		let above = 0;
 		let below = 0;
