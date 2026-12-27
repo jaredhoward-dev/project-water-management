@@ -1,0 +1,4 @@
+{
+	"addKb": 1,
+	"why": "The audit workbook's plan and layout are a chunk of their own that the export worker loads only for an audit download: split overhead and the failed-load message, 411 bytes gzip on a local build (the total went 2624 to 2625 KB by rounding). The export worker went 41 to 14 KB; the chunk is 28 KB."
+}

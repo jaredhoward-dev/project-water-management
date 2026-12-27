@@ -7751,8 +7751,9 @@ networks. The fuzz generator gives a quarter of networks river sources on
 random demands (pumps from 0 to no limit, pools now and then, on units with
 a dam and without, under every supply rule), and every invariant holds on
 them (balance, self-checks, order invariance, resume, the water account);
-the scenario fuzz sets the fields too. The Excel audit workbook refuses a
-unit with a river abstraction, by name. The independent Python cross-check
+the scenario fuzz sets the fields too. The Excel audit workbook recomputes
+the abstractions and their pools as formulas ([api.md § Export](./api.md#export));
+it refuses, by name, a unit with a pool in a run saved before engine 1.86.0. The independent Python cross-check
 (`verify/model.py`, written from this section) models them too, and its
 generator puts the crops or demand objects on river pumps, with pools, in
 some networks; every daily series agrees.

@@ -6010,7 +6010,7 @@ floor, model.md §2.12a, and the object's formula writes that), except on a
 full-allocation run an engine before 1.70.0 saved, refused as "demand objects
 under a full allocation's demand factor, in a run saved before engine 1.70.0"
 (it scaled the object after its factor and floor), River abstractions beside the dam (model.md §2.7j), for the crops or an
-object, are carried without pools: the working columns `dam_side_demand` and
+object, are carried: the working columns `dam_side_demand` and
 `dam_side_supplied` (the dam side's D and G: the demands that draw on the dam
 only), `river_flow_past` (spill + the flow below the dam the unit's pump left
 + returned seepage + a release + off-take water flowing on) and `river_free`
@@ -6023,10 +6023,21 @@ has it), a river-sourced object's `object_supplied@<id>` = its take,
 `river_taken` (Σ the levels' takes), G = `dam_side_supplied` + Σ takes, T
 with each take's own return share, and U = MAX(0, `river_flow_past` −
 `river_taken`) + T; each pump with a capacity is a parameter
-`river_take_<n>_pump`. `river_pump_limited@<key>` is not recomputed. A unit
-with a pool at a river abstraction is refused as "a pool at a river
-abstraction" (its storage carries from day to day, is drawn after the flow
-and refilled last, which the formulas don't write yet).
+`river_take_<n>_pump`. An abstraction with a pool (a parameter
+`river_take_<n>_pool`, and its start `river_take_<n>_pool_start`, full) has
+the working columns `river_take_<n>_flow` (its share of the flow),
+`river_take_<n>_drawn` (MIN(its want − flow, the pool's storage on the row
+above)) and `river_take_<n>_held` (the storage less that), and its
+`river_take@<key>` is flow + drawn; after the last level each pool refills,
+`river_take_<n>_refill` = its room (capacity − held) × MIN(1, the flow left ÷
+`river_pool_room`, Σ the rooms), its storage `river_pool@<key>` = held +
+refill is compared with the model's, `river_taken` gains the refills and V
+the pools' change. `river_pump_limited@<key>` (when the run has it) is 0
+unless the pump is spent, else MAX(0, MIN(demand − take, the flow left after
+its level + its pool's `held`)). A unit with a pool in a run an engine before
+1.86.0 saved is refused as "a pool at a river abstraction, in a run saved
+before engine 1.86.0" (those took evaporation off the pool); without a pool
+such a run is carried.
 
 **Number formats (decision D11).** Each numeric cell carries a display format
 chosen from its column's unit (`lib/spreadsheet/export/formats.ts`): volumes

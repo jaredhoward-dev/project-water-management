@@ -7,6 +7,8 @@ export type ToWorker = { type: 'start'; request: WorkbookRequest };
 export type FromWorker =
 	| { type: 'progress'; progress: ExportProgress }
 	| { type: 'done'; bytes: Uint8Array<ArrayBuffer>; filename: string }
+	/** The audit workbook's own chunk didn't download (./job.ts). */
+	| { type: 'chunk-failed' }
 	| { type: 'error'; message: string };
 
 /**

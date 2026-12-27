@@ -25,7 +25,7 @@
 	let open = $state(false);
 	let busy = $state<string | null>(null);
 	let error = $state<string | null>(null);
-	/** The workbook writer's chunk didn't download: only a reload can fetch it (common/lazy.ts). */
+	/** The workbook writer's chunk, or the audit workbook's in the worker, didn't download: only a reload can fetch it (common/lazy.ts). */
 	let writerFailed = $state(false);
 	let done = $state<string | null>(null);
 	let root: HTMLDivElement | undefined = $state();
@@ -65,7 +65,7 @@
 			writerFailed = true;
 			return;
 		}
-		const { startWorkbookExport, ExportCancelled } = runner;
+		const { startWorkbookExport, ExportCancelled, ExportChunkFailed } = runner;
 		try {
 			const job = startWorkbookExport(request, (p) => (progress = p));
 			cancelExport = job.cancel;
@@ -75,6 +75,7 @@
 				done = `Downloaded ${filename}`;
 			} catch (e) {
 				if (e instanceof ExportCancelled) done = 'Workbook download cancelled';
+				else if (e instanceof ExportChunkFailed) writerFailed = true;
 				else throw e;
 			}
 		} catch (e) {

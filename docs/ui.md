@@ -7619,15 +7619,20 @@ each part's own return share. On a full-allocation run the allocation's
 factor is one more input column, and an object's demand is its month's
 demand × its schedule × that factor, then × its own demand factor, its floor
 holding the scaled demand (the About sheet says so in place of the plain
-sentence). So are river abstractions beside the dam (2026-12-26), without
-pools: working columns show the demand asked of the dam side and what it
+sentence). So are river abstractions beside the dam (2026-12-26): working columns show the demand asked of the dam side and what it
 supplied (the demands with a river abstraction left out), the flow past the
 dam and what the abstractions may take of it, and per supply level what its
 abstractions want (each its demand, within its pump: a parameter when it has
 a capacity), what they take and the flow left; each abstraction's take and
-unmet demand are formula columns compared with the model's, and the About
-sheet has a River abstractions paragraph. A unit
-whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects under a full allocation's demand factor in a run saved before engine 1.70.0, a pool at a river abstraction, priority users below, an allocation cap, a
+unmet demand, and what a pump with a capacity left unmet although the water
+was there, are formula columns compared with the model's, and the About
+sheet has a River abstractions paragraph. An abstraction's pool is carried
+too: its storage is a formula column compared with the model's, starting
+full and carried from the row above, with working columns for what is drawn
+from it, what it still holds and what it refills. The code for this workbook
+downloads when one is asked for; if it can't, the menu says so and offers a
+reload, as for the workbook writer itself. A unit
+whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects under a full allocation's demand factor in a run saved before engine 1.70.0, a pool at a river abstraction in a run saved before engine 1.86.0, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
 failed: The audit workbook can't recompute *unit* yet: …" naming each, never a

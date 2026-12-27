@@ -4,13 +4,11 @@
 // none of it is in a page chunk. Loaded
 // as a module worker from 'self' (new Worker(new URL(…), { type: 'module' })),
 // which the CSP's `worker-src 'self'` allows; no blob: workers. Cancel = the
-// page terminates the worker, in-flight fetches included.
-import { buildAuditWorkbook } from '../audit/auditWorkbook';
-import { collectAudit } from '../audit/collect';
-import { collectWorkbookInput } from './collect';
-import type { ExportProgress } from './collect';
+// page terminates the worker, in-flight fetches included. The audit workbook's
+// code is a chunk the worker loads only when asked for one (./job.ts), which
+// needs worker.format 'es' (frontend/vite.config.ts).
+import { runExport } from './job';
 import { parseStartMessage, type FromWorker } from './messages';
-import { buildWorkbook } from './workbook';
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 
@@ -22,20 +20,6 @@ self.onmessage = async (e: MessageEvent<unknown>) => {
 	// with an error rather than leaving the page waiting.
 	const msg = parseStartMessage(e.data);
 	if (!msg) return post({ type: 'error', message: 'the workbook export request is malformed' });
-	try {
-		const request = msg.request;
-		const onProgress = (progress: ExportProgress) => post({ type: 'progress', progress });
-		// One farm's audit workbook (issue #68), or the whole run's.
-		if (request.auditNodeId) {
-			const { plan, run, filename } = await collectAudit({ ...request, auditNodeId: request.auditNodeId }, (...a) => fetch(...a), onProgress);
-			const bytes = await buildAuditWorkbook({ plan, run, site: globalThis.location?.origin ?? '' });
-			post({ type: 'done', bytes, filename }, [bytes.buffer]);
-			return;
-		}
-		const { input, filename } = await collectWorkbookInput(request, (...a) => fetch(...a), onProgress);
-		const bytes = await buildWorkbook(input);
-		post({ type: 'done', bytes, filename }, [bytes.buffer]);
-	} catch (err) {
-		post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
-	}
+	const last = await runExport(msg.request, (...a) => fetch(...a), (progress) => post({ type: 'progress', progress }), globalThis.location?.origin ?? '');
+	post(last, last.type === 'done' ? [last.bytes.buffer] : []);
 };
