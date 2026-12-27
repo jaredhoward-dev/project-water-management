@@ -51,6 +51,19 @@ export function nodeHasHeapNumberFix(version: string): boolean | null {
 }
 
 /**
+ * Whether figures computed on this Node may be held against stored ones, as
+ * the server's re-run of an issued evidence pack does
+ * (jobs/handlers/pack-reproduce.ts, evidence/packReproduceParts.ts): only on
+ * a release known to carry the fix. A version that cannot be read is not
+ * one, as for `pnpm reproduce:pack` (scripts/reproduce-pack, which refuses the
+ * same way; docs/evidence-pack.md § Reproduction, The Node floor).
+ */
+export const nodeCanRerun = (version: string): boolean => nodeHasHeapNumberFix(version) === true;
+
+/** A Node version as a log line or a stored job error may carry it: its digits and dots, or `unknown` for anything else. */
+export const printableNode = (version: string): string => (/^v?\d+\.\d+\.\d+$/.test(version) ? version.replace(/^v/, '') : 'unknown');
+
+/**
  * Log `{ event: 'node_version', role, node, v8, arch, floor, hasFix }` once:
  * at INFO when the release carries the fix, at WARN when it does not or the
  * version cannot be read.

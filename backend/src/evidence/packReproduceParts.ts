@@ -22,6 +22,13 @@
 // reads a gathering with a stopped part as failed in any case
 // (stoppedPartsSql). A failed gathering is not an outcome: the page says the
 // re-run couldn't be done, with why, and an editor may run it again.
+//
+// Never on a Node below the floor (issue #973, config/nodeVersion.ts): V8
+// there can miscompile the model's day loops, so a re-run could differ from
+// the stored figures for no fault of the pack's, and an outcome stands once
+// per pack and engine. Both jobs stop before reading the bundle
+// (refuseRerunBelowFloor), dead without a retry: nothing is recorded, and the
+// page says the re-run couldn't be done, naming the Node.
 import { randomUUID } from 'node:crypto';
 import {
 	BUNDLE_ZIP_LIMITS,
@@ -36,6 +43,7 @@ import {
 	type BundleRerunPart
 } from '@water-management/engine';
 import { z } from 'zod';
+import { NODE_FLOOR, nodeCanRerun, printableNode } from '../config/nodeVersion.js';
 import type { Db } from '../db/tx.js';
 import { JobError } from '../jobs/errors.js';
 import { enqueueJob } from '../jobs/queue.js';
@@ -69,6 +77,24 @@ export function reproductionOutcome(r: Pick<BundleCheckResult, 'ok' | 'checks' |
 	const onlyReruns = failed.length > 0 && failed.every((c) => isRerunCheck(c.id));
 	if (onlyReruns && r.engine.runs.some((v) => v !== r.engine.here)) return 'other_engine';
 	return 'not_reproduced';
+}
+
+/**
+ * Stop a re-run job on a Node below the floor (or one whose version can't be
+ * read), before it reads or checks anything: a warning in the log naming the
+ * Node, and a JobError that isn't retried (the same runtime would claim it
+ * again), whose words the pack's page shows as why the re-run couldn't be
+ * done. No outcome is recorded, so an earlier engine's stands and an editor
+ * may ask again once the runtime is past the floor.
+ */
+export function refuseRerunBelowFloor(job: { id: string; projectId: string }, packId: string, node: string): void {
+	if (nodeCanRerun(node)) return;
+	const shown = printableNode(node);
+	logEvent('warn', { event: 'pack_reproduce_node_below_floor', packId, projectId: job.projectId, jobId: job.id, node: shown, floor: NODE_FLOOR, engine: ENGINE_VERSION });
+	throw new JobError(
+		`the pack was not re-run: this server runs Node ${shown}, below ${NODE_FLOOR}, where a re-run can give other figures for no fault of the pack’s; nothing was recorded, and it can be re-run once the server’s Node is updated`,
+		{ retry: false }
+	);
 }
 
 /** A check the job adds before the engine's: the stored bytes are the bundle the pack records. */
@@ -161,9 +187,16 @@ async function bundleOf(key: string | null, sha256: string): Promise<{ bytes: Ui
  * checked against the gathering's hash, the part run, its result stored,
  * then the gather. Nothing to do when the part or its gathering is finished
  * or gone. On another engine than the gathering's it stops without a retry,
- * and the gathering fails naming it (onDead): one record never mixes two.
+ * and the gathering fails naming it (onDead): one record never mixes two. On
+ * a Node below the floor it stops the same way, before running anything.
  */
-export async function computeReproducePart(db: Db, job: { id: string; projectId: string }, payload: PackReproducePartPayload): Promise<void> {
+export async function computeReproducePart(
+	db: Db,
+	job: { id: string; projectId: string },
+	payload: PackReproducePartPayload,
+	/** This runtime's Node; a test's stand-in. */
+	node: string = process.versions.node
+): Promise<void> {
 	const { rows } = await db.query<PartRow>(
 		`SELECT p.id, p.status, p.part, g.status AS "gatheringStatus", g.engine_version AS "engineVersion", g.bundle_sha256 AS "bundleSha256",
 			e.bundle_key AS "bundleKey"
@@ -175,6 +208,8 @@ export async function computeReproducePart(db: Db, job: { id: string; projectId:
 	if (!row || row.status !== 'pending' || row.gatheringStatus !== 'gathering') return;
 	if (row.engineVersion !== ENGINE_VERSION)
 		throw new JobError(`the server’s engine changed from ${row.engineVersion} to ${ENGINE_VERSION} while the pack was re-run; re-run it again`, { retry: false });
+	// A part planned on a Node past the floor and claimed by one below it (AWS moves a runtime's patch by container).
+	refuseRerunBelowFloor(job, payload.packId, node);
 	const { bytes, check } = await bundleOf(row.bundleKey, row.bundleSha256);
 	const result: BundlePartResult = bytes
 		? await rerunPackBundlePart(bytes, row.part, { hash: bundleHash, expectManifestSha256: await manifestSha256(db, payload.packId) })
