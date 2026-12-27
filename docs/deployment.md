@@ -5193,8 +5193,9 @@ more than 50, lists one twice, or names a key outside `originals/<kind>/`
 file's text). With `originals` given too, every file must sit under that
 folder. The row then holds `[{"key", "sha256", "bytes"}, …]` in place of the
 folder entry, the run's summary prints only "Originals recorded: N
-file(s)", never a key, and the `reference-provenance` check shows
-`originals: N`. A later load without a manifest clears it, as with the
+file(s)", never a key, the migrate Lambda's own log (CloudWatch) names the
+manifest's key, its SHA-256 and that count, and the `reference-provenance`
+check shows `originals: N`. A later load without a manifest clears it, as with the
 other two inputs.
 
 **What that record proves.** It proves what the operator's machine hashed

@@ -71,6 +71,7 @@ import {
 	readReferenceText,
 	readTableOriginals,
 	type LoadErrorCode,
+	type LoadRequest,
 	type LoadResult,
 	type ReadObject
 } from './geo/referenceLoad.js';
@@ -255,6 +256,22 @@ const readFromReferenceBucket: ReadObject = async (key) => {
 	}
 };
 
+/**
+ * What a finished load writes to this function's log (CloudWatch): the file
+ * and its hash, what was recorded with it, and the file it replaced. Of an
+ * originals manifest it names the key, the approved SHA-256 and how many
+ * files it listed: never the manifest's contents or a file's key.
+ */
+export function loadLogLines(req: LoadRequest, result: LoadResult): string[] {
+	const lines = [`${req.kind}: ${result.written} row(s) loaded as "${req.dataset}" from ${req.key} (SHA-256 ${req.sha256})`];
+	if (req.originals || req.upstreamVersion) lines.push(`recorded with it: originals ${req.originals ?? 'not given'}, upstream version ${req.upstreamVersion ?? 'not given'}`);
+	if (req.originalsManifest) {
+		lines.push(`recorded with it: ${result.originalFiles ?? 0} original file(s) from the manifest ${req.originalsManifest} (SHA-256 ${req.originalsManifestSha256})`);
+	}
+	if (result.replaced) lines.push(`replaced the file loaded ${result.replaced.loadedAt}: ${result.replaced.key} (SHA-256 ${result.replaced.sha256})`);
+	return lines;
+}
+
 /** One reference-dataset load (docs/deployment.md § Reference datasets). */
 export async function loadReference(raw: unknown, context?: LogContext, read: ReadObject = readFromReferenceBucket): Promise<LoadResult> {
 	try {
@@ -266,9 +283,7 @@ export async function loadReference(raw: unknown, context?: LogContext, read: Re
 		await client.connect();
 		try {
 			const result = await loadReferenceText(client, req, text, (line) => console.log(line), originals);
-			console.log(`${req.kind}: ${result.written} row(s) loaded as "${req.dataset}" from ${req.key} (SHA-256 ${req.sha256})`);
-			if (req.originals || req.upstreamVersion) console.log(`recorded with it: originals ${req.originals ?? 'not given'}, upstream version ${req.upstreamVersion ?? 'not given'}`);
-			if (result.replaced) console.log(`replaced the file loaded ${result.replaced.loadedAt}: ${result.replaced.key} (SHA-256 ${result.replaced.sha256})`);
+			for (const line of loadLogLines(req, result)) console.log(line);
 			return result;
 		} finally {
 			await client.end();

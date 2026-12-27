@@ -592,9 +592,8 @@ export async function loadReferenceText(
 	} else if (originals) throw unchecked(`original files from ${originals.manifestKey} for a load that names no manifest`);
 	const originalFiles = originals ? [...originals.files] : null;
 	const result = await replaceFromText(client, req, text, originalFiles, log);
-	if (!originalFiles) return result;
-	log(`originals: ${originalFiles.length} file(s) recorded from ${req.originalsManifest} (SHA-256 ${req.originalsManifestSha256})`);
-	return { ...result, originalFiles: originalFiles.length };
+	// The caller logs the manifest's key, hash and this count (lambda-migrate.ts loadLogLines).
+	return originalFiles ? { ...result, originalFiles: originalFiles.length } : result;
 }
 
 async function replaceFromText(client: pg.ClientBase, req: LoadRequest, text: string, originalFiles: OriginalFile[] | null, log: (line: string) => void): Promise<LoadResult> {

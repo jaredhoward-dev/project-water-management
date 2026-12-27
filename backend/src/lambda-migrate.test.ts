@@ -127,6 +127,29 @@ describe('a reference load (docs/deployment.md § Reference datasets)', () => {
 		expect(reads).toEqual([MANIFEST]);
 	});
 
+	it('the load’s log names the originals manifest by key, hash and file count, and nothing of its contents', async () => {
+		const { loadLogLines } = await import('./lambda-migrate.js');
+		const { parseLoadRequest } = await import('./geo/referenceLoad.js');
+		const base = { kind: 'rivers', key: 'reference/rivers/r.geojson', sha256: 'a'.repeat(64), dataset: 'HydroRIVERS-v10', source: 's' };
+		const result = { kind: 'rivers' as const, dataset: 'HydroRIVERS-v10', written: 7, skipped: 0, belowOrder: 0, replaced: null };
+		const MANIFEST = 'reference/rivers/v1.0.originals.json';
+		const withManifest = parseLoadRequest({ ...base, originals: 'originals/rivers/v1.0/', upstreamVersion: 'v1.0', originalsManifest: MANIFEST, originalsManifestSha256: 'e'.repeat(64) });
+		expect(loadLogLines(withManifest, { ...result, originalFiles: 2 })).toEqual([
+			`rivers: 7 row(s) loaded as "HydroRIVERS-v10" from reference/rivers/r.geojson (SHA-256 ${'a'.repeat(64)})`,
+			'recorded with it: originals originals/rivers/v1.0/, upstream version v1.0',
+			`recorded with it: 2 original file(s) from the manifest ${MANIFEST} (SHA-256 ${'e'.repeat(64)})`
+		]);
+		// The manifest alone still gets its line; no manifest, no such line.
+		const alone = loadLogLines(parseLoadRequest({ ...base, originalsManifest: MANIFEST, originalsManifestSha256: 'e'.repeat(64) }), { ...result, originalFiles: 1 });
+		expect(alone).toHaveLength(2);
+		expect(alone[1]).toBe(`recorded with it: 1 original file(s) from the manifest ${MANIFEST} (SHA-256 ${'e'.repeat(64)})`);
+		const replaced = { key: 'reference/rivers/old.geojson', sha256: 'b'.repeat(64), loadedAt: '2026-01-01T00:00:00.000Z' };
+		const plain = loadLogLines(parseLoadRequest(base), { ...result, replaced: replaced as never });
+		expect(plain).toHaveLength(2);
+		expect(plain.join('\n')).not.toMatch(/manifest/);
+		expect(plain[1]).toBe(`replaced the file loaded 2026-01-01T00:00:00.000Z: reference/rivers/old.geojson (SHA-256 ${'b'.repeat(64)})`);
+	});
+
 	it('the bundle carries the reference loaders but no raster or HDF5 code (geo/loadCropland.ts, the feeds’ GeoTIFF reader, geo/loadEvaporation.ts and h5wasm)', async () => {
 		const { build } = await import('esbuild');
 		const out = await build({
