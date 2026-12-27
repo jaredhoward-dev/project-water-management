@@ -140,6 +140,9 @@ KEEP_DAYS = 30
 #: (28 s) left: 180 - 120 = 60 >= 28 + 30. Unchanged by the gate.
 REQUEST_RESERVE_S = 180.0
 AFTER_DOWNLOAD_S = 30.0
+#: The AWS calls that must follow a request started at the client's floor (polite.finish_s): a refusal's
+#: marker (`ask`; for Earthdata Login's, `handle`). A day's own write is AFTER_DOWNLOAD_S's: no download starts under the reserve.
+CALLS_AFTER_REQUEST = 1
 
 CMR_SEARCH = "https://cmr.earthdata.nasa.gov/search/granules.umm_json"
 OPENDAP_PREFIX = "https://opendap.earthdata.nasa.gov/"
@@ -554,6 +557,17 @@ def _get(client: polite.PoliteClient, url: str, **kw) -> polite.Response:
         raise
 
 
+def ask(mirror: zarrstore.Mirror, client: polite.PoliteClient, url: str, day: dt.date, now, product: str = PRODUCT, **kw) -> polite.Response:
+    """`_get`, with the refusal's marker written the moment it is refused:
+    the first AWS call after the request (CALLS_AFTER_REQUEST), ahead of
+    whatever the run still flushes and of the lease's release."""
+    try:
+        return _get(client, url, **kw)
+    except Refused as e:
+        write_refused(mirror, day, now(), e.status, e.url, product)
+        raise
+
+
 def _iso_now() -> str:
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -580,7 +594,7 @@ def run_recent(mirror: zarrstore.Mirror, client: polite.PoliteClient, today: dt.
             # The search is a request too: under the reserve it is not asked (the client would refuse it as RetryLater).
             log.info("%s: stopping before the search, too little time left; the next run continues", PRODUCT)
             return {"copied": [], "dropped": [d.isoformat() for d in dropped], "stopped": "deadline", "listed": 0}
-        res = _get(client, search_url(first, last))
+        res = ask(mirror, client, search_url(first, last), today, now)
         listed = parse_search(res.body or b"", first, last)
         todo = [g for d, g in sorted(listed.items(), reverse=True) if d not in held or held[d]["url"] != g.url]
         log.info("%s: CMR lists %d of the last %d days, %d to copy", PRODUCT, len(listed), days, len(todo))
@@ -593,7 +607,7 @@ def run_recent(mirror: zarrstore.Mirror, client: polite.PoliteClient, today: dt.
                 break
             with tempfile.TemporaryDirectory(prefix="imerg-", dir=workdir) as tmp:
                 path = Path(tmp) / "day.nc4"
-                r = _get(client, subset_url(g), dest=str(path))
+                r = ask(mirror, client, subset_url(g), today, now, dest=str(path))
                 if r.not_modified:
                     raise ImergFormatError(f"{g.url} answered 304 to an unconditional GET")
                 values = read_region(str(path), g.day)
@@ -631,13 +645,10 @@ def _record(mirror, m: dict, g: Granule, values: np.ndarray, r: polite.Response,
 
 def _live_token(secret: str, clock, sleep, edl_opener, publish_days, product: str = PRODUCT, budget: polite.Budget | None = None) -> str:
     """The token this run sends (earthdata.resolve: the bare token, or one got
-    from the stored login), publishing its days left (0 on a refused login)."""
+    from the stored login), publishing its days left. A refused login's 0 is
+    published by `login_refused`, after the marker."""
     now = dt.datetime.fromtimestamp(clock(), dt.UTC) if clock else dt.datetime.now(dt.UTC)
-    try:
-        cred = earthdata.resolve(secret, os.environ.get("INGEST_CONTACT"), now, opener=edl_opener, sleep=sleep, budget=budget, clock=clock)
-    except earthdata.LoginRefused:
-        publish_days(0)
-        raise
+    cred = earthdata.resolve(secret, os.environ.get("INGEST_CONTACT"), now, opener=edl_opener, sleep=sleep, budget=budget, clock=clock)
     left = earthdata.days_left(cred.expires, now)
     if left is None:
         log.warning("%s: the Earthdata token (%s mode) names no end; %s not published", product, cred.mode, earthdata.METRIC)
@@ -645,6 +656,14 @@ def _live_token(secret: str, clock, sleep, edl_opener, publish_days, product: st
         log.info("%s: Earthdata token (%s mode), %d days left", product, cred.mode, left)
         publish_days(left)
     return cred.token
+
+
+def login_refused(mirror: zarrstore.Mirror, day: dt.date, at: str, e: earthdata.LoginRefused, publish_days, product: str = PRODUCT) -> None:
+    """Earthdata Login refused the stored login: the day's marker first (it
+    must not be lost: CALLS_AFTER_REQUEST), then 0 days left on the metric."""
+    write_refused(mirror, day, at, e.status, e.url, product)
+    publish_days(0)
+    log.error("%s: %s", product, e)
 
 
 # --- the Lambda entry (lambda_handler.py dispatches here) ------------------------------
@@ -695,7 +714,7 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             if not arn:
                 raise RuntimeError("EARTHDATA_TOKEN_SECRET_ARN is not set (infra/imerg.tf)")
         try:
-            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
+            budget = chirps_final.Budget(context, REQUEST_RESERVE_S, CALLS_AFTER_REQUEST)
             if opener is None:
                 if live:
                     # Earthdata Login's token calls are gated on the same budget (earthdata.EdlClient.call).
@@ -715,10 +734,9 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             )
             out = run_recent(mirror, client, day, ev["days"], budget, stamp)
         except polite.StopRun as e:  # Refused (GES DISC), or earthdata.LoginRefused (Earthdata Login)
-            write_refused(mirror, day, stamp(), e.status, e.url)
             if isinstance(e, earthdata.LoginRefused):
-                log.error("%s: %s", PRODUCT, e)
-            else:
+                login_refused(mirror, day, stamp(), e, publish_token_days)
+            else:  # its marker is written (ask)
                 log.error("%s: %s answered HTTP %s; no more requests today (UTC)", PRODUCT, urllib.parse.urlparse(e.url).hostname, e.status)
             raise
     except lease.MirrorBusy as e:

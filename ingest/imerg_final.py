@@ -137,6 +137,9 @@ PAGE_SIZE = 64
 #: start within 62 s of the download's end once the gate came.
 REQUEST_RESERVE_S = 240.0
 AFTER_DOWNLOAD_S = 90.0
+#: The AWS calls that must follow a request started at the client's floor (polite.finish_s): a refusal's
+#: marker (imerg.ask), ahead of the flush of what was fetched, which is AFTER_DOWNLOAD_S's: no download starts under the reserve.
+CALLS_AFTER_REQUEST = 1
 #: The most days one event may ask for (`maxDays`); a run without it is bounded by the Lambda's time alone.
 MAX_DAYS_LIMIT = 20_000
 #: Fixtures mode's fake lists Final V07 for these days only, so a local run is a minute, not a day (the gap before is
@@ -356,7 +359,7 @@ def run_update(mirror: zarrstore.Mirror, client: polite.PoliteClient, today: dt.
                 if not budget.allows(0.0):
                     stopped = "deadline"
                     break
-                res = imerg._get(client, imerg.search_url(cursor, yesterday, COLLECTION, PAGE_SIZE, "start_date"))
+                res = imerg.ask(mirror, client, imerg.search_url(cursor, yesterday, COLLECTION, PAGE_SIZE, "start_date"), today, now, PRODUCT)
                 searches += 1
                 body = res.body or b""
                 listed = imerg.parse_search(body, cursor, yesterday, COLLECTION)
@@ -387,7 +390,7 @@ def run_update(mirror: zarrstore.Mirror, client: polite.PoliteClient, today: dt.
                         do_flush()
                     with tempfile.TemporaryDirectory(prefix="imerg-final-", dir=workdir) as tmp:
                         path = Path(tmp) / "day.nc4"
-                        r = imerg._get(client, imerg.subset_url(g), dest=str(path))
+                        r = imerg.ask(mirror, client, imerg.subset_url(g), today, now, PRODUCT, dest=str(path))
                         if r.not_modified:
                             raise imerg.ImergFormatError(f"{g.url} answered 304 to an unconditional GET")
                         values = imerg.read_region(str(path), day)
@@ -474,7 +477,7 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
                 raise RuntimeError("EARTHDATA_TOKEN_SECRET_ARN is not set (infra/imerg.tf)")
         max_days = ev["maxDays"]
         try:
-            budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
+            budget = chirps_final.Budget(context, REQUEST_RESERVE_S, CALLS_AFTER_REQUEST)
             if opener is None:
                 if live:
                     # Earthdata Login's token calls are gated on the same budget (earthdata.EdlClient.call).
@@ -495,10 +498,9 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             )
             out = run_update(mirror, client, day, ev["from"], max_days, budget, stamp)
         except polite.StopRun as e:  # imerg.Refused (GES DISC), or earthdata.LoginRefused (Earthdata Login)
-            imerg.write_refused(mirror, day, stamp(), e.status, e.url, PRODUCT)
             if isinstance(e, earthdata.LoginRefused):
-                log.error("%s: %s", PRODUCT, e)
-            else:
+                imerg.login_refused(mirror, day, stamp(), e, publish_token_days, PRODUCT)
+            else:  # its marker is written (imerg.ask)
                 log.error("%s: %s answered HTTP %s; no more requests today (UTC)", PRODUCT, urllib.parse.urlparse(e.url).hostname, e.status)
             raise
     except lease.MirrorBusy as e:

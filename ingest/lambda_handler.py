@@ -118,13 +118,13 @@ PRODUCTS = ("rnl", "sat")
 
 #: A daily run's first request after it waited for CHC's slot is the listing,
 #: which can hang for the client's whole timeout: the client starts it only
-#: with that plus polite.MIN_FINISH_S left (120 + 30 = 150 s; polite.py, "The
-#: time bound").
+#: with that plus the ending's time left (polite.finish_s for
+#: chirps_final.CALLS_AFTER_REQUEST: 120 + 30 = 150 s; polite.py, "The time bound").
 LISTING_TIMEOUT_S = 120.0
-LISTING_FLOOR_S = polite.least_reserve(LISTING_TIMEOUT_S)
+LISTING_FLOOR_S = polite.least_reserve(LISTING_TIMEOUT_S, chirps_final.CALLS_AFTER_REQUEST)
 #: What runs between the wait's last look and that request: taking the slot
-#: (three or four S3 round trips), the product's lease (two), the state read
-#: (one). Tens of milliseconds each in the bucket's own region; 10 s is that
+#: (three or four S3 round trips), the product's lease (two), the state and
+#: the manifest read (one each). Tens of milliseconds each in the bucket's own region; 10 s is that
 #: many times over. Nothing else needs covering: the wait's last look is timed
 #: to land at DAILY_RUN_WORK_S left (lease.hold_host_waiting cuts its last
 #: pause short), so the 15 s between looks costs nothing here.
@@ -373,7 +373,7 @@ def _run(event, context, s3_client, opener, metrics, clock, sleep, today):
                 # passes between here and the request (that lease, the state read),
                 # so the client looks again at the request itself and run_monthly
                 # ends the run the same way (`busy`) if the floor refuses it there.
-                raise lease.HostBusy(f"the chc request slot came with {run.budget.remaining_s():.0f} s left, under the {polite.least_reserve(run.client.timeout):.0f} s the listing request needs")
+                raise lease.HostBusy(f"the chc request slot came with {run.budget.remaining_s():.0f} s left, under the {polite.least_reserve(run.client.timeout, run.budget.calls):.0f} s the listing request needs")
             if ev["mode"] == "monthly":
                 out = chirps_final.run_monthly(mirror, product, run)
             else:

@@ -469,7 +469,7 @@ class OutOfTime(Base):
     """A run whose time left is under what the next CDS call needs ends cleanly (`"stopped": "deadline"`),
     the state as it stands, and the next run goes on from it; an upstream failure still fails the run."""
 
-    FLOOR = cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S  # 90 s: what a CDS API call needs to start
+    FLOOR = polite.least_reserve(cdsjob.CDS_TIMEOUT_S, cdsjob.CALLS_AFTER_REQUEST)  # 118 s: what a CDS API call needs to start
 
     def timed(self, fake, total, **kw):
         return fakecds.TimedInvocation(fake, total, e5.COLLECT_RESERVE_S, **kw)

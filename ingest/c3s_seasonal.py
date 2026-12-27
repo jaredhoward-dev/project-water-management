@@ -741,6 +741,11 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
             if rid:
                 log.info("c3s: adopting the CDS request %s already queued for %s", rid, ks)
         if rid is None:
+            if not cdsjob.submit_fits(r.budget):
+                # Looked at before the intent is written: an intent no submit follows is two writes more
+                # (it, and taking it back) than the time after a search holds (cdsjob.CALLS_AFTER_REQUEST).
+                stopped = out_of_time(cdsjob.OutOfTime(f"under the {cdsjob.SUBMIT_FLOOR_S:.0f} s a submit needs"), f"submitting {ks}")
+                break
             before = (e["submittedAt"], e["purpose"])
             e.update(submittedAt=cdsjob._iso(now), purpose=purpose)
             write_state(mirror, st)  # the intent, before the submit
@@ -833,7 +838,7 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
         return cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(read_index(mirror), today_d))
 
     try:
-        budget = chirps_final.Budget(context, COLLECT_RESERVE_S)
+        budget = chirps_final.Budget(context, COLLECT_RESERVE_S, cdsjob.CALLS_AFTER_REQUEST)
         if cds is None:
             if live:
                 cds = cdsjob.LazyLiveCds(

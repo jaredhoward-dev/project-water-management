@@ -112,6 +112,9 @@ KEEP_DAYS = 120
 #: 210 - 120 = 90 >= 28 + 60. Was 180 (120 + 60), which left the last day's write to start within 32 s of the last response.
 REQUEST_RESERVE_S = 210.0
 AFTER_DOWNLOAD_S = 60.0
+#: The AWS calls that must follow a request started at the client's floor (polite.finish_s): a refusal's
+#: marker (run_recent). The days' own writes are AFTER_DOWNLOAD_S's: no request starts under the reserve.
+CALLS_AFTER_REQUEST = 1
 PLAUSIBLE_MIN_MM = 0.0
 PLAUSIBLE_MAX_MM = 30.0
 URL_PREFIX = "power://temporal/daily/regional/fao56-et0/"
@@ -385,7 +388,12 @@ def run_recent(mirror: zarrstore.Mirror, client: polite.PoliteClient, today: dt.
             drop_days(mirror, dropped)
 
         want = window(today, days)
-        values = fetch(client, want, budget)
+        try:
+            values = fetch(client, want, budget)
+        except Refused as e:
+            # Here, not in `handle`: the first AWS call after the refusal, ahead of the lease's release.
+            mirror.write_json(refused_key(), {"v": 1, "day": today.isoformat(), "at": now(), "status": e.status, "host": urllib.parse.urlparse(e.url).hostname})
+            raise
         if values is None:
             log.info("%s: too little time left to read every response; nothing written, the next run starts over", PRODUCT)
             return {"copied": [], "dropped": [d.isoformat() for d in dropped], "stopped": "deadline"}
@@ -463,7 +471,7 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             import power_fixture
 
             opener = power_fixture.FakePower(latest=day - dt.timedelta(days=LAG_DAYS))
-        budget = chirps_final.Budget(context, REQUEST_RESERVE_S)
+        budget = chirps_final.Budget(context, REQUEST_RESERVE_S, CALLS_AFTER_REQUEST)
         client = polite.PoliteClient(
             contact=os.environ.get("INGEST_CONTACT"),
             min_interval=1.0 if live else 0.0,
@@ -475,8 +483,7 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
         )
         try:
             out = run_recent(mirror, client, day, ev["days"], budget, stamp)
-        except Refused as e:
-            mirror.write_json(refused_key(), {"v": 1, "day": day.isoformat(), "at": stamp(), "status": e.status, "host": urllib.parse.urlparse(e.url).hostname})
+        except Refused as e:  # the marker is written (run_recent)
             log.error("%s: POWER answered HTTP %s; no more requests today (UTC)", PRODUCT, e.status)
             raise
     except lease.MirrorBusy as e:

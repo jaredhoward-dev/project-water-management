@@ -2229,7 +2229,7 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
   one range request per member for that member's `tp` field (765 requests
   an issue, one a second, ~1.1 GB), never a whole 4 GB step file. It saves
   each finished step under `ingest-state/ecmwf/work/<issue>/`, stops
-  starting steps with under 2 minutes of the Lambda's time left, and the
+  starting steps with under 5.5 minutes of the Lambda's time left, and the
   next run picks up from there; with all 15 steps in (and 5 minutes left)
   it writes `ecmwf/<issue>/` (the ensemble mean and p10/p50/p90, 0.1°), its
   manifest and `ecmwf/index.json`, keeps 7 issues whole and archives older
