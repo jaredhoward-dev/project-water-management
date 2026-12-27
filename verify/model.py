@@ -170,11 +170,11 @@ def period_days(p: dict) -> range:
     return range(iso_to_ord(p["start"]), iso_to_ord(p["end"]) + 1)
 
 
-def keep_readings_ok(periods) -> bool:
-    """§2.4d: `keepReadings` is a list of periods shaped like the zero-run
-    ones: a water year or a date range (start ≤ end), each with a reason.
-    model.md doesn't say what a run does with an entry of any other shape,
-    so verify/ refuses those by name rather than guess."""
+def dated_periods_ok(periods) -> bool:
+    """§2.4c–d: `keepDry`, `missing`, `keepReadings` and `addAccumulations`
+    are lists of periods: a water year or a date range (start ≤ end), each
+    with a reason. model.md doesn't say what a run does with an entry of any
+    other shape, so verify/ refuses those by name rather than guess."""
     if not isinstance(periods, list):
         return False
     for p in periods:
@@ -216,6 +216,8 @@ ACC_READING_DAY_SHARE = 0.25
 ACC_RUN_SHARE = 0.5
 ACC_MAX_RUN_DAYS = 92
 ACC_MAX_BLANK_DAYS = 7
+KEEP_DRY_DOUBT_MIN_MM = 50
+KEEP_DRY_DOUBT_ANNUAL_SHARE = 0.25
 
 
 def flagged_zero_runs(c: Series, min_wet_days: int) -> list[list[int]]:
@@ -491,6 +493,58 @@ def detect_accumulations(c: Series, h: Series, factors, blocked: set[int], missi
     return wins, set_aside
 
 
+def listed_accumulations(periods, c: Series, barred: set[int]) -> tuple[list[dict], int]:
+    """§2.4d `addAccumulations`: each period is a window whose last day is
+    the reading day and whose total is every reading in it. One that touches
+    a barred day (a listed missing period, or a rain-source period, §2.4e)
+    or an earlier listed window that the run took is skipped. "Earlier" is by
+    date, whatever the order of the list: §2.4d doesn't say which, and this
+    is what runModel does (README.md § Findings). Returns (windows,
+    skipped)."""
+    out: list[dict] = []
+    taken: set[int] = set()
+    skipped = 0
+    for p in sorted(periods or [], key=lambda q: period_days(q)[0]):
+        days = list(period_days(p))
+        if any(o in barred or o in taken for o in days):
+            skipped += 1
+            continue
+        taken.update(days)
+        out.append({"days": days, "reading": days[-1], "total": sum(v for v in map(c.get, days) if valid(v))})
+    return out, skipped
+
+
+def usual_annual_rain(c: Series) -> float:
+    """§2.4b *Keep-dry guard*: Σ over the calendar months of the series' own
+    mean daily rain × the month's days. 0 without a usable climatology
+    (§2.10a: too few days in some calendar month), which leaves the guard its
+    50 mm: §2.4b doesn't say, runModel does this."""
+    sums, counts = [0.0] * 13, [0] * 13
+    for i, v in enumerate(c.values):
+        if valid(v):
+            m = cal_month(c.start + i)
+            sums[m] += v
+            counts[m] += 1
+    if any(counts[m] < CLIMATOLOGY_MIN_DAYS_PER_MONTH for m in range(1, 13)):
+        return 0.0
+    return sum(sums[m] / counts[m] * (28.25 if m == 2 else calendar_days_in_month(_dt.date(2001, m, 1).toordinal())) for m in range(1, 13))
+
+
+def doubted_keep_dry_years(runs: list, kept: set[int], c: Series, h: Series, factors: ChirpsFactors, apply: bool) -> set[int]:
+    """§2.4b *Keep-dry guard*: the water years of the kept days of each
+    flagged run over whose kept days the corrected CHIRPS adds up to more
+    than max(50 mm, 25 % of the usual annual rain)."""
+    out: set[int] = set()
+    for run_ in runs:
+        days = [o for o in run_ if o in kept]
+        if not days:
+            continue
+        mm = sum(corrected_chirps(h, factors, o, apply) for o in days if valid(h.get(o)))
+        if mm > max(KEEP_DRY_DOUBT_MIN_MM, KEEP_DRY_DOUBT_ANNUAL_SHARE * usual_annual_rain(c)):
+            out.update(water_year(o) for o in days)
+    return out
+
+
 RAIN_SOURCE_SERIES = "rain_catchment_alt_mm"
 
 
@@ -693,6 +747,8 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     first / last usable rain days."""
     c = Series(series.get("rain_catchment_mm"))
     h = Series(series.get("rain_chirps_mm"))
+    # §2.4b *Where it applies*: a negative CHIRPS value (-9999, the product's no-data code) is not a reading.
+    h.values = [v if valid(v) else None for v in h.values]
     fc = Series(series.get("rain_forecast_mm"))
     zr = settings["zeroRainRuns"]
     mode = zr.get("mode", "missing")
@@ -736,7 +792,16 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     # §2.4e *Left out of every fit*: a period's primary days are replaced, so no fit reads them.
     base_left_out = flagged_out | missing_days | replaced
     ranges = fit_ranges(settings)
-    det_factors = fit_chirps_factors(c, h, base_left_out, low_years, ranges)
+    # §2.4b *Keep-dry guard*: kept-dry days count in the fit as confirmed readings, unless CHIRPS (at whole-record
+    # factors fitted without any flagged-run day) contradicts them: then their water years stay out of it whole. The
+    # days still run dry. A listed missing day isn't kept dry (§2.4c rule 2), and each fit judges with the days it
+    # leaves out for accumulations gone from the sum and the factors: a listed window's days are spread, not kept dry.
+    def doubted(out_days: set[int]) -> set[int]:
+        kept = kept_dry - missing_days - out_days
+        return doubted_keep_dry_years(flagged, kept, c, h, fit_chirps_factors(c, h, base_left_out | flagged_days | out_days, low_years), bias_on)
+
+    fit_out_years = low_years | doubted(set())
+    det_factors = fit_chirps_factors(c, h, base_left_out, fit_out_years, ranges)
     # §2.4e: an accumulation window overlapping a period is dropped as if the period were listed missing.
     blocked = missing_days | (keep_dry if mode == "missing" else set()) | replaced
     # §2.4d (engine ≥ 1.84.0, issue #523 A2, provisional): a flagged zero day
@@ -751,11 +816,21 @@ def prepare_rain(settings: dict, series: dict) -> dict:
     kept_readings = days_of(zr.get("keepReadings"))
     windows = [w for w in all_windows if w["reading"] not in kept_readings]
     outage_readings = [r for r in all_outage_readings if r not in kept_readings]
+    kept_count = len(all_windows) + len(all_outage_readings) - len(windows) - len(outage_readings)
+    # §2.4d `addAccumulations`: a listed window wins over a detection it overlaps (a reading set aside after an outage
+    # is a window of its own day), one confirmed under `keepReadings` included: that list names detections only.
+    # A keep-dry period drops detections, not listed windows.
+    listed, listed_skipped = listed_accumulations(zr.get("addAccumulations"), c, missing_days | replaced)
+    listed_days = {o for w in listed for o in w["days"]}
+    windows = [w for w in windows if not listed_days.intersection(w["days"])] + listed
+    outage_readings = [r for r in outage_readings if r not in listed_days]
     window_days = {o for w in windows for o in w["days"]}
     # A reading after an outage is left out of the fit in either mode; in
     # 'spread' mode its day is set aside (CHIRPS, then forecast, fill it).
     fit_window_days = window_days | set(outage_readings)
-    factors = fit_chirps_factors(c, h, base_left_out | fit_window_days, low_years, ranges)
+    doubted_years = doubted(fit_window_days)
+    fit_out_years = low_years | doubted_years
+    factors = fit_chirps_factors(c, h, base_left_out | fit_window_days, fit_out_years, ranges)
 
     # §2.4e 'fit': the catchment side reads the days the §2.4b fit trusts (outside every period, off the listed
     # missing days, the flagged zero runs not kept dry and the accumulation windows but a reading kept under
@@ -768,8 +843,9 @@ def prepare_rain(settings: dict, series: dict) -> dict:
             unfitted_months += sum(1 for x in fm_[1:] if x is None)
 
     set_aside = ((flagged_days - kept_dry - chirps_dry) if mode == "missing" else set()) | missing_days
-    set_aside -= window_days - missing_days
     if acc_mode != "asRecorded":
+        # A window's total covers its days; run as recorded, a listed window's flagged zeros are filled as any are.
+        set_aside -= window_days - missing_days
         set_aside |= set(outage_readings)
 
     spread: dict[int, float] = {}
@@ -846,7 +922,13 @@ def prepare_rain(settings: dict, series: dict) -> dict:
         "accumulation_windows": len(windows),
         "accumulation_readings_set_aside": len(outage_readings),
         # §2.4d `keepReadings`: detections (windows and readings after an outage) kept as one day's rain.
-        "accumulation_readings_kept": len(all_windows) + len(all_outage_readings) - len(windows) - len(outage_readings),
+        "accumulation_readings_kept": kept_count,
+        # §2.4d `addAccumulations`: listed windows taken, and skipped.
+        "accumulations_listed": len(listed),
+        "accumulations_listed_skipped": listed_skipped,
+        # §2.4c `keepDry`: flagged days kept dry, and the water years the guard (§2.4b) took out of the fit.
+        "keep_dry_days": len(kept_dry - missing_days),
+        "keep_dry_doubted_years": len(doubted_years),
         "low_vs_chirps_years": len(low_years),
         "chirps_fit_ranges": len(ranges) if ranges is not None and h else 0,
         "chirps_fit_range_pooled_months": getattr(factors, "pooled_months", 0),
@@ -1235,13 +1317,15 @@ def unsupported(doc: dict) -> list[str]:
     if s.get("ewrRules"):
         out.append("Reserve rule tables")
     zr = s.get("zeroRainRuns") or {}
-    # `keepReadings` (§2.4d) is modelled (prepare_rain). The other two dated lists stay refused, each by name.
-    if zr.get("keepDry"):
-        out.append("keep-dry periods")
-    if zr.get("addAccumulations"):
-        out.append("listed accumulations")
-    if "keepReadings" in zr and not keep_readings_ok(zr["keepReadings"]):
-        out.append("kept readings that aren't a list of periods (a water year, or a start and an end, each with a reason)")
+    # The dated lists (§2.4c–d) are modelled (prepare_rain); a list of any other shape is refused by its name.
+    for k, name in (("keepDry", "keep-dry periods"), ("missing", "missing periods"), ("keepReadings", "kept readings"), ("addAccumulations", "listed accumulations")):
+        if k in zr and not dated_periods_ok(zr[k]):
+            out.append(f"{name} that aren't a list of periods (a water year, or a start and an end, each with a reason)")
+        elif k == "addAccumulations" and zr.get(k):
+            # §2.4d spreads a window's recorded total; it doesn't say what a run does with a window that has none.
+            g = Series((doc.get("series") or {}).get("rain_catchment_mm"))
+            if any(not any(valid(g.get(o)) for o in period_days(p)) for p in zr[k]):
+                out.append("listed accumulations with no catchment reading in them")
     dq = s.get("dataQuality") or {}
     for k in ("zeroRunRule", "zeroRunChirpsCheck", "lowVsChirpsRatio", "lowVsChirpsBaseline", "lowVsChirpsMinimum"):
         if k in dq and dq[k] not in (None, "wetDays", False, 0.5, "record", "fixed"):

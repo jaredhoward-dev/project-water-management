@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE))
 import diff  # noqa: E402
 import generate  # noqa: E402
 import model  # noqa: E402
+import probes  # noqa: E402
 
 MUTANT_RANDOM = 12
 MUTANT_DENSE = 12
@@ -58,7 +59,8 @@ from mutants import MUTANTS  # noqa: E402  (the list lives apart so diff.py can 
 
 # The coverage counts the agreement sweep must reach (each above 0 in some case): the paths the mutants target.
 COVERAGE_KEYS = (
-    "zero_run_days_set_aside", "accumulation_windows", "accumulation_readings_set_aside", "accumulation_readings_kept", "chirps_days", "band_split", "room_bound",
+    "zero_run_days_set_aside", "accumulation_windows", "accumulation_readings_set_aside", "accumulation_readings_kept",
+    "accumulations_listed", "accumulations_listed_skipped", "keep_dry_days", "keep_dry_doubted_years", "chirps_days", "band_split", "room_bound",
     "multi_site_charge_days", "forecast_tail",
     # Phase 2a.
     "borehole_days", "borehole_to_dam_days", "borehole_annual_cap_days", "depletion_owed_days",
@@ -419,23 +421,37 @@ class Generator(unittest.TestCase):
         self.assertEqual(of({**dropped, "end": "2009-12-31"}, over), refuse)  # a dropped period is still read for its shape
 
     def test_dated_accumulation_lists_in_scope(self):
-        # §2.4d `keepReadings` is modelled (probes keep-readings-*); keep-dry periods and listed accumulations are
-        # still refused, each by its own name, and so is a kept-readings list of a shape §2.4d doesn't describe.
+        # §2.4c-d: the four dated lists are modelled (probes keep-readings-*, dated-*). A list of a shape the text
+        # doesn't describe is refused by its own name, and so is a listed window with no reading to spread.
+        rain = {"rain_catchment_mm": {"startDate": "2020-01-01", "values": [None, None, None, None, 30.0]}}
+
         def of(**zr):
-            return model.unsupported({"settings": {"zeroRainRuns": zr}, "model": {}})
+            return model.unsupported({"settings": {"zeroRainRuns": zr}, "model": {}, "series": rain})
 
         day = {"start": "2020-01-05", "end": "2020-01-05", "reason": "invented"}
-        self.assertEqual(of(keepReadings=[day, {"waterYear": 2019, "reason": "invented"}]), [])
-        self.assertEqual(of(keepReadings=[]), [])
-        self.assertEqual(of(keepDry=[day]), ["keep-dry periods"])
-        self.assertEqual(of(addAccumulations=[day]), ["listed accumulations"])
-        self.assertEqual(of(keepDry=[day], keepReadings=[day], addAccumulations=[day]), ["keep-dry periods", "listed accumulations"])
-        for bad in (None, {}, [7], [{**day, "reason": " "}], [{"start": "2020-01-05", "end": "2020-01-05"}], [{**day, "end": "2020-01-04"}],
-                    [{**day, "start": "2020-13-01"}], [{"waterYear": "2019", "reason": "invented"}], [{**day, "waterYear": 2019}]):
-            self.assertEqual(len(of(keepReadings=bad)), 1, repr(bad))
+        names = {"keepDry": "keep-dry periods", "missing": "missing periods", "keepReadings": "kept readings", "addAccumulations": "listed accumulations"}
+        for key, name in names.items():
+            self.assertEqual(of(**{key: [day, {"waterYear": 2019, "reason": "invented"}]}), [], key)
+            self.assertEqual(of(**{key: []}), [], key)
+            for bad in (None, {}, [7], [{**day, "reason": " "}], [{"start": "2020-01-05", "end": "2020-01-05"}], [{**day, "end": "2020-01-04"}],
+                        [{**day, "start": "2020-13-01"}], [{"waterYear": "2019", "reason": "invented"}], [{**day, "waterYear": 2019}]):
+                got = of(**{key: bad})
+                self.assertEqual(len(got), 1, (key, bad))
+                self.assertTrue(got[0].startswith(name), (key, got))
+        self.assertEqual(of(addAccumulations=[{**day, "start": "2020-01-01", "end": "2020-01-04"}]), ["listed accumulations with no catchment reading in them"])
         # A period is a date range, inclusive, or a water year, October to September.
         self.assertEqual(model.days_of([day, {"waterYear": 2019, "reason": "invented"}]) & {model.iso_to_ord("2020-01-05"), model.iso_to_ord("2019-10-01"), model.iso_to_ord("2020-09-30"), model.iso_to_ord("2020-10-01")},
                          {model.iso_to_ord("2020-01-05"), model.iso_to_ord("2019-10-01"), model.iso_to_ord("2020-09-30")})
+
+    def test_doubted_keep_dry_years(self):
+        # §2.4b *Keep-dry guard*: "the water years of the kept days are left out of the fit whole", a year whose kept
+        # days have no CHIRPS included. runModel leaves that year in (README.md § Findings, open), so no probe can
+        # hold this: the model keeps the documentation's reading here.
+        doc = probes.dated_lists("keep-dry-doubted-two-years")
+        ch = doc["series"]["rain_chirps_mm"]
+        for o in range(model.iso_to_ord("2014-08-01"), model.iso_to_ord("2014-10-01")):
+            ch["values"][o - model.iso_to_ord(ch["startDate"])] = None
+        self.assertEqual(model.prepare_rain(model.merge_settings(doc["settings"]), doc["series"])["diag"]["keep_dry_doubted_years"], 2)
 
     def test_kept_readings_drawn(self):
         # The generator plants an accumulation the check can detect and keeps its reading in some networks
@@ -448,7 +464,7 @@ class Generator(unittest.TestCase):
                 zr = d["settings"]["zeroRainRuns"]
                 self.assertEqual((zr["keepDry"], zr["addAccumulations"]), ([], []), seed)
                 if zr["keepReadings"]:
-                    self.assertTrue(model.keep_readings_ok(zr["keepReadings"]), seed)
+                    self.assertTrue(model.dated_periods_ok(zr["keepReadings"]), seed)
                     c = model.Series(d["series"]["rain_catchment_mm"])
                     held = [o for o in model.days_of(zr["keepReadings"]) if (c.get(o) or 0) >= 20 and all(c.get(o - j) is None for j in (1, 2, 3))]
                     self.assertTrue(held, seed)
