@@ -15350,8 +15350,13 @@ after the off-takes from it are formulas. So are demand objects (§2.7f,
 2026-12-26): each object's demand from its month's amount, demand factor
 and schedule (inputs) and its basic-needs floor, D with them, G shared by
 supply level as `splitSupply` shares it, and T from each part's own return
-share; not under a full allocation's demand factor (§2.12a), nor beside a
-river abstraction (§2.7j), each refused by name. A farm with a feature the formulas
+share. Under a full allocation's demand factor (§2.12a, 2026-12-26) the
+factor is an input column and the object's formula is the engine's own order:
+amount × schedule × the allocation's factor, then × its demand factor, never
+below MIN(floor, the scaled demand) while that factor is below 1; a run an
+engine before 1.70.0 saved, which scaled the object after its factor and
+floor, is refused by name, as is a unit with a river abstraction beside its
+dam (§2.7j). A farm with a feature the formulas
 don't carry yet is refused by name (docs/followups.md § Verification).
 
 **The ordering rule (engine ≥ 0.26.1).** Floating-point addition is not

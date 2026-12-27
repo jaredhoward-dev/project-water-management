@@ -36,12 +36,13 @@
 // its own sources, and U less what the off-takes took plus the seepage back. So are
 // demand objects (docs/model.md §2.7f): each object's demand from its month's
 // amount, its demand factor and its schedule (input columns) and its
-// basic-needs floor, D as the crops' abstraction plus theirs, G shared between
+// basic-needs floor (under a full allocation's demand factor, an input column too, the amount × the schedule × that
+// factor first, then the demand factor, the floor on the scaled demand; docs/model.md §2.12a), D as the crops' abstraction plus theirs, G shared between
 // the crops and the objects by supply level (a working column per level for
 // what it asks and what is left for it), and T as each part's own return share.
 // A farm with a feature whose rules the formulas don't
 // carry yet (river off-takes into it of which only some top up its dam, demand
-// objects under a full allocation's demand factor, river abstractions beside the dam, priority users downstream, an allocation cap, a storage reset, a
+// objects under a full allocation's demand factor in a run saved before engine 1.70.0, river abstractions beside the dam, priority users downstream, an allocation cap, a storage reset, a
 // survey curve, a hands-off flow, River to dam by month, a daily A-pan
 // series on a dam, a dam capacity that changes over the run, a drought restriction rule) gets `unsupported` instead, naming each, rather than a
 // workbook whose numbers would disagree.
@@ -60,7 +61,7 @@ import { canMove, farmRules } from '../network/transferSeries';
 import { BASEFLOW_GAIN_SERIES, BASEFLOW_LOSS_SERIES } from '../network/baseflow';
 import { onRiverDam, operatingOf, supplyOf } from '../network/supply';
 import { runReturnFlow, type ModelInput, type NetworkNode } from '../project';
-import { dailyDemandFactor, damWorkings, lakeEvaporationMmDay, onRiverDamForRun, runEfficiency } from './workings';
+import { dailyDemandFactor, damWorkings, lakeEvaporationMmDay, objectsScaledFirstForRun, onRiverDamForRun, runEfficiency } from './workings';
 
 // ── Expressions ──────────────────────────────────────────────────────────────
 
@@ -247,11 +248,11 @@ export const AUDIT_OFFTAKE_IN_SERIES = ['offtake_used', 'offtake_to_dam'];
 export const AUDIT_MIXED_TOP_UP = 'river off-takes into it of which only some top up its dam';
 
 /**
- * What the plan says of a farm with demand objects on a run with a full allocation's demand factor: the factor
- * scales each object's demand before its demand factor and its basic-needs floor (docs/model.md §2.12a), which the
- * object demand formula (month's amount × demand factor × schedule) doesn't write.
+ * What the plan says of a farm with demand objects on a run with a full allocation's demand factor that an engine
+ * before 1.70.0 saved: it scaled each object's demand after its demand factor and its basic-needs floor, where the
+ * object demand formula scales it before both, as the engine has since (docs/model.md §2.12a).
  */
-export const AUDIT_OBJECTS_FULL_ALLOCATION = 'demand objects under a full allocation’s demand factor';
+export const AUDIT_OBJECTS_FULL_ALLOCATION = 'demand objects under a full allocation’s demand factor, in a run saved before engine 1.70.0';
 
 /** The farm series a farm with boreholes also needs (groundwater_to_dam too when one pumps into the dam). */
 export const AUDIT_BOREHOLE_SERIES = ['groundwater_used', 'baseflow_depletion', 'depletion_deficit', 'depletion_store'];
@@ -304,15 +305,17 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 	const why = new Set<string>();
 	for (const [key, feature] of AUDIT_UNSUPPORTED_SERIES) if (run.farm.has(key)) why.add(feature);
 	// Demand objects (docs/model.md §2.7f) are carried; the run stores each one's demand and supply exactly when the
-	// model has it enabled on the unit. Not under a full allocation's demand factor, which scales an object's demand
-	// before its own factor and floor.
+	// model has it enabled on the unit. A full allocation's demand factor scales an object's demand before its own
+	// factor and floor (engine ≥ 1.70.0), and the object demand formula takes it as an input column; an older run
+	// scaled it after both, which the formula doesn't write.
 	const objects = demandObjectsByNode(model, []).get(n.id) ?? [];
 	for (const o of objects) for (const k of [objectDemandKey(o.id), objectSuppliedKey(o.id)]) if (!run.farm.has(k)) why.add(`no ${k} column (a run saved by an older engine)`);
 	for (const k of run.farm.keys()) {
 		const parsed = parseDemandObjectKey(k);
 		if (parsed && !objects.some((o) => o.id === parsed.id)) why.add(`an ${k} column without that demand object in the run’s model`);
 	}
-	if (objects.length && run.farm.has(ALLOCATION_SERIES.demandFactor.key)) why.add(AUDIT_OBJECTS_FULL_ALLOCATION);
+	const allocated = objects.length > 0 && run.farm.has(ALLOCATION_SERIES.demandFactor.key);
+	if (allocated && !objectsScaledFirstForRun(run.engineVersion)) why.add(AUDIT_OBJECTS_FULL_ALLOCATION);
 	const objectFloors = objects.map((o) => basicNeedsM3Day(o));
 	if (run.farm.has(BASIC_NEEDS_SERIES.key) !== objectFloors.some((f) => f !== null)) why.add(run.farm.has(BASIC_NEEDS_SERIES.key) ? `a ${BASIC_NEEDS_SERIES.key} column without a demand object with a basic-needs floor in the run’s model` : `no ${BASIC_NEEDS_SERIES.key} column (a run saved by an older engine)`);
 	// River abstractions beside the dam (engine ≥ 1.65.0): they take from the flow past the dam, and the dam side no longer supplies their demands.
@@ -424,7 +427,7 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		{ id: 'return', label: objects.length ? 'Return flow r (share of the water supplied to the crops reaching the river, at most 1 − e)' : 'Return flow r (share of the water supplied G reaching the river, at most 1 − e)', unit: null, value: runReturnFlow(n.returnFlowFraction, e) },
 		...objects.flatMap((o, k): AuditParam[] => [
 			{ id: op(k, 'return'), label: `${o.name}: share of what it is supplied that returns to the river below the unit (0 when piped out of the catchment)`, unit: null, value: objectReturnShare(o) },
-			...(objectFloors[k] !== null ? [{ id: op(k, 'floor'), label: `${o.name}: basic-needs floor (a demand factor below 1 never takes it below MIN(this, its demand without the factor))`, unit: 'm³/day', value: objectFloors[k]! }] : [])
+			...(objectFloors[k] !== null ? [{ id: op(k, 'floor'), label: `${o.name}: basic-needs floor (a demand factor below 1 never takes it below MIN(this, its demand without the factor${allocated ? ', after the full allocation’s' : ''}))`, unit: 'm³/day', value: objectFloors[k]! }] : [])
 		])
 	];
 
@@ -559,6 +562,9 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 	// supply level, level 1 first: a level gets MIN(what is left, what it asks), each member the same share of its
 	// demand (exactly its demand when the level is met, or when G covers the whole demand D); the crops are a member
 	// of one level, asking F ÷ e. T is r × the crops' part plus each object's return share × its part.
+	// Under a full allocation's demand factor (engine ≥ 1.70.0, docs/model.md §2.12a, planObjects' `scale`): the amount
+	// × the schedule × the allocation factor (an input column, the run's own series) is the scaled demand; the demand
+	// factor cuts that, and the floor is MIN(floor, the scaled demand).
 	const objectDay0 = abstractionStartDay(n, day0, days, []);
 	const objectInputs: AuditColumn[] = [];
 	const objectDemands: AuditColumn[] = [];
@@ -567,12 +573,13 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		const sched = scheduleFactors(o.schedule, day0, days, [], '');
 		objectInputs.push(
 			input(op(k, 'amount'), `${o.name}: its month’s demand (0 before the unit’s abstraction date)`, 'm³/day', Array.from({ length: days }, (_, t) => (t < objectDay0 ? 0 : monthly[(monthOfEpochDay(day0 + t) + 2) % 12]!))),
-			input(op(k, 'factor'), `${o.name}: its demand factor (the unit’s × its category’s; 1 = none)`, '', Array.from(dailyDemandFactor(run.settings, n, day0, days, undefined, o.category).perDay)),
+			input(op(k, 'factor'), `${o.name}: its demand factor (the unit’s × its category’s; 1 = none${allocated ? '; without the full allocation’s' : ''})`, '', Array.from(dailyDemandFactor(run.settings, n, day0, days, undefined, o.category).perDay)),
 			...(sched ? [input(op(k, 'schedule'), `${o.name}: its schedule’s factor (0 = off that day)`, '', Array.from(sched))] : [])
 		);
+		const scheduled = sched ? mul(C(op(k, 'amount')), C(op(k, 'schedule'))) : C(op(k, 'amount'));
 		const scaled = mul(C(op(k, 'amount')), C(op(k, 'factor')));
-		const d = sched ? mul(scaled, C(op(k, 'schedule'))) : scaled;
-		const unscaled = sched ? mul(C(op(k, 'amount')), C(op(k, 'schedule'))) : C(op(k, 'amount'));
+		const d = allocated ? mul(mul(scheduled, C(ALLOCATION_SERIES.demandFactor.key)), C(op(k, 'factor'))) : sched ? mul(scaled, C(op(k, 'schedule'))) : scaled;
+		const unscaled = allocated ? mul(scheduled, C(ALLOCATION_SERIES.demandFactor.key)) : scheduled;
 		objectDemands.push(formula(objectDemandKey(o.id), DEMAND_OBJECT_SERIES.demandLabel(o.name), DEMAND_OBJECT_SERIES.unit, objectFloors[k] !== null ? ifLess(C(op(k, 'factor')), 1, max(d, min(P(op(k, 'floor')), unscaled)), d) : d));
 	});
 	const sumChain = (xs: AuditExpr[]): AuditExpr => chain(xs[0]!, ...xs.slice(1).map((x) => ['+', x] as ['+', AuditExpr]));
@@ -628,6 +635,7 @@ export function farmAuditPlan(run: AuditRun, nodeId: string): { plan: FarmAuditP
 		...(xOut ? [input('offtake_out', 'Taken by river off-takes from the flow leaving this unit', 'm³/day', values(series('offtake_out')))] : []),
 		...(xRet ? [input('offtake_loss_return', 'River off-takes’ conveyance losses seeping back to the river below this unit', 'm³/day', values(series('offtake_loss_return')))] : []),
 		...(yearStart ? [input('water_year_start', 'A water year starts today (1 on 1 October and on the first day): the boreholes’ annual caps start again', '', yearStart)] : []),
+		...(allocated ? [input(ALLOCATION_SERIES.demandFactor.key, 'Full allocation: the factor on the demand objects’ demand, before their own demand factor (the water year’s registered volume ÷ its demand)', '', values(series(ALLOCATION_SERIES.demandFactor.key)))] : []),
 		...objectInputs,
 		...(releaseAmount ? [input('release_amount', rel!.rule === 1 ? 'Flow the release rule keeps below the dam this month' : 'Release amount this month (the release rule’s)', 'm³/day', releaseAmount)] : []),
 		formula('crop_requirement', 'Crop water requirement', 'm³/day', mul(C('demand_factor'), sub(max(0, C('gross_demand')), C('effective_rain')))),

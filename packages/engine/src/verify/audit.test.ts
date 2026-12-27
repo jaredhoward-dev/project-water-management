@@ -182,6 +182,8 @@ describe('farmAuditPlan + evaluateAudit', () => {
 	 * stream depletion with a lag), a third the unit's combined boreholes, a third none. Every river off-take
 	 * loses a fifth of its water on the way where it lost none, and half of what it loses seeps back to the
 	 * river below its source (the generator returns seepage too rarely for these 60 networks to audit a farm with it).
+	 * In every other network without an allocation mode, the audited farms with demand objects get a registered
+	 * volume and the run a full allocation.
 	 */
 	function withCarriedFeatures(input: ModelInput, farms: readonly string[], seed: number): ModelInput {
 		const biased = structuredClone(input);
@@ -204,6 +206,18 @@ describe('farmAuditPlan + evaluateAudit', () => {
 			else if (variant === 2) Object.assign(n, { supplyRule: 'trigger', supplyTriggerPct: 0.5, supplyStopPct: 0.8, damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(20) }, pump);
 			else Object.assign(n, { supplyRule: 'riverFirst' }, pump);
 		});
+		// A full allocation (model.md §2.12a) on the audited farms with demand objects, in every other network that runs
+		// without an allocation mode: the generator draws the mode for a quarter of its seeds and stacks it on farms the
+		// workbook refuses for something else, so these 60 networks audit no farm with objects under one otherwise. The
+		// registered volume runs from well below the demand to well above it, so the factor is on both sides of 1.
+		const mode = biased.settings.allocationMode;
+		if (seed % 2 === 0 && (mode === undefined || mode === null || mode === 'none')) {
+			const withObjects = farms.filter((id) => (biased.model.demandObjects ?? []).some((o) => o.nodeId === id && o.enabled !== false));
+			if (withObjects.length) {
+				biased.settings.allocationMode = 'fullAllocation';
+				biased.model.allocations = [...(biased.model.allocations ?? []), ...withObjects.map((id, k) => ({ id: `audit-al-${id}`, nodeId: id, waterSource: 'surface', volumeM3PerYear: [20_000, 200_000, 2_000_000][(seed / 2 + k) % 3]! }))] as ModelInput['model']['allocations'];
+			}
+		}
 		return biased;
 	}
 
@@ -226,7 +240,8 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		// Farms audited with demand objects (model.md §2.7f): any; with an object that got less than its demand on a day
 		// it got something (a level shared pro rata), one that got nothing on a day it asked (a later level cut off), more
 		// than one supply level besides the crops', a schedule, a basic-needs floor, and a return share that returned water.
-		const objected = { any: 0, shared: 0, cutOff: 0, levels: 0, scheduled: 0, floored: 0, returned: 0 };
+		// And under a full allocation's demand factor (model.md §2.12a): any, and with a factor other than 1 on a day an object asked.
+		const objected = { any: 0, shared: 0, cutOff: 0, levels: 0, scheduled: 0, floored: 0, returned: 0, allocated: 0, allocatedScaled: 0 };
 		/** Audits every supported farm of one run; returns their ids. */
 		const audit = (input: ModelInput, where: string): string[] => {
 			const out = runModel(input);
@@ -274,6 +289,11 @@ describe('farmAuditPlan + evaluateAudit', () => {
 					if (r.plan.columns.some((c) => /^object_\d+_schedule$/.test(c.key))) objected.scheduled++;
 					if (r.plan.columns.some((c) => c.key === 'basic_needs')) objected.floored++;
 					if (objs.some((o, k) => o.destination !== 'external' && o.returnPct > 0 && pairs[k]![1].some((v) => v > 0))) objected.returned++;
+					// A full allocation's factor on the run is an input column of its own exactly on a farm with objects.
+					const k = out.series.find((s) => s.nodeId === n.id && s.key === 'allocation_demand_factor')?.values;
+					expect(r.plan.columns.some((c) => c.key === 'allocation_demand_factor' && !!c.values), `${where} ${n.id}`).toBe(!!k);
+					if (k) objected.allocated++;
+					if (k && pairs.some(([d]) => d.some((v, t) => v > 1e-6 && k[t] !== 1))) objected.allocatedScaled++;
 				}
 				const gw = out.series.some((s) => s.nodeId === n.id && s.key === 'groundwater_used');
 				expect(r.plan.columns.some((c) => c.key === 'groundwater_used'), `${where} ${n.id}`).toBe(gw);
@@ -317,7 +337,7 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		const offs = Object.entries(offtaken).map(([k, v]) => `${k} ${v}`).join(', ');
 		console.info(`audit: farms with river off-take water: ${offs}`);
 		for (const v of Object.values(offtaken)) expect(v, offs).toBeGreaterThan(0);
-		// Nor do demand objects: shared pro rata, a later level cut off, several levels, a schedule, a floor, a return share.
+		// Nor do demand objects: shared pro rata, a later level cut off, several levels, a schedule, a floor, a return share, a full allocation's factor.
 		const objd = Object.entries(objected).map(([k, v]) => `${k} ${v}`).join(', ');
 		console.info(`audit: farms with demand objects: ${objd}`);
 		for (const v of Object.values(objected)) expect(v, objd).toBeGreaterThan(0);
@@ -441,7 +461,7 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		depletion_deficit: 'a formula column on a farm with boreholes',
 		depletion_store: 'a formula column on a farm with boreholes',
 		river_abstraction: 'a formula column on a farm with a supply rule that pumps from the river',
-		allocation_demand_factor: 'read into the demand factor input',
+		allocation_demand_factor: 'read into the demand factor input, and an input column of its own on a farm with demand objects',
 		'object_demand@': 'a formula column on a farm with demand objects',
 		'object_supplied@': 'a formula column on a farm with demand objects',
 		// The basic-needs floor (engine 1.44.0) is written only on a unit with a floored demand object.
@@ -1073,13 +1093,96 @@ describe('farmAuditPlan: demand objects', () => {
 		expect(auditFormula(up.columns.find((c) => c.key === 'return_flow')!.expr!, (col) => col, (id) => `$${id}`)).toBe('$return*supplied');
 	});
 
-	it('refuses by name what the object formulas cannot express: a full allocation’s factor, a river abstraction beside the dam, a run without an object’s columns', () => {
+	// A full-allocation run (docs/model.md §2.12a, engine ≥ 1.70.0): the lower farm registered at `volume` m³ a year.
+	const atFullAllocation = (volume: number, over: (low: NetworkNode, input: ModelInput) => void = () => {}) =>
+		withObjects((low, input) => {
+			input.model.allocations = [{ id: 'al', nodeId: 'low', waterSource: 'surface', volumeM3PerYear: volume }] as ModelInput['model']['allocations'];
+			input.settings = { ...input.settings, allocationMode: 'fullAllocation' };
+			over(low, input);
+		});
+
+	it('reproduces the objects of a full-allocation run: the allocation’s factor first, then the demand factor, the floor on the scaled demand', () => {
+		// Seen across three registered volumes (the factor about 0.28, 0.93 and 4.5): the town held at its floor, held at its
+		// scaled demand where that is below the floor, and cut by its demand factor where the cut stays above the floor.
+		const seen = { atFloor: 0, atScaled: 0, cut: 0 };
+		for (const volume of [150_000, 500_000, 2_400_000]) {
+			const input = atFullAllocation(volume);
+			const out = runModel(input);
+			expect(input.model.nodes[1]!.demandFactor, 'the lower farm has a demand factor').toBeTruthy();
+			expect(disagreement(input, out, 'low'), `${volume}`).toBeNull();
+			const plan = planOf(input, out, 'low');
+			const col = (key: string) => plan.columns.find((c) => c.key === key)!;
+			// The factor is the run's own series, an input column, and the crops' demand factor input still carries it.
+			const k = of(out, 'low', 'allocation_demand_factor');
+			expect(col('allocation_demand_factor').values).toEqual(Array.from(k));
+			expect(some(k, (v) => v !== 1 && v > 0), `${volume}`).toBe(true);
+			const amount = col('object_1_amount').values!;
+			const factor = col('object_1_factor').values!;
+			const floor = plan.params.find((p) => p.id === 'object_1_floor')!.value;
+			const d = of(out, 'low', 'object_demand@a-town');
+			for (let t = 0; t < out.days; t++) {
+				const raw = amount[t]! * k[t]!;
+				if (!(factor[t]! < 1)) continue;
+				if (raw * factor[t]! < floor && floor < raw && d[t] === floor) seen.atFloor++;
+				if (raw < floor && floor < amount[t]! && d[t] === raw) seen.atScaled++;
+				if (raw * factor[t]! > floor && d[t] === raw * factor[t]!) seen.cut++;
+			}
+		}
+		for (const [what, count] of Object.entries(seen)) expect(count, what).toBeGreaterThan(0);
+	});
+
+	it('reproduces them on a unit without a demand factor, beside a category’s own factor, an abstraction date and a river pump', () => {
+		const cases: [string, (low: NetworkNode, input: ModelInput) => void][] = [
+			['no demand factor', (low) => Object.assign(low, { demandFactor: null })],
+			['a category’s own factor', (low) => Object.assign(low, { demandFactor: null, partDemandFactor: { municipal: [0.5, 0.5, 0.5, 1, 1, 1, 1, 1, 1, 0.9, 0.9, 0.9], livestock: Array(12).fill(1.5) } })],
+			['an abstraction date', (low) => Object.assign(low, { abstractionFrom: '2020-06-15' })],
+			['a demand factor from a date', (_low, input) => void (input.settings.demandFactorFrom = '2020-03-01')],
+			['river first', (low) => Object.assign(low, { supplyRule: 'riverFirst', pumpCapacityM3Day: 300 })]
+		];
+		for (const [name, over] of cases) {
+			const input = atFullAllocation(300_000, over);
+			const out = runModel(input);
+			expect(some(of(out, 'low', 'allocation_demand_factor'), (v) => v !== 1), name).toBe(true);
+			expect(disagreement(input, out, 'low'), name).toBeNull();
+			expect(some(of(out, 'low', 'object_supplied@c-feedlot'), (v) => v > 0), name).toBe(true);
+		}
+	});
+
+	it('writes the full allocation’s factor into the object demand in Excel as documented, and only on a full-allocation run', () => {
+		const input = atFullAllocation(300_000);
+		const out = runModel(input);
+		const plan = planOf(input, out, 'low');
+		const text = (key: string) => auditFormula(plan.columns.find((c) => c.key === key)!.expr!, (col, before) => `${col}${before ? '[t-1]' : ''}`, (id) => `$${id}`);
+		expect(text('object_demand@a-town')).toBe(
+			'IF(object_1_factor<1,MAX(object_1_amount*allocation_demand_factor*object_1_factor,MIN($object_1_floor,object_1_amount*allocation_demand_factor)),object_1_amount*allocation_demand_factor*object_1_factor)'
+		);
+		expect(text('object_demand@b-works')).toBe('object_2_amount*object_2_schedule*allocation_demand_factor*object_2_factor');
+		expect(text('object_demand@d-kraal')).toBe('object_4_amount*allocation_demand_factor*object_4_factor');
+		// The object's own factor column is without the allocation's; the crops' demand factor input is with it.
+		const k = of(out, 'low', 'allocation_demand_factor');
+		const day = Array.from(k).findIndex((v) => v !== 1 && v > 0);
+		expect(day).toBeGreaterThanOrEqual(0);
+		const own = planOf(withObjects(), runModel(withObjects()), 'low').columns.find((c) => c.key === 'object_4_factor')!.values!;
+		expect(plan.columns.find((c) => c.key === 'object_4_factor')!.values).toEqual(own);
+		// The upper farm has no objects: no allocation column, whatever the run's mode; nor has a run without the mode.
+		expect(planOf(input, out, 'up').columns.some((c) => c.key === 'allocation_demand_factor')).toBe(false);
+		const plain = withObjects();
+		expect(planOf(plain, runModel(plain), 'low').columns.some((c) => c.key === 'allocation_demand_factor')).toBe(false);
+	});
+
+	it('refuses by name what the object formulas cannot express: a full allocation’s factor in a run saved before engine 1.70.0, a river abstraction beside the dam, a run without an object’s columns', () => {
 		const input = withObjects();
 		const out = runModel(input);
-		// A full allocation scales an object's demand before its factor and floor: its factor column on the run refuses the farm.
-		const allocated = auditRun(input, out, 'low');
-		allocated.farm = new Map([...allocated.farm, ['allocation_demand_factor', new Float64Array(out.days).fill(0.9)]]);
-		expect(farmAuditPlan(allocated, 'low')).toEqual({ unsupported: [AUDIT_OBJECTS_FULL_ALLOCATION] });
+		// Before engine 1.70.0 a full allocation scaled an object's demand after its factor and floor, which the formula
+		// doesn't write: the same real full-allocation run, had an older engine saved it, is refused; as this engine's, it is carried.
+		const full = atFullAllocation(300_000);
+		const fullOut = runModel(full);
+		const older = auditRun(full, fullOut, 'low');
+		expect('plan' in farmAuditPlan(older, 'low')).toBe(true);
+		expect(farmAuditPlan({ ...older, engineVersion: '1.70.0' }, 'low')).toHaveProperty('plan');
+		expect(farmAuditPlan({ ...older, engineVersion: '1.69.9' }, 'low')).toEqual({ unsupported: [AUDIT_OBJECTS_FULL_ALLOCATION] });
+		// A farm of that older run without objects is not refused for it.
+		expect(farmAuditPlan({ ...auditRun(full, fullOut, 'up'), engineVersion: '1.69.9' }, 'up')).toHaveProperty('plan');
 		// An object on a river abstraction of its own: still refused, by its own name.
 		const river = withObjects((_low, inp) => Object.assign(inp.model.demandObjects![2]!, { waterSource: 'river', riverPumpM3Day: 100 }));
 		expect(farmAuditPlan(auditRun(river, runModel(river), 'low'), 'low')).toEqual({ unsupported: ['river abstractions beside the dam'] });

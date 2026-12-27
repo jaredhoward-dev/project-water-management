@@ -116,6 +116,10 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 	// Demand objects: each one's month's demand, demand factor and schedule are inputs (from the run's model); its
 	// demand, the supply shared by level and the return flow by each part's own share are formulas.
 	const objects = has('crops_supplied');
+	// Under a full allocation's demand factor (an input column of its own on a farm with objects): the object's
+	// scaled demand comes first, and its demand factor and floor act on that.
+	const allocated = objects && has('allocation_demand_factor');
+	const scheduled = plan.columns.some((c) => /^object_\d+_schedule$/.test(c.key));
 	const s = (v: string): XlsxCell => ({ t: 's', v });
 	return [
 		[s(defuse(`Audit workbook: ${plan.name}`))],
@@ -129,7 +133,7 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 		],
 		[],
 		[s('What this is'), s(`The ${SHEETS.audit} sheet recomputes this unit's daily water balance with live formulas, so this spreadsheet checks the model's arithmetic on its own.`)],
-		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z)${releaseAmount ? ', and the dam release rule’s amount for the month, as the model has it' : ''}${offtakeInputs.length ? `, and ${offtakeInputs.join(', ')} (settled between the units, as the transfer J is)` : ''}${yearStart ? ', and a calendar column marking 1 October, when the boreholes’ annual caps start again' : ''}${objects ? ', and for each demand object its month’s demand, its demand factor and its schedule’s factor when it has one, as the model has them' : ''}. The model checks those in its own verification.`)],
+		[s('Inputs'), s(`Columns B to ${colName(inputs.length)} of ${SHEETS.audit} are inputs taken from the run as given, not recomputed here: rain, the open-water evaporation depth, the demand side (gross demand, the effective rain used, the demand factor) and what arrives from the rest of the network (H, I, J and the EWR Z)${releaseAmount ? ', and the dam release rule’s amount for the month, as the model has it' : ''}${offtakeInputs.length ? `, and ${offtakeInputs.join(', ')} (settled between the units, as the transfer J is)` : ''}${yearStart ? ', and a calendar column marking 1 October, when the boreholes’ annual caps start again' : ''}${objects ? ', and for each demand object its month’s demand, its demand factor and its schedule’s factor when it has one, as the model has them' : ''}${allocated ? ', and the full allocation’s factor on their demand, as the run fitted it' : ''}. The model checks those in its own verification.`)],
 		[
 			s('Formulas'),
 			s(`Columns ${colName(firstFormula + 1)} to ${colName(plan.columns.length)} are formulas over the inputs, the ${SHEETS.params} sheet and the row above (the dam's storage carries from day to day; day one starts from the storage parameter).`)
@@ -158,7 +162,11 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 					[
 						s('Demand objects'),
 						s(
-							`Each demand object's demand is its month's demand × its demand factor${plan.columns.some((c) => /^object_\d+_schedule$/.test(c.key)) ? ' × its schedule’s factor' : ''}${has('basic_needs') ? '; a factor below 1 never takes a domestic or municipal object below its basic-needs floor (or its demand without the factor, when that is less)' : ''}. The unit's demand D is the crops' abstraction demand (F ÷ e) plus the objects'. What the unit is supplied, G, is shared by supply level, level 1 first: a level gets what is left up to what it asks, and when that is short each of its members gets the same share of its demand. The crops are a member of one level. The return flow T is r × the crops' part plus each object's own return share × its part. Each level's members are named in its column header; the return shares${has('basic_needs') ? ' and floors' : ''} are on the ${SHEETS.params} sheet.`
+							`${
+								allocated
+									? `Each demand object's demand is its month's demand${scheduled ? ' × its schedule’s factor' : ''} × the full allocation's factor (the registered use), then × its own demand factor${has('basic_needs') ? '; a demand factor below 1 never takes a domestic or municipal object below its basic-needs floor (or its demand at the full allocation without the demand factor, when that is less)' : ''}`
+									: `Each demand object's demand is its month's demand × its demand factor${scheduled ? ' × its schedule’s factor' : ''}${has('basic_needs') ? '; a factor below 1 never takes a domestic or municipal object below its basic-needs floor (or its demand without the factor, when that is less)' : ''}`
+							}. The unit's demand D is the crops' abstraction demand (F ÷ e) plus the objects'. What the unit is supplied, G, is shared by supply level, level 1 first: a level gets what is left up to what it asks, and when that is short each of its members gets the same share of its demand. The crops are a member of one level. The return flow T is r × the crops' part plus each object's own return share × its part. Each level's members are named in its column header; the return shares${has('basic_needs') ? ' and floors' : ''} are on the ${SHEETS.params} sheet.`
 						)
 					]
 				]

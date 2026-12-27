@@ -377,6 +377,42 @@ describe('demand objects', async () => {
 	});
 });
 
+describe('demand objects at a full allocation', async () => {
+	// The same town on the fixture's farm, registered at a volume and run at a full allocation (docs/model.md §2.12a).
+	const input = structuredClone(fx.input);
+	input.model.demandObjects = [
+		...(input.model.demandObjects ?? []).filter((o) => o.nodeId !== fx.nodeId),
+		{ id: 'audit-a', nodeId: fx.nodeId, name: 'Town', category: 'municipal', sizing: 'perUnit', monthlyM3Day: null, count: 300, litresPerUnitDay: 80, lossPct: 0, monthlyFactor: null, returnPct: 0.6, priority: 'first', destination: 'internal', enabled: true, waterSource: null }
+	] as typeof input.model.demandObjects;
+	input.model.allocations = [...(input.model.allocations ?? []).filter((a) => a.nodeId !== fx.nodeId), { id: 'audit-al', nodeId: fx.nodeId, waterSource: 'surface', volumeM3PerYear: 5000 }] as typeof input.model.allocations;
+	input.settings = { ...input.settings, allocationMode: 'fullAllocation' };
+	const out = runModel(input);
+	const planned = farmAuditPlan(auditRunOf(input, out, fx.nodeId), fx.nodeId);
+	if (!('plan' in planned)) throw new Error(`unsupported: ${planned.unsupported.join(', ')}`);
+	const plan = planned.plan;
+	const bytes = await buildAuditWorkbook({ plan, run: { label: 'At full allocation', engineVersion: '9.9.9' } });
+	const [about, audit] = await Promise.all([2, 4].map((i) => text(bytes, `xl/worksheets/sheet${i}.xml`)));
+	const { letter } = auditLayout(plan);
+	const L = (key: string) => letter.get(key)!;
+	const paramCell = (id: string) => `${SHEETS.params}!$B$${plan.params.findIndex((p) => p.id === id) + 2}`;
+
+	it('takes the allocation’s factor as an input and writes the object’s demand from the scaled demand, floor included', () => {
+		const k = out.series.find((s) => s.nodeId === fx.nodeId && s.key === 'allocation_demand_factor')!.values;
+		expect(Array.from(k).some((v) => v !== 1)).toBe(true);
+		expect(formulaOf(audit, `${L('allocation_demand_factor')}5`)).toBeNull();
+		expect(valueOf(audit, `${L('allocation_demand_factor')}5`)).toBe(k[3]);
+		const scaled = `${L('object_1_amount')}5*${L('allocation_demand_factor')}5`;
+		expect(formulaOf(audit, `${L('object_demand@audit-a')}5`)).toBe(`IF(${L('object_1_factor')}5<1,MAX(${scaled}*${L('object_1_factor')}5,MIN(${paramCell('object_1_floor')},${scaled})),${scaled}*${L('object_1_factor')}5)`);
+		expect(Math.max(...evaluateAudit(plan).largestDifference)).toBeLessThan(1e-6);
+	});
+
+	it('says so on the About sheet', () => {
+		expect(unescape(about)).toContain("× the full allocation's factor (the registered use), then × its own demand factor");
+		expect(about).toContain('and the full allocation’s factor on their demand, as the run fitted it');
+		expect(unescape(about)).not.toContain("is its month's demand × its demand factor");
+	});
+});
+
 describe('names', () => {
 	it('defuse a unit or run named like a formula', async () => {
 		const plan = { ...fx.plan, name: '=HYPERLINK("x")' };
