@@ -1,13 +1,15 @@
 // check_node_floor.mjs: the repo's own Node pins stay at or past the release
 // that fixed the V8 fault behind issue #973, and so does the Node running this.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { NODE_26_FLOOR, NODE_FLOOR, REPO_ROOT, atLeast, enginesProblems, hasFix, repoProblems, runningNodeProblems, toolVersionsProblems, workflowProblems, yamlKeyValues } from './check_node_floor.mjs';
+import { NODE_26_FLOOR, NODE_FLOOR, REPO_ROOT, atLeast, enginesProblems, hasFix, repoProblems, runningNodeProblems, toolVersionsProblems, parseYaml, workflowProblems } from './check_node_floor.mjs';
 
 const pkg = (node) => JSON.stringify(node === undefined ? {} : { engines: { node } });
 const wf = (...lines) => [{ where: '.github/workflows/x.yml', text: ['jobs:', '  a:', '    steps:', '      - uses: actions/setup-node@abc # v7', '        with:', ...lines].join('\n') }];
+// The same step with no `with:` yet, for the forms that write their own (a key twice in one mapping is unreadable).
+const stepWf = (...lines) => [{ where: '.github/workflows/x.yml', text: ['jobs:', '  a:', '    steps:', '      - uses: actions/setup-node@abc # v7', '        name: Node', ...lines].join('\n') }];
 
 test('hasFix follows the changelogs: 24.23.0 and 26.12.0 on, never 25 or older lines', () => {
 	for (const v of ['24.23.0', 'v24.24.0', '24.100.1', NODE_26_FLOOR, '26.15.1', '27.0.0']) assert.equal(hasFix(v), true, v);
@@ -83,17 +85,22 @@ test('a matrix leg below the floor fails, in a one-line list, a block list and a
 });
 
 test('a matrix axis named node-version is held the same way', () => {
-	const text = (axis) => ['    strategy:', '      matrix:', axis, '    steps:', '      - with:', '          node-version: ${{ matrix.node-version }}'].join('\n');
+	const text = (axis) => ['jobs:', '  a:', '    strategy:', '      matrix:', axis, '    steps:', '      - with:', '          node-version: ${{ matrix.node-version }}'].join('\n');
 	assert.deepEqual(workflowProblems([{ where: 'w.yml', text: text('        node-version: [24, 24.24.0]') }]), []);
-	assert.match(workflowProblems([{ where: 'w.yml', text: text('        node-version: [24, 22.x]') }])[0], /w\.yml:3: node-version 22\.x/);
-	assert.match(workflowProblems([{ where: 'w.yml', text: text('        os: [ubuntu-latest]') }])[0], /w\.yml:6: .*gives matrix\.node-version no value/);
+	assert.deepEqual(workflowProblems([{ where: 'w.yml', text: text('        node-version: [24, 22.x]') }]).map((p) => p.slice(0, 55)), ['w.yml:5: matrix.node-version (a node-version) 22.x; use']);
+	assert.match(workflowProblems([{ where: 'w.yml', text: text('        os: [ubuntu-latest]') }])[0], /w\.yml:8: node-version reads matrix\.node-version, but its job's strategy\.matrix gives it no value/);
 });
 
 test('a node-version the guard cannot resolve fails: an axis with no values, another expression, an open list', () => {
-	assert.match(workflowProblems(matrixWf('        os: [ubuntu-latest]'))[0], /reads matrix\.node, but the workflow gives it no value/);
+	assert.match(workflowProblems(matrixWf('        os: [ubuntu-latest]'))[0], /x\.yml:9: node-version reads matrix\.node, but its job's strategy\.matrix gives it no value/);
 	for (const expr of ['${{ env.NODE }}', '${{ inputs.node }}', '${{ vars.NODE_VERSION }}', '${{ matrix.node || 22 }}']) assert.equal(workflowProblems(wf(`          node-version: ${expr}`)).length, 1, expr);
-	assert.match(workflowProblems(matrixWf('        node: [24.24.0,', '          22.x]'))[0], /x\.yml:5: matrix\.node \(a node-version\) is a list that does not close on its line/);
-	assert.match(workflowProblems(wf('          node-version:'))[0], /x\.yml:6: node-version is no value on its line and no list under it/);
+	assert.match(workflowProblems(wf('          node-version:'))[0], /x\.yml:6: node-version is no value;/);
+	assert.match(workflowProblems(wf('          node-version: |', '            20'))[0], /x\.yml:6: node-version is a block scalar;/);
+	assert.match(workflowProblems(wf('          node-version:', '            major: 20'))[0], /x\.yml:6: node-version is a mapping;/);
+	assert.match(workflowProblems(wf('          node-version: [24, [20]]'))[0], /x\.yml:6: node-version is a list with an item that is no plain value;/);
+	// A list that goes on over lines is read to its end, each item with its own line.
+	assert.deepEqual(workflowProblems(matrixWf('        node: [24.24.0, # the pin', '          24.x]')), []);
+	assert.match(workflowProblems(matrixWf('        node: [24.24.0,', '          22.x]'))[0], /x\.yml:6: matrix\.node \(a node-version\) 22\.x;/);
 });
 
 test('node-version as a list on the step is read item by item', () => {
@@ -109,26 +116,26 @@ const flowMatrixWf = (matrix, use = '${{ matrix.node }}') => [
 ];
 
 test('a flow mapping on the step (`with: { node-version: … }`) is read: at the floor it passes, below it fails', () => {
-	assert.deepEqual(workflowProblems(wf('        with: { node-version: 24 }')), []);
-	assert.deepEqual(workflowProblems(wf("        with: { cache: pnpm, 'node-version': \"24.24.0\" } # pinned")), []);
-	assert.deepEqual(workflowProblems(wf('        with: { node-version: [24, 24.23.0], cache: pnpm }')), []);
-	assert.match(workflowProblems(wf('        with: { node-version: 20 }'))[0], /x\.yml:6: node-version 20;/);
-	assert.match(workflowProblems(wf('        with: { cache: pnpm, node-version: 24.22.3 }'))[0], /x\.yml:6: node-version 24\.22\.3;/);
-	assert.match(workflowProblems(wf('        with: {node-version: "22.x"}'))[0], /x\.yml:6: node-version 22\.x;/);
-	assert.match(workflowProblems(wf('        with: { node-version: [24, 20] }'))[0], /x\.yml:6: node-version 20;/);
+	assert.deepEqual(workflowProblems(stepWf('        with: { node-version: 24 }')), []);
+	assert.deepEqual(workflowProblems(stepWf("        with: { cache: pnpm, 'node-version': \"24.24.0\" } # pinned")), []);
+	assert.deepEqual(workflowProblems(stepWf('        with: { node-version: [24, 24.23.0], cache: pnpm }')), []);
+	assert.match(workflowProblems(stepWf('        with: { node-version: 20 }'))[0], /x\.yml:6: node-version 20;/);
+	assert.match(workflowProblems(stepWf('        with: { cache: pnpm, node-version: 24.22.3 }'))[0], /x\.yml:6: node-version 24\.22\.3;/);
+	assert.match(workflowProblems(stepWf('        with: {node-version: "22.x"}'))[0], /x\.yml:6: node-version 22\.x;/);
+	assert.match(workflowProblems(stepWf('        with: { node-version: [24, 20] }'))[0], /x\.yml:6: node-version 20;/);
 	// The same step written as one flow mapping, and a mapping that goes on over lines.
-	assert.match(workflowProblems([{ where: 'w.yml', text: 'steps:\n  - { uses: actions/setup-node@abc, with: { node-version: 20 } }' }])[0], /w\.yml:2: node-version 20;/);
-	assert.match(workflowProblems(wf('        with: {', '          cache: pnpm, node-version: 20', '        }'))[0], /x\.yml:7: node-version 20;/);
-	assert.equal(workflowProblems(wf('        with: {', '          node-version: 20,', '        }')).length, 1);
+	assert.match(workflowProblems([{ where: 'w.yml', text: 'jobs:\n  a:\n    steps:\n      - { uses: actions/setup-node@abc, with: { node-version: 20 } }' }])[0], /w\.yml:4: node-version 20;/);
+	assert.match(workflowProblems(stepWf('        with: {', '          cache: pnpm, node-version: 20', '        }'))[0], /x\.yml:7: node-version 20;/);
+	assert.equal(workflowProblems(stepWf('        with: {', '          node-version: 20,', '        }')).length, 1);
 });
 
 test('a flow-mapping matrix axis named node-version is read: at the floor it passes, below it fails', () => {
 	const use = '${{ matrix.node-version }}';
 	assert.deepEqual(workflowProblems(flowMatrixWf('matrix: { node-version: [24, 24.24.0] }', use)), []);
 	assert.deepEqual(workflowProblems(flowMatrixWf('matrix: { os: [ubuntu-latest], node-version: [ "24.x" ] }', use)), []);
-	assert.match(workflowProblems(flowMatrixWf('matrix: { node-version: [20] }', use))[0], /x\.yml:4: node-version 20;/);
-	assert.match(workflowProblems(flowMatrixWf('matrix: { os: [ubuntu-latest], node-version: [24.24.0, 24.22.3] }', use))[0], /x\.yml:4: node-version 24\.22\.3;/);
-	assert.match(workflowProblems(flowMatrixWf('matrix: { os: [ubuntu-latest] }', use))[0], /x\.yml:7: .*gives matrix\.node-version no value/);
+	assert.match(workflowProblems(flowMatrixWf('matrix: { node-version: [20] }', use))[0], /x\.yml:4: matrix\.node-version \(a node-version\) 20;/);
+	assert.match(workflowProblems(flowMatrixWf('matrix: { os: [ubuntu-latest], node-version: [24.24.0, 24.22.3] }', use))[0], /x\.yml:4: matrix\.node-version \(a node-version\) 24\.22\.3;/);
+	assert.match(workflowProblems(flowMatrixWf('matrix: { os: [ubuntu-latest] }', use))[0], /x\.yml:7: node-version reads matrix\.node-version, but its job's strategy\.matrix gives it no value/);
 });
 
 test('a flow-mapping matrix axis read through ${{ matrix.node }} is read: at the floor it passes, below it fails', () => {
@@ -137,18 +144,21 @@ test('a flow-mapping matrix axis read through ${{ matrix.node }} is read: at the
 	assert.match(workflowProblems(flowMatrixWf('matrix: { node: [20] }'))[0], /x\.yml:4: matrix\.node \(a node-version\) 20;/);
 	assert.match(workflowProblems(flowMatrixWf('matrix: { node: 22 }'))[0], /x\.yml:4: matrix\.node \(a node-version\) 22;/);
 	assert.match(workflowProblems(flowMatrixWf('matrix: { shard: [1], include: [{ shard: 1, node: 24.22.3 }] }'))[0], /x\.yml:4: matrix\.node \(a node-version\) 24\.22\.3;/);
-	assert.match(workflowProblems(flowMatrixWf('matrix: { os: [ubuntu-latest] }'))[0], /reads matrix\.node, but the workflow gives it no value/);
+	assert.match(workflowProblems(flowMatrixWf('matrix: { os: [ubuntu-latest] }'))[0], /x\.yml:7: node-version reads matrix\.node, but its job's strategy\.matrix gives it no value/);
 	// The block step form with a flow matrix, and the flow step form with a block matrix.
 	assert.match(workflowProblems(matrixWf('        include: [{ node: 20 }]'))[0], /x\.yml:5: matrix\.node \(a node-version\) 20;/);
-	assert.match(workflowProblems([{ where: 'w.yml', text: 'matrix:\n  node: [20]\nsteps:\n  - with: { node-version: "${{ matrix.node }}" }' }])[0], /w\.yml:2: matrix\.node \(a node-version\) 20;/);
+	assert.match(workflowProblems([{ where: 'w.yml', text: 'jobs:\n  a:\n    strategy:\n      matrix:\n        node: [20]\n    steps:\n      - with: { node-version: "${{ matrix.node }}" }' }])[0], /w\.yml:5: matrix\.node \(a node-version\) 20;/);
 });
 
 test('a flow mapping the guard cannot read whole fails as unreadable, never passes', () => {
-	assert.match(workflowProblems(flowMatrixWf('matrix: { node: [24.24.0,'))[0], /x\.yml:4: matrix\.node \(a node-version\) is in a flow mapping, with a list that does not close on its line/);
-	assert.match(workflowProblems(wf('        with: { node-version: }'))[0], /x\.yml:6: node-version is in a flow mapping, with no value/);
-	assert.match(workflowProblems(wf('        with: { node-version: { major: 20 } }'))[0], /x\.yml:6: node-version is a mapping/);
-	assert.match(workflowProblems(wf('        with: { node-version: "20 }'))[0], /x\.yml:6: node-version is in a flow mapping, with a quote that does not close/);
-	assert.equal(workflowProblems(wf('        with: { node-version: ${{ env.NODE }} }')).length, 1);
+	// A list left open runs into the next line's `steps:`, which no flow list holds: the file is refused there.
+	assert.match(workflowProblems(flowMatrixWf('matrix: { node: [24.24.0,'))[0], /x\.yml:5: this guard cannot read the file past here \(a `key: value` pair inside a flow list without braces\)/);
+	assert.match(workflowProblems(stepWf('        with: { node-version: [24'))[0], /x\.yml:6: this guard cannot read the file past here \(a flow collection that does not close\)/);
+	assert.match(workflowProblems(stepWf('        with: { node-version: }'))[0], /x\.yml:6: node-version is no value;/);
+	assert.match(workflowProblems(stepWf('        with: { node-version: { major: 20 } }'))[0], /x\.yml:6: node-version is a mapping;/);
+	assert.match(workflowProblems(stepWf('        with: { node-version: "20 }'))[0], /x\.yml:6: this guard cannot read the file past here \(a quote that does not close on its line\)/);
+	assert.match(workflowProblems(stepWf('        with: { node-version: ${{ env.NODE }} }'))[0], /x\.yml:6: node-version \$\{\{ env\.NODE \}\};/);
+	assert.equal(workflowProblems(stepWf('        with: { node-version: 24 } trailing')).length, 1);
 });
 
 test('node-version-file may only name .tool-versions, the file the guard holds to the floor', () => {
@@ -157,14 +167,161 @@ test('node-version-file may only name .tool-versions, the file the guard holds t
 	for (const file of ['.nvmrc', '.node-version', 'package.json', 'frontend/.tool-versions']) assert.match(workflowProblems(wf(`          node-version-file: ${file}`))[0], /x\.yml:6: node-version-file .*name \.tool-versions/, file);
 });
 
-test('yamlKeyValues reads a key as a scalar, a one-line list and a block list, and says what it cannot read', () => {
-	assert.deepEqual(yamlKeyValues('a: 1 # one\n  - a: "2"\n\'a\': 3\nab: 9\n# a: 8', 'a'), [{ value: '1', line: 1 }, { value: '2', line: 2 }, { value: '3', line: 3 }]);
-	assert.deepEqual(yamlKeyValues('a: [1, "2"]', 'a'), [{ value: '1', line: 1 }, { value: '2', line: 1 }]);
-	assert.deepEqual(yamlKeyValues('a:\n- 1\n\n  - 2 # two\nb: 3', 'a'), [{ value: '1', line: 2 }, { value: '2', line: 4 }]);
-	assert.deepEqual(yamlKeyValues('  a:\n  b: 1', 'a'), [{ unreadable: 'no value on its line and no list under it', line: 1 }]);
-	assert.match(yamlKeyValues('a: [1,', 'a')[0].unreadable, /does not close/);
-	assert.match(yamlKeyValues('a: [1,,2]', 'a')[0].unreadable, /empty item/);
-	assert.deepEqual(yamlKeyValues('x: { a: 1, b: 2 }\ny: {b: 3, "a": [4, \'5\']} # a: 6\nz: [{ a: "${{ m.a }}" }, { ab: 7, ba: 8 }]', 'a'), [{ value: '1', line: 1 }, { value: '4', line: 2 }, { value: '5', line: 2 }, { value: '${{ m.a }}', line: 3 }]);
+// The axis is the job's own. Before, `matrix.node` was every `node:` key in the file: another job's axis
+// stood in for one this job never had (a pass that proved nothing), and an unrelated `node:` key was held as a version.
+const twoJobs = (matrixA, matrixB, useB = '${{ matrix.node }}') => [
+	{
+		where: '.github/workflows/x.yml',
+		text: ['jobs:', '  a:', '    strategy:', '      matrix:', `        ${matrixA}`, '    steps:', '      - with:', '          node-version: ${{ matrix.node }}', '  b:', '    strategy:', '      matrix:', `        ${matrixB}`, '    steps:', '      - with:', `          node-version: ${useB}`].join('\n')
+	}
+];
+
+test("a matrix axis is read in the job that uses it: another job's axis of the same name neither stands in for it nor is held for it", () => {
+	assert.deepEqual(workflowProblems(twoJobs('node: [24]', 'node: [24.24.0]')), []);
+	// Job b reads matrix.node and has no such axis: job a's does not answer for it.
+	assert.deepEqual(
+		workflowProblems(twoJobs('node: [24]', 'os: [ubuntu-latest]')).map((p) => p.slice(0, 107)),
+		[".github/workflows/x.yml:15: node-version reads matrix.node, but its job's strategy.matrix gives it no value"]
+	);
+	// Job b's `node` axis is something else (a count of worker nodes) and its node-version is plain: nothing reads it as a version.
+	assert.deepEqual(workflowProblems(twoJobs('node: [24]', 'node: [1, 2, 3]', '24')), []);
+	// A `node:` key outside any matrix (a service, an input) is no axis.
+	assert.deepEqual(workflowProblems([{ where: 'w.yml', text: 'env:\n  node: 18\njobs:\n  a:\n    services:\n      node: { image: x }\n    steps:\n      - with: { node-version: 24 }' }]), []);
+	// Each job's own below-floor leg is found, at its line.
+	assert.deepEqual(
+		workflowProblems(twoJobs('node: [24.22.3]', 'node: [22]')).map((p) => p.slice(0, 63)),
+		['.github/workflows/x.yml:5: matrix.node (a node-version) 24.22.3', '.github/workflows/x.yml:12: matrix.node (a node-version) 22; us']
+	);
+	// The same axis read by two steps is reported once.
+	const twice = ['jobs:', '  a:', '    strategy: { matrix: { node: [20] } }', '    steps:', '      - with: { node-version: "${{ matrix.node }}" }', '      - with: { node-version: "${{ matrix.node }}" }'].join('\n');
+	assert.equal(workflowProblems([{ where: 'w.yml', text: twice }]).length, 1);
+});
+
+test('a matrix the guard cannot resolve to values fails: an expression, an include that is no list of mappings, a use outside any job', () => {
+	const job = (...strategy) => [{ where: 'w.yml', text: ['jobs:', '  a:', ...strategy, '    steps:', '      - with:', '          node-version: ${{ matrix.node }}'].join('\n') }];
+	assert.match(workflowProblems(job())[0], /w\.yml:5: node-version reads matrix\.node, but its job has no strategy\.matrix this guard can read/);
+	assert.match(workflowProblems(job('    strategy:', '      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}'))[0], /w\.yml:7: node-version reads matrix\.node, but its job has no strategy\.matrix/);
+	assert.match(workflowProblems(job('    strategy:', '      matrix:', '        node: [24]', '        include: ${{ fromJSON(inputs.legs) }}'))[0], /w\.yml:6: node-version reads matrix\.node, and this matrix's include is no list of mappings/);
+	assert.match(workflowProblems(job('    strategy:', '      matrix:', '        node: ${{ fromJSON(inputs.nodes) }}'))[0], /w\.yml:5: matrix\.node \(a node-version\) \$\{\{ fromJSON/);
+	assert.match(workflowProblems(job('    strategy:', '      matrix:', '        node:', '          - { major: 24 }'))[0], /w\.yml:5: matrix\.node \(a node-version\) is a list with an item that is no plain value/);
+	assert.match(workflowProblems([{ where: 'w.yml', text: 'defaults:\n  with:\n    node-version: ${{ matrix.node }}\njobs: {}' }])[0], /w\.yml:3: node-version reads matrix\.node outside any job/);
+	// An axis's values and an include entry's are both held.
+	assert.match(workflowProblems(job('    strategy:', '      matrix:', '        node: [24]', '        include:', '          - { os: macos, node: 24.22.3 }'))[0], /w\.yml:7: matrix\.node \(a node-version\) 24\.22\.3;/);
+});
+
+// Before, a key after `{` or `,` was read as YAML wherever it stood: a script's JSON or a sentence in a string failed the guard.
+test('text that is not YAML is not read as YAML: a run script, a folded string, a quoted string, a comment', () => {
+	const steps = (...lines) => [{ where: 'w.yml', text: ['jobs:', '  a:', '    steps:', ...lines].join('\n') }];
+	assert.deepEqual(workflowProblems(steps('      - run: |', '          echo \'{ "node-version": 18 }\' > old.json', '          node-version: 18', '          - with: { node-version: 20 }', '', '            node-version-file: .nvmrc', '      - with: { node-version: 24 }')), []);
+	assert.deepEqual(workflowProblems(steps('      - name: write', '        run: >-', '          printf "%s" "{ a: 1, node-version: 16 }"', '        env: { A: "x, node-version: 14", B: \'{ node-version: 12 }\' }', '      - run: echo "{ node-version: 10 }" # , node-version: 8', '      - name: "why, node-version: 6"')), []);
+	assert.deepEqual(workflowProblems(steps('      - |', '        { node-version: 18 }', '      - run: |2', '            node-version: 18', '          node-version: 18')), []);
+	// The script ends where its indentation does: the key after it is YAML again (and so is one after a quote closes).
+	assert.match(workflowProblems(steps('      - run: |', '          echo \'{ "node-version": 24 }\'', '', '        with:', '          node-version: 20'))[0], /w\.yml:8: node-version 20;/);
+	assert.match(workflowProblems(steps('      - run: |-', '          node-version: 24', '      - with: { name: "node-version: 24", node-version: 20 }'))[0], /w\.yml:6: node-version 20;/);
+	assert.match(workflowProblems(steps('      - run: >+ # keep', '          node-version: 24', '        with: { "node-version": \'22\' }'))[0], /w\.yml:6: node-version 22;/);
+});
+
+test('a file the reader cannot read fails whole, with the line: it never passes on what it skipped', () => {
+	const unreadable = (text, why) => {
+		const problems = workflowProblems([{ where: 'w.yml', text }]);
+		assert.equal(problems.length, 1, text);
+		assert.match(problems[0], /this guard cannot read the file past here/, text);
+		assert.ok(problems[0].includes(why), `${text}: ${problems[0]}`);
+	};
+	unreadable('jobs:\n  a: &job\n    steps: []\n  b: *job', 'w.yml:2: ');
+	unreadable('jobs:\n  a:\n    <<: { steps: [] }', 'a key this guard does not read (<<)');
+	unreadable('jobs:\n  a:\n    with: !!map { node-version: 20 }', 'w.yml:3: ');
+	unreadable('jobs:\n\ta:\n    steps: []', 'a tab in the indentation');
+	unreadable('jobs:\n  a:\n    with:\n      node-version: 24\n      node-version: 20', 'the key node-version twice in one mapping');
+	unreadable('jobs:\n  a:\n    with: { node-version: 24, node-version: 20 }', 'the key node-version twice in one mapping');
+	unreadable('jobs:\n  a:\n    name: "open\n    with: { node-version: 20 }', 'a quote that does not close on its line');
+	unreadable('jobs:\n  a:\n    with:\n      node-version: 24\n        cache: pnpm', 'a key or a list item under a plain value');
+	unreadable('jobs:\n  a:\n      steps: []\n    with: { node-version: 20 }', 'a line indented deeper than the mapping it follows');
+	unreadable('- a\njobs:\n  a:\n    with: { node-version: 20 }', 'a line that fits no mapping or list above it');
+	unreadable('jobs: {}\n---\njobs:\n  a:\n    with: { node-version: 20 }', 'a second YAML document');
+	unreadable('jobs:\n  a:\n    run: |x\n      echo', 'a block scalar header');
+	unreadable('jobs:\n  a:\n    ? [complex]\n    : 1', 'w.yml:3: ');
+	assert.match(workflowProblems([{ where: 'w.yml', text: '# nothing\n' }])[0], /w\.yml:1: not a YAML mapping/);
+	assert.match(workflowProblems([{ where: 'w.yml', text: '- a\n- b' }])[0], /w\.yml:1: not a YAML mapping/);
+});
+
+test('parseYaml reads the YAML workflows are written in, with each line', () => {
+	const plain = (n) => (n === null ? null : n.kind === 'map' ? Object.fromEntries(n.entries.map((e) => [e.key, plain(e.value)])) : n.kind === 'seq' ? n.items.map(plain) : n.value);
+	const text = [
+		'---',
+		'name: CI # the name',
+		"'on':",
+		'  push: { branches: [main, "release/*"], tags: [] }',
+		'  pull_request:',
+		'env:',
+		'  A: "a # not a comment: here"',
+		"  B: 'it''s'",
+		'  C: plain text: with a colon#and a hash',
+		'  D: ${{ github.event_name == \'push\' && 1 || 0 }}',
+		'jobs:',
+		'  build:',
+		'    needs:',
+		'    - lint',
+		'    - test',
+		'    if: github.ref ==',
+		"      'refs/heads/main'",
+		'    steps:',
+		'      - uses: actions/checkout@abc # v6',
+		'        with:',
+		'          fetch-depth: 0',
+		'      - name: Run',
+		'        run: |',
+		'          set -euo pipefail',
+		'',
+		'          echo "key: value" # kept',
+		'        shell: bash',
+		'      - run: >-',
+		'          one',
+		'          two',
+		'      -',
+		'        name: last',
+		'      - - nested',
+		'        - list',
+		'    strategy:',
+		'      matrix:',
+		'        shard: [1, 2,',
+		'          3, # three',
+		'        ]',
+		'        include:',
+		'          - { shard: 1, os: "ubuntu-latest" }'
+	].join('\n');
+	const tree = parseYaml(text);
+	assert.deepEqual(plain(tree), {
+		name: 'CI',
+		on: { push: { branches: ['main', 'release/*'], tags: [] }, pull_request: null },
+		env: { A: 'a # not a comment: here', B: "it's", C: 'plain text: with a colon#and a hash', D: "${{ github.event_name == 'push' && 1 || 0 }}" },
+		jobs: {
+			build: {
+				needs: ['lint', 'test'],
+				if: "github.ref == 'refs/heads/main'",
+				steps: [{ uses: 'actions/checkout@abc', with: { 'fetch-depth': '0' } }, { name: 'Run', run: 'set -euo pipefail\n\necho "key: value" # kept', shell: 'bash' }, { run: 'one\ntwo' }, { name: 'last' }, ['nested', 'list']],
+				strategy: { matrix: { shard: ['1', '2', '3'], include: [{ shard: '1', os: 'ubuntu-latest' }] } }
+			}
+		}
+	});
+	const build = tree.entries.find((e) => e.key === 'jobs').value.entries[0].value;
+	const shard = build.entries.find((e) => e.key === 'strategy').value.entries[0].value.entries[0];
+	assert.deepEqual([shard.line, ...shard.value.items.map((x) => x.line)], [37, 37, 37, 38]);
+	assert.deepEqual(build.entries.find((e) => e.key === 'steps').value.items.map((x) => x.line), [19, 22, 28, 32, 33]);
+	assert.equal(build.entries.find((e) => e.key === 'steps').value.items[1].entries[1].value.style, 'block');
+	assert.equal(parseYaml(''), null);
+	assert.equal(parseYaml('# only a comment\n\n'), null);
+	assert.deepEqual(plain(parseYaml('a:\r\n  - 1\r\nb: 2\r\n')), { a: ['1'], b: '2' });
+});
+
+test('parseYaml reads every workflow in this checkout whole (none falls to the unreadable path)', () => {
+	const dir = join(REPO_ROOT, '.github', 'workflows');
+	const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+	assert.ok(files.length > 10);
+	for (const f of files) {
+		const tree = parseYaml(readFileSync(join(dir, f), 'utf8'));
+		assert.ok(tree.entries.some((e) => e.key === 'jobs' && e.value?.kind === 'map' && e.value.entries.length > 0), f);
+	}
 });
 
 test('the running Node is refused below the floor and passed at it', () => {
