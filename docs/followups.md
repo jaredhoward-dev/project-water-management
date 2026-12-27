@@ -246,17 +246,22 @@ The checklist for these is issue #62; the history scrub is #63.
       Set ~85 in tfvars for us-east-1. — *Done: production's budgets exist,
       $110 a month and $9 a day.*
 - [ ] **Owner decision: with the assistant on, idle is over the default
-      budget's 80% alert** (2026-12-26, found by adding up the tier totals).
-      With `assistant_enabled`, the minimal tier's idle in af-south-1 is
-      ≈ $89 by the line items (78.37 + 10.90 = 89.27), a dollar over the
-      ACTUAL 80% line of the default `budget_monthly_usd = 110` ($88). The
-      docs had said "≈ $87, a dollar under". Production has the assistant
-      on: if its `budget_monthly_usd` is still 110, the 80% mail arrives
-      every month at idle. Either raise it in production's tfvars (the docs
-      suggest ~120 or 125 and disagree with each other, § Infrastructure
-      edge) or accept the monthly mail. No threshold or resource was
-      changed. us-east-1 has the same shape (idle with the assistant ≈ $73
-      against 85 × 80% = $68).
+      budget's 80% alert** (2026-12-26, found by adding up the tier totals;
+      the figures were settled later the same day). With
+      `assistant_enabled`, the minimal tier's idle in af-south-1 is about
+      $90 by the line items (78.37 + 11.36 = 89.73), $2 over the ACTUAL 80%
+      line of the default `budget_monthly_usd = 110` ($88). The docs had
+      said "≈ $87, a dollar under". Production has the assistant on: if its
+      `budget_monthly_usd` is still 110, the 80% mail arrives every month at
+      idle. Either raise it in production's tfvars or accept the monthly
+      mail. The documents now suggest one figure, 125 (the tier's budget
+      plus the assistant's fixed cost, rounded up to the next 5; 245 for the
+      full tier, 95 / 200 in us-east-1; `scripts/guards/tier_totals.mjs`
+      holds the places that state it to each other), and anything from 115
+      clears the 80% line. No threshold or resource was changed, and
+      production's own value (in `prod.tfvars.sops`) was not read. us-east-1
+      has the same shape (idle with the assistant ≈ $73 against 85 × 80% =
+      $68).
 - [ ] **Turn on Cost Anomaly Detection.** It is off by default so the
       first apply can't fail on an existing monitor: turn it on now the
       first apply is done (infra/README.md § Operator steps, step 11).
@@ -3119,6 +3124,60 @@ the suggested order (the IDs carry the detail):
       test uses noise on half the segments (weighted within 6 %). This is
       TOSSH's method as documented; put it to the hydrologist if CR-15
       (the fit's uncertainty) is taken up.
+- [ ] **The strict-fall rule drops most of a slow recession at ordinary
+      gauge noise** (2026-12-26, an observation from
+      `recession/segments.noise.test.ts`, not a bug: the code does what
+      model.md §2.10d says, with TOSSH's defaults). A step counts only when
+      Q(t) < Q(t − 1) (eps = 0), so a rise of any size, or a repeated value,
+      ends a run, and a run needs 6 falling steps to be kept. On a synthetic
+      record (12 storms, each followed by 30 rain-free days on a known
+      curve, every day's flow multiplied by log-normal noise σ; means of
+      seeds 1–8, ETS, default settings) the detection keeps 100 %, 92 % and
+      41 % of the recession days of a 5 %/day recession at σ = 1, 2 and 4 %,
+      and the fitted rate stays within about 5 % of the true one
+      (0.947–1.031 at 4 %). Of a 2 %/day recession (a daily constant of
+      0.98, the usual one for baseflow) it keeps 81 %, 22 % and 4 %: at 2 %
+      noise the fitted rate ÷ true ranges 0.844–1.102 and two seeds of eight
+      fall under the 8 segments the check needs (`RECESSION_MIN_SEGMENTS`);
+      at 4 % the check is *Not judged* in every seed (no fit at all in 3 of
+      8), from 12 storms with a month of dry weather each. A power law with
+      b = 2 keeps 68 % and 36 % at 2 and 4 %. The share of rising steps
+      follows Φ(−K ÷ (σ√2)), K the day's fractional fall, so what matters is
+      the noise against one day's fall, and the days lost are the slow
+      low-flow ends. Resolution has the same effect without noise: a small
+      stream (peaks 0.02–1 m³/s) recorded at 0.001 m³/s keeps 83 % of a
+      clean 5 %/day recession's days and 74 % of a 2 %/day one's, because a
+      repeated value ends a run (with 2 % noise on top, 64 % and 12 %);
+      `epsM3s` of half a resolution step gives every clean recession back
+      whole (tested). `epsM3s` is absolute, in m³/s, so it suits resolution
+      steps and not proportional noise (a value that tolerates 2 % at 2 m³/s
+      is 0.04 % at 100 m³/s), and it is not a project setting
+      (`RECESSION_DEFAULTS` only). Not measured: a real record's day-to-day
+      scatter; the 1–4 % is an assumption. **Durable fix to consider** (the
+      hydrologist's decision, then an engine change with an `ENGINE_VERSION`
+      bump; nothing was built or tried): a default tolerance tied to the
+      record, e.g. eps = max(half the record's resolution step, a small
+      fraction of Q), or picking segments on a lightly smoothed series with
+      the fit still on the raw flows (calibration-research.md CR-13, CR-15:
+      Gnann et al. 2021, Rupp & Selker 2006, Roques et al. 2017, Stoelzle et
+      al. 2013). The more rises are let in, the more noise-flattened days
+      the fit reads, which read the recession slow. A shorter minimum length
+      would not help (the strict fall, not the length, ends the runs), nor
+      would TOSSH's Lyne–Hollick start (it moves where a segment starts).
+      **Trigger:** before the recession check's provisional limits are
+      confirmed (model.md §2.10d, "Provisional decision 2026-10-01"), or the
+      first client record with a slow dry-season recession that reports *Not
+      judged* or very few segments. A quick check on such a record: count
+      the days the strict rule keeps against the rain-free days with flow
+      recorded. Put to the hydrologist with the round's questions.
+- [ ] **The `BN` method reads noisy recessions slow** (2026-12-26, seen
+      while exploring for the entry above; a throwaway script, pinned by no
+      test). On the same detected segments the unweighted `BN` gave a rate ÷
+      true of 0.95 (1 % noise), 0.86 (2 %) and 0.77 (4 %) at 5 %/day,
+      against ETS's 0.99, 0.98, 0.98. `ETS` is the default and the only
+      method the check uses. **Trigger:** before `dQdtMethod` becomes a user
+      setting; then pin the numbers in a test first and say so beside the
+      setting.
 - [ ] **Later (P2/P3):** CR-7 regional filters, CR-8 trade-off view, CR-9
       proxy basin (issue #4 item 3), CR-10 GR6J, CR-15 fitted recession with
       uncertainty (CR-16's BFI, low-flow FDC slope and held-out recessions
@@ -3359,22 +3418,25 @@ Still open:
       or later); and `engineStrict` is not set, so pnpm only warns on a
       Node below the floor and the guard is what refuses it (setting it
       would also bind Dependabot's own Node, which was not checked).
-- [ ] **The committed bit pins cover a run's output only** (2026-12-26,
-      issue #973). `packages/engine/src/outputBits.test.ts` pins what
-      `runModel` (and a resumed run) returns. The reshaped builders outside
-      a run still rest on the second sweep's one-off comparison:
-      `forecastSummary`, `farmProjection`/`windowSummary`, `outlookMember`,
-      `memberMetrics`, `sharedDaysChange`, `heavyDayShare`, `zeroRainRuns`,
-      `checkPeriods`, `chirpsBiasFactors`, `rainAccumulations`,
-      `detectAccumulations`, `fitDonor`, `fillFlowGaps`, `fitScores`,
-      `fdcSignatures`, `fitRecession`, `recessionHoldout`,
-      `classifyWaterYears`, `wr2012Report`. **Durable fix:** cases in the
-      same test that call each directly on the invented records the one-off
-      script used
-      ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973)
-      names them) and hash the result with `bitsOf`. **Trigger:** before
-      the next change to any of those files that is meant to move no
-      figure. Two things to know about the pins:
+- [ ] **Three first-sweep builders have no bit pin** (2026-12-26, issue
+      #973; this entry was "The committed bit pins cover a run's output
+      only"). `packages/engine/src/outputBits.test.ts` pins what `runModel`
+      (and a resumed run) returns and, since later on 2026-12-26, the
+      reshaped builders outside a run: each is called on the invented
+      records and its result hashed with `bitsOf` against
+      `packages/engine/fixtures/output-bits.builders.pins.json`. Those pins
+      were written by running the test file, unchanged, on `main` at
+      `d847c9b87`, the engine before the second sweep, so a pass compares
+      the moved loops with the code before the move. Not among the cases:
+      `views/yearClasses.ts` `classifyWaterYears`, `compare.ts`
+      `sharedDaysChange` and `quantileMap.ts` `heavyDayShare`, which were
+      reshaped in the first sweep (already on `main` at `d847c9b87`).
+      **Durable fix:** a case for each on the invented records, as the
+      others. A pin written now guards later changes only: comparing with
+      the code before the first sweep needs the engine before that sweep
+      (the commit before it in `main`'s history), run as the head of the
+      test file describes. **Trigger:** before any of the three is changed.
+      Two things to know about the pins:
       - they are linux/x64 only (issue #553: last-bit differences on macOS
         arm64). On another platform the test is skipped, so a
         figure-moving refactor made and checked only there is first caught
@@ -3384,14 +3446,22 @@ Still open:
         (`OUTPUT_BITS=write pnpm -C packages/engine exec vitest run --project unit src/outputBits.test.ts`)
         after checking that only the fields it meant to move differ; when
         several such branches land together, once, at their merge.
-- [ ] **`replayLimitBound` still has the exposed shape** (2026-12-26, issue
-      #973). `allocations/limitBoundReplay.ts` carries a float
-      (`maxDriftM3`) out of its day loop into a row it returns. Only tests
-      call it (`allocations/mode.test.ts`, `fuzz/capRunsOut.test.ts`), so
-      it was left; engine-audit.md § Exposed by the criterion and not
-      reshaped yet says so. **Durable fix:** move its loop into a `…Over`
-      function as the others. **Trigger:** before any non-test code calls
-      it.
+- [ ] **The forecast summary's and `windowSummary`'s pins do not compare
+      with the code before their reshape** (2026-12-26, issue #973). Their
+      loops had moved before `d847c9b87`, where the builder pins were
+      written, so the two cases guard from here on only. **Durable fix:**
+      run the builder cases once on the engine before the first sweep and
+      compare the two cases' hashes with the committed ones. **Trigger:**
+      with the entry above.
+- [x] **`replayLimitBound` still has the exposed shape** (2026-12-26, issue
+      #973). `allocations/limitBoundReplay.ts` carried a float
+      (`maxDriftM3`) out of its day loop into a row it returns; only tests
+      call it (`allocations/mode.test.ts`, `fuzz/capRunsOut.test.ts`). *Done
+      later the same day:* its loop is now `replayOver` and its rows are
+      built by `boundRows` from typed-array counts. It was pinned to the bit
+      before the move
+      (`packages/engine/fixtures/output-bits.builders.pins.json`) and gives
+      the same hashes after.
 - [x] **The water account's EWR rows are redone by a per-run check**
       (issue #192, engine 1.34.0): `checkSupplyAssurance` holds each
       site's required, met and days not met, per water year and over the
@@ -3636,7 +3706,7 @@ Still open:
       become 171). The five points §2.4e left open are written into it,
       each with a probe (`rain-source-fit-pool-90`, `-zero-ratio`,
       `-as-recorded`, `-provenance`, `-window-no-factor`); 356 mutants in
-      all. No engine change. Open beside it:
+      all then (366 since the kept readings, below). No engine change. Open beside it:
       (a) no generated network of seeds 1–200, random or dense, reaches a
       fitted period whose alternative ÷ reference ratio is 0; only its
       probe does (an observation: widen the draw if that rule changes);
@@ -3655,11 +3725,58 @@ Still open:
       about the guard. Whether a guarded year should be out of the era's
       ratio too is a question for the hydrologist; `verify/` refuses
       keep-dry periods, so the cross-check doesn't reach it.
+      **Done (2026-12-26, kept readings):** `keepReadings` (§2.4d) is
+      modelled and compared (probes `keep-readings-chirps-fit`,
+      `keep-readings-fit`, `-fit-as-recorded`; 9 kept-readings mutants), and
+      a rain-source period over a dropped one is compared (1 more mutant,
+      366 in all; (b) above). The generator's `add_keep_readings` (its own
+      stream) plants a detectable accumulation, blank days before a reading,
+      in 8 % / 20 % of the networks and keeps most of their readings. Every
+      probe and seed agreed with `runModel`: no engine change. §2.4d left
+      open what the blank days before a kept reading run as; `verify/` read
+      it as "the detection is gone" (they are filled as any blank day is),
+      the engine agrees (the mutant "the blank days before a kept reading
+      run dry"), and §2.4d's *Interplay* now says so. Open beside it:
+      (d) keep-dry periods are still refused, though `model.py` has the rule
+      written: `prepare_rain` computes `kept_dry` (§2.4c: a flagged zero run
+      inside a keep-dry period stays 0, mode `'missing'`), but
+      `unsupported()` refuses any `keepDry`, so no probe or mutant has ever
+      run it, and §2.4b's keep-dry guard (the run warns when the fit doubts
+      a keep-dry) has not been read against it. To do: read §2.4b *Keep-dry
+      guard* and §2.4c, confirm the guard only warns (changes no column),
+      add a probe (a kept-dry run beside a flagged one, and a detection a
+      keep-dry period drops, §2.4d *Precedence*) and mutants, then lift the
+      refusal;
+      (e) listed accumulations (`addAccumulations`) are refused and
+      unmodelled. §2.4d describes them (the period's last day is the reading
+      day; a listed window wins over a detection it overlaps; one that
+      overlaps a missing period or an earlier listed window is skipped;
+      CHIRPS reading nothing over the window leaves the total on the reading
+      day), which looks enough to write from. Same round as (d);
+      (f) §2.4d doesn't say what a run does with a `keepReadings` entry of
+      another shape (no reason, a backwards range, a water year beside
+      dates). `verify/` refuses those by name (`model.keep_readings_ok`)
+      rather than guess; api.md may already refuse them (not checked).
+      Either say so in §2.4d or leave the refusal;
+      (g) the generator's first-stream "untagged accumulation" has been
+      inert since engine 1.84.0: `generate.py` writes zeros before the
+      accumulated total, and from 1.84.0 a recorded 0 ends a run, so none of
+      seeds 1–200 (random or dense) held a detected window on the catchment
+      gauge from that draw; only probes reached §2.4d there before
+      `add_keep_readings`. Left as is, since the old draw can't be removed
+      without moving every seed. Next time seeds move anyway: drop the
+      zero-writing draw, or keep it as the "zeros then a reading is real
+      rain" case it now is and say so in its comment;
+      (h) `add_keep_readings` keeps the reading in about 70 % of its
+      networks, not the half its draw says (32 of 45 over seeds 1–200 of
+      both kinds). Not investigated (the stream's seeds are close multiples;
+      the first draw is conditioned below 0.08 / 0.2). Harmless: the unkept
+      control is still drawn (random 43; dense 8, 43, 101, 151, 172).
       **Left:** Reserve rule tables A1–A7 (§2.9c–d), forecast mode
       (§2.4f), calibration (§2.10, §2.10b), the rest of rain-source periods
       (§2.4e: what the 2026-12-26 note above lists), the
       areal correction (§2.4g), the CHIRPS
-      quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d), the
+      quantile map (CR-23), keep-dry and listed accumulations (§2.4c–d; kept readings are done), the
       non-default data-quality limits (§2.10a), scenario ops other than
       `climate.delta`, the outlook-only settings and the pinned factors.
       Suggested next slice: rain-source periods. **Trigger:** the
@@ -5617,56 +5734,74 @@ role and not before it.
       - ~~a CodeQL Python leg for `scripts/wbt-import`~~ **Done (2026-09-28,
         issue #75):** `security.yml` analyses `python` too (the importer and
         the smaller Python tools), on Python 3.14.
-- [ ] **Ingest: boto3's calls are bounded one at a time, not gated on the
-      time left** (found 2026-12-25 as "outside the time bound"; the client
-      factory followed on 2026-12-26). Every HTTP request the ingest Lambda
-      makes through `ingest/polite.py` (and the CDS and Earthdata Login
-      calls) starts only with its timeout plus `MIN_FINISH_S` left and has
-      a whole-attempt deadline over its status line, headers and body.
-      boto3's clients (`zarrstore.py` and `lease.py` for S3, `cdsjob.py`
-      and `imerg.py` for Secrets Manager, `cloudwatch.py`) are now all
-      built by `ingest/awsclient.py` with `connect_timeout` 3 s,
-      `read_timeout` 8 s and two attempts, so one call ends within 28 s
-      (`WORST_CALL_S`), inside `polite.MIN_FINISH_S` (30 s), where
-      botocore's defaults gave 60 s to connect, 60 s a read and its own
-      retries. What is left:
-      - *No gate on the invocation's budget.* A job's ending makes several
-        calls (state write, lease release, metric), each with 28 s to
-        itself, so a region in which every call hangs can still outlast
-        `MIN_FINISH_S` and end as a Lambda timeout, which pages. **Durable
-        fix:** gate each boto3 call on the time left as
-        `cdsjob.LiveCds._call` does (refuse a call with under
-        `WORST_CALL_S` plus what remains to be done), or size a finish
-        allowance as (calls in the ending) × `WORST_CALL_S` and have
-        `test_time_bounds.py` count those calls.
-      - *An S3 body that trickles in is not cut.* botocore's
-        `read_timeout` is per socket read, so
-        `get_object(...)["Body"].read()` (`zarrstore.S3Mirror`, `lease.py`)
-        has no deadline over the whole body, as `polite.py`'s bodies had
-        none before 2026-12-25. **Durable fix:** read the streaming body in
-        pieces against the attempt's deadline (`iter_chunks` and a look at
-        the clock per piece), with the gate above.
+- [ ] **Ingest: what the gate on boto3's calls and the body deadline leave**
+      (found 2026-12-25 as "outside the time bound"; the client factory
+      followed on 2026-12-26, then the gate and the body deadline the same
+      day; this entry was "boto3's calls are bounded one at a time, not
+      gated on the time left"). Every HTTP request the ingest Lambda makes
+      through `ingest/polite.py` (and the CDS and Earthdata Login calls)
+      starts only with its timeout plus `MIN_FINISH_S` left and has a
+      whole-attempt deadline over its status line, headers and body. boto3's
+      clients (`zarrstore.py` and `lease.py` for S3, `cdsjob.py` and
+      `imerg.py` for Secrets Manager, `cloudwatch.py`) are all built by
+      `ingest/awsclient.py` with `connect_timeout` 3 s, `read_timeout` 8 s
+      and two attempts, so one call ends within 28 s (`WORST_CALL_S`),
+      inside `polite.MIN_FINISH_S` (30 s). *Done 2026-12-26:* each call is
+      refused (`awsclient.NotCalled`, a `polite.RetryLater`) once under
+      `awsclient.GATE_S` (28 s) of the invocation is left, and an S3 body is
+      read against a deadline (`awsclient.BoundedBody`). What is left:
+      - *`polite.MIN_FINISH_S` is not past the gate for the addresses seen.*
+        `GATE_S` is one call's worst case with ONE address timing out. With
+        every address of a service black-holed the last gated call can
+        outlast the Lambda by `awsclient.overrun_s`: 4 s (S3, 2 addresses),
+        8 s (CloudWatch, 3), 20 s (Secrets Manager, 6); botocore 1.44.23 /
+        urllib3 2.8.0 offer no total over the address walk
+        (`util/connection.py:60-81`, `httpsession.py:319`, `:478`). And a
+        healthy ending that starts from exactly `MIN_FINISH_S` (30 s) has
+        only 2 s of S3 calls before the gate refuses the next. **Durable
+        fix:** set `MIN_FINISH_S` to `worst_call_s(max seen for S3 and
+        CloudWatch)` plus a real margin for a healthy ending (about 45 s),
+        gate at the per-service sum, and move every reserve,
+        `LISTING_FLOOR_S`, `DAILY_RUN_WORK_S`, the CDS floor and their tests
+        and docs with it. **Trigger:** before the next change to any
+        `*_RESERVE_S`, or the first `NotCalled` in production logs from a
+        run in a healthy region.
+      - *The other products' lag and answer are not best effort under the
+        gate.* Only `lambda_handler`'s CHIRPS path (`_publish_lag`,
+        `_result`) and `CloudWatchSink` skip with a warning. The endings in
+        `imerg.py`, `imerg_final.py`, `ecmwf_forecast.py`, `era5land.py`,
+        `agera5.py`, `nasapower.py` and `c3s_seasonal.py` read the manifest
+        for the lag through the gated mirror, so with under 28 s left a run
+        whose work is saved ends as `RetryLater` (clean and resumable, but
+        it pages). Those endings were not read line by line. **Durable
+        fix:** one shared `publish_lag(mirror, product, metrics, today)`
+        that all handlers call, with the skip, and a test per product on a
+        fake clock.
+      - *The body deadline's cut lands up to one read timeout late*
+        (`awsclient.BoundedBody`: the socket read in flight keeps its 6 s),
+        and a `read` is one deadline per call (every caller reads once). A
+        request body S3 takes in dribbles is still not cut (each send has
+        the connect timeout to itself).
       - *Fewer attempts than before for the S3 writes.* botocore's default
-        was three attempts; the factory gives two so the worst case fits
-        30 s. A month's write is up to 868 `put_object` calls, and a call
-        that fails both attempts fails the invocation (the next run redoes
-        the month). If mirror-ingest errors start naming S3 500s or
-        `SlowDown`, raise `TOTAL_ATTEMPTS` together with a shorter
-        `READ_TIMEOUT_S` (3 × (2 + 5) + 2 × 6 = 33 s does not fit;
-        3 × (2 + 4) + 2 × 6 = 30 s does) and let `test_awsclient.py` hold
-        the sum.
+        was three attempts; the factory gives two so the worst case fits 30
+        s. A month's write is up to 868 `put_object` calls, and a call that
+        fails both attempts fails the invocation (the next run redoes the
+        month). If mirror-ingest errors start naming S3 500s or `SlowDown`,
+        raise `TOTAL_ATTEMPTS` together with a shorter `READ_TIMEOUT_S` (3 ×
+        (2 + 5) + 2 × 6 = 33 s does not fit; 3 × (2 + 4) + 2 × 6 = 30 s
+        does) and let `test_awsclient.py` hold the sum.
       - *The real-socket test still runs on the real clock*
         (`test_polite.py` `test_a_real_socket_is_cut_at_the_deadline`): it
         no longer asserts a duration, but a stall of about two seconds in
-        the middle of its three (no byte reaching the client between 1 s
-        and 3 s) would leave no cut timeout to observe and fail it. Before,
-        a 1 s stall anywhere failed it.
+        the middle of its three (no byte reaching the client between 1 s and
+        3 s) would leave no cut timeout to observe and fail it. Before, a 1
+        s stall anywhere failed it.
       **Also outside, smaller:** the name lookup (the resolver's timeout),
-      connecting (the request timeout for each address the name has) and
-      the TLS handshake (per socket operation). **Trigger:** a
-      mirror-ingest timeout whose log ends inside an S3, CloudWatch or
-      Secrets Manager call, the next change to the reserves, or the next
-      work on ingest reliability.
+      connecting (the request timeout for each address the name has) and the
+      TLS handshake (per socket operation). **Trigger:** a mirror-ingest
+      timeout whose log ends inside an S3, CloudWatch or Secrets Manager
+      call, the next change to the reserves, or the next work on ingest
+      reliability.
 - [ ] **Renderer tracking issues: confirm on real runs (2026-12-26).**
       `renderer-apt-snapshot.yml` now writes its issue through
       `scripts/ci/renderer_apt_snapshot_issue.mjs` and the shared
@@ -5698,14 +5833,46 @@ role and not before it.
       (`.github/workflows/coverage.yml`) runs the same configs and does not
       print the line yet: add the same one-line step there when that file is
       next touched.
-- [ ] **`check_node_floor`'s matrix lookup is by key name, file-wide**
-      (2026-12-26). A `node-version: ${{ matrix.node }}` makes every
-      `node:` mapping key in that workflow a Node version to check, not
-      only the one under `strategy.matrix` (the guard has no YAML parser,
-      the scripts being dependency-free). It fails closed: an unrelated
-      `node:` key would be flagged, never passed. No workflow uses a matrix
-      of Node versions today. **Durable fix** if one ever does and trips
-      it: scope the lookup to the `matrix:` block by indentation.
+- [x] **`check_node_floor`'s matrix lookup is by key name, file-wide**
+      (2026-12-26). A `node-version: ${{ matrix.node }}` made every `node:`
+      mapping key in that workflow a Node version to check, not only the one
+      under `strategy.matrix`. *Done later the same day:* the guard reads
+      each workflow with its own small YAML reader (`parseYaml` in
+      `scripts/guards/check_node_floor.mjs`; the scripts stay
+      dependency-free) and resolves `${{ matrix.<axis> }}` in the
+      `strategy.matrix` of the job that uses it. This entry had said the old
+      lookup "fails closed: an unrelated `node:` key would be flagged, never
+      passed". That was wrong in one case: it also passed a job that read
+      `matrix.node` with no such axis of its own whenever another job in the
+      file had one (seen with the old guard on a two-job file: no problem
+      reported).
+- [ ] **A matrix leg with no Node version at all is not flagged**
+      (2026-12-26, `scripts/guards/check_node_floor.mjs`). When an axis
+      exists but an `include:` entry adds a leg without it, `node-version`
+      is empty on that leg and `actions/setup-node` leaves the runner's own
+      Node on PATH. The guard checks the values an axis has, not that every
+      leg has one; the only hold on such a leg is the running-Node check,
+      and only in jobs that run the guards. No workflow has a Node matrix
+      today. **Durable fix** if one is added: expand the matrix's legs (axes
+      × include) and fail a leg whose axis is missing.
+- [ ] **The import walk's code reader decides regex-or-division by the
+      character before the `/`** (2026-12-26, `codeOf` in
+      `backend/src/config/nodeVersion.test.ts`). After `)`, `]` or `}` a `/`
+      is read as division, so a regular expression literal that starts a
+      statement after a block, or follows `if (x)`, would be read as code.
+      It reads all 1,879 backend and engine sources today without losing its
+      place, and a misread normally ends in "does not close", which fails
+      the test, but that is not guaranteed. **Durable fix:** TypeScript's
+      own scanner (`ts.preProcessFile`), which is exact; the backend's
+      `typescript` 7.0.2 ships no JS parser API (only
+      `typescript/unstable/*` over the native binary), so this waits for a
+      stable API or a parser the tests already depend on.
+- [ ] **`parseYaml` is private to the Node floor guard** (2026-12-26).
+      `scripts/guards/check_workflows.mjs` and `check_playwright_pins.mjs`
+      still read workflows by line patterns (not reviewed when the reader
+      was written). If one of them needs job- or step-scoped reading, move
+      `parseYaml` to its own module under `scripts/guards/` with its tests
+      rather than writing a second reader.
 
 ## Server-side reports (WP-2.15 Phase B, issue #26)
 
@@ -7075,6 +7242,31 @@ the Map tab, Settings → WR2012 check → Propose from the map;
       `catchmentMapSource`) under The catchment's rainfall station, blank
       for the land units' area-weighted mean, with the ratio it gives
       ([ui.md § Model settings](./ui.md)). Test: `catchment-rain-map.spec.ts`.
+- [ ] **A settings save refused by the schema has no stable error code**
+      (2026-12-26). A `PATCH /projects/:id` whose settings fail
+      `SettingsPatch` (an invalid rain-source period, a
+      `unitRain.gaugeMapMm` without its source, any other schema refusal)
+      answers `400 { error: 'invalid request', details: [zod issues] }` with
+      no `code` (`backend/src/http/errors.ts` `handleError`, the `ZodError`
+      branch); the engine's reason is in `details[0].message`. The workspace
+      is English-only and not a farmer page, so no code is required today
+      (STACK.md § i18n), and the settings form runs the same
+      `rainSourceError` as its own pre-check
+      (`frontend/src/lib/components/settings/rainSource.ts`). Pinned as it
+      is in `backend/src/projects/settings.rainSourceRefusal.test.ts`.
+      **Durable fix** if the form ever shows the server's refusal: a coded
+      `invalid_settings` error carrying the field and reason. **Trigger:**
+      the first translated page that saves project settings.
+- [ ] **A project export holding a stored-invalid rain-source period can't
+      be re-imported unchanged** (2026-12-26).
+      `backend/src/projects/document.ts` parses an imported document's
+      settings with the same `SettingsPatch`, so a period stored before a
+      rule was added (the run drops it with a warning) makes the whole
+      import a 400. Not verified against a real stored project, and no DB
+      test was run for it: no production project is known to hold one (the
+      form applies the same check). **Durable fix** if one turns up: a
+      one-off data fix of that project's `settings.rainSource`, not a looser
+      import.
 
 ## Notes (WP-2.7)
 
@@ -7912,20 +8104,34 @@ assume, the questions for counsel); these are the actions, with triggers.
       **Trigger:** the owner's yes to the proposal in the pull request
       that added this entry, or the next refresh of a table dataset,
       whichever comes first.
-- [ ] **The migrate Lambda's log line doesn't name the originals manifest,
+- [x] **The migrate Lambda's log line doesn't name the originals manifest,
       and the files reach the load through a module-level map**
-      (2026-12-26). `backend/src/lambda-migrate.ts`'s "recorded with it:
-      originals …" line prints the folder and version only. The manifest's
-      count, key and hash are logged from `geo/referenceLoad.ts`
-      (`originals: N file(s) recorded from …`), so nothing is missing from
-      CloudWatch; this is wording. (The header comment's list of the
-      event's fields names `originalsManifest` and
-      `originalsManifestSha256` since the same day.) **Durable fix:**
-      `loadReference` calls `readTableOriginals` itself and passes the
-      files to `loadReferenceText` as an argument, replacing the module's
-      `VERIFIED_ORIGINALS` WeakMap, which exists only so the change did not
-      have to touch `lambda-migrate.ts`. **Trigger:** the next change to
-      `lambda-migrate.ts`.
+      (2026-12-26). *Done later the same day:* `loadReference` calls
+      `readTableOriginals` itself and passes what it checked to
+      `loadReferenceText`; the `VERIFIED_ORIGINALS` WeakMap is gone;
+      `loadLogLines` (`backend/src/lambda-migrate.ts`) writes the count, the
+      manifest's key and its SHA-256.
+- [ ] **`bin/upload-originals.sh` has not met real S3 since its uploads
+      became conditional puts** (2026-12-26). Uploads are now `aws s3api
+      put-object --if-none-match '*'`, which closes the gap between the
+      check and the upload; the 412 branch (`PreconditionFailed` for
+      `PutObject`, CLI exit 254) is tested against a fake `aws` only, with
+      the error text taken from the AWS CLI 2.36.4 help and S3's documented
+      behaviour. **Durable fix:** at the next refresh of a table dataset,
+      the operator runs the script twice for the same version (the second
+      run must print `already up` for every file and `already up, unchanged`
+      for the manifest), and records here that it did. **Trigger:** the next
+      table dataset refresh.
+- [ ] **An original over 5 GiB can no longer go up with
+      `bin/upload-originals.sh`** (2026-12-26). One PutObject takes at most
+      5 GiB, and the conditional write is a single PutObject; the script
+      refuses a larger file before uploading anything (it used `aws s3 cp`,
+      multipart, before). No original kept today is known to be that large.
+      **Durable fix:** if one arrives, add a multipart path with the
+      condition on `CompleteMultipartUpload` (`aws s3 cp --no-overwrite` in
+      AWS CLI 2.36 looks like it, but its exit status on an existing key is
+      not documented in its help, so it needs a trial against a scratch key
+      first), or split the file. **Trigger:** the first original over 5 GiB.
 - [ ] **The datasets loaded before 2026-12-26 have no originals manifest.**
       By the proposal (section 5, item 4) each gets one at its next
       refresh; nothing is re-recorded now. Operator step at each refresh:
@@ -7940,34 +8146,63 @@ assume, the questions for counsel); these are the actions, with triggers.
       originals manifest records its files…"): it was written without a
       database to run it against, so CI's `test:backend:db` is its first
       run. Read that run before relying on the load.
-- [ ] **The assistant's fixed cost is stated three ways** (2026-12-26).
-      deployment-tiers.md: ≈ $10.90 (9.56 + 0.80 + ~0.55; "7 essential
-      alarms + 3 log metrics"); infra/README.md § Cost: ≈ $10.80 (alarms
-      ~0.40–0.50; "9 essential alarms and 5 log metrics");
-      `budget_monthly_usd`'s description: "~$10". And the budget to set
-      with it: 125 (deployment-tiers.md's summary) against ~120
-      (infra/README.md, variables.tf). **Durable fix:** count the alarms in
-      `infra/assistant*.tf`, settle one figure in deployment-tiers.md and
-      have `scripts/guards/tier_totals.mjs` check the others against the
-      "With the assistant:" row, which it reads already. The owner's side
-      of it (the budget in production) is under § Blocking releases.
+- [x] **The assistant's fixed cost is stated three ways** (2026-12-26).
+      deployment-tiers.md said ≈ $10.90, infra/README.md § Cost ≈ $10.80 and
+      `budget_monthly_usd`'s description "~$10", with 125 against ~120 for
+      the budget to set with it. *Done later the same day:* one figure, ≈
+      $11.36 in af-south-1 (9.56 for the endpoint + 0.80 for two secrets +
+      1.00 for the 10 alarms counted in `infra/*.tf`), worked out in
+      deployment-tiers.md § The assistant, and one suggested budget, 125;
+      `scripts/guards/tier_totals.mjs` holds infra/README.md, the variable's
+      description and the tfvars example to both. Its custom metrics are
+      still unpriced (below). The owner's side of it (the budget in
+      production) is under § Blocking releases.
 - [ ] **infra/README.md § Cost's us-east-1 table is not summed by the
       guard** (2026-12-26). Its Total (≈ $64) is checked against
-      deployment-tiers.md's, but its own rows hold ranges ("~0.10–0.30")
-      and prose, so nothing adds them. Its alarm count (46, 43 until the
-      renderer) also differs from deployment-tiers.md's (44, 41).
-      **Durable fix:** one alarm count (a guard could count the
-      `aws_cloudwatch_metric_alarm` resources), and either amounts the
-      guard can add or a pointer to deployment-tiers.md in place of the
-      second table.
-- [ ] **eu-west-1's "≈ $67/month" has no line items** (2026-12-26;
-      deployment.md § Region). Nothing lists what it is made of, so it
-      could not be recomputed and was left as written; it predates the
-      endpoint and KMS changes that moved the other two regions' totals.
-- [ ] **RDS `db.t4g.micro` in us-east-1: the rate table says $11.68, the
+      deployment-tiers.md's, but its own rows hold ranges ("~0.10–0.30") and
+      prose, so nothing adds them. **Durable fix:** either amounts the guard
+      can add or a pointer to deployment-tiers.md in place of the second
+      table. *Done later the same day, the alarm counts:* both pages now
+      give the Terraform's (50 with the renderer, 47 until it exists, + 10
+      with the assistant; they had said 44 and 46), and the guard counts the
+      alarm resources in `infra/*.tf` against them.
+- [ ] **Reprice the tiers' CloudWatch line** (2026-12-26).
+      deployment-tiers.md's "CloudWatch: 50 alarms …, logs, RDS log export"
+      line is still ~4.80 (af-south-1) / ~4.30 (us-east-1), an estimate from
+      the 2026-10-04 costing made when the count read 44. 50 × $0.10 is
+      $5.00 before the Organization's 10 free alarms, so the line is likely
+      ~$0.20–0.70 low, and the tier totals (≈ $78 / $64, $167 / $134) could
+      each rise a dollar. **Durable fix:** price the line from the Price
+      List API (alarms, the log metric filters' custom metrics, log
+      ingestion) and make it a quantity × rate line the guard checks.
+      **Trigger:** the next time anyone reads AWS prices for that page.
+- [ ] **Custom metrics from log metric filters have no rate** (2026-12-26).
+      The stack has 54 `aws_cloudwatch_log_metric_filter` resources (7 of
+      them the assistant's); neither cost page prices them, and the
+      assistant's fixed cost (≈ $11.36) says so. **Durable fix:** add the
+      custom-metric rate to deployment-tiers.md's rate table, read from the
+      Price List API, with how a metric that publishes rarely is billed.
+- [ ] **`alarm_tier`'s description and the tiers page disagree on what an
+      alarm costs in af-south-1** (2026-12-26). The variable's description
+      says "~$0.10/month (more in af-south-1)"; deployment-tiers.md's rate
+      table says $0.10 in both regions. Not changed, since no price could be
+      checked without the API: confirm af-south-1's alarm price and make the
+      two agree.
+- [x] **eu-west-1's "≈ $67/month" has no line items** (2026-12-26;
+      deployment.md § Region). Nothing listed what it was made of (written
+      2026-10-04 in #427, when the other two columns were $77 and $63), so
+      it could not be recomputed. *Done later the same day:* the figure is
+      removed; the next entry is what that leaves.
+- [ ] **eu-west-1 is not priced** (2026-12-26). deployment.md § Region no
+      longer states a monthly cost for it. **Trigger:** if eu-west-1 is ever
+      a real option, add it as a third column to deployment-tiers.md's rate
+      table and cost tables, so the guard sums it like the others.
+- [x] **RDS `db.t4g.micro` in us-east-1: the rate table says $11.68, the
       line items 11.70** (2026-12-26; deployment-tiers.md and
-      infra/README.md). 730 h × $0.016 = $11.68; the two cents move no
-      total.
+      infra/README.md). 730 h × $0.016 = $11.68; the two cents moved no
+      total. *Done later the same day:* the line items say 11.68, and
+      `scripts/guards/tier_totals.mjs` now computes every quantity × rate
+      line from the rate table.
 
 ## Housekeeping
 
@@ -8593,20 +8828,84 @@ bundle, [evidence-pack.md](./evidence-pack.md)). Left:
       engine X** (evidence-pack.md § Reproduction, "Re-run again"). Tests:
       `evidence/packs.db.test.ts`, the four route lists,
       `packs/pack.test.ts`, `e2e/tests/evidence-pack-pdf.spec.ts`.
-- [ ] **The server's re-run of an issued pack does not look at its Node**
-      (2026-12-26, issue #973).
-      `backend/src/jobs/handlers/pack-reproduce.ts` runs the engine's
-      `checkPackBundle` with a re-run on the worker Lambda, whose Node
-      patch AWS picks (`nodejs24.x`). Below 24.23.0 a re-run there could
-      record a mismatch on the pack's page for no fault of the pack's, the
-      same false verdict `pnpm reproduce:pack` now refuses to give (exit 2
-      below `NODE_FLOOR`). **Durable fix:** the handler reads
-      `nodeHasHeapNumberFix(process.versions.node)`
-      (`backend/src/config/nodeVersion.ts`) and, without the fix, records
-      the re-run as not done on this Node (retry later) instead of a
-      result. **Trigger:** before the next backend release, or the first
-      `node_version` WARN line from the worker (§ Verification, the
-      Lambdas' Node patch).
+- [ ] **The server's re-run of an issued pack stops below the Node floor,
+      but only as a dead job** (2026-12-26, issue #973; this entry was "does
+      not look at its Node"). *Done later the same day:* on a Node without
+      the fix the `pack_reproduce` and `pack_reproduce_part` jobs read no
+      bundle, check nothing and record nothing (`refuseRerunBelowFloor`,
+      `backend/src/evidence/packReproduceParts.ts`): they die at once, log
+      `pack_reproduce_node_below_floor` at WARN, and the pack's bar reads
+      the dead job as "couldn't be done", with the stored error naming the
+      Node ([evidence-pack.md §
+      Reproduction](./evidence-pack.md#reproduction), The Node floor). What
+      is left:
+      - *No durable "not checked: runtime below the Node floor" outcome.*
+        The state lives in the `job` row (`last_error`) and, for a part, in
+        `pack_reproduce_gathering.problems`: it goes when old jobs are
+        purged, after which the pack reads `none` again. **Durable fix**
+        (needs a migration): a forward migration that widens
+        `pack_reproduction.outcome`'s CHECK (154) with `not_checked` (and
+        `PACK_REPRODUCTION_OUTCOMES`) and adds a `node_version` column;
+        `app_record_pack_reproduction` must then not count a `not_checked`
+        row as the engine's one standing outcome (the UNIQUE (pack_id,
+        engine_version) and `recordedHere` would otherwise block the real
+        re-run), e.g. a partial unique index over the other outcomes; a bar
+        state for it in the frontend. **Trigger:** the first `node_version`
+        WARN from the worker Lambda in production, or the first
+        `pack_reproduce_node_below_floor` line.
+      - *One alarm per pack, none for the runtime.* The dead job raises
+        `job_dead` and the owners' failed-job alert once per pack issued
+        while the runtime is below the floor. A new `job.dead_reason` (394)
+        such as `runtime` would stop the per-pack alarm while keeping one
+        runtime-level alarm: the metric filter on the `node_version` line
+        that § Verification's entry on the Lambdas' Node patch describes (on
+        the API, worker and assistant log groups, `hasFix != true`), which
+        is not built; `infra/` was not searched for one when this was
+        written. Whether a failed-job alert per pack is wanted is the
+        owner's call.
+      - *Below the floor the server checks nothing, where `pnpm
+        reproduce:pack --no-run` still checks the files and the manifest.*
+        Whether the server should run those no-run checks there is an open
+        question for the owner.
+      - *Other server paths run the model on whatever Node the Lambda has*
+        (listed, not changed). Each computes with the engine on the API or
+        worker Lambda and stores or returns figures people rely on. Below
+        the floor they run today with only the cold-start `node_version`
+        warning; the defence is the engine's reshaped loops (the `…Over`
+        helpers) and the `checkUnitEwr` self-check (`runModelChecked`,
+        `runForecastChecked`). For the owner to decide whether any should
+        refuse, flag its results, or record the Node version beside the
+        engine version (a migration: recording it on a run is what would let
+        a pack drafted on a below-floor runtime, whose manifest freezes such
+        figures under a valid hash, be told apart when a later re-run
+        honestly records `not_reproduced`). Closest to the pack's fault, a
+        verdict about stored figures from a re-run:
+        `backend/src/runs/reproduce.ts`, "Check reproduction" of a saved run
+        on the API Lambda, which answers `identical` / `differs` (below the
+        floor a `differs` could be the runtime's; whether the answer is
+        stored anywhere was not traced). Results stored (worker Lambda
+        unless said): `backend/src/runs/execute.ts` (`runModel`,
+        `runForecastChecked`), every saved run and forecast: `POST …/runs`
+        on the API Lambda, the `rerun` and `scenario_run` jobs and the
+        callers of `runs/execute.js` (calibration, compare, history, export,
+        import, yield, scenarios, assessments' background, the evidence
+        report and bundle input); `jobs/handlers/yield.ts` (`firmYield`) and
+        `assessment-yield.ts`, firm yields and storage-yield curves;
+        `jobs/handlers/assessment.ts`, cumulative impact assessments;
+        `jobs/handlers/sweep.ts` and `scenarios/routes.ts` +
+        `scenarios/execute.ts` (`runScenario`), scenario runs and sweeps;
+        `jobs/handlers/outlook.ts` and `outlooks/store.ts`
+        (`runOutlookMember`, `runForecastOutlook`), seasonal and forecast
+        outlooks; `jobs/handlers/uncertainty.ts` (`runEnsemble`) and
+        `auto-calibration.ts` (`calibration/store.ts`), ensembles and fitted
+        GR4J parameters; `jobs/handlers/future-yield.ts`
+        (`runFutureYieldAsync`), § 8's future yield, frozen into a pack's
+        manifest at draft; `jobs/handlers/alert-eval.ts`, alert rules
+        evaluated on stored results (whether it runs the model itself was
+        not traced). Not affected: `backend/src/evidence/bundle.ts` at issue
+        (`checkPackBundle(…, { rerun: false })`, no model run).
+      - *Small:* [api.md § Evidence packs](./api.md) could give the new
+        `reproduction.error` wording as an example.
 - [ ] **A checkout of a build from before 2026-12-26 has no refusal.** An
       earlier pack's README names its build commit, and `reproduce:pack`
       there re-runs on any Node. Nothing in an old commit can change;

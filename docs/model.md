@@ -2199,7 +2199,8 @@ missing. The hydrologist may move the limit (issue #90 Q31).
 - **Keep-dry periods** (zero-run mode `'missing'`) drop a detection whose
   days they touch, a set-aside reading included.
 - **`keepReadings`** keeps a set-aside reading as one day's rain: it runs as
-  recorded and counts in the CHIRPS fit (the warning goes). **`addAccumulations`**
+  recorded and counts in the CHIRPS fit (the warning goes). The blank days
+  before a kept reading are filled as any blank day is. **`addAccumulations`**
   spreads it over the days the modeller lists (e.g. the outage's days, when
   the station log says the gauge was simply not read): a listed window wins
   over a detection it overlaps. A listed window that touches a missing period
@@ -10586,7 +10587,7 @@ out, 365 days in stretches being the least; the low-flow slope by hand
 (a doubled flow has no slope bias, Q^0.4 −60 %, Q² +100 %; none where either
 curve is at the floor at Q95, a model that dries out or an intermittent river); the held-out skill by hand (1, 0, −3), pooled over the held-out
 days rather than averaged per segment, with the log RMSE and the law's score;
-no segments, nothing judged. `recession/analysis.noise.test.ts` checks the fit's weights on seeded noisy recessions. `run.invariants.test.ts` checks on random
+no segments, nothing judged. `recession/analysis.noise.test.ts` checks the fit's weights on seeded noisy recessions, and `recession/segments.noise.test.ts` the segment detection on seeded noisy, quantised and gappy records. `run.invariants.test.ts` checks on random
 networks that both indices stay in [0, 1], Q70 ≥ Q95, the held-out count is
 a third of the segments, a skill never exceeds 1, and that removing the
 observed records leaves the simulated outflow bit-identical.
