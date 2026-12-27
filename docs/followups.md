@@ -4263,7 +4263,9 @@ Still open:
       the river pump, boreholes, river off-takes and demand objects only. The code refuses more than this list names: also a hands-off
       flow, River to dam by month, a drought restriction rule, base-flow loss
       or gain, a crop supply table that splits the crops, crops supplied from
-      or to another unit's dam, and river abstractions beside the dam.
+      or to another unit's dam, and a pool at a river abstraction (river
+      abstractions beside the dam without pools are carried since
+      2026-12-26, below).
       **Release rule done 2026-12-25**: pass inflow and fixed, the
       release X as a formula before irrigation (the month's amount an input
       column, the outlet a parameter), G, P and U reading it; the
@@ -4316,31 +4318,71 @@ Still open:
       supply, the crops' part, and T from each part's return share, all as
       formulas held to `runModel` in `verify/audit.test.ts` (a hand-built
       farm with four levels; every supported farm of 60 random networks).
-      Still refused, by name: demand objects under a full allocation's
-      demand factor (the factor scales an object's demand before its own
-      demand factor and the floor, planObjects `scale`, model.md §2.12a;
-      durable fix: an input column for the allocation factor and the
-      formula amount × schedule × allocation × factor with the floor on the
-      scaled demand, and a full-allocation fixture in `audit.test.ts`).
+      **Objects under a full allocation done 2026-12-26** (this entry had
+      them as still refused): demand objects under a full allocation's
+      demand factor are carried (the factor scales an object's demand before
+      its own demand factor and the floor, planObjects `scale`, model.md
+      §2.12a). Still refused, by name: such a run saved before engine
+      1.70.0.
       Not covered: a run saved by an engine older than the supply ranks
       (1.64.0) or the per-category factors (1.45.0) is planned with today's
       rules for objects; such a run's model snapshot has no rank or part
       factor, so the result should be the same, but no test holds a saved
       old run to it.
-      **Still to do: river abstractions beside the dam** (crops or an
-      object on its own river pump, pools; model.md §2.7j), not started.
-      They need the dam side's view (river-sourced demands zeroed), the
-      takes by supply level within the pump limits and the flow past the
-      dam, each pool's storage carried from row to row, and T, U and V with
-      them. Unchanged beside them: a drought restriction rule, a crop
-      supply table that splits the crops, another unit's dam supplying
-      crops.
+      **River abstractions beside the dam done 2026-12-26, without pools**
+      (crops or an object on its own river pump; model.md §2.7j;
+      `riverColumns` in `packages/engine/src/verify/audit.ts`). Still
+      refused, by name (`AUDIT_RIVER_POOL`): a farm whose river abstraction
+      has a pool (`cropRiverPoolM3`, a demand object's `riverPoolM3`).
+      **Still to do for them:**
+      (1) *Pools.* In `riverColumns`, following `riverTakesDay`
+      (`packages/engine/src/network/riverSource.ts`), per abstraction with a
+      pool: a parameter for the pool's capacity and its start (full: the
+      capacity; a resumed run's snapshot value is not in the stored series,
+      so a run resumed from a snapshot needs the start from
+      `river_pool@<key>` day 0 worked back, or stays refused by name);
+      within each supply level, after the flow, `poolWant = Σ MIN(want −
+      flow part, held)`, each draws `MIN(want − flow part, held)` (× room ÷
+      poolWant only under a cap, which is refused anyway), `held −= drawn`,
+      and the take is flow part + pool part; after the last level,
+      `roomSum = Σ MAX(0, cap − held)` and each pool refills `room × MIN(1,
+      flow left ÷ roomSum)`, landing exactly on the capacity on a full
+      refill; `river_pool@<key>` = held + refill, a formula column compared
+      with the model's and carried from row to row (`initial`);
+      `river_taken` gains Σ refill and the balance residual − Σ ΔV
+      (`poolChange`). Runs saved by engines 1.65.0–1.85.x took evaporation
+      off a pool: refuse those by name (engine version). Tests: a hand-built
+      pool drawn to empty and refilled, two pools sharing a refill pro rata,
+      and the property test. Trigger: the next audit-workbook round.
+      (2) *The 60-network property test reaches river abstractions thinly.*
+      `audit.test.ts` requires every kind of audited farm with river
+      abstractions, after `withCarriedFeatures` puts abstractions on a third
+      of the audited farms with demand objects, but the counts are small
+      (run of 2026-12-26: any 15, took 6, short 2, pumpHeld 2, crops 8,
+      levels 2, damSide 4), so a generator change elsewhere could take one
+      to 0 and fail the test for a reason that is not a formula bug. Durable
+      fix: put the abstractions on every audited farm with objects in a
+      second biased pass of its own, so each count is in the tens.
+      (3) *`river_pump_limited@<key>` is not recomputed.* It is classified
+      as a diagnostic beside the balance (it changes nothing else). A
+      formula is possible (`notePumpLimited`: MIN(unmet, flow left after its
+      level) once its pump is spent, with a 1e-12 tolerance on the pump
+      left) if the assessors want it compared.
+      (4) *Runs saved by older engines.* The river formulas were checked
+      against this engine only. Runs with river abstractions saved by
+      engines 1.65.0 to before the current one are planned with the same
+      formulas (no pool, so the pool evaporation of 1.65.0–1.85.x does not
+      apply); whether any no-pool behaviour changed between those versions
+      was not checked. If it did, the workbook's difference column will show
+      it; a version gate would refuse by name instead.
+      Unchanged beside them: a drought restriction rule, a crop supply table
+      that splits the crops, another unit's dam supplying crops.
       It also
       takes gross demand, the effective rain used and the open-water
       evaporation depth as values (headed "From the run"). Durable fix:
       grow `farmAuditPlan` feature by feature (the checkWorkings replay is the
-      reference for each: next river
-      abstractions beside the dam, then objects under a full allocation), recompute gross demand from the crops
+      reference for each: next the pools at
+      river abstractions, above), recompute gross demand from the crops
       sheet and the soil-water store from `rain_final` as `checkSoilWater`
       does, put the lake factor and the monthly A-pan on the Parameters sheet
       so the evaporation depth is a formula, and store the day's evaporation
@@ -5846,7 +5888,7 @@ role and not before it.
       `matrix.node` with no such axis of its own whenever another job in the
       file had one (seen with the old guard on a two-job file: no problem
       reported).
-- [ ] **A matrix leg with no Node version at all is not flagged**
+- [x] **A matrix leg with no Node version at all is not flagged**
       (2026-12-26, `scripts/guards/check_node_floor.mjs`). When an axis
       exists but an `include:` entry adds a leg without it, `node-version`
       is empty on that leg and `actions/setup-node` leaves the runner's own
@@ -5854,7 +5896,31 @@ role and not before it.
       leg has one; the only hold on such a leg is the running-Node check,
       and only in jobs that run the guards. No workflow has a Node matrix
       today. **Durable fix** if one is added: expand the matrix's legs (axes
-      × include) and fail a leg whose axis is missing.
+      × include) and fail a leg whose axis is missing. *Done later the same
+      day:* the guard expands the legs (`matrixLegs`), requires every leg to
+      have the axis a `node-version` reads, and fails an
+      `actions/setup-node` step that gives no version at all. What that
+      leaves is the next three entries.
+- [ ] **`check_node_floor`: `${{ matrix.Node }}` against an axis `node`**
+      (2026-12-26). GitHub reads a context property whatever its case, so
+      that use does read the axis; the guard looks the axis up by its exact
+      name and fails the use as "gives it no value". The safe side: a false
+      failure, never a false pass. **Durable fix:** look the axis up
+      case-insensitively for the *use* only, and fail a matrix that has two
+      axes differing only in case.
+- [ ] **`check_node_floor`: matrix values are compared as text**
+      (2026-12-26). `1` and `1.0`, or `true` and `True`, are one value to
+      GitHub and two to `matrixLegs`, so an `include` entry written the
+      other way is taken for a new leg: a false failure when that leg lacks
+      the axis, never a false pass. A value quoted in one place and plain in
+      another fails as unreadable for the same reason. **Durable fix:** type
+      the plain scalars as YAML 1.2 core does before comparing.
+- [ ] **`check_node_floor` reads workflows only** (2026-12-26). A composite
+      action under `.github/actions/` that runs `actions/setup-node` is not
+      read (there is none today), and the "setup-node with no version" check
+      matches `actions/setup-node@…` by name, so a fork or a wrapper action
+      is not seen. **Trigger:** the first composite action or setup-node
+      fork in the repo.
 - [ ] **The import walk's code reader decides regex-or-division by the
       character before the `/`** (2026-12-26, `codeOf` in
       `backend/src/config/nodeVersion.test.ts`). After `)`, `]` or `}` a `/`
@@ -8203,6 +8269,16 @@ assume, the questions for counsel); these are the actions, with triggers.
       total. *Done later the same day:* the line items say 11.68, and
       `scripts/guards/tier_totals.mjs` now computes every quantity × rate
       line from the rate table.
+- [ ] **`tier_totals`: an `ALARM_TERMS` entry no alarm uses any more is not
+      reported** (2026-12-26, `scripts/guards/tier_totals.mjs`). The list
+      can only grow stale on the safe side (an unused entry counts nothing),
+      but it would read better if the real-tree test failed on one.
+      **Trigger:** the next switch removed from `infra/`.
+- [ ] **`tier_totals`: `defaultOf` reads one-line expressions**
+      (2026-12-26). A variable whose `default` spans lines, or a local
+      written over several lines, cannot be worked out; an alarm term that
+      reaches one fails as "cannot work out" (never a silent zero). None
+      does today.
 
 ## Housekeeping
 
