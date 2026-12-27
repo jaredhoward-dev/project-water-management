@@ -14,14 +14,19 @@
 #            go up with backend/scripts/tiles-upload.ts, which writes its own provenance file)
 #   version  which release or delivery, such as v1.0 or 2021-v200: letters, digits, '.', '-', '_'
 #
-# At most 50 files. A space in a file name becomes '-' in its key. A file already up with the same
-# SHA-256 is skipped, and one up with a different hash, or none recorded, is refused: a new
-# delivery takes a new version. Every key is checked before any file goes up, and a check that
-# fails for any reason but "no such key" (an expired sign-in, 403, a throttle) stops the script
-# with nothing uploaded. It ends by printing the manifest's SHA-256 and the three inputs
-# for load-reference.yml (originals, originals_manifest, originals_manifest_sha256). --dry-run
-# prints the keys, hashes and the manifest and uploads nothing; with REFERENCE_BUCKET set it needs
-# no AWS login. The bucket comes from `terraform -chdir=infra output -raw reference_bucket` (after
+# At most 50 files, each at most 5 GiB (one conditional PutObject; split or re-pack a larger one).
+# A space in a file name becomes '-' in its key. A file already up with the same SHA-256 is
+# skipped, and one up with a different hash, or none recorded, is refused: a new delivery takes a
+# new version. Every key is checked before any file goes up, and a check
+# that fails for any reason but "no such key" (an expired sign-in, 403, a throttle) stops the
+# script with nothing uploaded. Each upload is then conditional (PutObject with If-None-Match: *),
+# so S3 itself refuses to write over a key that appeared after the check: on that answer (412)
+# the script stops, uploads nothing further and writes no manifest. The manifest's upload is
+# conditional too. It ends by printing the manifest's SHA-256 and the
+# three inputs for load-reference.yml (originals, originals_manifest, originals_manifest_sha256).
+# --dry-run prints the keys, hashes and the manifest and uploads nothing; with REFERENCE_BUCKET
+# set it needs no AWS login. The bucket comes from
+# `terraform -chdir=infra output -raw reference_bucket` (after
 # `terraform init -backend-config=backend.config` there), or REFERENCE_BUCKET.
 #
 # For files other projects read too, see bin/share-reference.sh (another layout, no manifest).
@@ -99,40 +104,39 @@ remote_sha256() {
 	return 1
 }
 
-# Hash every file and check every key before anything is uploaded, so a refusal leaves the bucket
-# as it was.
+# Uploads `file` to `key` only if nothing is there: PutObject with If-None-Match: *, so S3 itself
+# refuses to write over an object that appeared after the check above (aws-cli 2.36 has the option;
+# an older CLI fails on the unknown option, which is a failure here like any other). Returns 0 when
+# uploaded and 3 when S3 answered 412 PreconditionFailed: the key exists now. Anything else,
+# S3's 409 for a concurrent write to the key included, stops the script; as for head-object, only
+# the exit code and the error code the CLI named are printed.
+put_new() {
+	local file=$1 key=$2 hex=$3 rc=0 code
+	shift 3
+	aws s3api put-object --bucket "$bucket" --key "$key" --body "$file" --metadata "sha256=$hex" --if-none-match '*' "$@" >/dev/null 2>"$work/put.err" || rc=$?
+	[ "$rc" != 0 ] || return 0
+	code=$(sed -nE 's/^An error occurred \(([A-Za-z0-9._]{1,60})\) when calling the PutObject operation.*/\1/p' "$work/put.err" | head -n 1)
+	if [ "$rc" = 254 ] && { [ "$code" = PreconditionFailed ] || [ "$code" = 412 ]; }; then
+		return 3
+	fi
+	echo "Could not upload $key: aws s3api put-object failed (exit $rc${code:+, error $code}).$uploaded_note No manifest was written." >&2
+	echo "If the sign-in expired, run: awsp water-management. Run the script again once it is fixed: files already up with the same hash are skipped." >&2
+	exit 1
+}
+uploaded_note=" Nothing was uploaded."
+
+# Hash every file first: the manifest is made from the hashes alone.
 i=0
-todo=()
+hashes=()
 for f in "$@"; do
 	key="$prefix${names[$i]}"
 	i=$((i + 1))
 	hex=$(sha256sum "$f" | cut -d' ' -f1)
 	bytes=$(stat -c %s "$f")
+	[ "$bytes" -le 5368709120 ] || { echo "$f is over 5 GiB, more than one conditional upload takes. Split or re-pack it. Nothing was uploaded." >&2; exit 2; }
+	hashes+=("$hex")
 	printf '%s %s %s\n' "$key" "$hex" "$bytes" >>"$rows"
-	if [ "$dry_run" = 1 ]; then
-		echo "would upload  $hex  s3://$bucket/$key"
-		continue
-	fi
-	have=$(remote_sha256 "$key")
-	case $have in
-		absent) todo+=("$f" "$key" "$hex") ;;
-		"$hex") echo "already up    $hex  $key" ;;
-		None)
-			echo "Refusing $key: it is already up, with no SHA-256 recorded. Nothing was uploaded. Compare it by hand:" >&2
-			echo "  aws s3 cp s3://$bucket/$key - --profile water-management | sha256sum   (this file's: $hex)" >&2
-			exit 1
-			;;
-		*)
-			echo "Refusing $key: it is already up with SHA-256 $have, not $hex. Nothing was uploaded. A new delivery takes a new version." >&2
-			exit 1
-			;;
-	esac
-done
-j=0
-while [ "$j" -lt "${#todo[@]}" ]; do
-	aws s3 cp --only-show-errors "${todo[$j]}" "s3://$bucket/${todo[$((j + 1))]}" --metadata "sha256=${todo[$((j + 2))]}"
-	echo "uploaded      ${todo[$((j + 2))]}  ${todo[$((j + 1))]}"
-	j=$((j + 3))
+	[ "$dry_run" = 0 ] || echo "would upload  $hex  s3://$bucket/$key"
 done
 
 # The manifest: one line of JSON, its files in key order, so the same files always give the same
@@ -153,7 +157,51 @@ if [ "$dry_run" = 1 ]; then
 	echo "would upload  $manifest_hex  s3://$bucket/$manifest_key:"
 	cat "$manifest"
 else
-	aws s3 cp --only-show-errors "$manifest" "s3://$bucket/$manifest_key" --metadata "sha256=$manifest_hex" --content-type application/json
+	# Check every key before anything is uploaded, so a refusal leaves the
+	# bucket as it was.
+	i=0
+	todo=()
+	for f in "$@"; do
+		key="$prefix${names[$i]}"
+		hex=${hashes[$i]}
+		i=$((i + 1))
+		have=$(remote_sha256 "$key")
+		case $have in
+			absent) todo+=("$f" "$key" "$hex") ;;
+			"$hex") echo "already up    $hex  $key" ;;
+			None)
+				echo "Refusing $key: it is already up, with no SHA-256 recorded. Nothing was uploaded. Compare it by hand:" >&2
+				echo "  aws s3 cp s3://$bucket/$key - --profile water-management | sha256sum   (this file's: $hex)" >&2
+				exit 1
+				;;
+			*)
+				echo "Refusing $key: it is already up with SHA-256 $have, not $hex. Nothing was uploaded. A new delivery takes a new version." >&2
+				exit 1
+				;;
+		esac
+	done
+	j=0
+	while [ "$j" -lt "${#todo[@]}" ]; do
+		key=${todo[$((j + 1))]}
+		hex=${todo[$((j + 2))]}
+		rc=0
+		put_new "${todo[$j]}" "$key" "$hex" || rc=$?
+		if [ "$rc" != 0 ]; then
+			echo "Stopped at $key: it was not up when checked and is now, so someone else uploaded it just now. It was not written over.$uploaded_note No manifest was written." >&2
+			echo "Find out who is uploading $kind $version, then run the script again: it compares that file's hash with this one's." >&2
+			exit 1
+		fi
+		echo "uploaded      $hex  $key"
+		uploaded_note=" Nothing further was uploaded; the files listed above as uploaded stay up."
+		j=$((j + 3))
+	done
+
+	rc=0
+	put_new "$manifest" "$manifest_key" "$manifest_hex" --content-type application/json || rc=$?
+	if [ "$rc" != 0 ]; then
+		echo "Stopped at $manifest_key: a manifest is already up at that key. It was not written over, and this run wrote no manifest." >&2
+		exit 1
+	fi
 	echo "uploaded      $manifest_hex  $manifest_key ($(wc -l <"$rows") files)"
 fi
 echo

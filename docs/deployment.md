@@ -5168,9 +5168,20 @@ bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
   S3's 404 for the key counts as "not up yet": a check that fails any other
   way (an expired sign-in, a 403, a throttle) stops the script with nothing
   uploaded and prints the CLI's exit code and error code, not its text; sign
-  in again (`awsp water-management`) and re-run. At most 50 files; `<kind>`
-  is the load's own kind, never `tiles`
+  in again (`awsp water-management`) and re-run. At most 50 files, each at
+  most 5 GiB (one PutObject's limit: split or re-pack a larger one);
+  `<kind>` is the load's own kind, never `tiles`
   (`scripts/release/upload-originals.test.mjs` runs it against a fake `aws`).
+- Each upload is conditional (`aws s3api put-object --if-none-match '*'`;
+  the AWS CLI 2.36 on the operator's workstation has the option), so S3 itself
+  refuses to write over a key that appeared between the check and the
+  upload. On that answer (412 PreconditionFailed) the script stops: it says
+  someone else uploaded that key just now, uploads nothing further and
+  writes no manifest. Files it uploaded before that point stay up; find out
+  who else is uploading that version, then run it again, which compares
+  hashes as above. Any other upload failure (S3's 409 for a concurrent
+  write, a 403, an older CLI that doesn't know the option) stops it the
+  same way, with the exit code and error code only.
 - It then writes `reference/<kind>/<version>.originals.json`, one line of
   JSON in the format `wm-table-originals/1`
   (`{"format": …, "kind": "<kind>", "originals": [{"key", "sha256", "bytes"}, …]}`,
