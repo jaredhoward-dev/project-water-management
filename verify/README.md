@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 366 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 407 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -94,7 +94,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-366 mutants, each running the cases in order until its first disagreement
+407 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -798,7 +798,7 @@ of a seed is unchanged), with probes and mutants:
   third period with the one it lies over; that probe alone catches it.
 
 - **Kept readings** (§2.4d `keepReadings`, 2026-12-26; `model.py`
-  `prepare_rain`, `keep_readings_ok`): a detection whose reading day is
+  `prepare_rain`, `dated_periods_ok`): a detection whose reading day is
   inside a kept period, a window's reading or a reading set aside after
   an outage, is one day's rain. In either accumulation mode it stays on
   its day, no window is spread for it and no day set aside; it counts in
@@ -849,14 +849,33 @@ of a seed is unchanged), with probes and mutants:
   recorded on random 43 and dense 8, 43, 101, 151 and 172. The named
   regressions run kept inputs (§ Running it), which this doesn't touch.
 
-  **Still refused, by name**: keep-dry periods (*keep-dry periods*) and
-  listed accumulations (*listed accumulations*), each on its own now,
-  and a `keepReadings` that isn't a list of periods as §2.4d describes
-  them (a water year, or a start and an end, each with a reason:
-  model.md doesn't say what a run does with any other entry). `model.py`
-  has the keep-dry rule written (`kept_dry`), but no probe or mutant pins
-  it and nobody has read §2.4b's keep-dry guard against it, so it stays
-  refused.
+- **Keep-dry periods, the keep-dry guard and listed accumulations**
+  (§2.4b *Keep-dry guard*, §2.4c `keepDry`, §2.4d *Precedence* and
+  `addAccumulations`, 2026-12-26; `model.py` `prepare_rain`,
+  `doubted_keep_dry_years`, `listed_accumulations`). A flagged zero run's
+  days inside a keep-dry period stay 0 and count in the §2.4b fit (mode
+  `'missing'` only); a period drops any detection it touches. The guard is
+  more than a warning: a run whose kept days CHIRPS contradicts takes its
+  water years out of the fit whole, which moves the factors. A listed
+  window's total is every reading in it, spread over its days, and its days
+  stay out of the fit. Between the lists: a missing day beats a keep-dry
+  and skips a listed window, as a rain-source period does; a listed window
+  beats a detection, a keep-dry and a kept reading (`keepReadings` names
+  detections); an earlier listed window beats a later one, and a skipped
+  window bars nothing. The probes are `dated_lists`' variants, named
+  `dated-*` and each described in its docstring. 40 mutants (`keep-dry:`,
+  `keep-dry guard:`, `listed accumulations:`), all caught by those probes
+  alone. Coverage counts `keep_dry_days`, `keep_dry_doubted_years`,
+  `accumulations_listed`, `accumulations_listed_skipped`. The random
+  networks don't draw either list, so no seed moved. What §2.4b–d leave
+  open, and one disagreement, are under § Findings.
+
+  **Still refused, by name**: any of the four dated lists that isn't a
+  list of periods as §2.4c–d describe them (a water year, or a start and
+  an end, each with a reason: model.md doesn't say what a run does with
+  any other entry), and a listed accumulation with no catchment reading in
+  it (*listed accumulations with no catchment reading in them*: §2.4d
+  doesn't say what becomes of it).
 
   **Still refused, by name** (`rain_source_unsupported`): a named
   reanalysis fallback, the quantile map, a gauge that reports to CHIRPS
@@ -902,8 +921,7 @@ docs/followups.md § Verification ("`verify/` phase 2b").
   reference gauge, are covered,
   § What phase 2b covers so far), the areal rainfall correction (§2.4g),
   the CHIRPS quantile
-  map (CR-23), keep-dry periods and the keep-dry guard, listed
-  accumulations (kept readings are covered), non-default data-quality limits (§2.10a) and the
+  map (CR-23), non-default data-quality limits (§2.10a) and the
   outlook-only settings.
 
 ## Tolerance
@@ -948,15 +966,17 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (366
-mutants; phase 2b's 133 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (407
+mutants; phase 2b's 173 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
 land cover's 9, development during a run's 19, drought restrictions' 27,
-CHIRPS fit ranges' 21, rain-source periods' 33 and kept readings' 9). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+CHIRPS fit ranges' 21, rain-source periods' 33, kept readings' 9, and
+keep-dry periods', their guard's and listed accumulations' 40). Phase 1's 24 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the
-low-vs-CHIRPS median; a negative reading letting CHIRPS in; the binding-site
+low-vs-CHIRPS median; a negative reading letting CHIRPS in; a negative
+CHIRPS value read; the binding-site
 tie; the seepage return; dead storage; J_int; the demand threshold; the
 forecast warm-up; planting efficiencies; the PE and evaporation month lengths;
 the return share; the exchange; no catchment area. Phase 2a's and later 64: a
@@ -1488,3 +1508,36 @@ new probes agreed on every compared column at its first run.
 The random networks draw only usable lists. A unit's own gauge and a
 rainfall station run their §2.4c–d checks with the same setting; no probe
 pins that on its own (the dense networks reach it).
+
+**Keep-dry periods and listed accumulations** (2026-12-26). `model.py`'s
+first version, written from §2.4b–d, agreed with the engine on all 19 of
+the first `dated-*` probes. Trying the points the text leaves open on
+`runModel` then showed:
+
+- **Disagreement, open: the guard and a year without CHIRPS.** §2.4b leaves
+  "the water years of the kept days" out of the fit whole. The engine
+  counts only the kept days that have a CHIRPS reading
+  (`keptDryChirpsOver` in `rain.ts`), so a doubted run from August to
+  December 2014 whose CHIRPS is blank until 1 October leaves water year
+  2014 out and 2013 in. By the documentation the engine is wrong. It is
+  not changed here (it moves factors), so no probe holds it; `model.py`
+  keeps the documentation's reading
+  (`test_doubted_keep_dry_years`), and a case that reaches this will
+  disagree.
+- **Settled from `runModel`, not from the text**: "an earlier listed
+  window" is the earlier by date, not by its place in the list (`dated-listed`);
+  a kept day inside a listed window is spread, so the guard doesn't count
+  it (`dated-listed-in-keep-dry-guard`); a record too short for a
+  climatology has no usual annual rain, so the guard's limit is 50 mm
+  (`dated-keep-dry-short-record`). These three aren't independent evidence
+  that the engine is right, only pins.
+- **Not said, and agreed without a probe**: a negative reading adds nothing
+  to a listed window's total; a window whose last day is blank but which
+  holds another reading is spread; a window may run past either end of the
+  record.
+- **Not said, refused**: a listed window with no reading. The engine
+  ignores it with a warning, yet still skips a later window that overlaps
+  it, where a window skipped for overlapping bars nothing.
+- **A harness bug**: `model.py` read a negative CHIRPS value (−9999) as
+  rain on a gap day. §2.4b says it is no reading; the engine was right.
+  Probe `negative-chirps` and a mutant.

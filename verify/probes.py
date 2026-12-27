@@ -3107,6 +3107,286 @@ def rain_source_over_dropped() -> dict:
     return doc
 
 
+def dated_lists(variant: str) -> dict:
+    """Keep-dry periods (§2.4c, with §2.4b's keep-dry guard) and listed
+    accumulations (§2.4d `addAccumulations`), on one invented network:
+    October 2012 to September 2019, CHIRPS 2-6 mm a day in the wet months
+    (October to March) and 1-3 mm in the dry, the catchment gauge CHIRPS x
+    (1.2 + 0.05 x the calendar month), × 1.4 more in water year 2014.
+    A blank week every April shows the factors. `zero_run` writes a flagged
+    run (over 60 wet-season days) under a chosen CHIRPS; `window` a reading
+    after seven blank days that §2.4d detects.
+
+    'keep-dry': two flagged runs, October 2014 to January 2015 (kept: 3 mm of
+    CHIRPS every sixth day, nothing the guard doubts) and the same months of
+    2016 (3 mm every day, not kept). The kept days stay 0, count in the fit,
+    and end no unread stretch, so the 60 mm reading after them is one day's
+    rain; the reading after the other run is set aside.
+    'keep-dry-part': the period covers December 2014 only, and January 2015
+    is listed as missing too, on both lists from the 1st to the 10th.
+    'keep-dry-doubted': the kept run under 5 mm of CHIRPS a day, far over a
+    quarter of the usual annual rain: water year 2014 leaves the fit whole,
+    and the days still run dry.
+    'keep-dry-doubted-two-years': the kept run crosses 1 October 2014
+    (August to December), so water years 2013 and 2014 both leave the fit.
+    'keep-dry-share': the kept run's corrected CHIRPS over 50 mm and under a
+    quarter of the annual rain: not doubted.
+    'keep-dry-floor': everything x 0.1, a dry record whose quarter is under
+    50 mm, and the kept run's CHIRPS between the two: not doubted.
+    'keep-dry-corrected': raw CHIRPS on the kept days is under the limit, as
+    it is at factors that count the kept zeros; at the factors fitted without
+    any flagged day it is over: doubted.
+    'keep-dry-ranges': the same with listed fit ranges, whose own factor for
+    the kept days would put it under: the guard reads the whole record's.
+    'keep-dry-raw': 'keep-dry-corrected' with `chirpsBiasCorrection` 'none':
+    the guard reads raw CHIRPS, so the run isn't doubted; seen in the
+    detection, which uses the factors in either mode.
+    'keep-dry-corrected-window': the same reading with the correction on: the
+    run is doubted, so its water year is out of the detection's factors too
+    and the reading isn't an accumulation.
+    'keep-dry-two-runs': two kept runs, each under the limit and together
+    over it: each run is judged on its own, so neither is doubted.
+    'keep-dry-as-recorded': 'keep-dry' in zero-run mode 'asRecorded': the
+    kept days stay out of the fit like every flagged day, and the period
+    drops no detection.
+    'keep-dry-detections': three detected windows and a reading set aside
+    after an outage; a keep-dry period on one blank day of the first, on the
+    reading of the second (confirmed under `keepReadings` as well) and on the
+    outage's reading drops those; the third is spread.
+    'keep-dry-rain-source-fit': 'keep-dry-doubted' under a fitted rain-source
+    period (§2.4e): the catchment side leaves out flagged runs not kept dry
+    and low-vs-CHIRPS years, and says nothing of the guard, so the doubted
+    year stays in it.
+
+    'listed': windows listed by hand. (1) A water-year-free date range of 10
+    days with a second reading inside it: its total is both. (2) One over a
+    detected window's last days and the day after its reading: the listed one
+    wins. (3) One CHIRPS is dry over, 5 mm read inside it: the whole total
+    stays on its last day, the others run 0. (4) One over a reading set aside after an outage and its
+    last 20 blank days. (5) One that overlaps (1) and starts
+    after it, though listed before it: skipped, since the earlier by date
+    wins. (6) One that overlaps only (5): taken. (7) One that touches a
+    missing day: skipped. (8) One whose reading is kept under
+    `keepReadings`, which names detections only: spread.
+    'listed-as-recorded': the same with accumulations run as recorded: every
+    reading on its day, every listed day still out of the fit.
+    'listed-zero-run': a listed window over the end of a flagged run and its
+    reading: the window's days aren't filled as well, the run's others are.
+    'listed-zero-run-as-recorded': accumulations as recorded: the run's days
+    in the window are filled, and the reading stays on its day.
+    'listed-keep-dry': the run is kept dry, and the window over its last 30
+    days spread all the same: keep-dry drops detections, not listed windows.
+    'listed-in-keep-dry-guard': 'keep-dry-corrected' with a listed window over
+    the kept run's last 30 days: those are spread, not kept dry, and what is
+    left is under the limit, so nothing is doubted.
+    'keep-dry-short-record': two years less four months, too short for a
+    climatology, so no usual annual rain: the guard's limit is 50 mm, and
+    the 200 kept days' 100 mm is over it.
+    'listed-rain-source': a window that touches a rain-source period is
+    skipped, as if the period were listed missing (§2.4e).
+    'listed-water-year': a listed water year (2015): its last day,
+    30 September 2016, is the reading day and its total the year's."""
+    start = dt.date(2012, 10, 1)
+    n = (dt.date(2019, 9, 30) - start).days + 1
+    at = lambda y, m, d: (dt.date(y, m, d) - start).days
+    scale = 0.1 if variant == "keep-dry-floor" else 1.0
+    ch: list = []
+    catch: list = []
+    for k in range(n):
+        d = start + dt.timedelta(days=k)
+        h = (2.0 + k % 5 if d.month >= 10 or d.month <= 3 else 1.0 + k % 3) * scale
+        ch.append(h)
+        wet_year = dt.date(2014, 10, 1) <= d <= dt.date(2015, 9, 30)
+        catch.append(None if d.month == 4 and d.day <= 7 else round(h * (1.2 + 0.05 * d.month) * (1.4 if wet_year else 1.0), 4))
+
+    def zero_run(a: int, b: int, chirps) -> None:
+        for j in range(a, b + 1):
+            catch[j] = 0.0
+            ch[j] = chirps(j - a)
+
+    def reading(r: int, mm: float) -> None:
+        catch[r] = mm
+        for j in (r - 1, r, r + 1):
+            ch[j] = 0.0
+
+    def window(r: int, mm: float = 60.0) -> None:
+        for j in range(r - 7, r):
+            catch[j] = None
+            ch[j] = 3.0 + j % 4
+        reading(r, mm)
+
+    def outage(r: int, days: int, mm: float = 60.0) -> None:
+        for j in range(r - days, r):
+            catch[j] = None
+        reading(r, mm)
+
+    def period(a: int, b: int) -> dict:
+        iso = lambda j: (start + dt.timedelta(days=j)).isoformat()
+        return {"start": iso(a), "end": iso(b), "reason": "invented: the station's log"}
+
+    zr: dict = {"mode": "missing", "keepDry": [], "missing": [], "accumulationMode": "spread", "keepReadings": [], "addAccumulations": []}
+    settings: dict = {"chirpsBiasCorrection": "monthly"}
+    a, b = at(2014, 10, 1), at(2015, 1, 31)
+    a2, b2 = at(2016, 10, 1), at(2017, 1, 31)
+    drizzle = lambda i: 3.0 if i % 6 == 0 else 0.0
+    if variant in ("keep-dry", "keep-dry-part", "keep-dry-as-recorded"):
+        zero_run(a, b, drizzle)
+        reading(b + 1, 60.0)
+        zero_run(a2, b2, lambda i: 3.0)
+        reading(b2 + 1, 60.0)
+        zr["keepDry"] = [period(a, b)]
+        if variant == "keep-dry-part":
+            zr["keepDry"] = [period(at(2014, 12, 1), at(2014, 12, 31)), period(at(2015, 1, 1), at(2015, 1, 10))]
+            zr["missing"] = [period(at(2015, 1, 1), at(2015, 1, 31))]
+        if variant == "keep-dry-as-recorded":
+            zr["mode"] = "asRecorded"
+            window(at(2015, 11, 20))
+            zr["keepDry"].append(period(at(2015, 11, 15), at(2015, 11, 15)))
+    elif variant in ("keep-dry-doubted", "keep-dry-rain-source-fit"):
+        zero_run(a, b, lambda i: 5.0)
+        zr["keepDry"] = [period(a, b)]
+        if variant == "keep-dry-rain-source-fit":
+            alt = [round(h * 1.1, 4) for h in ch[at(2017, 10, 1):]]
+            settings["rainSource"] = [{
+                "start": "2017-10-01", "end": "2019-09-30", "series": "rain_catchment_alt_mm", "factors": "fit",
+                "fitReference": {"series": "rain_chirps_mm", "fromWaterYear": 2012, "toWaterYear": 2016}, "reason": "invented: the gauge closed",
+            }]
+    elif variant == "keep-dry-doubted-two-years":
+        a = at(2014, 8, 1)
+        b = at(2014, 12, 31)
+        zero_run(a, b, lambda i: 5.0)
+        zr["keepDry"] = [period(a, b)]
+    elif variant == "keep-dry-share":
+        zero_run(a, b, lambda i: 1.0)
+        zr["keepDry"] = [period(a, b)]
+    elif variant == "keep-dry-floor":
+        zero_run(a, b, lambda i: 0.23)
+        zr["keepDry"] = [period(a, b)]
+    elif variant == "keep-dry-short-record":
+        # From 1 January 2014 to 31 August 2015: 60 days or fewer in each of September to December.
+        first = at(2014, 1, 1)
+        zero_run(at(2014, 10, 1), at(2015, 4, 18), lambda i: 0.5)
+        zr["keepDry"] = [period(at(2014, 10, 1), at(2015, 4, 18))]
+        start, ch, catch = dt.date(2014, 1, 1), ch[first:at(2015, 8, 31) + 1], catch[first:at(2015, 8, 31) + 1]
+    elif variant == "keep-dry-two-runs":
+        for a, b in ((a, b), (a2, b2)):
+            zero_run(a, b, lambda i: 1.3)
+            zr["keepDry"].append(period(a, b))
+    elif variant in ("keep-dry-corrected", "keep-dry-ranges", "keep-dry-raw", "keep-dry-corrected-window", "listed-in-keep-dry-guard"):
+        zero_run(a, b, lambda i: 2.0 if variant == "keep-dry-ranges" else 2.1)
+        zr["keepDry"] = [period(a, b)]
+        if variant == "listed-in-keep-dry-guard":
+            reading(b + 1, 60.0)
+            zr["addAccumulations"] = [period(b - 29, b + 1)]
+        if variant == "keep-dry-ranges":
+            settings["chirpsFitPeriod"] = [
+                {"fromWaterYear": 2012, "toWaterYear": 2013, "reason": "invented: the first network"},
+                {"fromWaterYear": 2014, "toWaterYear": 2018, "reason": "invented: the second"},
+            ]
+            for j in range(at(2013, 10, 1)):
+                catch[j] = None if catch[j] is None else round(catch[j] * 1.4, 4)
+        if variant in ("keep-dry-raw", "keep-dry-corrected-window"):
+            if variant == "keep-dry-raw":
+                settings["chirpsBiasCorrection"] = "none"
+            r = at(2015, 11, 20)
+            window(r)
+            ch[r - 1] = RAW_READING_DAY_MM
+    elif variant == "keep-dry-detections":
+        rs = [at(2013, 11, 20), at(2014, 11, 20), at(2015, 11, 20)]
+        for r in rs:
+            window(r)
+        out = at(2016, 12, 20)
+        outage(out, 40)
+        zr["keepDry"] = [period(rs[0] - 5, rs[0] - 5), period(rs[1], rs[1]), period(out, out)]
+        zr["keepReadings"] = [period(rs[1], rs[1])]
+    elif variant in ("listed", "listed-as-recorded"):
+        if variant == "listed-as-recorded":
+            zr["accumulationMode"] = "asRecorded"
+        w1 = at(2013, 2, 10)
+        for j in range(w1 - 9, w1):
+            catch[j] = None
+        catch[w1 - 4] = 12.0
+        catch[w1] = 45.0
+        w2 = at(2013, 11, 20)
+        window(w2)
+        catch[w2 + 1] = 9.0
+        w3 = at(2014, 1, 20)
+        for j in range(w3 - 5, w3 + 1):
+            catch[j] = None if j < w3 else 33.0
+            ch[j] = 0.0
+        catch[w3 - 2] = 5.0
+        w4 = at(2014, 12, 20)
+        outage(w4, 40)
+        w7 = at(2016, 2, 10)
+        for j in range(w7 - 5, w7):
+            catch[j] = None
+        w8 = at(2016, 12, 20)
+        window(w8)
+        zr["missing"] = [period(w7 - 5, w7 - 5)]
+        zr["keepReadings"] = [period(w8, w8)]
+        zr["addAccumulations"] = [
+            period(w1 - 2, w1 + 6), period(w1 + 5, w1 + 12), period(w1 - 9, w1), period(w2 - 3, w2 + 1), period(w3 - 5, w3), period(w4 - 20, w4),
+            period(w7 - 5, w7), period(w8 - 7, w8),
+        ]
+    elif variant in ("listed-zero-run", "listed-zero-run-as-recorded", "listed-keep-dry"):
+        zero_run(a, b, drizzle if variant == "listed-keep-dry" else lambda i: 3.0 + i % 2)
+        reading(b + 1, 60.0)
+        zr["addAccumulations"] = [period(b - 29, b + 1)]
+        if variant == "listed-zero-run-as-recorded":
+            zr["accumulationMode"] = "asRecorded"
+        if variant == "listed-keep-dry":
+            zr["keepDry"] = [period(a, b)]
+    elif variant == "listed-rain-source":
+        prov = {"source": "invented", "fittedFrom": "2012-10-01", "fittedTo": "2014-09-30", "method": "invented"}
+        settings["rainSource"] = [{"start": "2017-01-01", "end": "2017-06-30", "series": "rain_catchment_alt_mm", "factors": [1.1] * 12, "provenance": prov, "reason": "invented: the gauge was moved"}]
+        alt = [round(h * 1.3, 4) for h in ch[at(2017, 1, 1):at(2017, 6, 30) + 1]]
+        zr["addAccumulations"] = [period(at(2016, 12, 20), at(2017, 1, 1)), period(at(2017, 6, 30), at(2017, 7, 9)), period(at(2017, 7, 5), at(2017, 7, 12))]
+    elif variant == "listed-water-year":
+        zr["addAccumulations"] = [{"waterYear": 2015, "reason": "invented: read once a year"}]
+    else:
+        raise ValueError(variant)
+    settings["zeroRainRuns"] = zr
+    nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
+    series = {
+        "rain_catchment_mm": {"startDate": start.isoformat(), "values": catch},
+        "rain_chirps_mm": {"startDate": start.isoformat(), "values": ch},
+    }
+    if "rainSource" in settings:
+        series["rain_catchment_alt_mm"] = {"startDate": settings["rainSource"][0]["start"], "values": alt}
+    return {"settings": _settings(**settings), "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []}, "series": series}
+
+
+# CHIRPS on the day before 'keep-dry-raw's detected reading (60 mm): × November's factor it is under or over a quarter
+# of the reading, by whether water year 2014 is in the fit.
+RAW_READING_DAY_MM = 8.5
+
+DATED_LISTS = (
+    "keep-dry", "keep-dry-part", "keep-dry-doubted", "keep-dry-doubted-two-years", "keep-dry-share", "keep-dry-floor", "keep-dry-corrected",
+    "keep-dry-ranges", "keep-dry-raw", "keep-dry-corrected-window", "keep-dry-two-runs", "keep-dry-short-record", "keep-dry-as-recorded", "keep-dry-detections", "keep-dry-rain-source-fit",
+    "listed", "listed-as-recorded", "listed-zero-run", "listed-zero-run-as-recorded", "listed-keep-dry", "listed-in-keep-dry-guard",
+    "listed-rain-source", "listed-water-year",
+)
+
+
+def negative_chirps() -> dict:
+    """CHIRPS −9999 (the product's no-data code) on three blank days (§2.4b):
+    no reading, so the first two take the forecast and the third, which the
+    forecast lacks, has no rain value."""
+    days = 60
+    catch: list = [2.0] * days
+    ch: list = [3.0] * days
+    for j in (20, 21, 40):
+        catch[j] = None
+        ch[j] = -9999.0
+    nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
+    series = {
+        "rain_catchment_mm": {"startDate": "2020-01-01", "values": catch},
+        "rain_chirps_mm": {"startDate": "2020-01-01", "values": ch},
+        "rain_forecast_mm": {"startDate": "2020-01-21", "values": [7.0, 8.0]},
+    }
+    return {"settings": _settings(), "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []}, "series": series}
+
+
 PROBES = {
     "forecast-tail-warmup": forecast_tail_warmup(),
     "band-and-room": band_and_room(),
@@ -3117,6 +3397,7 @@ PROBES = {
     "flagged-zero-run-outage": flagged_zero_run_outage(),
     "low-vs-chirps-median": low_vs_chirps_median(),
     "negative-reading": negative_reading(),
+    "negative-chirps": negative_chirps(),
     "chirps-fit-ranges-nearest": chirps_fit_ranges("nearest"),
     "chirps-fit-ranges-record": chirps_fit_ranges("record"),
     "chirps-fit-ranges-record-pooled": chirps_fit_ranges("record-pooled"),
@@ -3170,6 +3451,8 @@ PROBES = {
     "keep-readings-outage": keep_readings("outage"),
     "keep-readings-fit": keep_readings("fit"),
     "keep-readings-fit-as-recorded": keep_readings("fit-as-recorded"),
+    # Keep-dry periods, the keep-dry guard and listed accumulations (§2.4b–d), and the precedence between the lists.
+    **{f"dated-{v}": dated_lists(v) for v in DATED_LISTS},
     "zero-catchment-area": zero_catchment_area(),
     "binding-site-tie": binding_site_tie(),
     "scaled-no-demand-tail-year": scaled_no_demand_tail_year(),
