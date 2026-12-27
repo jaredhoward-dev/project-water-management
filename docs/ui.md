@@ -7618,8 +7618,15 @@ each part's own return share. On a full-allocation run the allocation's
 factor is one more input column, and an object's demand is its month's
 demand × its schedule × that factor, then × its own demand factor, its floor
 holding the scaled demand (the About sheet says so in place of the plain
-sentence). A unit
-whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects under a full allocation's demand factor in a run saved before engine 1.70.0, river abstractions beside the dam, priority users below, an allocation cap, a
+sentence). So are river abstractions beside the dam (2026-12-26), without
+pools: working columns show the demand asked of the dam side and what it
+supplied (the demands with a river abstraction left out), the flow past the
+dam and what the abstractions may take of it, and per supply level what its
+abstractions want (each its demand, within its pump: a parameter when it has
+a capacity), what they take and the flow left; each abstraction's take and
+unmet demand are formula columns compared with the model's, and the About
+sheet has a River abstractions paragraph. A unit
+whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects under a full allocation's demand factor in a run saved before engine 1.70.0, a pool at a river abstraction, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
 failed: The audit workbook can't recompute *unit* yet: …" naming each, never a

@@ -5968,8 +5968,24 @@ allocation's factor scales an object's demand before its own factor and
 floor, model.md §2.12a, and the object's formula writes that), except on a
 full-allocation run an engine before 1.70.0 saved, refused as "demand objects
 under a full allocation's demand factor, in a run saved before engine 1.70.0"
-(it scaled the object after its factor and floor), and except a unit with a river abstraction beside its dam, for the
-crops or an object, refused as "river abstractions beside the dam".
+(it scaled the object after its factor and floor), River abstractions beside the dam (model.md §2.7j), for the crops or an
+object, are carried without pools: the working columns `dam_side_demand` and
+`dam_side_supplied` (the dam side's D and G: the demands that draw on the dam
+only), `river_flow_past` (spill + the flow below the dam the unit's pump left
++ returned seepage + a release + off-take water flowing on) and `river_free`
+(that above a pass-inflow release's target, never below 0), per supply level
+with an abstraction `river_level_<n>_wants` (Σ MAX(0, MIN(demand, pump))),
+`river_level_<n>_takes` (MIN(wants, the flow left)) and
+`river_level_<n>_left`, each abstraction's `river_take@<key>` (its want, ×
+takes ÷ wants when the level is short) and `river_short@<key>` (when the run
+has it), a river-sourced object's `object_supplied@<id>` = its take,
+`river_taken` (Σ the levels' takes), G = `dam_side_supplied` + Σ takes, T
+with each take's own return share, and U = MAX(0, `river_flow_past` −
+`river_taken`) + T; each pump with a capacity is a parameter
+`river_take_<n>_pump`. `river_pump_limited@<key>` is not recomputed. A unit
+with a pool at a river abstraction is refused as "a pool at a river
+abstraction" (its storage carries from day to day, is drawn after the flow
+and refilled last, which the formulas don't write yet).
 
 **Number formats (decision D11).** Each numeric cell carries a display format
 chosen from its column's unit (`lib/spreadsheet/export/formats.ts`): volumes

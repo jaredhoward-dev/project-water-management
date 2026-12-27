@@ -15355,8 +15355,17 @@ factor is an input column and the object's formula is the engine's own order:
 amount × schedule × the allocation's factor, then × its demand factor, never
 below MIN(floor, the scaled demand) while that factor is below 1; a run an
 engine before 1.70.0 saved, which scaled the object after its factor and
-floor, is refused by name, as is a unit with a river abstraction beside its
-dam (§2.7j). A farm with a feature the formulas
+floor, is refused by name. River abstractions beside the dam (§2.7j,
+2026-12-26) are in the formulas without pools: the dam side is asked for the
+dam-sourced demands only (two working columns stand where D and G do), and
+after it each abstraction takes from the flow past the dam above a
+pass-inflow release's target, by supply level, MIN(its demand, its pump),
+pro rata within a level short of flow, as `riverTakesDay` shares it; G is the
+dam side's plus the takes, T gains each take's return share, and U is the
+flow past less the takes, plus T. `river_take@` and `river_short@` are
+compared; `river_pump_limited@` is a diagnostic the formulas don't redo. A
+unit with a pool at an abstraction (storage carried from day to day, drawn
+after the flow and refilled last) is refused by name. A farm with a feature the formulas
 don't carry yet is refused by name (docs/followups.md § Verification).
 
 **The ordering rule (engine ≥ 0.26.1).** Floating-point addition is not

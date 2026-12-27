@@ -120,6 +120,9 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 	// scaled demand comes first, and its demand factor and floor act on that.
 	const allocated = objects && has('allocation_demand_factor');
 	const scheduled = plan.columns.some((c) => /^object_\d+_schedule$/.test(c.key));
+	// River abstractions beside the dam: the dam side is asked for the demands that draw on the dam only, and each
+	// abstraction takes from the flow past the dam, by supply level, within its pump.
+	const river = has('river_flow_past');
 	const s = (v: string): XlsxCell => ({ t: 's', v });
 	return [
 		[s(defuse(`Audit workbook: ${plan.name}`))],
@@ -166,7 +169,17 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 								allocated
 									? `Each demand object's demand is its month's demand${scheduled ? ' × its schedule’s factor' : ''} × the full allocation's factor (the registered use), then × its own demand factor${has('basic_needs') ? '; a demand factor below 1 never takes a domestic or municipal object below its basic-needs floor (or its demand at the full allocation without the demand factor, when that is less)' : ''}`
 									: `Each demand object's demand is its month's demand × its demand factor${scheduled ? ' × its schedule’s factor' : ''}${has('basic_needs') ? '; a factor below 1 never takes a domestic or municipal object below its basic-needs floor (or its demand without the factor, when that is less)' : ''}`
-							}. The unit's demand D is the crops' abstraction demand (F ÷ e) plus the objects'. What the unit is supplied, G, is shared by supply level, level 1 first: a level gets what is left up to what it asks, and when that is short each of its members gets the same share of its demand. The crops are a member of one level. The return flow T is r × the crops' part plus each object's own return share × its part. Each level's members are named in its column header; the return shares${has('basic_needs') ? ' and floors' : ''} are on the ${SHEETS.params} sheet.`
+							}. The unit's demand D is the crops' abstraction demand (F ÷ e) plus the objects'. ${river ? 'Of the demands that draw on the dam, what the dam side supplies' : 'What the unit is supplied, G,'} is shared by supply level, level 1 first: a level gets what is left up to what it asks, and when that is short each of its members gets the same share of its demand. The crops are a member of one level. The return flow T is r × the crops' part plus each object's own return share × its part. Each level's members are named in its column header; the return shares${has('basic_needs') ? ' and floors' : ''} are on the ${SHEETS.params} sheet.`
+						)
+					]
+				]
+			: []),
+		...(river
+			? [
+					[
+						s('River abstractions'),
+						s(
+							`A demand with a river abstraction of its own (the crops, or a demand object) is not asked of the dam side: the dam${pump ? ', the unit’s river pump' : ''}${boreholes ? ', the boreholes' : ''}${offtakeIn ? ', the off-take water' : ''} supply only the demands that draw on the dam (the working columns Demand on the dam side and Supplied by the dam side stand where D and G do on a unit without one). After the dam side, the abstractions take from the flow past the dam: its spill, the flow below it${pump ? ' the unit’s pump left' : ''}, the returned seepage${release ? ', the release' : ''}${offtakeIn ? ', off-take water flowing on' : ''}, before any return flow${/pass-inflow/.test(plan.columns.find((c) => c.key === 'river_free')?.label ?? '') ? ', above what the pass-inflow release keeps in the river' : ''}. By supply level, level 1 first: each abstraction wants its demand, at most its pump's capacity (on the ${SHEETS.params} sheet when it has one); the level takes what it wants up to the flow left, and when that is short each of its abstractions gets the same share of what it wants. What a river-sourced demand is supplied is what its abstraction took; G is the dam side's supply plus the takes; the return flow gains each take's own return share; the outflow is the flow past the dam less what they took, plus the return flow. Three working columns per supply level (what it wants, what it takes, the flow left) and the two for the flow carry this; the model stores no numbers for them.`
 						)
 					]
 				]
@@ -186,7 +199,7 @@ function aboutRows(input: AuditWorkbookInput, largest: number): (XlsxCell | unde
 		[
 			s('Editing'),
 			s(
-				`Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap${release ? ', the dam’s release rule and its outlet' : ''}${pump ? ', the supply rule and whether its river pump has a capacity' : ''}${boreholes ? ', each borehole’s mode, where it pumps to and whether it has an annual cap' : ''}${objects ? ', each demand object’s supply level and whether it has a schedule or a floor' : ''}), so a structural change is a new export.`
+				`Change a parameter or an input and every later day recomputes. A few formulas were shaped by the parameters when the file was written (the evaporation limit when b > 1, the seepage split, the diversion cap${release ? ', the dam’s release rule and its outlet' : ''}${pump ? ', the supply rule and whether its river pump has a capacity' : ''}${boreholes ? ', each borehole’s mode, where it pumps to and whether it has an annual cap' : ''}${objects ? ', each demand object’s supply level and whether it has a schedule or a floor' : ''}${river ? ', which demands have a river abstraction and whether its pump has a capacity' : ''}), so a structural change is a new export.`
 			)
 		]
 	];
