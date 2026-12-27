@@ -1173,16 +1173,31 @@ class HeadersUnderTheDeadline(unittest.TestCase):
 class RedirectsUnderTheDeadline(unittest.TestCase):
     """A redirect is one attempt: the connection urllib opens for the second
     hop gets the time the attempt has left, not a fresh `timeout`
-    (polite._cut_to_attempt). On a fake clock that the origin moves while it
-    answers the first hop, so the time left at the second is exact; the
-    timeouts are read off the connections as they are opened. Loopback only."""
+    (polite._cut_to_attempt). On a fake clock that moves by the first hop's
+    time when the client handles its redirect, so the time left at the second
+    is exact; the timeouts are read off the connections as they are opened.
+    The clock is moved on the client's own thread, once the 302 has been read:
+    moved by the origin's thread before it sent the 302, the client could look
+    at the clock before its first read and take the answer as still arriving
+    at the deadline (seen under load, 2026-12-26). Loopback only."""
 
     TIMEOUT = 20.0
 
     def origin(self, t, takes: float):
-        """A loopback origin whose /hop answers 302 to /small after `takes` seconds of the fake clock: (its
-        base URL, the paths it was asked for)."""
+        """A loopback origin whose /hop answers 302 to /small, an answer that took `takes` seconds of the fake
+        clock by the time the client has it: (its base URL, the paths it was asked for)."""
         asked = []
+        handler = urllib.request.HTTPRedirectHandler
+        follow = handler.redirect_request
+
+        def after_the_first_hop(h, req, fp, code, msg, headers, newurl):
+            fp.read()  # the 302 is all here (it has no body) before any time is counted against it
+            t.now += takes
+            return follow(h, req, fp, code, msg, headers, newurl)
+
+        patched = unittest.mock.patch.object(handler, "redirect_request", after_the_first_hop)
+        patched.start()
+        self.addCleanup(patched.stop)
 
         class Hops(_Bodies):
             def do_GET(self):
@@ -1190,7 +1205,6 @@ class RedirectsUnderTheDeadline(unittest.TestCase):
                 if self.path != "/hop":
                     super().do_GET()
                     return
-                t.now += takes  # the client is waiting for this answer, so it next looks at the clock after it
                 self.send_response(302)
                 self.send_header("Location", "/small")
                 self.send_header("Content-Length", "0")
