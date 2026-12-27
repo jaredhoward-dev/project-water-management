@@ -17,6 +17,7 @@
 			"clampMin": "fb4b7a25b6913094",
 			"correctedDays": "4b95f51586dcb624",
 			"doubtfulKeepDry": "0d0d6435431fab7e",
+			"doubtfulKeepDry.raw": "50fa334987ed009a",
 			"excludedWaterYears": "a6decdf8d4d209cf",
 			"fallbackCorrectedMm": "4b95f51586dcb624",
 			"fallbackDays": "4b95f51586dcb624",
@@ -63,12 +64,14 @@
 		},
 		"recessionPoints and fitRecession by each method, and the hold-out (recession/analysis.ts, plausibility/signatures.ts holdoutErrorsOver)": {
 			"holdout": "6c972946af17bffd",
+			"holdout.scattered": "7a67f227ae50e380",
 			"law.BN": "747b3af7596738c6",
 			"law.ETS": "c3b458f5afa59bba",
 			"law.backwards": "e5d492fcb3fd0d35",
 			"points.BN": "c011cc9695c849c1",
 			"points.ETS": "ceb37c4934db89d4",
 			"points.backwards": "0ac9e9a4f3423355",
+			"points.scattered": "db8dff04195e2277",
 			"segments": "10e519007c8549b7"
 		},
 		"memberMetrics: a run of the invented catchment as an ensemble member (uncertainty/ensemble.ts flowSumsOver)": {
@@ -99,9 +102,27 @@
 		},
 		"runForecastChecked: the forecast summary of the catchment with a forecast tail (forecast.ts farmForecastOver, forecastRainOver)": {
 			"days": "8fb9f4d34b310e3a",
+			"fractions": "f960f212c776fe75",
 			"outletEwrDaysAtRisk": "2230f48a5f753739",
 			"perFarm": "bb1bd05c4b0f4af9",
 			"rainMm": "7194369a69b29329"
+		},
+		"classifyWaterYears: 27 complete years and 11, by each method (views/yearClasses.ts yearOver)": {
+			"long.auto": "a14e7834be87175d",
+			"long.quintiles": "a14e7834be87175d",
+			"long.terciles": "75619dc30fa45b6e",
+			"short.auto": "3498e9170a005e1c",
+			"short.quintiles": "ddec44d1cde5e32e"
+		},
+		"sharedDaysChange: two versions of a rain record (compare.ts sharedDaysOver)": {
+			"changed": "06ada4d3ce435e3a",
+			"shared": "52084ec8d52dd04f",
+			"totalA": "3f380fa9b41039b6",
+			"totalB": "7e25b96efa2781f7"
+		},
+		"heavyDayShare: twelve years of rain at two thresholds (quantileMap.ts heavyDaysOver)": {
+			"from10mm": "b4a47b8ff5f45972",
+			"from25mm": "c1526edc09dbacdd"
 		},
 		"replayLimitBound: the capped invented catchment (allocations/limitBoundReplay.ts)": {
 			"a.groundwater": "b8e5189c711c1fbb",

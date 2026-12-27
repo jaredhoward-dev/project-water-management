@@ -644,21 +644,32 @@ the change moved a figure. Regenerate the pins only together with an
 and say in the commit which fields moved and why. It runs on linux/x64 only
 (CI's platform): the last bits differ on macOS arm64 (issue #553).
 
-The same file pins fifteen results of the builders a run does not call (the
+The same file pins seventeen results of the builders a run does not call (the
 rain record's zero runs and check periods, the CHIRPS fit's keep-dry guard,
 the accumulation windows, the flow gap filling, the fit scores, the
 recession analysis and its hold-out, an ensemble member's measures, an
-outlook member's season, the farm projection, the forecast summary, and the
-limit-bound replay the cap tests read), on invented twelve-year records and
-the invented catchment, each field of a result hashed apart and compared
-with `packages/engine/fixtures/output-bits.builders.pins.json`. Each case
+outlook member's season, the farm projection, the forecast summary, the
+limit-bound replay the cap tests read on two inputs, the water-year classes,
+the run comparison's shared days and the heavy-day share), on invented
+records of twelve years (28 for the classes) and the invented catchment,
+each field of a result hashed apart and compared with
+`packages/engine/fixtures/output-bits.builders.pins.json`. Each case
 first asserts on its result that the loop it is there for ran. The same rule
 holds: a failure means the change moved a figure, and
 `OUTPUT_BITS=write-builders` in place of `write` in the command above
 rewrites only this second file (`write` rewrites both). Run the whole file
 when writing: a `-t` filter in write mode drops the cases it skips from the
-pins. Not pinned: `classifyWaterYears`, the run comparison's
-`sharedDaysChange` and `heavyDayShare`.
+pins.
+
+A pin sees a changed order of additions only where the case's values make the
+rounding depend on it: whole numbers, a sum with one value in it, or a result
+rounded afterwards hide it. When you add a case, reverse its loop in a scratch
+copy and see the pin fail; if it doesn't, give the case other values. The
+file's "hold sums that show a changed order" tests do this for the builders
+that only add up the days they are given (the same days, backwards, must
+change the sum's last bits); the rest were probed once, with the result per
+builder in [engine-audit.md § Day loops and kept
+objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973).
 
 ## When two runs of one input differ
 
