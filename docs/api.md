@@ -1080,7 +1080,15 @@ alongside teams, e.g. to give an outside client `viewer` access.
   wetDayMm }`: water years 1800–2200, from ≤ to, and a wet-day threshold of
   0.1–10 mm (no other keys). No other keys, and no two periods overlapping. The check is
   the engine's own (`rainSourceError`), so a stored value never runs
-  differently from what was validated; anything else is a `400`. Settings
+  differently from what was validated; anything else is a `400`: the
+  generic `{ error: 'invalid request', details }` with no `code`, the reason
+  in `details[0].message` ("Rain-source period 2 overlaps period 1") at
+  path `rainSource`. The check reads the settings only, never the project's
+  records: a period whose series isn't uploaded, or whose reference era has
+  no data, is saved, and the run says what its days fell through to. A list
+  already stored with a period a later rule refuses is left alone by a
+  `PATCH` that doesn't send `rainSource` (the run drops that period with a
+  warning) and refused when sent back unchanged. Settings
   stored before it read back as `[]`.
   [model.md §2.4e](./model.md#24e-rain-source-periods-engine--0300-issue-40-b).
   `zeroRainRuns` (engine ≥ 0.15.0) is `{ mode, keepDry, missing }`:

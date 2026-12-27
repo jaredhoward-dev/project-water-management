@@ -2403,6 +2403,34 @@ points of the fit (a fifth, the run window, is at the end of this section), each
   series, which every fit reads there too. The other periods stay. A
   `provenance: null` counts: the field is there.
 
+**What a save refuses, and what a run does with the same value.** The save
+and the run apply one check (`rainSourcePeriodError`; the API's schema calls
+`rainSourceError`, `backend/src/projects/settings.ts`), so every period a
+run would drop is refused when it is saved: `400`, the generic `invalid
+request` body with the reason in `details` (path `rainSource`, "Rain-source
+period 1 …"; no error `code`), and nothing is stored. That covers fixed
+factors without their `provenance` (or with a `fitReference`), `'fit'`
+without its `fitReference` or with a `provenance`, a reference or fallback
+series outside the table's, a water-year range that is reversed or outside
+1800–2200, `gaugeInChirps` with CHIRPS as the fit reference or with no
+named fallback, a factor outside 0.25–4, an unknown field, a period that
+overlaps an earlier one in the list, a value that isn't a list and more
+than 100 periods. A value already stored (saved before a rule was added)
+is not re-checked when the project loads or when a save leaves `rainSource`
+out: the run drops the invalid period with "rain-source period *dates*
+*reason*; ignored" (of two that overlap, the later in the list; past 100,
+all after the first 100), keeps the others, and runs the dropped period's
+days on the primary series; sending the stored list back in a save is
+refused until the period is put right. Two things the save does **not**
+check, because only the records can say and they can be uploaded later:
+whether the project has the period's series (without it every day falls
+through, and the period's warning says so), and whether the reference era
+or the reference series has shared days on the record (without them no
+month has a factor, the period stays and its days fall through, as for a
+sample under the minimum above). Tests:
+`backend/src/projects/settings.rainSourceRefusal.test.ts` and
+`packages/engine/src/rainSourcePeriods.refusals.test.ts`.
+
 **The reference must not contain the gauge.** CHIRPS v3 ingests in-catchment
 automatic stations once they report, so once `gaugeInChirps` is set, CHIRPS
 is refused as the reference (API 400; the engine drops the period with a
