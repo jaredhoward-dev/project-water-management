@@ -259,8 +259,9 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		const objected = { any: 0, shared: 0, cutOff: 0, levels: 0, scheduled: 0, floored: 0, returned: 0, allocated: 0, allocatedScaled: 0 };
 		// Farms audited with river abstractions beside the dam (model.md §2.7j): any; one that took water; one that got less
 		// than it wanted from a level short of flow; one held to its pump; the crops' own; two supply levels of them; and
-		// a dam side that supplied its own demands beside them.
-		const rivered = { any: 0, took: 0, short: 0, pumpHeld: 0, crops: 0, levels: 0, damSide: 0 };
+		// a dam side that supplied its own demands beside them; one beside a pass-inflow release without amounts that kept the EWR
+		// required here from them (the flow they may take below the flow past the dam on a day with an EWR).
+		const rivered = { any: 0, took: 0, short: 0, pumpHeld: 0, crops: 0, levels: 0, damSide: 0, keptEwr: 0 };
 		/** Audits every supported farm of one run; returns their ids. */
 		const audit = (input: ModelInput, where: string): string[] => {
 			const out = runModel(input);
@@ -328,6 +329,8 @@ describe('farmAuditPlan + evaluateAudit', () => {
 					if (takes.some((s) => s.key === 'river_take@crops')) rivered.crops++;
 					if (levels.length > 1) rivered.levels++;
 					if (v.get('dam_side_supplied')!.some((x) => x > 0)) rivered.damSide++;
+					const free = v.get('river_free')!;
+					if (n.damReleaseRule === 'passInflow' && !n.damReleaseM3Day && !r.plan.columns.some((c) => c.key === 'release_amount') && v.get('river_flow_past')!.some((x, t) => v.get('ewr_cumulative')![t]! > 0 && free[t]! < x - 1e-6)) rivered.keptEwr++;
 				}
 				const gw = out.series.some((s) => s.nodeId === n.id && s.key === 'groundwater_used');
 				expect(r.plan.columns.some((c) => c.key === 'groundwater_used'), `${where} ${n.id}`).toBe(gw);
@@ -1317,6 +1320,58 @@ describe('farmAuditPlan: river abstractions beside the dam', () => {
 			expect(disagreement(input, out, 'low'), name).toBeNull();
 			expect(out.series.some((s) => s.nodeId === 'low' && s.key.startsWith('river_take@') && s.values.some((v) => (v ?? 0) > 0)), name).toBe(true);
 		}
+	});
+
+	it('leaves the EWR required here in the river beside a pass-inflow release without amounts', () => {
+		// The release's "keep" has two sources: its monthly amounts, or, without them, the EWR required here (Z). An
+		// invented EWR at the outlet, high in the first half of the water year, so the river past the small dam is above
+		// it on some days and below it on others.
+		const input = beside((low, inp) => {
+			Object.assign(low, { damReleaseRule: 'passInflow', damReleaseM3Day: null });
+			inp.settings = { ...inp.settings, ewrPragmaticM3PerDay: [4500, 7000, 9000, 9000, 7000, 4500, 2500, 1500, 1000, 1000, 1500, 2500] as never };
+		});
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const plan = planOf(input, out, 'low');
+		const text = (key: string) => auditFormula(plan.columns.find((c) => c.key === key)!.expr!, (col, before) => `${col}${before ? '[t-1]' : ''}`, (id) => `$${id}`);
+		expect(plan.columns.map((c) => c.key)).not.toContain('release_amount');
+		expect(text('river_free')).toBe('MAX(river_flow_past-MAX(0,ewr_cumulative),0)');
+		const values = evaluateAudit(plan).values;
+		// Each abstraction's take and unmet demand against the model's, every day.
+		for (const id of ['b-works', 'c-feedlot', 'd-kraal'])
+			for (const key of [`river_take@${id}`, `river_short@${id}`]) {
+				const [formula, model] = [values.get(key)!, of(out, 'low', key)];
+				for (let t = 0; t < out.days; t++) if (Math.abs(formula[t]! - model[t]!) > tol(model[t]!)) throw new Error(`${key} day ${t}: formula ${formula[t]} ≠ model ${model[t]}`);
+			}
+		// The keep is the run's EWR required here, and what the abstractions may take is the flow past the dam above it.
+		const Z = of(out, 'low', 'ewr_cumulative');
+		const keep = values.get('ewr_cumulative')!;
+		const past = values.get('river_flow_past')!;
+		const free = values.get('river_free')!;
+		const levels = plan.columns.filter((c) => /^river_level_\d+_wants$/.test(c.key)).map((c) => c.key.replace(/_wants$/, ''));
+		const summed = (k: 'wants' | 'takes') => Array.from({ length: out.days }, (_, t) => levels.reduce((a, l) => a + values.get(`${l}_${k}`)![t]!, 0));
+		const wants = summed('wants');
+		const takes = summed('takes');
+		const modelTaken = Array.from({ length: out.days }, (_, t) => ['b-works', 'c-feedlot', 'd-kraal'].reduce((a, id) => a + of(out, 'low', `river_take@${id}`)[t]!, 0));
+		let above = 0;
+		let below = 0;
+		for (let t = 0; t < out.days; t++) {
+			expect(keep[t]).toBe(Z[t]);
+			expect(Math.abs(free[t]! - Math.max(past[t]! - Z[t]!, 0))).toBeLessThan(tol(past[t]!));
+			expect(Math.abs(takes[t]! - modelTaken[t]!)).toBeLessThan(tol(modelTaken[t]!));
+			if (!(Z[t]! > 0)) continue;
+			// More passes the dam than the EWR, yet the abstractions get less than they want (and less than passes): the EWR is what holds them.
+			if (past[t]! > Z[t]! + 1e-6 && modelTaken[t]! > 1e-6 && modelTaken[t]! < wants[t]! - 1e-6 && wants[t]! < past[t]! - 1e-6) above++;
+			// Less passes the dam than the EWR: nothing is free and nothing is taken, though water passes and is wanted.
+			if (past[t]! > 1e-6 && past[t]! < Z[t]! - 1e-6 && wants[t]! > 1e-6) {
+				expect(free[t]).toBe(0);
+				expect(modelTaken[t]).toBe(0);
+				below++;
+			}
+		}
+		console.info(`audit: EWR kept beside river abstractions: ${above} days short above it, ${below} days below it, of ${out.days}`);
+		expect(above).toBeGreaterThan(0);
+		expect(below).toBeGreaterThan(0);
 	});
 
 	it('writes the river columns in Excel as documented', () => {
