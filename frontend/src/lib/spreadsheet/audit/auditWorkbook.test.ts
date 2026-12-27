@@ -377,6 +377,94 @@ describe('demand objects', async () => {
 	});
 });
 
+describe('demand objects at a full allocation', async () => {
+	// The same town on the fixture's farm, registered at a volume and run at a full allocation (docs/model.md §2.12a).
+	const input = structuredClone(fx.input);
+	input.model.demandObjects = [
+		...(input.model.demandObjects ?? []).filter((o) => o.nodeId !== fx.nodeId),
+		{ id: 'audit-a', nodeId: fx.nodeId, name: 'Town', category: 'municipal', sizing: 'perUnit', monthlyM3Day: null, count: 300, litresPerUnitDay: 80, lossPct: 0, monthlyFactor: null, returnPct: 0.6, priority: 'first', destination: 'internal', enabled: true, waterSource: null }
+	] as typeof input.model.demandObjects;
+	input.model.allocations = [...(input.model.allocations ?? []).filter((a) => a.nodeId !== fx.nodeId), { id: 'audit-al', nodeId: fx.nodeId, waterSource: 'surface', volumeM3PerYear: 5000 }] as typeof input.model.allocations;
+	input.settings = { ...input.settings, allocationMode: 'fullAllocation' };
+	const out = runModel(input);
+	const planned = farmAuditPlan(auditRunOf(input, out, fx.nodeId), fx.nodeId);
+	if (!('plan' in planned)) throw new Error(`unsupported: ${planned.unsupported.join(', ')}`);
+	const plan = planned.plan;
+	const bytes = await buildAuditWorkbook({ plan, run: { label: 'At full allocation', engineVersion: '9.9.9' } });
+	const [about, audit] = await Promise.all([2, 4].map((i) => text(bytes, `xl/worksheets/sheet${i}.xml`)));
+	const { letter } = auditLayout(plan);
+	const L = (key: string) => letter.get(key)!;
+	const paramCell = (id: string) => `${SHEETS.params}!$B$${plan.params.findIndex((p) => p.id === id) + 2}`;
+
+	it('takes the allocation’s factor as an input and writes the object’s demand from the scaled demand, floor included', () => {
+		const k = out.series.find((s) => s.nodeId === fx.nodeId && s.key === 'allocation_demand_factor')!.values;
+		expect(Array.from(k).some((v) => v !== 1)).toBe(true);
+		expect(formulaOf(audit, `${L('allocation_demand_factor')}5`)).toBeNull();
+		expect(valueOf(audit, `${L('allocation_demand_factor')}5`)).toBe(k[3]);
+		const scaled = `${L('object_1_amount')}5*${L('allocation_demand_factor')}5`;
+		expect(formulaOf(audit, `${L('object_demand@audit-a')}5`)).toBe(`IF(${L('object_1_factor')}5<1,MAX(${scaled}*${L('object_1_factor')}5,MIN(${paramCell('object_1_floor')},${scaled})),${scaled}*${L('object_1_factor')}5)`);
+		expect(Math.max(...evaluateAudit(plan).largestDifference)).toBeLessThan(1e-6);
+	});
+
+	it('says so on the About sheet', () => {
+		expect(unescape(about)).toContain("× the full allocation's factor (the registered use), then × its own demand factor");
+		expect(about).toContain('and the full allocation’s factor on their demand, as the run fitted it');
+		expect(unescape(about)).not.toContain("is its month's demand × its demand factor");
+	});
+});
+
+describe('river abstractions beside the dam', async () => {
+	// The fixture's farm with a works on its own river pump (model.md §2.7j) and a town on the dam.
+	const input = structuredClone(fx.input);
+	const object = (over: object) => ({ nodeId: fx.nodeId, category: 'industrial', sizing: 'monthly', monthlyM3Day: Array(12).fill(40), count: null, litresPerUnitDay: null, lossPct: 0, monthlyFactor: null, returnPct: 0, priority: 'shared', destination: 'internal', enabled: true, waterSource: null, ...over });
+	input.model.demandObjects = [
+		...(input.model.demandObjects ?? []).filter((o) => o.nodeId !== fx.nodeId),
+		object({ id: 'audit-a', name: 'Town', category: 'municipal', returnPct: 0.6, priority: 'first' }),
+		object({ id: 'audit-b', name: '=Works', returnPct: 0.1, waterSource: 'river', riverPumpM3Day: 25 })
+	] as typeof input.model.demandObjects;
+	const out = runModel(input);
+	const planned = farmAuditPlan(auditRunOf(input, out, fx.nodeId), fx.nodeId);
+	if (!('plan' in planned)) throw new Error(`unsupported: ${planned.unsupported.join(', ')}`);
+	const plan = planned.plan;
+	const bytes = await buildAuditWorkbook({ plan, run: { label: 'Baseline', engineVersion: '9.9.9' } });
+	const [about, params, audit, model] = await Promise.all([2, 3, 4, 5].map((i) => text(bytes, `xl/worksheets/sheet${i}.xml`)));
+	const { letter, differenceLetter } = auditLayout(plan);
+	const L = (key: string) => letter.get(key)!;
+	const paramCell = (id: string) => `${SHEETS.params}!$B$${plan.params.findIndex((p) => p.id === id) + 2}`;
+	const stored = (key: string) => out.series.find((s) => s.nodeId === fx.nodeId && s.key === key)!.values;
+
+	it('writes the take as a formula within its pump, compared with the model’s, and G, T and U from it', () => {
+		expect(stored('river_take@audit-b').some((v) => (v ?? 0) > 0)).toBe(true);
+		const wants = `MAX(0,MIN(${L('object_demand@audit-b')}5,${paramCell('river_take_1_pump')}))`;
+		const level = plan.columns.find((c) => /^river_level_\d+_wants$/.test(c.key))!.key.replace(/_wants$/, '');
+		expect(formulaOf(audit, `${L(`${level}_wants`)}5`)).toBe(wants);
+		expect(formulaOf(audit, `${L(`${level}_takes`)}5`)).toBe(`MIN(${L(`${level}_wants`)}5,${L('river_free')}5)`);
+		expect(formulaOf(audit, `${L('river_take@audit-b')}5`)).toBe(`IF(${L(`${level}_takes`)}5<${L(`${level}_wants`)}5,${wants}*(${L(`${level}_takes`)}5/${L(`${level}_wants`)}5),${wants})`);
+		expect(formulaOf(audit, `${L('object_supplied@audit-b')}5`)).toBe(`${L('river_take@audit-b')}5`);
+		expect(formulaOf(audit, `${L('supplied')}5`)).toBe(`${L('dam_side_supplied')}5+${L('river_take@audit-b')}5`);
+		expect(formulaOf(audit, `${L('outflow')}5`)).toBe(`MAX(0,${L('river_flow_past')}5-${L('river_taken')}5)+${L('return_flow')}5`);
+		const { values, largestDifference } = evaluateAudit(plan);
+		expect(Math.max(...largestDifference)).toBeLessThan(1e-6);
+		expect(valueOf(audit, `${L('river_take@audit-b')}5`)).toBe(values.get('river_take@audit-b')![3]);
+		expect(valueOf(model, `${L('river_take@audit-b')}5`)).toBe(stored('river_take@audit-b')[3]);
+		// The working columns are blank on the Model sheet and left out of the difference; the take is in it.
+		expect(cellXml(model, `${L('dam_side_supplied')}5`)).toBeNull();
+		expect(formulaOf(audit, `${differenceLetter}5`)).toContain(`${SHEETS.model}!${L('river_take@audit-b')}5`);
+		expect(formulaOf(audit, `${differenceLetter}5`)).not.toContain(`${SHEETS.model}!${L('river_free')}5`);
+	});
+
+	it('names the pump on the Parameters sheet, defused, and explains the abstractions on the About sheet', async () => {
+		const labels = [...params.matchAll(/<c r="A\d+"[^>]*><v>(.*?)<\/v><\/c>/g)].map((m) => unescape(m[1]!));
+		expect(labels.some((l) => l.includes('River abstraction "=Works": pump capacity'))).toBe(true);
+		expect(labels.some((l) => l.startsWith('='))).toBe(false);
+		const plain = unescape(about);
+		expect(plain).toContain('A demand with a river abstraction of its own (the crops, or a demand object) is not asked of the dam side');
+		expect(plain).toContain('Of the demands that draw on the dam, what the dam side supplies is shared by supply level');
+		expect(plain).toContain('which demands have a river abstraction and whether its pump has a capacity');
+		expect(unescape((await text(await buildAuditWorkbook({ plan: fx.plan, run: { label: 'Baseline', engineVersion: '9.9.9' } }), 'xl/worksheets/sheet2.xml')))).not.toContain('River abstractions');
+	});
+});
+
 describe('names', () => {
 	it('defuse a unit or run named like a formula', async () => {
 		const plan = { ...fx.plan, name: '=HYPERLINK("x")' };
