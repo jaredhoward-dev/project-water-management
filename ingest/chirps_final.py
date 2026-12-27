@@ -83,6 +83,9 @@ DOWNLOAD_INTERVAL_S = 60.0
 #: covers both: 360 - 120 = 240 >= 28 + 210. Unchanged by the gate.
 DOWNLOAD_RESERVE_S = 360.0
 AFTER_DOWNLOAD_S = 210.0
+#: The AWS calls that must follow a request started at the client's floor (polite.finish_s): the listing is the one
+#: request without the reserve above, and after it comes the state write (run_monthly reads the manifest before it asks).
+CALLS_AFTER_REQUEST = 1
 
 #: cellsChanged when the copy didn't hold the previous file's values (ingest_file): every cell of the region.
 REGION_CELLS = grid.ROWS * grid.COLS
@@ -185,8 +188,8 @@ def needs_copy(entry: ListingEntry, held: dict | None) -> str | None:
 class Budget(polite.Budget):
     """polite.Budget (the Lambda's time left, and the rule its reserve must keep), holding back a whole download by default."""
 
-    def __init__(self, context=None, reserve_s: float = DOWNLOAD_RESERVE_S):
-        super().__init__(context, reserve_s)
+    def __init__(self, context=None, reserve_s: float = DOWNLOAD_RESERVE_S, calls: int = CALLS_AFTER_REQUEST):
+        super().__init__(context, reserve_s, calls)
 
 
 class Pacer:
@@ -351,6 +354,9 @@ def run_monthly(mirror: zarrstore.Mirror, product: str, run: Run) -> dict:
     with lease.hold(mirror, product, run.clock):
         st = read_state(mirror, product)
         saved = st["listing"] or {}
+        # Read before the listing is asked for, though a 304 won't need it: after a listing that took its
+        # whole timeout only the state write is left to make, and it can start (CALLS_AFTER_REQUEST).
+        m = manifest.read(mirror, product) or manifest.new(product)
         try:
             res = run.client.get(listing_url(product), etag=saved.get("etag"), last_modified=saved.get("lastModified"))
         except polite.NotAsked as e:
@@ -365,7 +371,6 @@ def run_monthly(mirror: zarrstore.Mirror, product: str, run: Run) -> dict:
             log.info("%s: the byMonth listing is unchanged (304)", product)
             return {"listing": "not-modified", "files": [], "pending": 0}
         entries = parse_listing((res.body or b"").decode("utf-8", "replace"), product)
-        m = manifest.read(mirror, product) or manifest.new(product)
         todo = [(e, why) for e in entries if (why := needs_copy(e, manifest.file_entry(m, e.url)))]
         log.info("%s: the listing names %d months, %d new or changed", product, len(entries), len(todo))
 

@@ -5,7 +5,7 @@ invocation can outlast it and still end cleanly.
   caused it (a 429 with a long Retry-After and a short body here; a
   connection that can't be opened in test_polite.py);
 - a client refuses a budget whose reserve is under one timeout plus
-  polite.MIN_FINISH_S;
+  its polite.finish_s (what that must hold is test_fetch_floor.py's);
 - every product's configured numbers keep that, against the Lambda's own
   timeout (infra/ingest.tf), and no job hands a client a bare `may_retry`;
 - IMERG Late and Final, end to end on a fake clock: a 429 with a long
@@ -129,8 +129,8 @@ class EveryProductsNumbers(unittest.TestCase):
                 margins[product] = reserve - TIMEOUT - awsclient.GATE_S - after
                 self.assertGreaterEqual(reserve - TIMEOUT, awsclient.GATE_S + after, f"{module.__name__}.{name}: {reserve:.0f} - {TIMEOUT:.0f} s leaves under the gate's {awsclient.GATE_S:.0f} s plus the {after:.0f} s of work after the last download")
         # The numbers the modules' comments and the README give.
-        self.assertEqual({p: getattr(m, n) for p, (m, n) in REQUEST_RESERVES.items()}, {"rnl, sat (CHIRPS)": 360.0, "imerg_late": 180.0, "imerg_final": 240.0, "power_et0": 210.0, "era5l": 270.0, "agera5_et0": 270.0, "c3s": 420.0, "ecmwf": 240.0})
-        self.assertEqual(margins, {"rnl, sat (CHIRPS)": 2.0, "imerg_late": 2.0, "imerg_final": 2.0, "power_et0": 2.0, "era5l": 2.0, "agera5_et0": 2.0, "c3s": 32.0, "ecmwf": 32.0})
+        self.assertEqual({p: getattr(m, n) for p, (m, n) in REQUEST_RESERVES.items()}, {"rnl, sat (CHIRPS)": 360.0, "imerg_late": 180.0, "imerg_final": 240.0, "power_et0": 210.0, "era5l": 270.0, "agera5_et0": 270.0, "c3s": 420.0, "ecmwf": 326.0})
+        self.assertEqual(margins, {"rnl, sat (CHIRPS)": 2.0, "imerg_late": 2.0, "imerg_final": 2.0, "power_et0": 2.0, "era5l": 2.0, "agera5_et0": 2.0, "c3s": 32.0, "ecmwf": 118.0})
 
     def test_every_reserve_constant_is_listed(self):
         listed = {(m.__name__, n) for m, n in REQUEST_RESERVES.values()} | NOT_A_REQUEST_RESERVE
@@ -351,6 +351,8 @@ class EcmwfNearTheDeadline(unittest.TestCase):
     time left, and a step's requests were gated once, at its start."""
 
     ISSUE_DAY = dt.date(2026, 10, 27)
+    #: What a request needs left to start: its timeout and the step's save.
+    FLOOR = polite.least_reserve(TIMEOUT, ecmwf_forecast.CALLS_AFTER_REQUEST)
 
     def setUp(self):
         import zarrstore
@@ -366,24 +368,26 @@ class EcmwfNearTheDeadline(unittest.TestCase):
     def ended_cleanly(self, ctx: Deadline, started_with: list[float]):
         import lease
 
-        self.assertGreaterEqual(ctx.left(), polite.MIN_FINISH_S)  # before the deadline, with the time to end
-        self.assertGreaterEqual(min(started_with), polite.least_reserve(TIMEOUT))  # no request started without room to hang
+        self.assertGreaterEqual(ctx.left(), polite.finish_s(ecmwf_forecast.CALLS_AFTER_REQUEST))  # before the deadline, with the time to end
+        self.assertGreaterEqual(min(started_with), self.FLOOR)  # no request started without room to hang
         with lease.hold(self.mirror, ecmwf_forecast.PRODUCT):  # the lease was released
             pass
 
-    def test_both_copies_hanging_from_exactly_the_step_reserve(self):
-        t = FakeTime()
-        ctx = Deadline(t, ecmwf_forecast.STEP_RESERVE_S)
-        started: list[float] = []
+    def test_both_copies_hanging_from_the_step_reserve_and_from_just_under_a_second_request(self):
+        for total, asked in ((ecmwf_forecast.STEP_RESERVE_S, 2), (self.FLOOR + TIMEOUT, 2), (self.FLOOR + TIMEOUT - 1, 1)):  # the last: the other copy's request could not fit
+            with self.subTest(total=total):
+                t = FakeTime()
+                ctx = Deadline(t, total)
+                started: list[float] = []
 
-        def hangs(req, timeout=None):
-            started.append(ctx.left())
-            t.now += timeout
-            raise urllib.error.URLError(TimeoutError("timed out"))
+                def hangs(req, timeout=None):
+                    started.append(ctx.left())
+                    t.now += timeout
+                    raise urllib.error.URLError(TimeoutError("timed out"))
 
-        self.go(t, ctx, hangs)
-        self.assertEqual(len(started), 1)  # the other copy was not asked: its request could not fit
-        self.ended_cleanly(ctx, started)
+                self.go(t, ctx, hangs)
+                self.assertEqual(len(started), asked)
+                self.ended_cleanly(ctx, started)
 
     def test_a_request_that_hangs_mid_step(self):
         import ecmwf_fixturehttp
@@ -446,7 +450,7 @@ class CdsNearTheDeadline(unittest.TestCase):
 
         t = FakeTime()
         ctx = Deadline(t, total)
-        budget = polite.Budget(ctx, reserve)
+        budget = polite.Budget(ctx, reserve, cdsjob.CALLS_AFTER_REQUEST)
         started: list[float] = []
 
         def hangs(req, timeout=None):
@@ -469,15 +473,16 @@ class CdsNearTheDeadline(unittest.TestCase):
             "submit": lambda live: live.submit("d", {}),
             "download": lambda live: live.download("r1", os.devnull),
         }
+        floor = polite.least_reserve(cdsjob.CDS_TIMEOUT_S, cdsjob.CALLS_AFTER_REQUEST)
         for name, call in calls.items():
             with self.subTest(call=name):
-                live, t, ctx, _ = self.live(cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S - 1)
+                live, t, ctx, _ = self.live(floor - 1)
                 with self.assertRaises(polite.RetryLater):
                     call(live)
                 self.assertEqual(live.client.calls, [])
                 # Control: with a few seconds more (find paces its three calls a second apart), the call is made;
                 # a submit needs its own floor (test_ending.py: the save of its request id).
-                live, t, ctx, _ = self.live(cdsjob.SUBMIT_FLOOR_S if name == "submit" else cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 5)
+                live, t, ctx, _ = self.live(cdsjob.SUBMIT_FLOOR_S if name == "submit" else floor + 5)
                 live.http = unittest.mock.Mock(get=lambda url, dest=None: type("R", (), {"size": None})())
                 live.request_month = lambda request: (2024, 3)  # find's job is ours: it ends at the first one
                 if name == "download":
@@ -679,7 +684,7 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         # The handlers build that budget from their context before the token is got.
         for module in (imerg, imerg_final):
             src = inspect.getsource(module.handle)
-            self.assertLess(src.index("budget = chirps_final.Budget(context, REQUEST_RESERVE_S)"), src.index("_live_token("))
+            self.assertLess(src.index("budget = chirps_final.Budget(context, REQUEST_RESERVE_S, CALLS_AFTER_REQUEST)"), src.index("_live_token("))
 
     def test_every_call_to_the_cds_client_goes_through_the_gated_call(self):
         import ast

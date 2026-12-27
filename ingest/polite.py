@@ -48,16 +48,24 @@
      `timeout`**. A host that answered a 429 or cut a body short can hang on
      the next attempt as well, so the wait alone is not what a retry costs.
   2. *No request starts*, a first attempt included, with under one `timeout`
-     plus `MIN_FINISH_S` left (`Budget.fits`): `get` raises `NotAsked` (a
+     plus the job's `finish_s` left (`Budget.fits`): `get` raises `NotAsked` (a
      `RetryLater`) without asking. The pause pacing is about to make counts
      as time spent, so nothing lies between that look and the request. This
      is the floor under whatever a job asks between its
      own gates (each request of an ECMWF step, the other copy's, the CDS
      result download; cdsjob.LiveCds._call keeps the same floor for the CDS
-     API's 60 s calls).
+     API's 60 s calls). `finish_s(calls)` is derived, not chosen: no AWS
+     call starts with under awsclient.GATE_S (one call's worst case) left, so
+     `calls` of them in a row can all start, each taking its worst case, only
+     from `calls x GATE_S` (and FINISH_SLACK_S for what runs between them).
+     `calls` is the job's own CALLS_AFTER_REQUEST: the most AWS calls, one
+     after another, between the end of a request that started at the floor
+     and the last write that must not be lost (a 403's marker, a saved step,
+     the CDS state). MIN_FINISH_S is that for one call. test_fetch_floor.py
+     runs every job there with every call at its worst.
   3. *The job's own gate comes first* (`Budget.allows(0)`: at least
      `reserve_s` left, a clean stop), so a job's reserve must hold one
-     `timeout` plus `MIN_FINISH_S`. A client given its `budget` refuses to be built with a
+     `timeout` plus its `finish_s`. A client given its `budget` refuses to be built with a
      smaller reserve (`ValueError`), and test_time_bounds.py checks every
      product's numbers against infra/ingest.tf's Lambda timeout.
   A job that runs in the Lambda gives its client its `budget`; without one
@@ -66,7 +74,7 @@
   urllib's, per socket operation, so a body that trickles in (a few bytes
   every 100 s) could run one attempt for hours. Each attempt may read its
   body until the invocation is down to what the job's reserve holds besides
-  one request (`reserve_s - timeout`, at least MIN_FINISH_S: the job's work
+  one request (`reserve_s - timeout`, at least its `finish_s`: the job's work
   after a download), and for at least one `timeout` from its start (what
   the floor above already paid for): `_attempt_deadline`. So a body started
   early has all the time the invocation can spare (a slow but healthy
@@ -150,7 +158,7 @@ class RetryLater(Exception):
 
 class NotAsked(RetryLater):
     """The time bound's floor refused a request before it was made (`get`):
-    under one `timeout` plus MIN_FINISH_S of the invocation was left. Nothing
+    under one `timeout` plus the job's `finish_s` of the invocation was left. Nothing
     was sent, so a job that can end cleanly without the answer tells this
     from an upstream that kept refusing (chirps_final.run_monthly does)."""
 
@@ -214,16 +222,41 @@ def expected_length(headers) -> int | None:
     return int(value) if value.isdigit() else None
 
 
-#: The least a job keeps, beyond one request `timeout`, of an invocation's time
-#: before it starts an attempt: what ending cleanly takes once the attempt
-#: has returned or given up (a state or manifest write, releasing the lease,
-#: the metric). A job whose ending takes longer holds back more.
-MIN_FINISH_S = 30.0
+#: What may run between a request's end and the AWS calls after it that is not
+#: one of those calls: parsing the answer, a clock's rounding. Not a call's time.
+FINISH_SLACK_S = 2.0
 
 
-def least_reserve(timeout: float) -> float:
-    """The smallest `Budget.reserve_s` a client with this request `timeout` accepts."""
-    return timeout + MIN_FINISH_S
+def finish_s(calls: int = 1) -> float:
+    """What a job keeps, beyond one request `timeout`, of an invocation's time
+    before it starts an attempt: `calls` AWS calls in a row, each able to
+    start under the gate (awsclient.GATE_S left) though every one before it
+    took its worst case, which is the gate's own number. The lease's release
+    and the metric come after them and are best effort (awsclient.py), so
+    they are not counted. A job whose work after a download takes longer
+    holds that back in its reserve (AFTER_DOWNLOAD_S).
+
+    awsclient is imported here because it imports this module (RetryLater)."""
+    import awsclient
+
+    if calls < 1:
+        raise ValueError(f"a job's ending makes one AWS call at least, not {calls}")
+    return calls * awsclient.GATE_S + FINISH_SLACK_S
+
+
+def __getattr__(name: str):
+    """MIN_FINISH_S: `finish_s` for one call (30 s), the least any job keeps.
+    Read when asked for, so it follows awsclient's numbers."""
+    if name == "MIN_FINISH_S":
+        return finish_s(1)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def least_reserve(timeout: float, calls: int = 1) -> float:
+    """The least time left a request with this `timeout` starts with, when
+    `calls` AWS calls must follow it (`finish_s`): the floor under every
+    request, and the smallest `Budget.reserve_s` such a client accepts."""
+    return timeout + finish_s(calls)
 
 
 class Budget:
@@ -234,11 +267,15 @@ class Budget:
     (`allows(0)`), and waits before a retry only while the wait still leaves
     it (`allows(wait)`). It must cover one request `timeout` (an attempt that
     hangs) plus the job's own ending: PoliteClient checks that
-    (least_reserve)."""
+    (least_reserve). `calls`: the AWS calls, one after another, that must
+    still be made after a request that started at the floor (`finish_s`);
+    each Lambda job gives its CALLS_AFTER_REQUEST."""
 
-    def __init__(self, context=None, reserve_s: float = 0.0):
+    def __init__(self, context=None, reserve_s: float = 0.0, calls: int = 1):
         self.context = context
         self.reserve_s = reserve_s
+        self.calls = calls
+        self.finish_s = finish_s(calls)
 
     def remaining_s(self) -> float | None:
         if self.context is None:
@@ -251,11 +288,11 @@ class Budget:
 
     def fits(self, attempt_s: float) -> bool:
         """Whether one request that can hang for `attempt_s` may start now:
-        the time left holds it and MIN_FINISH_S. Lower than any reserve
+        the time left holds it and `finish_s`. Never over a reserve
         (least_reserve), so a job's own gate stops it first; this is the
         floor under every request a job makes between its gates."""
         left = self.remaining_s()
-        return left is None or left >= attempt_s + MIN_FINISH_S
+        return left is None or left >= attempt_s + self.finish_s
 
 
 class AttemptDeadline(Exception):
@@ -526,9 +563,9 @@ class PoliteClient:
             # an attempt that hangs and for the job's ending.
             if may_retry is not None:
                 raise ValueError("give the client a budget or a may_retry, not both")
-            if budget.reserve_s < least_reserve(timeout):
+            if budget.reserve_s < least_reserve(timeout, budget.calls):
                 raise ValueError(
-                    f"a reserve of {budget.reserve_s:.0f} s is under one request timeout ({timeout:.0f} s) plus {MIN_FINISH_S:.0f} s to end cleanly: "
+                    f"a reserve of {budget.reserve_s:.0f} s is under one request timeout ({timeout:.0f} s) plus {budget.finish_s:.0f} s to end cleanly: "
                     "an attempt that hangs would outlive the invocation"
                 )
             may_retry = budget.allows
@@ -567,7 +604,7 @@ class PoliteClient:
         left = self.budget.remaining_s() if self.budget is not None else None
         if left is None:
             return None
-        after = self.budget.reserve_s - self.timeout  # >= MIN_FINISH_S (__init__)
+        after = self.budget.reserve_s - self.timeout  # >= budget.finish_s (__init__)
         return self.clock() + max(self.timeout, left - after)
 
     def _stream(self, res, part: str, deadline: float | None) -> int:
@@ -611,7 +648,7 @@ class PoliteClient:
         # it is counted here: nothing but that pause lies between this look at
         # the time left and the request.
         if self.budget is not None and not self.budget.fits(self.timeout + self._pace_wait()):
-            raise NotAsked(f"{url} was not asked: under {self.timeout + MIN_FINISH_S:.0f} s of this invocation is left, and a request can hang for {self.timeout:.0f} s")
+            raise NotAsked(f"{url} was not asked: under {self.timeout + self.budget.finish_s:.0f} s of this invocation is left, and a request can hang for {self.timeout:.0f} s")
         part = None if dest is None else f"{dest}.part"
         attempt = 0
         try:

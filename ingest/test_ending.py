@@ -122,17 +122,18 @@ class EveryJobEndsThroughTheHelpers(unittest.TestCase):
 class ASubmitsAnswerIsSaved(unittest.TestCase):
     """The CDS submit is the one call whose answer (the request id) must be
     saved for a run to be resumable: lost, the next run submits the same
-    request again. So it starts only with its timeout, the gate and the
-    state write left (cdsjob.SUBMIT_FLOOR_S). era5l through its handler into
+    request again. So it starts only with its timeout, the gate for each
+    state write after it and a margin left (cdsjob.SUBMIT_FLOOR_S). era5l through its handler into
     FakeS3, inside the invocation's gate, on fakecds.TimedInvocation's clock."""
 
     #: Each API call takes this long: a few seconds past its 60 s timeout, which is per socket read.
     TAKES = cdsjob.CDS_TIMEOUT_S + 4.0
 
     def test_the_floor_is_the_timeout_the_gate_and_the_state_write(self):
-        self.assertEqual(cdsjob.SUBMIT_FLOOR_S, cdsjob.CDS_TIMEOUT_S + awsclient.GATE_S + cdsjob.STATE_WRITE_S)
+        self.assertEqual(cdsjob.SUBMIT_FLOOR_S, cdsjob.CDS_TIMEOUT_S + polite.finish_s(cdsjob.CALLS_AFTER_REQUEST) + cdsjob.STATE_WRITE_S)
+        self.assertGreaterEqual(cdsjob.SUBMIT_FLOOR_S - self.TAKES, cdsjob.CALLS_AFTER_REQUEST * awsclient.GATE_S)
         self.assertGreater(cdsjob.STATE_WRITE_S, self.TAKES - cdsjob.CDS_TIMEOUT_S)
-        self.assertGreater(cdsjob.SUBMIT_FLOOR_S, cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S)  # more than any other API call's floor
+        self.assertGreater(cdsjob.SUBMIT_FLOOR_S, polite.least_reserve(cdsjob.CDS_TIMEOUT_S, cdsjob.CALLS_AFTER_REQUEST))  # more than any other API call's floor
 
     def test_every_submit_goes_through_it(self):
         # Read from the sources: the only submit to the CDS client is LiveCds.submit's, after the floor;
@@ -142,7 +143,7 @@ class ASubmitsAnswerIsSaved(unittest.TestCase):
         self.assertEqual({k: v for k, v in sites.items() if v}, {"cdsjob": ["r.cds.submit", "self.client.submit"], "c3s_seasonal": ["r.cds.submit"]})
         src = inspect.getsource(cdsjob.LiveCds.submit)
         self.assertEqual(src.count("self.client.submit("), 1)
-        self.assertLess(src.index("left < SUBMIT_FLOOR_S"), src.index("raise OutOfTime"))
+        self.assertLess(src.index("submit_fits(self.budget)"), src.index("raise OutOfTime"))
         self.assertLess(src.index("raise OutOfTime"), src.index("self._call("))
         self.assertNotIn("self.client.submit(", inspect.getsource(cdsjob).replace(src, ""))
 
@@ -158,8 +159,8 @@ class ASubmitsAnswerIsSaved(unittest.TestCase):
 
     def test_a_submit_whose_id_could_not_be_saved_is_not_made_and_the_next_run_submits_once(self):
         s3, fake = FakeS3(), fakecds.FakeCds(today=CDS_TODAY, ready_after=0)
-        # 91 s left: enough for an API call's plain floor (90 s), but the answer would come with 27 s left, under the gate.
-        inv, out = self.run_job(s3, fake, cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 1)
+        # A second under the submit's floor, and still over any other API call's.
+        inv, out = self.run_job(s3, fake, cdsjob.SUBMIT_FLOOR_S - 1)
         self.assertEqual((inv.api, fake.submits), (["get_jobs"], []))
         self.assertEqual((out["stopped"], out["submitted"], out["inFlight"]), ("deadline", [], 0))
         (entry,) = self.months(s3).values()

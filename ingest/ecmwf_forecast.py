@@ -151,20 +151,29 @@ CHUNKS = (1, 1, 55, 62)
 MAX_DAILY_MM = 2000.0
 # Float slack on top of the packing's quanta when a day falls (mm).
 ROUND_OFF_SLACK_MM = 1e-4
-# A run starts a step only with this much of the Lambda's time left: 51
-# requests at one a second, plus decoding, about 120 s, and one request's
-# timeout, 120 s more, so a step that starts normally ends. That is a
-# planning number, not the safety: the client itself starts no request, a
-# mid-step one and the other copy's included, with under one timeout plus
-# polite.MIN_FINISH_S left (polite.py, "The time bound"), and the step then
-# ends as RetryLater with the steps already saved. An issue is finished (the
+# The AWS calls that must follow a request started at the client's floor
+# (polite.finish_s): a step's save after its last field (_save_step's two
+# objects, then files.json), or a 403's marker, which is one. The client
+# starts no request, a mid-step one and the other copy's included, with under
+# one timeout plus those calls' time left (120 + 86 = 206 s; polite.py, "The
+# time bound"), and the step then ends as RetryLater with the steps already
+# saved.
+CALLS_AFTER_REQUEST = 3
+# What a step takes up to its last request: 51 requests at one a second and
+# their decoding, a planning number, not a measurement of the Lambda.
+STEP_WORK_S = 120.0
+# A run starts a step only with this much of the Lambda's time left: the
+# step's work and then its last request's floor, so a step that starts
+# normally ends (326 s; the 240 s of before left a step 90 s to reach a last
+# request that needed 150). The schedule's next run, 20 minutes on, continues
+# (infra/ecmwf.tf). An issue is finished (the
 # statistics and ~1,500 chunk writes) only with FINISH_RESERVE_S left.
 #
 # What must still start once a step's last request has ended is its decoding
-# and the save of the step (AFTER_DOWNLOAD_S, about a minute of the 120 s
-# above), and every AWS call of it must start with awsclient.GATE_S (28 s)
-# left: 240 - 120 (one timeout) = 120 >= 28 + 60. Unchanged by the gate.
-STEP_RESERVE_S = 240.0
+# and the save of the step (AFTER_DOWNLOAD_S, about a minute allowed), and
+# every AWS call of it must start with awsclient.GATE_S (28 s) left:
+# 326 - 120 (one timeout) = 206 >= 28 + 60.
+STEP_RESERVE_S = STEP_WORK_S + polite.least_reserve(120.0, CALLS_AFTER_REQUEST)
 AFTER_DOWNLOAD_S = 60.0
 FINISH_RESERVE_S = 300.0
 # The members a live issue must have in every step; fixtures have fewer.
@@ -798,7 +807,8 @@ def run(
                 out.held, out.archived = kept, archived
                 out.copied, out.stopped = issue.isoformat(), "copied"
                 break
-            _sweep(mirror, out, today)
+            # Housekeeping, any run's: with no time left for it the next one sweeps, and this run's steps are saved.
+            cloudwatch.best_effort(PRODUCT, "old work not swept", lambda: _sweep(mirror, out, today))
         except polite.StopRun:
             out.stopped = "refused"
             out.refused_at = now()
@@ -851,10 +861,10 @@ def handle(event, context=None, *, mirror, live: bool, opener=None, metrics, tod
     # The client's budget (polite.py, "The time bound"): a retry is waited out
     # only while the wait and one more request still leave a step's reserve,
     # and no request starts, to the next copy included (Source turns to it at
-    # once, unasked), with under one timeout plus MIN_FINISH_S left. A copy
+    # once, unasked), with under one timeout plus the step's save left. A copy
     # that hangs ends the run as RetryLater, never as a Lambda timeout
     # holding the lease.
-    client = polite.PoliteClient(contact=contact, min_interval=1.0 if live else 0.0, budget=polite.Budget(context, STEP_RESERVE_S), **kw)
+    client = polite.PoliteClient(contact=contact, min_interval=1.0 if live else 0.0, budget=polite.Budget(context, STEP_RESERVE_S, CALLS_AFTER_REQUEST), **kw)
     out = Outcome()
 
     def publish(held) -> int | None:

@@ -207,7 +207,7 @@ class Base(unittest.TestCase):
 class OutOfTime(Base):
     """As test_era5land.OutOfTime, for this job's own run loop: too little time for the next CDS call ends the run cleanly."""
 
-    FLOOR = cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S
+    FLOOR = polite.least_reserve(cdsjob.CDS_TIMEOUT_S, cdsjob.CALLS_AFTER_REQUEST)
 
     def run_timed(self, fake, total, **kw):
         inv = fakecds.TimedInvocation(fake, total, c3.COLLECT_RESERVE_S, **kw)
