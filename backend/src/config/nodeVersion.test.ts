@@ -91,33 +91,139 @@ describe('the Lambda entry points that log no Node version', () => {
 
 	// Every module specifier a source names, found by the specifier alone so that nothing about the
 	// clause before it can hide one: `from '…'` (an import or a re-export, on one line or many), a
-	// bare `import '…'` and `import('…')`. Text that only looks like one (in a comment or a string) is
-	// taken too: that errs towards following too much. An `import(` whose argument is neither a plain
-	// string nor a const holding one (`const sdk = '…'; await import(sdk)`, which keeps a bundler from
-	// following it) is `unreadable`, which fails the walk. `import (` with a space is read only before
-	// a string: the formatter writes no call that way, and prose does ("at import (ingest/soils.py)").
-	// `import(\` is inside a regular expression (no argument starts with a backslash).
+	// bare `import '…'` and `import('…')` (with or without white space or a comment before its
+	// bracket). They are looked for in the source's code only: `codeOf` first blanks every comment,
+	// regular expression and template text and fills every string, so a sentence, a pattern or a
+	// message that reads like an import is never one, and nothing has to be guessed from how a call is
+	// spaced. An `import(` whose argument is neither a plain string nor a const holding one
+	// (`const sdk = '…'; await import(sdk)`, which keeps a bundler from following it) is `unreadable`,
+	// which fails the walk. (TypeScript's own scanner would be the exact tool, but the backend's
+	// `typescript` is 7, which ships the native compiler and no `createSourceFile` or `preProcessFile`.)
 	const FROM = /\bfrom\s*(['"])([^'"\n]+)\1/g;
 	const SIDE_EFFECT = /(?<![\w$.])import\s*(['"])([^'"\n]+)\1/g;
-	const DYNAMIC = /(?<![\w$.])import(\s*)\(/g;
+	const DYNAMIC = /(?<![\w$.])import\s*\(/g;
 	const DYNAMIC_CONST = /^\s*([A-Za-z_$][\w$]*)\s*\)/;
-	// Each comment whole, one way only (a pattern that could also end one early backtracks without end on a long clause that is no import).
-	const COMMENT = String.raw`\/\*(?:(?!\*\/)[\s\S])*\*\/|\/\/[^\n]*(?![^\n])`;
-	const DYNAMIC_ARG = new RegExp(String.raw`^(?:\s|${COMMENT})*(['"])([^'"\n]+)\1(?:\s|${COMMENT})*[,)]`);
-	// The clause of the statement a `from` ends: names, braces, commas, stars and comments back to its
-	// `import` or `export`, never across another statement's keyword. Sticky, so it is tried at one place.
-	const STATEMENT = new RegExp(String.raw`(?<![\w$.])(?:import|export)\b((?:${COMMENT}|(?!\b(?:import|export)\b)[\w$\s{},*])*?)from\s*['"]`, 'y');
+	const DYNAMIC_ARG = /^\s*(['"])([^'"\n]+)\1\s*[,)]/;
+	// The clause of the statement a `from` ends: names, braces, commas and stars back to its `import`
+	// or `export`, never across another statement's keyword. Sticky, so it is tried at one place.
+	const STATEMENT = /(?<![\w$.])(?:import|export)\b((?:(?!\b(?:import|export)\b)[\w$\s{},*])*?)from\s*['"]/y;
 	const KEYWORD = /(?<![\w$.])(?:import|export)\b/g;
+	/** Words a regular expression may follow (after any other word, a number or a closing bracket, `/` divides). */
+	const BEFORE_REGEX = new Set(['return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'new', 'yield', 'await', 'else', 'do', 'instanceof']);
 
 	type Import = { clause: string | null; specifier: string; dynamic: boolean; unreadable?: string };
 
-	/** A `from`'s clause without its comments; null when the text before it is no import or export clause this reads. */
-	const clauseBefore = (source: string, fromAt: number): string | null => {
-		// The earliest keyword whose statement reaches this `from`: a later one that also does is a word in one of the clause's comments.
-		for (const k of source.slice(0, fromAt).matchAll(KEYWORD)) {
+	/**
+	 * A source's code alone, the same length and lines: comments, regular expressions and the text of
+	 * template literals are spaces (a template's `${ … }` is code and stays), and each string literal
+	 * keeps its quotes round a run of `_`, its text kept in `strings` under the opening quote's index.
+	 * Anything that does not close (a string or regular expression at its line's end, a comment or a
+	 * template at the file's) throws: the reader lost its place, and nothing after it can be trusted.
+	 */
+	const codeOf = (source: string): { code: string; strings: Map<number, string> } => {
+		const out = source.split('');
+		const strings = new Map<number, string>();
+		const n = source.length;
+		const lineOf = (at: number) => source.slice(0, at).split('\n').length;
+		const blank = (from: number, to: number) => {
+			for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' ';
+		};
+		/** The brace depth at which each open template's `${` sits. */
+		const templates: number[] = [];
+		let braces = 0;
+		/** The last code character read, and where (what a `/` follows decides what it is). */
+		let last = '';
+		let lastAt = -1;
+		/** Template text from `from` to its closing backtick or next `${`: blanked; the index after it. */
+		const templateText = (from: number): number => {
+			for (let j = from; j < n; j++) {
+				if (source[j] === '\\') j++;
+				else if (source[j] === '`') {
+					blank(from, j);
+					return j + 1;
+				} else if (source[j] === '$' && source[j + 1] === '{') {
+					blank(from, j);
+					templates.push(braces++);
+					return j + 2;
+				}
+			}
+			throw new Error(`line ${lineOf(from)}: a template literal that does not close`);
+		};
+		let i = 0;
+		while (i < n) {
+			const c = source[i]!;
+			const next = source[i + 1];
+			if (/\s/.test(c)) {
+				i++;
+			} else if (c === '/' && next === '/') {
+				const end = source.indexOf('\n', i);
+				blank(i, end < 0 ? n : end);
+				i = end < 0 ? n : end;
+			} else if (c === '/' && next === '*') {
+				const end = source.indexOf('*/', i + 2);
+				if (end < 0) throw new Error(`line ${lineOf(i)}: a comment that does not close`);
+				blank(i, end + 2);
+				i = end + 2;
+			} else if (c === "'" || c === '"') {
+				let j = i + 1;
+				while (j < n && source[j] !== c) {
+					if (source[j] === '\n') throw new Error(`line ${lineOf(i)}: a string that does not close on its line`);
+					j += source[j] === '\\' ? 2 : 1;
+				}
+				if (j >= n) throw new Error(`line ${lineOf(i)}: a string that does not close on its line`);
+				strings.set(i, source.slice(i + 1, j));
+				for (let k = i + 1; k < j; k++) out[k] = '_';
+				last = c;
+				lastAt = j;
+				i = j + 1;
+			} else if (c === '`') {
+				i = templateText(i + 1);
+				last = '`';
+				lastAt = i - 1;
+			} else if (c === '}' && templates.length && templates[templates.length - 1] === braces - 1) {
+				templates.pop();
+				braces--;
+				i = templateText(i + 1);
+				last = '`';
+				lastAt = i - 1;
+			} else if (c === '/' && (!/[\w$)\]}'"`]/.test(last) || (/[\w$]/.test(last) && BEFORE_REGEX.has(/[\w$]+$/.exec(source.slice(0, lastAt + 1))![0])))) {
+				let j = i + 1;
+				let inClass = false;
+				while (j < n && (inClass || source[j] !== '/')) {
+					if (source[j] === '\n') throw new Error(`line ${lineOf(i)}: a regular expression that does not close on its line`);
+					if (source[j] === '[') inClass = true;
+					else if (source[j] === ']') inClass = false;
+					j += source[j] === '\\' ? 2 : 1;
+				}
+				if (j >= n) throw new Error(`line ${lineOf(i)}: a regular expression that does not close on its line`);
+				j++;
+				while (j < n && /[a-z]/.test(source[j]!)) j++;
+				blank(i, j);
+				last = ')';
+				lastAt = j - 1;
+				i = j;
+			} else if (c === '!' && next !== '=' && /[\w$)\]}'"`]/.test(last)) {
+				// TypeScript's postfix `!` (`cells[0]! / nx`): what stood before it is still what a `/` follows.
+				i++;
+			} else {
+				if (c === '{') braces++;
+				else if (c === '}') braces--;
+				last = c;
+				lastAt = i;
+				i++;
+			}
+		}
+		if (templates.length) throw new Error('a template literal that does not close');
+		return { code: out.join(''), strings };
+	};
+
+	/** A `from`'s clause; null when the code before it is no import or export clause this reads. */
+	const clauseBefore = (code: string, fromAt: number): string | null => {
+		// The earliest keyword whose statement reaches this `from`.
+		for (const k of code.slice(0, fromAt).matchAll(KEYWORD)) {
 			STATEMENT.lastIndex = k.index;
-			const m = STATEMENT.exec(source);
-			if (m && m.index + m[0].length > fromAt) return m[1]!.replace(new RegExp(COMMENT, 'g'), ' ').trim();
+			const m = STATEMENT.exec(code);
+			if (m && m.index + m[0].length > fromAt) return m[1]!.trim();
 		}
 		return null;
 	};
@@ -126,18 +232,21 @@ describe('the Lambda entry points that log no Node version', () => {
 	const typeOnly = (clause: string | null) => clause !== null && /^type\s+[\w$*{]/.test(clause);
 
 	const allImportsOf = (source: string): Import[] => {
+		const { code, strings } = codeOf(source);
+		/** The string literal a match ends with or holds as its only one: its text, by its opening quote. */
+		const text = (matchAt: number, match: RegExpMatchArray) => strings.get(matchAt + match[0].indexOf(match[1]!))!;
 		const found: (Import & { at: number })[] = [];
-		for (const m of source.matchAll(FROM)) found.push({ at: m.index, clause: clauseBefore(source, m.index), specifier: m[2]!, dynamic: false });
-		for (const m of source.matchAll(SIDE_EFFECT)) found.push({ at: m.index, clause: '', specifier: m[2]!, dynamic: false });
-		for (const m of source.matchAll(DYNAMIC)) {
-			const rest = source.slice(m.index + m[0].length);
+		for (const m of code.matchAll(FROM)) found.push({ at: m.index, clause: clauseBefore(code, m.index), specifier: text(m.index, m), dynamic: false });
+		for (const m of code.matchAll(SIDE_EFFECT)) found.push({ at: m.index, clause: '', specifier: text(m.index, m), dynamic: false });
+		for (const m of code.matchAll(DYNAMIC)) {
+			const argAt = m.index + m[0].length;
+			const rest = code.slice(argAt);
 			const arg = DYNAMIC_ARG.exec(rest);
 			const named = DYNAMIC_CONST.exec(rest)?.[1];
-			const held = named ? [...source.matchAll(new RegExp(String.raw`\bconst\s+${named.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\s*=\s*(['"])([^'"\n]+)\1\s*;`, 'g'))] : [];
-			if (arg) found.push({ at: m.index, clause: '', specifier: arg[2]!, dynamic: true });
-			else if (m[1] !== '' || rest.startsWith('\\')) continue;
-			else if (held.length === 1) found.push({ at: m.index, clause: '', specifier: held[0]![2]!, dynamic: true });
-			else found.push({ at: m.index, clause: '', specifier: '', dynamic: true, unreadable: `import(${rest.slice(0, 40).split('\n')[0]}…` });
+			const held = named ? [...code.matchAll(new RegExp(String.raw`\bconst\s+${named.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\s*=\s*(['"])([^'"\n]+)\1\s*;`, 'g'))] : [];
+			if (arg) found.push({ at: m.index, clause: '', specifier: text(argAt, arg), dynamic: true });
+			else if (held.length === 1) found.push({ at: m.index, clause: '', specifier: text(held[0]!.index, held[0]!), dynamic: true });
+			else found.push({ at: m.index, clause: '', specifier: '', dynamic: true, unreadable: `import(${source.slice(argAt, argAt + 40).split('\n')[0]}…` });
 		}
 		return found.sort((x, y) => x.at - y.at).map(({ at: _at, ...i }) => i);
 	};
@@ -261,6 +370,52 @@ describe('the Lambda entry points that log no Node version', () => {
 		expect(importsOf("const m = await import ('./spaced.js');").map((i) => i.specifier)).toEqual(['./spaced.js']);
 		for (const source of ['const m = await import(name);', "let sdk = './a.js';\nawait import(sdk);", "const sdk = cond ? './a.js' : './b.js';\nawait import(sdk);", 'const m = await import(`./feeds/${kind}.js`);', "const m = await import('./a' + b);"]) {
 			expect(importsOf(source).map((i) => Boolean(i.unreadable)), source).toEqual([true]);
+		}
+	});
+
+	// Before, `import (` with a space was skipped unless a string followed (prose in a comment reads that
+	// way), so a real call written with a space was never read; and text in a comment, a string or a regular
+	// expression that looked like an import was followed.
+	it('reads a dynamic import written with a space, and fails on one it cannot resolve', () => {
+		expect(importsOf('const m = await import (name);').map((i) => Boolean(i.unreadable))).toEqual([true]);
+		expect(importsOf('const m = await import\n\t(\n\t\tname\n\t);').map((i) => Boolean(i.unreadable))).toEqual([true]);
+		expect(importsOf('const m = await import (`./feeds/${kind}.js`);').map((i) => Boolean(i.unreadable))).toEqual([true]);
+		expect(importsOf("const sdk = '@aws-sdk/client-y';\nconst m = await import (sdk);")).toEqual([{ clause: '', specifier: '@aws-sdk/client-y', dynamic: true }]);
+		expect(importsOf("const m = await import /* lazy */ ('./spaced-comment.js');").map((i) => i.specifier)).toEqual(['./spaced-comment.js']);
+	});
+
+	it('takes no import from a comment, a string, a template or a regular expression, and still reads the code beside them', () => {
+		const none = [
+			"// const a = await import('./in-line-comment.js');",
+			"/* import b from './in-block-comment.js';\n   import './in-block-comment-2.js'; */",
+			"/** @see import('./in-doc-comment.js') and export * from './in-doc-comment-2.js' */",
+			'const c = "await import(\'./in-double-string.js\')";',
+			"const d = 'import e from \"./in-single-string.js\"';",
+			"const f = 'export { g } from \\'./in-escaped-string.js\\'';",
+			"const h = `import i from './in-template.js'; import('./in-template-2.js')`;",
+			"const j = /import\\('.\\/in-regex.js'\\)/.test(text);",
+			"const k = /from\\s+['\"][^/]+\\/in-regex-class.js['\"]/g;",
+			"const l = [1, 2].map((x) => x / 2).filter((x) => /import '\\.\\/in-regex-2\\.js'/.test(String(x)));",
+			'// at import (ingest/soils.py) on a grid; import (name) in prose'
+		].join('\n');
+		expect(allImportsOf(none)).toEqual([]);
+		const mixed = [
+			"const url = 'https://example.com/a'; // import './after-url-comment.js'",
+			"import './after-url.js';",
+			"const half = total / 2; const m = await import('./after-division.js'); const q = (a + b) / c / d;",
+			"const n = `${await import('./in-template-expression.js')} and import('./in-template-text.js') ${`${x / 2}` /* import('./nested.js') */}`;",
+			"const o = cond ? /['\"`]/ : /[/]import\\('.\\/class-slash.js'\\)/;",
+			"export { p } from './after-regex.js';",
+			"const r = x.replace(/\\/\\*/g, '') && (await import('./after-comment-like-regex.js')); /* closes */",
+			"const s = '/*'; import './after-comment-like-string.js'; const t = '*/';",
+			// TypeScript's postfix `!` before a division is no start of a regular expression.
+			"const cell = cells[0]! / nx; import './after-non-null.js'; const rest = total! / 2; const no = !/import '.\\/negated-regex.js'/.test(x);"
+		].join('\n');
+		expect(allImportsOf(mixed).map((i) => i.specifier)).toEqual(['./after-url.js', './after-division.js', './in-template-expression.js', './after-regex.js', './after-comment-like-regex.js', './after-comment-like-string.js', './after-non-null.js']);
+		expect(allImportsOf(mixed).filter((i) => i.unreadable)).toEqual([]);
+		// Text the reader cannot split into code and not-code fails; it is never read as if nothing were there.
+		for (const open of ["const a = 'no end;\nimport './x.js';", "const b = `no end;\nimport './x.js';", "/* no end\nimport './x.js';", "const c = cond ? /no end\n : import('./x.js');"]) {
+			expect(() => allImportsOf(open), open).toThrow(/does not close/);
 		}
 	});
 
