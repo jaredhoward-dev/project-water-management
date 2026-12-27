@@ -5163,8 +5163,9 @@ bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
 - Each file goes to `originals/<kind>/<version>/<file>` (a space in its
   name becomes `-`), with its SHA-256 as the object's `sha256` metadata. A
   file already up with the same hash is skipped; one with another hash, or
-  none recorded, is refused: a new delivery takes a new version. Every key
-  is checked before any file goes up, so a refusal uploads nothing. Only
+  none recorded, is refused: a new delivery takes a new version. Every key,
+  the manifest's included, is checked before any file goes up, so a refusal
+  uploads nothing. Only
   S3's 404 for the key counts as "not up yet": a check that fails any other
   way (an expired sign-in, a 403, a throttle) stops the script with nothing
   uploaded and prints the CLI's exit code and error code, not its text; sign
@@ -5190,6 +5191,13 @@ bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
   load: `-f originals=originals/<kind>/<version>/`,
   `-f originals_manifest=reference/<kind>/<version>.originals.json` and
   `-f originals_manifest_sha256=<hex>`.
+- A manifest already at that key is never replaced. With the same bytes
+  (a re-run with the same files) the script says `already up, unchanged`
+  and prints the same inputs. With other bytes, or with no SHA-256
+  recorded, it refuses before any file goes up, because a load may already
+  have been approved against the old manifest's hash: upload the files
+  under a new version label. The manifest's own upload is conditional too,
+  so one that appears between the check and the upload stops the script.
 - `--dry-run` uploads nothing and prints the keys, the hashes and the
   manifest; with `REFERENCE_BUCKET` set it needs no AWS login.
 

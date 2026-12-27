@@ -17,12 +17,13 @@
 # At most 50 files, each at most 5 GiB (one conditional PutObject; split or re-pack a larger one).
 # A space in a file name becomes '-' in its key. A file already up with the same SHA-256 is
 # skipped, and one up with a different hash, or none recorded, is refused: a new delivery takes a
-# new version. Every key is checked before any file goes up, and a check
+# new version. Every key, the manifest's included, is checked before any file goes up, and a check
 # that fails for any reason but "no such key" (an expired sign-in, 403, a throttle) stops the
 # script with nothing uploaded. Each upload is then conditional (PutObject with If-None-Match: *),
 # so S3 itself refuses to write over a key that appeared after the check: on that answer (412)
-# the script stops, uploads nothing further and writes no manifest. The manifest's upload is
-# conditional too. It ends by printing the manifest's SHA-256 and the
+# the script stops, uploads nothing further and writes no manifest. A manifest already up with the
+# same bytes is left as it is; one with other bytes is refused, since a load may already have been
+# approved against its hash: use a new version. It ends by printing the manifest's SHA-256 and the
 # three inputs for load-reference.yml (originals, originals_manifest, originals_manifest_sha256).
 # --dry-run prints the keys, hashes and the manifest and uploads nothing; with REFERENCE_BUCKET
 # set it needs no AWS login. The bucket comes from
@@ -125,7 +126,8 @@ put_new() {
 }
 uploaded_note=" Nothing was uploaded."
 
-# Hash every file first: the manifest is made from the hashes alone.
+# Hash every file first: the manifest is made from the hashes alone, so its own key can be checked
+# with the files' keys, before anything is uploaded.
 i=0
 hashes=()
 for f in "$@"; do
@@ -157,7 +159,7 @@ if [ "$dry_run" = 1 ]; then
 	echo "would upload  $manifest_hex  s3://$bucket/$manifest_key:"
 	cat "$manifest"
 else
-	# Check every key before anything is uploaded, so a refusal leaves the
+	# Check every key, the manifest's last, before anything is uploaded, so a refusal leaves the
 	# bucket as it was.
 	i=0
 	todo=()
@@ -180,6 +182,19 @@ else
 				;;
 		esac
 	done
+	# A manifest already at the key: the same bytes are left alone; other bytes are never written
+	# over, because a load may already have been approved against that manifest's SHA-256.
+	manifest_have=$(remote_sha256 "$manifest_key")
+	case $manifest_have in
+		absent | "$manifest_hex") ;;
+		*)
+			if [ "$manifest_have" = None ]; then was="with no SHA-256 recorded"; else was="with SHA-256 $manifest_have, not $manifest_hex"; fi
+			echo "Refusing $manifest_key: a manifest is already up for $kind $version $was. Nothing was uploaded." >&2
+			echo "A load may already have been approved against that manifest's hash, so it is never replaced: upload these files under a new version label." >&2
+			exit 1
+			;;
+	esac
+
 	j=0
 	while [ "$j" -lt "${#todo[@]}" ]; do
 		key=${todo[$((j + 1))]}
@@ -196,13 +211,18 @@ else
 		j=$((j + 3))
 	done
 
-	rc=0
-	put_new "$manifest" "$manifest_key" "$manifest_hex" --content-type application/json || rc=$?
-	if [ "$rc" != 0 ]; then
-		echo "Stopped at $manifest_key: a manifest is already up at that key. It was not written over, and this run wrote no manifest." >&2
-		exit 1
+	if [ "$manifest_have" = "$manifest_hex" ]; then
+		echo "already up, unchanged  $manifest_hex  $manifest_key ($(wc -l <"$rows") files)"
+	else
+		rc=0
+		put_new "$manifest" "$manifest_key" "$manifest_hex" --content-type application/json || rc=$?
+		if [ "$rc" != 0 ]; then
+			echo "Stopped at $manifest_key: no manifest was up when checked and one is now, so someone else wrote it just now. It was not written over, and this run wrote no manifest." >&2
+			echo "Run the script again: it leaves a manifest with the same bytes alone and refuses one with other bytes." >&2
+			exit 1
+		fi
+		echo "uploaded      $manifest_hex  $manifest_key ($(wc -l <"$rows") files)"
 	fi
-	echo "uploaded      $manifest_hex  $manifest_key ($(wc -l <"$rows") files)"
 fi
 echo
 echo "For load-reference.yml, with the load's own inputs:"

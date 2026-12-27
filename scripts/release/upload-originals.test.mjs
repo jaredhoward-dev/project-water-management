@@ -3,7 +3,8 @@
 // recorded, and when the check itself fails (an expired sign-in, 403, a
 // throttle), which must never be taken for "absent"; that every upload is a
 // conditional put (If-None-Match: *) and what it does when S3 answers 412
-// because the key appeared after the check. The stub records every call and keeps
+// because the key appeared after the check; and a manifest that is already
+// up, with the same bytes or others. The stub records every call and keeps
 // what was uploaded in a folder. Needs bash, sha256sum and stat (all on the
 // CI runners). No AWS account, no network.
 import assert from 'node:assert/strict';
@@ -257,13 +258,46 @@ test('an upload that fails for any other reason stops the script, and the CLI’
 	}
 });
 
-test('a manifest already at the key (412) is not written over', () => {
+test('a manifest already up with the same bytes is left alone and said so; the load’s inputs are still printed', () => {
+	const same = manifestOf(row(KEY_A, 'abc'));
+	const heads = { [KEY_A]: { rc: 0, out: sha256('abc') }, [MANIFEST_KEY]: { rc: 0, out: sha256(same) } };
+	const r = run({ 'a.zip': 'abc' }, heads, [], { present: { [MANIFEST_KEY]: same } });
+	assert.equal(r.status, 0, r.stderr);
+	assert.deepEqual(r.uploads, []);
+	assert.match(r.stdout, new RegExp(`already up, unchanged +${sha256(same)} +${MANIFEST_KEY.replaceAll('.', '\\.')}`));
+	assert.ok(r.stdout.includes(`-f originals_manifest_sha256=${sha256(same)}\n`));
+});
+
+test('a manifest already up with other bytes, or with no hash recorded, is refused before any file goes up: a new version label', () => {
+	const old = manifestOf(row(KEY_A, 'abc'));
+	for (const [out, says] of [[sha256(old), `with SHA-256 ${sha256(old)}, not `], ['None', 'with no SHA-256 recorded']]) {
+		// The old delivery's a.zip is up; this run adds b.zip, which would change the manifest.
+		const heads = { [KEY_A]: { rc: 0, out: sha256('abc') }, [MANIFEST_KEY]: { rc: 0, out } };
+		const r = run({ 'a.zip': 'abc', 'b.zip': 'defg' }, heads, [], { present: { [MANIFEST_KEY]: old } });
+		assert.equal(r.status, 1, r.stdout);
+		assert.deepEqual(r.uploads, []);
+		assert.equal(r.file('b.zip'), null);
+		assert.equal(r.manifest, old);
+		assert.ok(r.stderr.includes(`Refusing ${MANIFEST_KEY}: a manifest is already up for rivers v1.0 ${says}`), r.stderr);
+		assert.match(r.stderr, /Nothing was uploaded/);
+		assert.match(r.stderr, /A load may already have been approved against that manifest's hash, so it is never replaced: upload these files under a new version label/);
+		assert.doesNotMatch(r.stdout, /originals_manifest/);
+	}
+});
+
+test('a manifest that appears between the check and its upload (412) is not written over', () => {
 	const r = run({ 'a.zip': 'abc' }, {}, [], { present: { [MANIFEST_KEY]: 'someone else’s manifest' } });
 	assert.equal(r.status, 1, r.stdout);
 	assert.equal(r.file('a.zip'), 'abc');
 	assert.equal(r.manifest, 'someone else’s manifest');
-	assert.match(r.stderr, /Stopped at reference\/rivers\/v1\.0\.originals\.json: a manifest is already up at that key\. It was not written over/);
+	assert.match(r.stderr, /Stopped at reference\/rivers\/v1\.0\.originals\.json: no manifest was up when checked and one is now/);
 	assert.doesNotMatch(r.stdout, /originals_manifest/);
+});
+
+test('a check of the manifest’s key that fails stops the script with nothing uploaded', () => {
+	const r = run({ 'a.zip': 'abc' }, { [MANIFEST_KEY]: { rc: 254, err: '\nAn error occurred (403) when calling the HeadObject operation: Forbidden\n' } });
+	refusedWithNothingUploaded(r);
+	assert.match(r.stderr, /Could not check whether reference\/rivers\/v1\.0\.originals\.json is already up/);
 });
 
 test('--dry-run calls aws not at all and prints the manifest', () => {
