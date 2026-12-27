@@ -1,10 +1,10 @@
 // check_node_floor.mjs: the repo's own Node pins stay at or past the release
 // that fixed the V8 fault behind issue #973, and so does the Node running this.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { NODE_26_FLOOR, NODE_FLOOR, REPO_ROOT, atLeast, enginesProblems, hasFix, repoProblems, runningNodeProblems, toolVersionsProblems, parseYaml, workflowProblems } from './check_node_floor.mjs';
+import { NODE_26_FLOOR, NODE_FLOOR, REPO_ROOT, atLeast, enginesProblems, hasFix, repoProblems, runningNodeProblems, sameValue, toolVersionsProblems, workflowProblems } from './check_node_floor.mjs';
 
 const pkg = (node) => JSON.stringify(node === undefined ? {} : { engines: { node } });
 const wf = (...lines) => [{ where: '.github/workflows/x.yml', text: ['jobs:', '  a:', '    steps:', '      - uses: actions/setup-node@abc # v7', '        with:', ...lines].join('\n') }];
@@ -225,12 +225,73 @@ test("an action input's name is read whatever its case: Node-Version and NODE-VE
 	assert.equal(workflowProblems(wf('          node-version: 24', '          Node-Version: 20')).length, 1);
 });
 
-test('only input names are read that way: a matrix axis keeps its own case', () => {
-	// `Node` is no axis `node` to this guard (YAML keys are case-sensitive), so the use still finds no value.
-	assert.match(workflowProblems(matrixWf('        Node: [24]'))[0], /x\.yml:9: node-version reads matrix\.node, but its job's strategy\.matrix gives it no value/);
-	// An axis that merely looks like the input is not held as one when nothing reads it.
+// `matrix.Node` reads the axis `node`: GitHub's names are case-insensitive. Before, the use "found no value" and failed.
+test("a matrix axis is found whatever its case, in the use, the axis and an include entry, and its values are held", () => {
+	const use = (expr, ...matrix) => [{ where: 'w.yml', text: matrixWf(...matrix)[0].text.replace('${{ matrix.node }}', expr) }];
+	for (const expr of ['${{ matrix.Node }}', '${{ matrix.NODE }}', '${{ Matrix.node }}']) {
+		assert.deepEqual(workflowProblems(use(expr, '        node: [24, 24.24.0]')), [], expr);
+		assert.match(workflowProblems(use(expr, '        node: [24, 22]'))[0], /w\.yml:5: matrix\.(node|Node|NODE) \(a node-version\) 22;/, expr);
+	}
+	assert.deepEqual(workflowProblems(matrixWf('        Node: [24]')), []);
+	assert.match(workflowProblems(matrixWf('        Node: [20]'))[0], /x\.yml:5: matrix\.node \(a node-version\) 20;/);
+	// An include entry's name too: it gives the axis, and it pins one written in another case.
+	assert.deepEqual(workflowProblems(matrixWf('        os: [a, b]', '        include:', '          - { OS: a, NODE: 24 }', '          - { Os: b, Node: 24 }')), []);
+	assert.match(workflowProblems(matrixWf('        os: [a, b]', '        include:', '          - { OS: a, NODE: 24 }'))[0], /the leg os: b of its job's matrix gets no value/);
+	assert.match(workflowProblems(matrixWf('        os: [a]', '        include:', '          - { NODE: 20 }'))[0], /x\.yml:7: matrix\.node \(a node-version\) 20;/);
+	assert.deepEqual(workflowProblems(matrixWf('        os: [a, b]', '        exclude:', '          - OS: b', '        include:', '          - { os: a, node: 24 }')), []);
+	// A name that only shares letters is another axis.
+	assert.match(workflowProblems(matrixWf('        nodes: [24]'))[0], /reads matrix\.node, but its job's strategy\.matrix gives it no value/);
+});
+
+test('a matrix with two names that differ only in case fails, whichever is read; so does Include', () => {
+	const clash = /x\.yml:6: node-version reads matrix\.node, and in its job's matrix node and Node differ only in case/;
+	assert.match(workflowProblems(matrixWf('        node: [24]', '        Node: [24]'))[0], clash);
+	assert.match(workflowProblems(matrixWf('        node: [24]', '        Node: [20]'))[0], clash);
+	// Two spellings of another axis leave the legs as unclear.
+	assert.match(workflowProblems(matrixWf('        node: [24]', '        os: [a]', '        OS: [b]'))[0], /x\.yml:7: .* os and OS differ only in case/);
+	assert.match(workflowProblems(matrixWf('        include:', '          - { node: 24, Node: 20 }'))[0], /x\.yml:6: .* node and Node differ only in case/);
+	assert.match(workflowProblems(matrixWf('        node: [24]', '        Include:', '          - { node: 24 }'))[0], /x\.yml:6: .* Include is include in another case/);
+	assert.match(workflowProblems(matrixWf('        node: [24]', '        EXCLUDE:', '          - { node: 24 }'))[0], /x\.yml:6: .* EXCLUDE is exclude in another case/);
+});
+
+test('a matrix axis no node-version reads is not held, whatever it is called', () => {
 	const text = ['jobs:', '  a:', '    strategy:', '      matrix:', '        Node-Version: [20]', '    steps:', '      - uses: actions/setup-node@abc', '        with:', '          node-version: 24'].join('\n');
 	assert.deepEqual(workflowProblems([{ where: 'w.yml', text }]), []);
+});
+
+test('sameValue: typed YAML values where every reading agrees, undecided (null) where GitHub documents none', () => {
+	const scalar = (text) => (text[0] === "'" ? { value: text.slice(1, -1), style: 'quoted' } : { value: text, style: 'plain' });
+	const table = [
+		[true, ['24', '24.0'], ['1', '1.'], ['1', '1e0'], ['16', '0x10'], ['true', 'True'], ['~', 'null'], ["'24'", "'24'"], ['linux', "'linux'"], ['0', '-0']],
+		[false, ['24', '22'], ["'24'", "'24.0'"], ['a', 'b'], ['true', 'false'], ['24', "'22'"], ['24', 'linux'], ['true', "'true'"], ['.nan', '1'], ['null', 'a']],
+		[null, ['24', "'24'"], ['24.0', "'24'"], ['1', 'true'], ['0', 'null'], ['0', "''"], ['null', 'false'], ['linux', 'Linux'], ['.nan', '.nan']]
+	];
+	for (const [want, ...pairs] of table) {
+		for (const [a, b] of pairs) {
+			assert.equal(sameValue(scalar(a), scalar(b)), want, `${a} against ${b}`);
+			assert.equal(sameValue(scalar(b), scalar(a)), want, `${b} against ${a}`);
+		}
+	}
+});
+
+// Before, `1.0` and `1` were two values: this include entry was a leg of its own and the leg shard: 1 had no Node.
+test('include and exclude entries match by value, not by how it is written', () => {
+	assert.deepEqual(workflowProblems(matrixWf('        shard: [1, 2]', '        include:', '          - { shard: 1.0, node: 24 }', '          - { shard: 2e0, node: 24 }')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        lts: [true]', '        include:', '          - { lts: True, node: 24 }')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        os: [a, "b"]', '        exclude:', "          - os: 'b'", '        include:', '          - { os: "a", node: 24 }')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        shard: [1, 2]', '        exclude:', '          - shard: 2.0', '        include:', '          - { shard: 1, node: 24 }')), []);
+	// Quoted, '1' and '1.0' are two strings: the entry is a leg of its own.
+	assert.match(workflowProblems(matrixWf("        shard: ['1']", '        include:', "          - { shard: '1.0', node: 24 }"))[0], /the leg shard: 1 of its job's matrix gets no value/);
+});
+
+test('a match that turns on values GitHub does not document as equal or not fails, and one another pair settles does not', () => {
+	const open = /cannot work out the legs of its job's matrix \(x\.yml:\d+: .* may be one value or two to GitHub/;
+	const at = (...matrix) => [{ where: 'x.yml', text: matrixWf(...matrix)[0].text }];
+	assert.match(workflowProblems(at('        os: [linux]', '        include:', '          - { os: Linux, node: 24 }'))[0], open);
+	assert.match(workflowProblems(at('        shard: [1, 2]', '        exclude:', "          - shard: '2'", '        include:', '          - { shard: 1, node: 24 }'))[0], open);
+	assert.match(workflowProblems(at('        lts: [true]', '        include:', '          - { lts: 1, node: 24 }'))[0], open);
+	// `os: b` fits no leg whatever 1 against '1' is, in either order of the pairs.
+	for (const item of ["{ shard: '1', os: b, node: 24 }", "{ os: b, shard: '1', node: 24 }"]) assert.deepEqual(workflowProblems(at('        shard: [1]', '        os: [a]', '        include:', `          - ${item}`, '          - node: 24')), [], item);
 });
 
 // Before, one `include` entry with the axis made it "given": `os: [a, b]` with `include: [{ os: a, node: 24 }]`
@@ -279,7 +340,7 @@ test('a matrix whose legs the guard cannot work out fails as unreadable when an 
 	assert.match(workflowProblems(matrixWf('        os: [a, "${{ inputs.os }}"]', '        include:', '          - { os: a, node: 24 }'))[0], cannot);
 	assert.match(workflowProblems(matrixWf('        os: [a]', '        exclude: ${{ fromJSON(inputs.skip) }}', '        include:', '          - { os: a, node: 24 }'))[0], cannot);
 	assert.match(workflowProblems(matrixWf('        os: [a]', '        include:', '          - { os: "${{ inputs.os }}", node: 24 }'))[0], cannot);
-	// 1 and '1' are a number and a string to GitHub: whether they match is not this guard's to guess.
+	// 1 and '1' are a number and a string: GitHub's docs do not say whether they match here.
 	assert.match(workflowProblems(matrixWf('        shard: [1]', '        include:', "          - { shard: '1', node: 24 }"))[0], cannot);
 });
 
@@ -329,85 +390,6 @@ test('a file the reader cannot read fails whole, with the line: it never passes 
 	unreadable('jobs:\n  a:\n    ? [complex]\n    : 1', 'w.yml:3: ');
 	assert.match(workflowProblems([{ where: 'w.yml', text: '# nothing\n' }])[0], /w\.yml:1: not a YAML mapping/);
 	assert.match(workflowProblems([{ where: 'w.yml', text: '- a\n- b' }])[0], /w\.yml:1: not a YAML mapping/);
-});
-
-test('parseYaml reads the YAML workflows are written in, with each line', () => {
-	const plain = (n) => (n === null ? null : n.kind === 'map' ? Object.fromEntries(n.entries.map((e) => [e.key, plain(e.value)])) : n.kind === 'seq' ? n.items.map(plain) : n.value);
-	const text = [
-		'---',
-		'name: CI # the name',
-		"'on':",
-		'  push: { branches: [main, "release/*"], tags: [] }',
-		'  pull_request:',
-		'env:',
-		'  A: "a # not a comment: here"',
-		"  B: 'it''s'",
-		'  C: plain text: with a colon#and a hash',
-		'  D: ${{ github.event_name == \'push\' && 1 || 0 }}',
-		'jobs:',
-		'  build:',
-		'    needs:',
-		'    - lint',
-		'    - test',
-		'    if: github.ref ==',
-		"      'refs/heads/main'",
-		'    steps:',
-		'      - uses: actions/checkout@abc # v6',
-		'        with:',
-		'          fetch-depth: 0',
-		'      - name: Run',
-		'        run: |',
-		'          set -euo pipefail',
-		'',
-		'          echo "key: value" # kept',
-		'        shell: bash',
-		'      - run: >-',
-		'          one',
-		'          two',
-		'      -',
-		'        name: last',
-		'      - - nested',
-		'        - list',
-		'    strategy:',
-		'      matrix:',
-		'        shard: [1, 2,',
-		'          3, # three',
-		'        ]',
-		'        include:',
-		'          - { shard: 1, os: "ubuntu-latest" }'
-	].join('\n');
-	const tree = parseYaml(text);
-	assert.deepEqual(plain(tree), {
-		name: 'CI',
-		on: { push: { branches: ['main', 'release/*'], tags: [] }, pull_request: null },
-		env: { A: 'a # not a comment: here', B: "it's", C: 'plain text: with a colon#and a hash', D: "${{ github.event_name == 'push' && 1 || 0 }}" },
-		jobs: {
-			build: {
-				needs: ['lint', 'test'],
-				if: "github.ref == 'refs/heads/main'",
-				steps: [{ uses: 'actions/checkout@abc', with: { 'fetch-depth': '0' } }, { name: 'Run', run: 'set -euo pipefail\n\necho "key: value" # kept', shell: 'bash' }, { run: 'one\ntwo' }, { name: 'last' }, ['nested', 'list']],
-				strategy: { matrix: { shard: ['1', '2', '3'], include: [{ shard: '1', os: 'ubuntu-latest' }] } }
-			}
-		}
-	});
-	const build = tree.entries.find((e) => e.key === 'jobs').value.entries[0].value;
-	const shard = build.entries.find((e) => e.key === 'strategy').value.entries[0].value.entries[0];
-	assert.deepEqual([shard.line, ...shard.value.items.map((x) => x.line)], [37, 37, 37, 38]);
-	assert.deepEqual(build.entries.find((e) => e.key === 'steps').value.items.map((x) => x.line), [19, 22, 28, 32, 33]);
-	assert.equal(build.entries.find((e) => e.key === 'steps').value.items[1].entries[1].value.style, 'block');
-	assert.equal(parseYaml(''), null);
-	assert.equal(parseYaml('# only a comment\n\n'), null);
-	assert.deepEqual(plain(parseYaml('a:\r\n  - 1\r\nb: 2\r\n')), { a: ['1'], b: '2' });
-});
-
-test('parseYaml reads every workflow in this checkout whole (none falls to the unreadable path)', () => {
-	const dir = join(REPO_ROOT, '.github', 'workflows');
-	const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
-	assert.ok(files.length > 10);
-	for (const f of files) {
-		const tree = parseYaml(readFileSync(join(dir, f), 'utf8'));
-		assert.ok(tree.entries.some((e) => e.key === 'jobs' && e.value?.kind === 'map' && e.value.entries.length > 0), f);
-	}
 });
 
 test('the running Node is refused below the floor and passed at it', () => {

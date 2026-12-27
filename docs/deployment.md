@@ -1105,7 +1105,10 @@ the V8 fault behind engine-audit.md V2 is fixed in Node 24.23.0
 ([upstream/v8-maglev-deopt-heapnumber.md](./upstream/v8-maglev-deopt-heapnumber.md)),
 and where the repo picks its own Node it holds that floor (`engines`,
 `.tool-versions`, `scripts/guards/check_node_floor.mjs`). Here it can only
-be observed.
+be observed. That guard does not read the renderer image's Node (the
+Playwright base image's, `backend/renderer.Dockerfile`): the renderer runs no
+model code on it, which the test below holds, and `ingest/Dockerfile` is
+Python.
 
 The API, worker and assistant Lambdas (the ones that run the model) log one
 line at every cold start (`backend/src/config/nodeVersion.ts`):
