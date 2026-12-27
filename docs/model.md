@@ -2409,8 +2409,10 @@ and the run apply one check (`rainSourcePeriodError`; the API's schema calls
 `rainSourceError`, `backend/src/projects/settings.ts`), so every period a
 run would drop is refused when it is saved: `400`, the generic `invalid
 request` body with the reason in `details` (path `rainSource`, "Rain-source
-period 1 …"; no error `code`), and nothing is stored. That covers fixed
-factors without their `provenance` (or with a `fitReference`), `'fit'`
+period 1 …"; no error `code`), and nothing is stored. That includes fixed
+factors without their `provenance` (or with a `fitReference`, or with a
+`provenance` whose contents are bad), period dates that are bad or reversed,
+a reason that is missing or too long, an invalid `quantileMap`, `'fit'`
 without its `fitReference` or with a `provenance`, a reference or fallback
 series outside the table's, a water-year range that is reversed or outside
 1800–2200, `gaugeInChirps` with CHIRPS as the fit reference or with no

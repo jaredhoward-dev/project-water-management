@@ -262,7 +262,7 @@ loop ran (a doubted kept-dry run, windows and an outage with CHIRPS summed
 over them, 30 days filled from the donor, held-out days scored, a season of
 demand, twelve months with figures). Their hashes were written by running
 the test file on `origin/main` at `d847c9b87`, the engine before the second
-sweep, and the swept code gives the same hashes (15 of 15 cases, 84 fields,
+sweep, and the swept code gives the same hashes (14 of 14 cases, 82 fields,
 Node 24.24.0, linux/x64), so that sweep no longer rests on its one-off
 comparison for these builders. Two of the cases pin code whose loops had
 already moved at `d847c9b87` (the forecast summary's, in the first sweep,
