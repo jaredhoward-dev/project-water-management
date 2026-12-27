@@ -279,8 +279,8 @@ browser ──HTTPS──► CloudFront + WAF (us-east-1 ACL)      icwbt.jaredho
      replaces refuses `ASSISTANT_PROVIDER=anthropic` at start.
      Then set `assistant_enabled = true` and `assistant_budget_monthly_usd`
      to the workspace's spend limit in `prod.tfvars.sops`, and raise
-     `budget_monthly_usd` by ~$10 for the assistant's fixed AWS cost
-     (§ Cost).
+     `budget_monthly_usd` for the assistant's fixed AWS cost (§ Cost has
+     the figure and the suggested budget).
   3. Check the Lambda quota covers the assistant's 2 and the proxy's 2
      (step 3; `scripts/preapply-check.sh` counts both), then plan and apply
      through `scripts/tf.sh`.
@@ -644,7 +644,7 @@ Idle to light use, on-demand, us-east-1:
 
 | Item | $/month |
 | --- | --- |
-| RDS db.t4g.micro single-AZ (730 h × $0.016) | 11.70 |
+| RDS db.t4g.micro single-AZ (730 h × $0.016) | 11.68 |
 | RDS gp3 20 GiB | 2.30 |
 | RDS backups (free up to the provisioned size) | 0 |
 | Secrets Manager interface endpoint, 1 AZ | 7.30 |
@@ -664,7 +664,7 @@ Idle to light use, on-demand, us-east-1:
 | Route 53 child zone (bootstrap-owned, billed here) | 0.50 |
 | KMS `alias/water-management-sops` (bootstrap-owned) | 1.00 |
 | KMS `alias/water-management-rds` (`rds_customer_managed_key`, default on; +$1 at each of the first two yearly rotations; requests within the free tier) | 1.00 |
-| CloudWatch: 46 alarms, 43 until the renderer is on, +10 with the assistant and its model proxy (costed in its own table below), and 4 more with `dam_observations_enabled` (`dam-pass-waterbodies`, `dam-pass-wofs`, `dam-recency-wofs`, `dam-recency-waterbodies`, ≈ $0.40; `dam_observations.tf`), and 1 more with `climate_indices_enabled` (`mirror-lag-indices`, ≈ $0.10; `climate_indices.tf`), and 1 more with `c3s_enabled` (`mirror-lag-c3s`, ≈ $0.10; `c3s.tf`), and 1 more with `billing_provider = "stripe"` (`billing-orphan-failed`, its log metric filter on the API's log group, ≈ $0.10; docs/deployment.md § Billing alarms) (incl. the CloudFront request-flood, egress (bytes) and WAF blocked-requests alarms in us-east-1, the self-check-failed, mail-send-failed, run-stamp-drift, unhandled-error, client-error, login-failed, job-dead, feed-fetch-failed and report-render-failed log metric filters, the jobs backlog, alert-storm and alert-mail-failure embedded metrics, worker throttles, the worker heartbeat and tick-delivery failures, the six DLQ new-arrival alarms (jobs, the two feed and two render DLQs, mail-events; one metric each, metric math is free), fetcher errors and throttles, the fetch-requests and render-requests message age, renderer errors, throttles and duration, RDS CPU surplus credits charged), logs, RDS log export | ~4.30 |
+| CloudWatch: 50 alarms, 47 until the renderer is on (counted in [docs/deployment-tiers.md § The alarms](../docs/deployment-tiers.md#the-alarms)), +10 with the assistant and its model proxy (costed in its own table below), and 4 more once `ingest_image_tag` is set (`mirror-lag-rnl`, `mirror-lag-sat`, `mirror-ingest-errors`, `mirror-backfill-failed`; `ingest.tf`, `ingest_backfill.tf`), and 4 more with `dam_observations_enabled` (`dam-pass-waterbodies`, `dam-pass-wofs`, `dam-recency-wofs`, `dam-recency-waterbodies`, ≈ $0.40; `dam_observations.tf`), and 1 more with `climate_indices_enabled` (`mirror-lag-indices`, ≈ $0.10; `climate_indices.tf`), and 1 more with `c3s_enabled` (`mirror-lag-c3s`, ≈ $0.10; `c3s.tf`), and 1 more with `billing_provider = "stripe"` (`billing-orphan-failed`, its log metric filter on the API's log group, ≈ $0.10; docs/deployment.md § Billing alarms) (incl. the CloudFront request-flood, egress (bytes) and WAF blocked-requests alarms in us-east-1, the self-check-failed, mail-send-failed, run-stamp-drift, unhandled-error, client-error, login-failed, job-dead, feed-fetch-failed and report-render-failed log metric filters, the jobs backlog, alert-storm and alert-mail-failure embedded metrics, worker throttles, the worker heartbeat and tick-delivery failures, the six DLQ new-arrival alarms (jobs, the two feed and two render DLQs, mail-events; one metric each, metric math is free), fetcher errors and throttles, the fetch-requests and render-requests message age, renderer errors, throttles and duration, RDS CPU surplus credits charged), logs, RDS log export | ~4.30 |
 | Budgets (monthly + daily: an account's first two are free) and Cost Anomaly Detection (free) | 0 |
 | CloudFront (PriceClass_All), CF Functions, S3, Lambda (incl. the fetcher: a daily CHIRPS feed is ~5 s at 512 MB; the renderer: ~5 s at 2 GB ≈ $0.0002 a PDF) | ~0 (free tiers; Lambda at 1 GB × 10k s ≈ $0.13) |
 | **Total** | **≈ $64** (list prices checked 2026-10-04; the database's KMS key added $1.00, the data feeds added ≈ $1.00, server-side reports ≈ $1.30–1.50, the runtime secrets $1.20, the site-wide backstop, sign-in CAPTCHA, tiles and elevation-model rules $1.00 each, the S3 endpoint $7.30) |
@@ -738,16 +738,19 @@ instead of the endpoints would cost more (~$33 + data), and the fetcher
 Lambda outside the VPC (WP-2.10) is what keeps step 2's internet fetches from
 needing one.
 
-**The assistant (`assistant_enabled`, off by default) adds ≈ $10.80 a month
-fixed**, before any model spend, in af-south-1:
+**The assistant (`assistant_enabled`, off by default) adds ≈ $11.36 a month
+fixed**, before any model spend, in af-south-1 on the minimal tier
+([docs/deployment-tiers.md § The
+assistant](../docs/deployment-tiers.md#the-assistant) works the figure out,
+for both tiers and regions; this table repeats it):
 
 | Item | $/month |
 | --- | --- |
 | `lambda` interface endpoint, 1 AZ (`lambda_endpoint_az_count`; $0.01309/h per AZ, AWS Price List API, AmazonVPC af-south-1, `AFS1-VpcEndpoint-Hours`, publication 2026-11-30; plus $0.01/GB processed). It replaced the bedrock-runtime endpoint one for one, at the same hourly price | 9.56 |
 | Its two runtime secrets (the assistant's and the model proxy's, `secrets.tf`) | 0.80 |
-| CloudWatch: 9 essential alarms (errors, throttles, charge-failed, provider-failed, tokens-hourly, free-pool 50% and 80%, the proxy's errors and throttles) and 5 log metrics, 1 more alarm on the full tier (duration p95) | ~0.40–0.50 |
+| CloudWatch: 10 alarms at $0.10 on the default `alarm_tier = "full"`: 9 essential (errors, throttles, charge-failed, provider-failed, tokens-hourly, free-pool 50% and 80%, the proxy's errors and throttles) and the p95 duration. Their 7 log metric filters are not costed | 1.00 |
 | Lambda (`water-management-assistant`, 1 GB arm64: a turn of ~15 s ≈ $0.0003; the proxy, 256 MB, waiting on the model for most of it) | ~0 |
-| **Assistant fixed** | **≈ $10.80** |
+| **Assistant fixed** | **≈ $11.36** |
 
 Model spend comes on top, **billed by Anthropic, not AWS**: Claude Sonnet
 5.5 on the Anthropic API is $2 per million input and $10 per million
@@ -760,8 +763,11 @@ assistant](../docs/deployment.md#the-assistant)). The deployment-wide cap
 defaults to `assistant_budget_monthly_usd` ($100, 50 M weighted tokens) at
 that price, and the Anthropic workspace's monthly spend limit, set to the
 same figure, is the bill's backstop. **With the assistant on, raise
-`budget_monthly_usd` by ~$10 (≈ $120 on the defaults)** for the fixed cost
-above: the idle becomes ≈ $89, a dollar over the $110 budget's ACTUAL 80%
+`budget_monthly_usd` for the fixed cost above (suggested: 125 on the
+defaults, the owner's to set;
+[docs/deployment-tiers.md § The
+assistant](../docs/deployment-tiers.md#the-assistant) has the reasoning)**:
+the idle becomes ≈ $90, $2 over the default $110 budget's ACTUAL 80%
 line ($88), which would then mail every month. The worst case AWS bounds
 is the assistant's own Lambda at its
 reserved concurrency (2 × 1 GB all month, ≈ $106 with requests) plus the

@@ -139,14 +139,15 @@ What was checked (September 2026):
 | API latency from SA | ~20–50 ms | ~150–200 ms | ~230+ ms |
 | SES API + VPC endpoint | Yes (no SMTP; not needed) | Yes | Yes |
 | Opt-in region | Yes: enable first (operator step 2) | No | No |
-| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04) | ≈ $78/month | ≈ $67/month | ≈ $64/month |
+| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04) | ≈ $78/month | Not priced: deployment-tiers.md has no line items for it | ≈ $64/month |
 | SES sending reputation | Separate per region; a new account starts in the sandbox anywhere | same | same |
 
 Tradeoffs of af-south-1 to accept: ~30% higher prices on RDS, endpoints
 and storage (the default `budget_monthly_usd = 110` allows for them), the opt-in step, and a
 somewhat smaller service catalogue (everything this stack uses is there).
-Choose eu-west-1 only if the client explicitly accepts the transfer and the
-~$10/month saving matters more than latency (and only with
+Choose eu-west-1 only if the client explicitly accepts the transfer and its
+price matters more than latency (price it first: no figure for it is
+worked out here; and only with
 `data_outside_south_africa = true` and the privacy notice's §6 rewritten:
 Terraform refuses any other region without it).
 

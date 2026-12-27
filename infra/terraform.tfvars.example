@@ -204,9 +204,10 @@ report_download_signing_key = "2026-09"
 # assistant_budget_monthly_usd. The model call goes from a proxy Lambda
 # outside the VPC to the Anthropic API (global inference routing by default;
 # docs/security.md records the transfer). The model spend is billed by
-# Anthropic, not AWS: with it on, raise budget_monthly_usd by ~$10 for the
-# assistant's fixed AWS cost (the Lambda endpoint and two runtime secrets),
-# so the idle stays off its ACTUAL 80% line (infra/README.md § Cost).
+# Anthropic, not AWS: with it on, raise budget_monthly_usd for the
+# assistant's fixed AWS cost (the Lambda endpoint, two runtime secrets and
+# ten alarms), so the idle stays off its ACTUAL 80% line; 125 below is the
+# suggestion worked out in docs/deployment-tiers.md § The assistant.
 # Token caps are weighted (input + 5 x output: dollars at the input price);
 # the deployment-wide one, left unset, is assistant_budget_monthly_usd /
 # assistant_input_usd_per_million (50 M at $100 and $2/M). The planned spend
@@ -216,7 +217,7 @@ report_download_signing_key = "2026-09"
 # inside assistant_budget_monthly_usd and the deployment-wide cap (the plan
 # refuses it otherwise).
 # assistant_enabled                = false
-# budget_monthly_usd               = 120
+# budget_monthly_usd               = 125
 # assistant_model_id               = "claude-sonnet-5-5"
 # assistant_reserved_concurrency   = 2
 # assistant_timeout_seconds        = 120
