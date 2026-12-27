@@ -237,6 +237,8 @@ export const ERROR_CODES = [
  *     BILLING_ENFORCED on, asking for fewer seats than the team's editors in
  *     use (app_team_seats_in_use); params { seats, editors }. The English
  *     team Plan and usage page shows the message.
+ *   reproduce_node_below_floor (503): GET …/runs/:runId/reproduce on a server whose Node is below the floor (issue #973,
+ *     runs/reproduce.ts): the run was not re-run, so there is no verdict. The run's Reproduction panel (English) says so.
  */
 export const MACHINE_ERROR_CODES = [
 	'render_token_refused',
@@ -279,7 +281,8 @@ export const MACHINE_ERROR_CODES = [
 	'email_disposable',
 	'team_move_admin',
 	'paired_baseline_mismatch',
-	'seats_below_editors'
+	'seats_below_editors',
+	'reproduce_node_below_floor'
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | (typeof MACHINE_ERROR_CODES)[number];
 

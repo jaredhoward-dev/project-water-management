@@ -1349,7 +1349,8 @@ daily output byte-identical (compared as RFC 8785 canonical JSON, engine
   (value for value, non-finite as `null`), answering `identical`, `differs`
   (with the list: summary paths, series with their differing days, first
   date and largest difference), `not_reproducible`, `inconsistent` or
-  `failed`. Read-only; nothing is stored. `RunMeta.reproducible` is the same
+  `failed`. On a Node below the floor (issue #973) it re-runs nothing and
+  gives no verdict (`503 reproduce_node_below_floor`). Read-only; nothing is stored. `RunMeta.reproducible` is the same
   test `loadRunInput` makes (the run has stored references, or no input
   series at all), so the Runs tab can tag a run from before 021 without a
   request.

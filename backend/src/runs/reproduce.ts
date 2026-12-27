@@ -2,11 +2,19 @@
 // inputs (loadRunInput, 021_series_blob.sql) with the engine the server has
 // now, and say whether the summary and every daily output come out the same.
 // docs/api.md § Runs, docs/data-model.md § Stored run inputs.
+//
+// Never on a Node below the floor (issue #973, config/nodeVersion.ts), as for
+// the server's re-run of an issued pack (evidence/packReproduceParts.ts): V8
+// there can miscompile the model's day loops, so a correct run could come out
+// different. The model isn't run and there is no verdict: 503
+// `reproduce_node_below_floor`, and a warning in the log.
 import { canonicalJson, ENGINE_VERSION, fromEpochDay, runModelChecked, toEpochDay, type ModelInput, type ModelOutput } from '@water-management/engine';
 import { Hono } from 'hono';
 import type { AuthEnv } from '../auth/middleware.js';
+import { NODE_FLOOR, nodeCanRerun, printableNode } from '../config/nodeVersion.js';
 import { type Db, withUser } from '../db/tx.js';
 import { ApiError } from '../http/errors.js';
+import { logEvent } from '../logging/logEvent.js';
 import { requireRole, UUID } from '../projects/access.js';
 import { loadRunInput, RunInputError } from './execute.js';
 
@@ -116,6 +124,8 @@ export function reproductionDifferences(
 
 /** What a reproduction needs from the database (loadReproduction): the stored run, its input and its daily outputs. */
 interface StoredForReproduction {
+	projectId: string;
+	runId: string;
 	base: Omit<Reproduction, 'status' | 'message'>;
 	summary: unknown;
 	startDate: string;
@@ -148,12 +158,32 @@ export async function loadReproduction(db: Db, projectId: string, runId: string)
 		`SELECT node_id AS "nodeId", key, meta->>'label' AS label, "values" FROM run_series WHERE run_id = $1`,
 		[runId]
 	);
-	return { base, summary: run.summary, startDate: run.startDate, input, series };
+	return { projectId, runId, base, summary: run.summary, startDate: run.startDate, input, series };
 }
 
-/** Re-run a stored run with today's engine and compare. No database: the route calls it with no transaction open. */
-export function reproduceStored(stored: StoredForReproduction): Reproduction {
+/**
+ * Re-run a stored run with today's engine and compare. No database: the route
+ * calls it with no transaction open. On a Node below the floor (or one whose
+ * version can't be read) it runs nothing and throws 503
+ * `reproduce_node_below_floor`: a difference there could be the server's, so
+ * neither answer would mean anything. What loadReproduction finds without
+ * running the model (not_reproducible, inconsistent) is still answered there.
+ */
+export function reproduceStored(
+	stored: StoredForReproduction,
+	/** This runtime's Node; a test's stand-in. */
+	node: string = process.versions.node
+): Reproduction {
 	const { base, input } = stored;
+	if (!nodeCanRerun(node)) {
+		const shown = printableNode(node);
+		logEvent('warn', { event: 'run_reproduce_node_below_floor', projectId: stored.projectId, runId: stored.runId, node: shown, floor: NODE_FLOOR, engine: ENGINE_VERSION });
+		throw ApiError.coded(
+			503,
+			'reproduce_node_below_floor',
+			`this server can’t check a run right now: it runs Node ${shown}, without a fix that Node ${NODE_FLOOR} has, so a re-run here could give other figures for no fault of the run’s. The run was not re-run; check it again once the server’s Node is updated`
+		);
+	}
 	let again: ModelOutput;
 	try {
 		again = runModelChecked(input);
