@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 356 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 366 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -94,7 +94,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-356 mutants, each running the cases in order until its first disagreement
+366 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -780,15 +780,68 @@ of a seed is unchanged), with probes and mutants:
   sample" mutant drops both limits at once). And the windows that stay out
   of the catchment side are every window but a reading confirmed under
   `keepReadings`, which enters the fit as one day's rain; §2.4e said "in
-  either mode" without the exception. `model.py` refuses `keepReadings`
-  by name (*keep-dry / keep-readings / listed accumulations*), so that
-  case has an engine test (`rainSourcePeriods.fitGaps.test.ts`) and no
-  probe.
+  either mode" without the exception. `model.py` refused `keepReadings`
+  by name then, so that case had an engine test
+  (`rainSourcePeriods.fitGaps.test.ts`) and no probe; it has both now
+  (*Kept readings* below).
+
+  **A period listed over a dropped one** (2026-12-26). A fitted period
+  with a `provenance` is dropped and its days run as if it weren't
+  listed, so its span is no period's. `rain_source_unsupported` still
+  counted it, and refused a later period lying over it as an overlap
+  rather than comparing it. It now counts the kept periods' spans only (a
+  dropped period is still read for its shape, and two kept periods still
+  may not overlap). Probe `rain-source-over-dropped`
+  (`rain-source-fit-provenance` with a third period, on fixed factors,
+  inside the dropped one's span): the engine keeps the third period, as
+  `model.py` does, and every column agrees. One more mutant drops the
+  third period with the one it lies over; that probe alone catches it.
+
+- **Kept readings** (§2.4d `keepReadings`, 2026-12-26; `model.py`
+  `prepare_rain`, `keep_readings_ok`): a detection whose reading day is
+  inside a kept period, a window's reading or a reading set aside after
+  an outage, is one day's rain. In either accumulation mode it stays on
+  its day, no window is spread for it and no day set aside; it counts in
+  the §2.4b fit and in a §2.4e fitted period's catchment side; and the
+  blank days before it are filled as any blank day is (CHIRPS × the
+  factor, then the forecast). Written from §2.4d's *Interplay* and its
+  settings table and §2.4e's *Accumulations run as recorded*. §2.4d
+  doesn't say in so many words what the blank days before a kept
+  window's reading run as; "stays as recorded" was read as "the
+  detection is gone", and the engine agrees on every probe. Probes
+  (`keep_readings`), each with a second detection that isn't confirmed
+  as its control, the kept period the reading day alone:
+  `keep-readings-chirps-fit` (the kept 70 mm enters October's §2.4b
+  factor, 1.686 against 1.5 without it), `keep-readings-outage` (a
+  reading after a 150-day outage runs as recorded, the one after a
+  160-day outage is set aside), and `keep-readings-fit` and
+  `keep-readings-fit-as-recorded` (the kept reading enters the catchment
+  side of a fitted period's October ratio with accumulations spread and
+  as recorded). The engine agrees on all four. 9 mutants: the kept
+  periods ignored; a kept reading still left out of the §2.4b fit, or
+  of the fitted period's catchment side; the kept periods ignored when
+  accumulations run as recorded (only `keep-readings-fit-as-recorded`
+  can catch it); a window's reading kept but not an outage's (only
+  `keep-readings-outage`), and the reverse; a kept period that must hold
+  the whole window; one kept reading keeping every detection; and the
+  blank days before a kept reading run dry. None is caught by the
+  accumulation, outage, rain-source, station-catchment and unit-gauge
+  probes that were there before (30 probes and 6 + 6 networks, 42
+  cases: 0 of 9). Coverage count
+  `accumulation_readings_kept`.
+
+  **Still refused, by name**: keep-dry periods (*keep-dry periods*) and
+  listed accumulations (*listed accumulations*), each on its own now,
+  and a `keepReadings` that isn't a list of periods as §2.4d describes
+  them (a water year, or a start and an end, each with a reason:
+  model.md doesn't say what a run does with any other entry). `model.py`
+  has the keep-dry rule written (`kept_dry`), but no probe or mutant pins
+  it and nobody has read §2.4b's keep-dry guard against it, so it stays
+  refused.
 
   **Still refused, by name** (`rain_source_unsupported`): a named
   reanalysis fallback, the quantile map, a gauge that reports to CHIRPS
-  (it needs a named fallback), a fitted period that also carries a
-  provenance, a list the API would refuse (api.md
+  (it needs a named fallback), a list the API would refuse (api.md
   `rainSource`: more than 100 periods, a key it doesn't list, a provenance
   that isn't exactly its four valid fields, a `gaugeInChirps` that isn't a
   boolean, a `fitReference` that isn't exactly the three fields api.md
@@ -830,8 +883,8 @@ docs/followups.md § Verification ("`verify/` phase 2b").
   reference gauge, are covered,
   § What phase 2b covers so far), the areal rainfall correction (§2.4g),
   the CHIRPS quantile
-  map (CR-23), keep-dry periods and the keep-dry guard, listed and kept
-  accumulations, non-default data-quality limits (§2.10a) and the
+  map (CR-23), keep-dry periods and the keep-dry guard, listed
+  accumulations (kept readings are covered), non-default data-quality limits (§2.10a) and the
   outlook-only settings.
 
 ## Tolerance
@@ -876,11 +929,11 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (356
-mutants; phase 2b's 123 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (366
+mutants; phase 2b's 133 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
 land cover's 9, development during a run's 19, drought restrictions' 27,
-CHIRPS fit ranges' 21 and rain-source periods' 32). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+CHIRPS fit ranges' 21, rain-source periods' 33 and kept readings' 9). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the

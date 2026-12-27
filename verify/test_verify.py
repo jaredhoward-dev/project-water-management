@@ -58,7 +58,7 @@ from mutants import MUTANTS  # noqa: E402  (the list lives apart so diff.py can 
 
 # The coverage counts the agreement sweep must reach (each above 0 in some case): the paths the mutants target.
 COVERAGE_KEYS = (
-    "zero_run_days_set_aside", "accumulation_windows", "accumulation_readings_set_aside", "chirps_days", "band_split", "room_bound",
+    "zero_run_days_set_aside", "accumulation_windows", "accumulation_readings_set_aside", "accumulation_readings_kept", "chirps_days", "band_split", "room_bound",
     "multi_site_charge_days", "forecast_tail",
     # Phase 2a.
     "borehole_days", "borehole_to_dam_days", "borehole_annual_cap_days", "depletion_owed_days",
@@ -406,6 +406,36 @@ class Generator(unittest.TestCase):
             print(f"rain-source periods in {n} of 100 {'dense' if dense else 'random'} networks")
             for d in docs:
                 self.assertEqual("rain_catchment_alt_mm" in d["series"], bool(d["settings"].get("rainSource")))
+
+        # A dropped period's span is no period's (probe rain-source-over-dropped): a period listed after it, or
+        # before it, may lie over it, and it is dropped whatever it lies over. Two kept periods still may not overlap.
+        over = {**p, "start": "2010-06-01", "end": "2010-08-31"}
+        dropped = {**fit, "provenance": prov}
+        self.assertEqual(of(dropped, over), [])
+        self.assertEqual(of(over, dropped), [])
+        self.assertEqual(of(dropped, {**fit, "provenance": None}), [])
+        self.assertEqual(of(dropped, over, p), refuse)
+        self.assertEqual(of(fit, over), refuse)
+        self.assertEqual(of({**dropped, "end": "2009-12-31"}, over), refuse)  # a dropped period is still read for its shape
+
+    def test_dated_accumulation_lists_in_scope(self):
+        # §2.4d `keepReadings` is modelled (probes keep-readings-*); keep-dry periods and listed accumulations are
+        # still refused, each by its own name, and so is a kept-readings list of a shape §2.4d doesn't describe.
+        def of(**zr):
+            return model.unsupported({"settings": {"zeroRainRuns": zr}, "model": {}})
+
+        day = {"start": "2020-01-05", "end": "2020-01-05", "reason": "invented"}
+        self.assertEqual(of(keepReadings=[day, {"waterYear": 2019, "reason": "invented"}]), [])
+        self.assertEqual(of(keepReadings=[]), [])
+        self.assertEqual(of(keepDry=[day]), ["keep-dry periods"])
+        self.assertEqual(of(addAccumulations=[day]), ["listed accumulations"])
+        self.assertEqual(of(keepDry=[day], keepReadings=[day], addAccumulations=[day]), ["keep-dry periods", "listed accumulations"])
+        for bad in (None, {}, [7], [{**day, "reason": " "}], [{"start": "2020-01-05", "end": "2020-01-05"}], [{**day, "end": "2020-01-04"}],
+                    [{**day, "start": "2020-13-01"}], [{"waterYear": "2019", "reason": "invented"}], [{**day, "waterYear": 2019}]):
+            self.assertEqual(len(of(keepReadings=bad)), 1, repr(bad))
+        # A period is a date range, inclusive, or a water year, October to September.
+        self.assertEqual(model.days_of([day, {"waterYear": 2019, "reason": "invented"}]) & {model.iso_to_ord("2020-01-05"), model.iso_to_ord("2019-10-01"), model.iso_to_ord("2020-09-30"), model.iso_to_ord("2020-10-01")},
+                         {model.iso_to_ord("2020-01-05"), model.iso_to_ord("2019-10-01"), model.iso_to_ord("2020-09-30")})
 
     def test_rain_source_cases_drawn(self):
         # The generator draws the rest of §2.4e that model.py runs: fitted periods (on CHIRPS and on the reanalysis
