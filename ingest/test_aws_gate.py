@@ -15,18 +15,27 @@ time as a whole (the per-call bound is test_awsclient.py's).
   connection is closed, not reused; a body that arrives whole is returned and
   its connection used again. Asserted from the cut the body recorded, the
   bytes the endpoint never got to send and the connections it counted, not
-  from a stopwatch.
+  from a stopwatch. The same over real TLS, with a certificate made for the
+  test;
+- a body botocore reads inside the call (a listing page, with a length and
+  chunked, plain and over TLS; an error document) is cut the same way at the
+  call's deadline, counted from the call's start, and not asked again; a
+  short one is still retried, an empty one never cut, and the session that
+  sends them carries what botocore gives its own.
 
 No AWS, no credentials: FakeS3, made-up keys, loopback only.
 
     ingest/.venv/bin/python -m unittest test_aws_gate   (from ingest/)
 """
 
+import contextlib
 import gzip
 import json
 import os
 import socket
+import ssl
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -48,6 +57,7 @@ import zarrstore  # noqa: E402
 from fakes3 import FakeS3  # noqa: E402
 from test_awsclient import call_s, offline_env  # noqa: E402
 from test_chirps_final import TODAY, Clock, Context, Opener  # noqa: E402
+from test_polite import throwaway_certificate  # noqa: E402
 
 
 class Left:
@@ -283,11 +293,13 @@ class ARunCutShortResumes(unittest.TestCase):
         self.assertNotIn(lease.host_slot_key("chc"), s3.keys("mirror"))
 
 
-class ABodyThatTrickles(unittest.TestCase):
-    """A loopback endpoint that answers each get_object's headers at once and
-    then sends the body `piece` bytes every `every` seconds (both read from
-    `seen` before each request, so a test can change them) until the body is
-    out or the client hangs up. It keeps a connection open for the next
+class Loopback(unittest.TestCase):
+    """A loopback endpoint that answers each request's headers at once and
+    then sends the body `piece` bytes every `every` seconds (read from `seen`
+    before each request with the rest of the answer, so a test can change
+    them) until the body is out or the client hangs up. The body is `payload`,
+    or `length` times "x"; `chunked` sends it in chunks with no length; a
+    `stops_at` drops the connection after that many bytes, once. It keeps a connection open for the next
     request, and counts connections and requests. A body nobody has cut
     after GIVE_UP_S is dropped mid-way, so a client that does not cut fails
     its test (`gave_up`) instead of hanging it; nothing is asserted on that time."""
@@ -297,34 +309,44 @@ class ABodyThatTrickles(unittest.TestCase):
     LENGTH = 4000
     GIVE_UP_S = 8.0
 
-    def endpoint(self, piece: int, every: float, length: int):
+    def endpoint(self, piece: int, every: float, length: int, tls: ssl.SSLContext | None = None, **answer):
         stop = threading.Event()
         listener = socket.create_server(("127.0.0.1", 0))
         listener.settimeout(0.1)
-        seen = {"sent": 0, "hung_up": False, "requests": 0, "connections": 0, "gave_up": False, "piece": piece, "every": every, "length": length}
-        threads = []
+        seen = {"sent": 0, "hung_up": False, "requests": 0, "connections": 0, "gave_up": False, "piece": piece, "every": every, "length": length, "status": "200 OK", "payload": None, "chunked": False, "stops_at": None, **answer}
+        threads, open_conns = [], []
 
-        def serve(conn):
-            with conn:
-                conn.settimeout(5)
+        def serve(raw):
+            with contextlib.ExitStack() as closing:
+                closing.enter_context(raw)
+                raw.settimeout(5)
                 try:
+                    conn = raw if tls is None else closing.enter_context(tls.wrap_socket(raw, server_side=True))
                     while not stop.is_set():
                         if not conn.recv(65536):
                             return
                         seen["requests"] += 1
-                        length, piece, every = seen["length"], seen["piece"], seen["every"]
-                        conn.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nContent-Type: binary/octet-stream\r\nETag: "made-up"\r\n\r\n'.encode())
+                        piece, every, payload, chunked = seen["piece"], seen["every"], seen["payload"], seen["chunked"]
+                        length = seen["length"] if payload is None else len(payload)
+                        stops_at, seen["stops_at"] = seen["stops_at"], None
+                        framing = "Transfer-Encoding: chunked" if chunked else f"Content-Length: {length}"
+                        conn.sendall(f'HTTP/1.1 {seen["status"]}\r\n{framing}\r\nContent-Type: binary/octet-stream\r\nETag: "made-up"\r\n\r\n'.encode())
                         seen["sent"] = 0
                         started = time.monotonic()
                         while seen["sent"] < length and not stop.is_set():
                             if time.monotonic() - started > self.GIVE_UP_S:
                                 seen["gave_up"] = True
                                 return
+                            if stops_at is not None and seen["sent"] >= stops_at:
+                                return
                             n = min(piece, length - seen["sent"])
-                            conn.sendall(b"x" * n)
+                            data = b"x" * n if payload is None else payload[seen["sent"] : seen["sent"] + n]
+                            conn.sendall(b"%x\r\n%s\r\n" % (n, data) if chunked else data)
                             seen["sent"] += n
                             if seen["sent"] < length:
                                 stop.wait(every)
+                        if chunked:
+                            conn.sendall(b"0\r\n\r\n")
                 except OSError:
                     seen["hung_up"] = True
 
@@ -337,6 +359,7 @@ class ABodyThatTrickles(unittest.TestCase):
                 except OSError:
                     return
                 seen["connections"] += 1
+                open_conns.append(conn)
                 threads.append(threading.Thread(target=serve, args=(conn,), daemon=True))
                 threads[-1].start()
 
@@ -345,18 +368,21 @@ class ABodyThatTrickles(unittest.TestCase):
 
         def join():
             thread.join(5)
+            for conn in open_conns:  # one the client's pool still holds: its thread is waiting for the next request
+                with contextlib.suppress(OSError):
+                    conn.shutdown(socket.SHUT_RDWR)
             for t in threads:
                 t.join(5)
 
         self.addCleanup(listener.close)
         self.addCleanup(join)
         self.addCleanup(stop.set)
-        return f"http://127.0.0.1:{listener.getsockname()[1]}", seen
+        return f"{'http' if tls is None else 'https'}://127.0.0.1:{listener.getsockname()[1]}", seen
 
-    def trickle(self):
+    def trickle(self, **answer):
         # A piece every 5 ms: a tenth of the 50 ms socket timeout the first version cut to, which such a
         # stream never reaches (each piece restarts a socket timeout), and far inside the 6 s read timeout.
-        return self.endpoint(piece=10, every=0.005, length=self.ENDLESS)
+        return self.endpoint(piece=10, every=0.005, length=self.ENDLESS, **answer)
 
     def cut_by_the_client(self, seen):
         self.assertLess(seen["sent"], self.ENDLESS)  # the endpoint never got to send the rest
@@ -364,6 +390,53 @@ class ABodyThatTrickles(unittest.TestCase):
 
     def no_timer_is_left(self):
         self.assertEqual([t for t in threading.enumerate() if isinstance(t, threading.Timer) and not t.finished.is_set()], [])
+
+    def real_tls(self) -> ssl.SSLContext:
+        """The endpoint's side of a throwaway certificate, which every client built until the test ends trusts
+        (AWS_CA_BUNDLE, as an operator would name one); inside `offline_env`, which leaves that variable alone."""
+        made = throwaway_certificate(self)
+        if made is None:
+            self.skipTest("no openssl command to make a throwaway certificate (the plain-socket tests ran)")
+        server, trust = made
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bundle = Path(tmp.name) / "trusted.pem"
+        bundle.write_text("".join(ssl.DER_cert_to_PEM_cert(der) for der in trust.get_ca_certs(binary_form=True)))
+        env = unittest.mock.patch.dict("os.environ", {"AWS_CA_BUNDLE": str(bundle)})
+        env.start()
+        self.addCleanup(env.stop)
+        return server
+
+
+class ABodyThatTrickles(Loopback):
+    """get_object's body, read by the caller after the call returned (awsclient.BoundedBody)."""
+
+    def test_a_trickled_body_is_cut_at_its_deadline_over_tls(self):
+        # Production's transport. The read timeout is the client's own 6 s and a piece comes every 5 ms, so no single
+        # read ever times out: only the shutdown ends this read, or the endpoint giving up, which fails the test.
+        url, seen = self.trickle(tls=self.real_tls())
+        with offline_env(), unittest.mock.patch.object(awsclient, "BODY_S", 0.4):
+            body = awsclient.client("s3", endpoint_url=url).get_object(Bucket="bucket", Key="chunk")["Body"]
+            connection = body._raw_stream._connection
+            self.assertIsInstance(connection.sock, ssl.SSLSocket)
+            self.assertIs(awsclient._socket_of(body._raw_stream), connection.sock)  # the TLS socket is what is shut down
+            with self.assertRaisesRegex(awsclient.BodyTooSlow, "still arriving"):
+                body.read()
+        self.assertTrue(body.cut)
+        self.assertIsNone(connection.sock)  # closed, not parked in the pool
+        self.assertEqual(seen["requests"], 1)
+        self.cut_by_the_client(seen)
+        self.no_timer_is_left()
+
+    def test_the_control_over_tls_a_whole_body_and_its_connection_used_again(self):
+        url, seen = self.endpoint(piece=self.LENGTH, every=0, length=self.LENGTH, tls=self.real_tls())
+        with offline_env():
+            c = awsclient.client("s3", endpoint_url=url)
+            for _ in range(2):
+                body = c.get_object(Bucket="bucket", Key="chunk")["Body"]
+                self.assertEqual(body.read(), b"x" * self.LENGTH)
+                self.assertFalse(body.cut)
+        self.assertEqual((seen["requests"], seen["connections"]), (2, 1))
 
     def test_a_trickled_body_is_cut_at_its_deadline(self):
         url, seen = self.trickle()
@@ -448,6 +521,159 @@ class ABodyThatTrickles(unittest.TestCase):
         self.assertIn("http_response._fp.fp.raw._sock.settimeout(timeout)", inspect.getsource(botocore.compat.set_socket_timeout))
         self.assertIn("set_socket_timeout(self._raw_stream, timeout)", inspect.getsource(StreamingBody.set_socket_timeout))
         self.assertTrue(callable(StreamingBody.read))
+
+
+#: A listing page as S3 answers it: one key, nothing more to list.
+PAGE = b"""<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>bucket</Name><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>rnl/zarr.json</Key><Size>2</Size></Contents></ListBucketResult>"""
+
+
+class ABodyBotocoreReads(Loopback):
+    """The bodies botocore reads before the call returns, cut at WORST_CALL_S
+    from the call's start (awsclient._Sender). The read timeout stays the
+    client's own 6 s, which no 5 ms piece reaches. Where a test needs time to
+    pass it moves awsclient's clock from inside the client's own send."""
+
+    def mirror(self, url):
+        return zarrstore.S3Mirror(awsclient.client("s3", endpoint_url=url), "bucket", "")
+
+    def after_sending(self, seconds: float):
+        """From here on each request a client sends takes `seconds` on awsclient's clock before its body is read."""
+        from botocore.httpsession import URLLib3Session
+
+        now = [1000.0]
+        send = URLLib3Session.send
+
+        def slow(session, request):
+            response = send(session, request)
+            now[0] += seconds
+            return response
+
+        for p in (unittest.mock.patch.object(awsclient, "_monotonic", lambda: now[0]), unittest.mock.patch.object(URLLib3Session, "send", slow)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def assert_a_listing_is_cut(self, **answer):
+        url, seen = self.trickle(**answer)
+        with offline_env(), unittest.mock.patch.object(awsclient, "WORST_CALL_S", 0.4):
+            with self.assertRaisesRegex(awsclient.BodyTooSlow, "s3.ListObjectsV2's answer was still arriving"):
+                self.mirror(url)._list("")
+        self.assertEqual(seen["requests"], 1)  # the call is over, not one attempt of it
+        self.cut_by_the_client(seen)
+        self.no_timer_is_left()
+
+    def test_a_trickled_listing_page_is_cut(self):
+        self.assert_a_listing_is_cut()
+
+    def test_a_trickled_chunked_page_is_cut(self):
+        self.assert_a_listing_is_cut(chunked=True)  # how S3 sends a listing
+
+    def test_a_trickled_page_is_cut_over_tls(self):
+        self.assert_a_listing_is_cut(chunked=True, tls=self.real_tls())
+
+    def test_a_trickled_error_document_is_cut(self):
+        # get_object streams its body, but an error's document is read inside the call like any other.
+        url, seen = self.trickle(status="404 Not Found")
+        with offline_env(), unittest.mock.patch.object(awsclient, "WORST_CALL_S", 0.4), self.assertRaisesRegex(awsclient.BodyTooSlow, "s3.GetObject's answer"):
+            self.mirror(url).read_json("rnl/manifest.json")
+        self.assertEqual(seen["requests"], 1)
+        self.cut_by_the_client(seen)
+
+    def test_every_service_is_sent_this_way(self):
+        for service, call in [
+            ("secretsmanager", lambda c: c.describe_secret(SecretId="made-up")),
+            ("cloudwatch", lambda c: c.put_metric_data(Namespace="made-up", MetricData=[{"MetricName": "m", "Value": 1.0}])),
+        ]:
+            with self.subTest(service=service):
+                url, seen = self.trickle()
+                with offline_env(), unittest.mock.patch.object(awsclient, "WORST_CALL_S", 0.4), self.assertRaises(awsclient.BodyTooSlow):
+                    call(awsclient.client(service, endpoint_url=url))
+                self.cut_by_the_client(seen)
+
+    def test_the_deadline_is_counted_from_the_calls_start(self):
+        # The whole 28 s went by before the body: it is cut at once. Counted from the read's start it would have
+        # 28 s more, and the endpoint would give up first.
+        self.after_sending(awsclient.WORST_CALL_S)
+        url, seen = self.trickle()
+        with offline_env(), self.assertRaisesRegex(awsclient.BodyTooSlow, "still arriving 0 s into its read"):
+            self.mirror(url)._list("")
+        self.cut_by_the_client(seen)
+
+    def test_each_page_has_the_time_to_itself(self):
+        # Two pages, each sent in under the 28 s and past it together.
+        self.after_sending(awsclient.WORST_CALL_S - 8)
+        first = PAGE.replace(b"<IsTruncated>false</IsTruncated>", b"<IsTruncated>true</IsTruncated><NextContinuationToken>more</NextContinuationToken>")
+        url, seen = self.endpoint(piece=10_000, every=0, length=0, payload=first)
+        keys = []
+        with offline_env():
+            for page in awsclient.client("s3", endpoint_url=url).get_paginator("list_objects_v2").paginate(Bucket="bucket"):
+                keys += [o["Key"] for o in page["Contents"]]
+                seen["payload"] = PAGE
+        self.assertEqual((keys, seen["requests"]), (["rnl/zarr.json"] * 2, 2))
+
+    def test_an_empty_answer_is_never_cut(self):
+        # A write that landed as the time ran out has nothing left to wait for: it is a success.
+        self.after_sending(awsclient.WORST_CALL_S + 100)
+        url, seen = self.endpoint(piece=1, every=0, length=0)
+        with offline_env():
+            self.mirror(url).write_json("rnl/manifest.json", {})
+        self.assertEqual(seen["requests"], 1)
+
+    def test_the_control_a_page_that_arrives_and_its_connection_used_again(self):
+        for chunked in (False, True):
+            with self.subTest(chunked=chunked):
+                url, seen = self.endpoint(piece=50, every=0, length=0, payload=PAGE, chunked=chunked)
+                with offline_env():
+                    mirror = self.mirror(url)
+                    self.assertEqual([mirror._list(""), mirror._list("")], [["rnl/zarr.json"]] * 2)
+                self.assertEqual((seen["requests"], seen["connections"]), (2, 1))
+        self.no_timer_is_left()
+
+    def test_a_short_page_is_retried_as_botocore_retries_it(self):
+        # Cut inside the document, and (the last) in the blank lines after it, where what came parses as a whole
+        # page and only the length says otherwise.
+        for payload, chunked, stops_at in ((PAGE, False, 100), (PAGE, True, 100), (PAGE + b"\n" * 100, False, len(PAGE) + 1)):
+            with self.subTest(chunked=chunked, stops_at=stops_at):
+                url, seen = self.endpoint(piece=50, every=0, length=0, payload=payload, chunked=chunked, stops_at=stops_at)
+                with offline_env():
+                    self.assertEqual(self.mirror(url)._list(""), ["rnl/zarr.json"])
+                self.assertEqual(seen["requests"], awsclient.TOTAL_ATTEMPTS)
+
+    def test_a_page_that_goes_silent_is_botocores_read_timeout(self):
+        from botocore.exceptions import ReadTimeoutError
+
+        url, seen = self.endpoint(piece=50, every=60, length=0, payload=PAGE)
+        with offline_env():
+            c = awsclient.client("s3", endpoint_url=url, read_timeout=0.3)
+            with self.assertRaises(ReadTimeoutError):
+                c.list_objects_v2(Bucket="bucket")
+        self.assertEqual(seen["requests"], awsclient.TOTAL_ATTEMPTS)  # and retried as one
+
+    def test_an_error_keeps_botocores_shape(self):
+        document = b"<Error><Code>NoSuchKey</Code><Message>made up</Message></Error>"
+        url, _ = self.endpoint(piece=1000, every=0, length=0, payload=document, status="404 Not Found")
+        with offline_env():
+            c = awsclient.client("s3", endpoint_url=url)
+            with self.assertRaises(c.exceptions.NoSuchKey):
+                c.get_object(Bucket="bucket", Key="chunk")
+
+    def test_the_session_carries_what_botocore_gives_its_own(self):
+        """Ours against the one botocore built for the same client (read off its private endpoint: a test may).
+        Fails when an upgrade adds a setting or changes a default that _Sender does not follow."""
+
+        def settings(session):
+            kept = {k: v for k, v in vars(session).items() if k not in ("_manager", "_proxy_config", "_timeout")}
+            return {**kept, "timeout": (session._timeout.connect_timeout, session._timeout.read_timeout), "proxies": vars(session._proxy_config)}
+
+        for env, overrides in [
+            ({}, {}),
+            ({"no_proxy": "", "https_proxy": "http://127.0.0.1:9"}, {}),
+            ({"REQUESTS_CA_BUNDLE": "/made/up.pem"}, {"read_timeout": 1.5, "tcp_keepalive": True, "max_pool_connections": 3}),
+            ({"AWS_CA_BUNDLE": "/made/up.pem"}, {"proxies": {"https": "http://127.0.0.1:9"}, "client_cert": "/made/up.crt"}),
+        ]:
+            with self.subTest(env=env, overrides=overrides), offline_env(), unittest.mock.patch.dict("os.environ", env):
+                built = awsclient._build("s3", {"connect_timeout": 2.0, "read_timeout": 6.0}, None, None, overrides)
+                self.assertEqual(settings(awsclient._Sender(built).session), settings(built._endpoint.http_session))
 
 
 class _Stream:
