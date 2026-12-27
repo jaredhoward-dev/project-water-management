@@ -284,9 +284,54 @@ def random_input(seed: int, dense: bool = False) -> dict:
     # The fitted periods (§2.4e 'fit') draw from a stream of their own, so a network whose periods all keep fixed
     # factors is the one the first stream alone drew.
     add_rain_source_periods(random.Random(seed * 32452949 + 73), doc, start, days, dense, random.Random(seed * 49979711 + 79))
+    # Kept readings (§2.4d `keepReadings`): its own stream, after every other, so no other draw moves.
+    add_keep_readings(random.Random(seed * 67868021 + 83), doc, start, dense)
     # The EWR split by each unit's natural MAR (§2.5b) is every network's from engine 1.105.0 (issue #615): no
     # setting to draw any more (add_ewr_split's stream was the last, so no other draw moves).
     return doc
+
+
+def add_keep_readings(rng: random.Random, doc: dict, start: dt.date, dense: bool = False) -> None:
+    """A multi-day accumulation and, half the time, its reading kept
+    (docs/model.md §2.4d, `keepReadings`), in 8 % of the networks with a
+    catchment gauge and CHIRPS (20 % of the dense ones), from their own
+    stream. The first stream's accumulation writes zeros before its total,
+    which since engine 1.84.0 make no run, so this plants one the check can
+    detect: 3 to 7 blank days and then 25–90 mm on the gauge, with CHIRPS
+    dry on the reading day and either side of it and raining about the
+    total over the days before. Whether it is detected still turns on the
+    CHIRPS factors, the blank days round it and the lists. The kept period
+    is the reading day alone, a few days round it or its water year."""
+    c, h = doc["series"].get("rain_catchment_mm"), doc["series"].get("rain_chirps_mm")
+    if not c or not h or rng.random() >= (0.2 if dense else 0.08):
+        return
+    vals, ch = c["values"], h["values"]
+    first = dt.date.fromisoformat(c["startDate"])
+    off = (dt.date.fromisoformat(h["startDate"]) - first).days  # catchment index = CHIRPS index + off
+    lo, hi = max(30, off + 10), min(len(vals), off + len(ch)) - 30
+    if hi <= lo:
+        return
+    r = rng.randrange(lo, hi)
+    k = rng.randint(3, 7)
+    total = round(rng.uniform(25, 90), 1)
+    for j in range(r - k, r):
+        vals[j] = None
+    vals[r] = total
+    for j in (r - 1, r, r + 1):
+        ch[j - off] = 0.0
+    for j in range(r - k, r - 1):
+        ch[j - off] = round(total / (k - 1) * rng.uniform(0.8, 1.5), 2)
+    if rng.random() < 0.5:
+        return
+    d = first + dt.timedelta(days=r)
+    how = rng.random()
+    if how < 0.5:
+        period = {"start": d.isoformat(), "end": d.isoformat(), "reason": "synthetic"}
+    elif how < 0.8:
+        period = {"start": (d - dt.timedelta(days=rng.randint(0, 5))).isoformat(), "end": (d + dt.timedelta(days=rng.randint(0, 5))).isoformat(), "reason": "synthetic"}
+    else:
+        period = {"waterYear": d.year if d.month >= 10 else d.year - 1, "reason": "synthetic"}
+    doc["settings"]["zeroRainRuns"]["keepReadings"].append(period)
 
 
 def add_rain_source_periods(rng: random.Random, doc: dict, start: dt.date, days: int, dense: bool = False, fit_rng: random.Random | None = None) -> None:

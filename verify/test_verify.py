@@ -437,6 +437,29 @@ class Generator(unittest.TestCase):
         self.assertEqual(model.days_of([day, {"waterYear": 2019, "reason": "invented"}]) & {model.iso_to_ord("2020-01-05"), model.iso_to_ord("2019-10-01"), model.iso_to_ord("2020-09-30"), model.iso_to_ord("2020-10-01")},
                          {model.iso_to_ord("2020-01-05"), model.iso_to_ord("2019-10-01"), model.iso_to_ord("2020-09-30")})
 
+    def test_kept_readings_drawn(self):
+        # The generator plants an accumulation the check can detect and keeps its reading in some networks
+        # (add_keep_readings): the kept period is one §2.4d describes, holds the planted reading (20 mm or more
+        # after at least three blank days), and both a kept reading and a window left to the run are drawn.
+        for dense in (False, True):
+            kept = windows = 0
+            for seed in range(1, 201):
+                d = generate.random_input(seed, dense)
+                zr = d["settings"]["zeroRainRuns"]
+                self.assertEqual((zr["keepDry"], zr["addAccumulations"]), ([], []), seed)
+                if zr["keepReadings"]:
+                    self.assertTrue(model.keep_readings_ok(zr["keepReadings"]), seed)
+                    c = model.Series(d["series"]["rain_catchment_mm"])
+                    held = [o for o in model.days_of(zr["keepReadings"]) if (c.get(o) or 0) >= 20 and all(c.get(o - j) is None for j in (1, 2, 3))]
+                    self.assertTrue(held, seed)
+                if "rain_catchment_mm" in d["series"]:
+                    diag = model.prepare_rain(model.merge_settings(d["settings"]), d["series"])["diag"]
+                    kept += diag["accumulation_readings_kept"] > 0
+                    windows += diag["accumulation_windows"] > 0
+            print(f"kept readings in {kept} of 200 {'dense' if dense else 'random'} networks, a window left to the run in {windows}")
+            self.assertGreater(kept, 0)
+            self.assertGreater(windows, 0)
+
     def test_rain_source_cases_drawn(self):
         # The generator draws the rest of §2.4e that model.py runs: fitted periods (on CHIRPS and on the reanalysis
         # series), and periods beside a gauge MAP and beside a reference gauge. It never draws what

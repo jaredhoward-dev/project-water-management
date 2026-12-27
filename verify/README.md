@@ -826,9 +826,28 @@ of a seed is unchanged), with probes and mutants:
   the whole window; one kept reading keeping every detection; and the
   blank days before a kept reading run dry. None is caught by the
   accumulation, outage, rain-source, station-catchment and unit-gauge
-  probes that were there before (30 probes and 6 + 6 networks, 42
-  cases: 0 of 9). Coverage count
+  probes that were there before (30 probes and 6 + 6 networks drawn
+  before the generator planted any, 42 cases: 0 of 9). Coverage count
   `accumulation_readings_kept`.
+
+  The generator draws them too (`generate.py` `add_keep_readings`, its
+  own stream, after every other): in 8 % of the networks with a
+  catchment gauge and CHIRPS (20 % of the dense ones) it plants an
+  accumulation the check can detect (3 to 7 blank days, then 25–90 mm,
+  CHIRPS dry round the reading and wet before it) and keeps its reading
+  in most of them. The first stream's accumulation writes zeros before
+  its total, which since engine 1.84.0 make no run, so until now no
+  generated network held a detected window on the catchment gauge: the
+  probes alone reached §2.4d there. **This moves seeds**: 14 of the
+  random seeds 1–200 (6, 7, 25, 43, 45, 50, 67, 71, 100, 102, 113, 135,
+  189, 196) and 31 of the dense (5, 6, 7, 8 among the mutants' first
+  twelve) have a different catchment gauge and CHIRPS round the planted
+  days, and most of them a kept period; every other seed's network is
+  byte for byte the one it was. A reading is kept, as one day's rain,
+  on 9 of those random seeds and 18 of the dense (16 a window's, dense
+  28 and 31 a reading after an outage), and a window is spread or run as
+  recorded on random 43 and dense 8, 43, 101, 151 and 172. The named
+  regressions run kept inputs (§ Running it), which this doesn't touch.
 
   **Still refused, by name**: keep-dry periods (*keep-dry periods*) and
   listed accumulations (*listed accumulations*), each on its own now,
