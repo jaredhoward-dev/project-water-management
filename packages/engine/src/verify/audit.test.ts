@@ -182,6 +182,8 @@ describe('farmAuditPlan + evaluateAudit', () => {
 	 * stream depletion with a lag), a third the unit's combined boreholes, a third none. Every river off-take
 	 * loses a fifth of its water on the way where it lost none, and half of what it loses seeps back to the
 	 * river below its source (the generator returns seepage too rarely for these 60 networks to audit a farm with it).
+	 * A third of the audited farms with demand objects get a river abstraction for their first object, and half of
+	 * those one for the crops.
 	 * In every other network without an allocation mode, the audited farms with demand objects get a registered
 	 * volume and the run a full allocation.
 	 */
@@ -205,6 +207,19 @@ describe('farmAuditPlan + evaluateAudit', () => {
 			else if (variant === 1) Object.assign(n, { supplyRule: 'riverFirst', damReleaseRule: 'passInflow', damReleaseM3Day: null }, pump);
 			else if (variant === 2) Object.assign(n, { supplyRule: 'trigger', supplyTriggerPct: 0.5, supplyStopPct: 0.8, damReleaseRule: 'fixed', damReleaseM3Day: Array(12).fill(20) }, pump);
 			else Object.assign(n, { supplyRule: 'riverFirst' }, pump);
+		});
+		// River abstractions beside the dam (model.md §2.7j) on a third of the audited farms with demand objects: the
+		// first object supplied first from the river through a pump below its demand, and on every other such farm the
+		// crops from the river too, without a pump capacity (a second level of abstractions, short when the river is);
+		// the farm's other demands stay on the dam side. The generator puts abstractions on few farms the workbook audits.
+		farms.forEach((id, k) => {
+			const objs = (biased.model.demandObjects ?? []).filter((o) => o.nodeId === id && o.enabled !== false).sort((a, b) => (a.id < b.id ? -1 : 1));
+			if (!objs.length || (seed + k) % 3 !== 0) return;
+			const n = biased.model.nodes.find((x) => x.id === id)!;
+			const asks = objs[0]!.sizing === 'perUnit' ? ((objs[0]!.count ?? 0) * (objs[0]!.litresPerUnitDay ?? 0)) / 1000 : Math.max(...(objs[0]!.monthlyM3Day ?? [0]).map((v) => v ?? 0));
+			Object.assign(objs[0]!, { waterSource: 'river', riverPumpM3Day: asks > 0 ? asks / 2 : 5, riverPoolM3: null, priority: 'first', rank: 1 });
+			if ((seed + k) % 2 === 0) Object.assign(n, { cropWaterSource: 'river', cropRiverPumpM3Day: null, cropRiverPoolM3: null });
+			else Object.assign(n, { cropWaterSource: 'dam' });
 		});
 		// A full allocation (model.md §2.12a) on the audited farms with demand objects, in every other network that runs
 		// without an allocation mode: the generator draws the mode for a quarter of its seeds and stacks it on farms the
@@ -363,11 +378,7 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		// Nor do river abstractions beside the dam (without pools).
 		const rivd = Object.entries(rivered).map(([k, v]) => `${k} ${v}`).join(', ');
 		console.info(`audit: farms with river abstractions: ${rivd}`);
-		// These 60 networks reach the abstractions thinly (ten farms, the crops' own among them, two that took water):
-		// those are required; a level short of flow, a take held to its pump, two levels and a dam side supplying beside
-		// them are pinned by the hand-built unit below (farmAuditPlan: river abstractions beside the dam) until the
-		// carried features put abstractions on audited farms.
-		for (const k of ['any', 'took', 'crops'] as const) expect(rivered[k], rivd).toBeGreaterThan(0);
+		for (const v of Object.values(rivered)) expect(v, rivd).toBeGreaterThan(0);
 		console.info(`audit: farms audited ${audited} (${plain} plain), refused ${refused}; river pumps that took water: ${reached}`);
 	});
 
