@@ -16,9 +16,14 @@
 //     which knows block and flow mappings and lists, block scalars, quotes and
 //     comments, so a `run:` script or a quoted string is never taken for a
 //     key. A `${{ matrix.<axis> }}` is held through that axis in its own
-//     job's `strategy.matrix` (`include:` entries too); any other
-//     expression, and a file the reader cannot read, fails. A
-//     `node-version-file` may only name .tool-versions (the check above);
+//     job's `strategy.matrix` (`include:` entries too), and every leg of
+//     that matrix must get a value for it once GitHub's include and exclude
+//     rules are applied (matrixLegs); any other expression, a matrix whose
+//     legs cannot be worked out, and a file the reader cannot read, fail. A
+//     `node-version-file` may only name .tool-versions (the check above).
+//     An action's input names are read whatever their case (`Node-Version`),
+//     as GitHub reads them, and an `actions/setup-node` step with neither
+//     input fails: it would leave the runner image's own Node;
 //   - the Node running the guard carries the fix. A workflow's
 //     `node-version: 24` is whichever 24 the runner has, so this is the line
 //     that fails a CI job on a runner that resolved an older patch.
@@ -355,6 +360,77 @@ export function parseYaml(text) {
 
 const entry = (node, key) => (node?.kind === 'map' ? node.entries.find((e) => e.key === key) : undefined);
 
+/** More legs than this and the guard does not list them. */
+const MAX_LEGS = 4096;
+
+/**
+ * The legs (combinations) of a job's `strategy.matrix` mapping, by GitHub's
+ * documented rules (docs.github.com, "Running variations of jobs in a
+ * workflow" and the workflow syntax's `strategy.matrix.include` / `.exclude`):
+ *   - the axes (every key but include and exclude) multiply out;
+ *   - `exclude` entries are applied first: each removes the legs that match
+ *     all its pairs (a partial entry matches every leg that has them);
+ *   - then each `include` entry, in order, is added to every original leg
+ *     whose axis values it would not overwrite; when it fits none, it is a
+ *     new leg of its own, which holds only its own keys and which no later
+ *     entry extends.
+ * → { legs: [{ keys: Set, label }] }, or { unreadable, line } when a value
+ * that decides a match is no plain value (an expression, a mapping), or is
+ * written quoted in one place and plain in another (1 and '1' differ to
+ * GitHub; this guard does not guess). Values that decide nothing (an include
+ * entry's keys that are no axis) are not read.
+ */
+export function matrixLegs(matrix) {
+	const plain = (node) => node?.kind === 'scalar' && node.style !== 'block' && !node.value.includes('${{');
+	const axes = [];
+	for (const e of matrix.entries) {
+		if (e.key === 'include' || e.key === 'exclude') continue;
+		if (e.value?.kind !== 'seq' || e.value.items.length === 0 || !e.value.items.every(plain)) return { unreadable: `its axis ${e.key} is no list of plain values`, line: e.line };
+		axes.push({ key: e.key, values: e.value.items });
+	}
+	const listOf = (key) => {
+		const e = entry(matrix, key);
+		if (!e) return { items: [] };
+		if (e.value?.kind !== 'seq' || e.value.items.some((x) => x?.kind !== 'map')) return { unreadable: `its ${key} is no list of mappings`, line: e.line };
+		return { items: e.value.items };
+	};
+	const exclude = listOf('exclude');
+	if (exclude.unreadable) return exclude;
+	const include = listOf('include');
+	if (include.unreadable) return include;
+
+	let legs = axes.length ? [new Map()] : [];
+	for (const { key, values } of axes) {
+		if (legs.length * values.length > MAX_LEGS) return { unreadable: `it has more than ${MAX_LEGS} legs`, line: matrix.line };
+		legs = legs.flatMap((leg) => values.map((v) => new Map(leg).set(key, v)));
+	}
+	// Whether two plain values are one value; `mixed` keeps a pair this guard will not call.
+	let mixed = null;
+	const same = (a, b) => {
+		if (a.value !== b.value) return false;
+		if (a.style !== b.style) mixed = b;
+		return true;
+	};
+	const isAxis = (key) => axes.some((a) => a.key === key);
+	for (const item of exclude.items) {
+		const bad = item.entries.find((e) => !plain(e.value));
+		if (bad) return { unreadable: `its exclude entry's ${bad.key} is no plain value`, line: bad.line };
+		legs = legs.filter((leg) => !item.entries.every((e) => leg.has(e.key) && same(leg.get(e.key), e.value)));
+	}
+	const show = (pairs) => pairs.map(([k, v]) => `${k}: ${plain(v) ? v.value : '…'}`).join(', ');
+	const out = legs.map((leg) => ({ keys: new Set(leg.keys()), label: `leg ${show([...leg])}` }));
+	for (const item of include.items) {
+		const pins = item.entries.filter((e) => isAxis(e.key));
+		const bad = pins.find((e) => !plain(e.value));
+		if (bad) return { unreadable: `its include entry's ${bad.key} is no plain value`, line: bad.line };
+		const fits = legs.map((leg, i) => (pins.every((e) => same(leg.get(e.key), e.value)) ? i : -1)).filter((i) => i >= 0);
+		if (fits.length) for (const i of fits) for (const e of item.entries) out[i].keys.add(e.key);
+		else out.push({ keys: new Set(item.entries.map((e) => e.key)), label: `leg added by the include entry at line ${item.line} (${show(item.entries.map((e) => [e.key, e.value]))})` });
+	}
+	if (mixed) return { unreadable: `${mixed.value} is written quoted in one place and plain in another, which GitHub may read as two values`, line: mixed.line };
+	return { legs: out };
+}
+
 /**
  * Problems with the Node versions workflows ([{ where, text }]) ask for.
  * Each file is read as YAML (parseYaml), so text inside a `run:` block or a
@@ -364,10 +440,16 @@ const entry = (node, key) => (node?.kind === 'map' ? node.entries.find((e) => e.
  *     a release at or past the floor;
  *   - one that reads `${{ matrix.<axis> }}` is held through that axis in the
  *     `strategy.matrix` of the job it is in, and only that job's: the axis's
- *     own values and every `include:` entry's. No such axis there fails;
+ *     own values and every `include:` entry's. No such axis there fails, and
+ *     so does a matrix with an `include:` where some leg gets no value for
+ *     it (matrixLegs), or whose legs cannot be worked out;
  *   - any other expression fails, and so does a file that cannot be read;
  *   - `node-version-file` may only name .tool-versions (the file this guard
- *     holds to the floor).
+ *     holds to the floor);
+ *   - the entries of a `with:` mapping are action inputs, whose names GitHub
+ *     reads whatever their case: `Node-Version` is held as `node-version`.
+ *     Every other key (a job id, a matrix axis) keeps its case;
+ *   - an `actions/setup-node` step whose `with:` has neither input fails.
  */
 export function workflowProblems(workflows) {
 	const problems = new Set();
@@ -411,15 +493,33 @@ export function workflowProblems(workflows) {
 				if (include.value?.kind !== 'seq' || include.value.items.some((x) => x?.kind !== 'map')) problems.add(`${at(include.line)}: node-version reads matrix.${axis}, and this matrix's include is no list of mappings, so this guard cannot tell what it adds; ${readable}`);
 				else for (const item of include.value.items) if (entry(item, axis)) take(entry(item, axis));
 			}
-			if (!given) problems.add(`${at(useLine)}: node-version reads matrix.${axis}, but its job's strategy.matrix gives it no value; ${fix}`);
+			if (!given) {
+				problems.add(`${at(useLine)}: node-version reads matrix.${axis}, but its job's strategy.matrix gives it no value; ${fix}`);
+				return;
+			}
+			// With an include, a leg can be left without the axis: one the entries do not reach, or one an entry adds.
+			if (include?.value?.kind !== 'seq' || include.value.items.some((x) => x?.kind !== 'map')) return;
+			const m = matrixLegs(matrix);
+			if (m.unreadable) problems.add(`${at(useLine)}: node-version reads matrix.${axis}, but this guard cannot work out the legs of its job's matrix (${at(m.line)}: ${m.unreadable}), so it cannot tell that each gets a value; write the axes, include and exclude as plain values`);
+			for (const leg of m.legs ?? []) {
+				if (!leg.keys.has(axis)) problems.add(`${at(useLine)}: node-version reads matrix.${axis}, but the ${leg.label} of its job's matrix gets no value for it, so setup-node would leave the runner's own Node there; give every leg one (${fix})`);
+			}
 		};
-		const walk = (node, job, depth) => {
+		const walk = (node, job, depth, inputs = false) => {
 			if (node?.kind === 'seq') for (const item of node.items) walk(item, job, depth + 1);
 			if (node?.kind !== 'map') return;
+			// A step that sets Node up must say which: with neither input, setup-node leaves the runner image's own.
+			const uses = entry(node, 'uses');
+			if (uses?.value?.kind === 'scalar' && /^actions\/setup-node@/i.test(uses.value.value)) {
+				const given = (entry(node, 'with')?.value?.entries ?? []).map((e) => e.key.toLowerCase());
+				if (!given.includes('node-version') && !given.includes('node-version-file')) problems.add(`${at(uses.line)}: actions/setup-node with no node-version and no node-version-file, which leaves the runner image's own Node; ${fix}`);
+			}
 			for (const e of node.entries) {
 				// A job's strategy holds axes, not uses: an axis is checked when a node-version reads it.
 				if (job && node === job && e.key === 'strategy') continue;
-				if (e.key === 'node-version') {
+				// An action's input names are case-insensitive to GitHub; any other key is YAML's, and keeps its case.
+				const key = inputs ? e.key.toLowerCase() : e.key;
+				if (key === 'node-version') {
 					const s = scalars(e.value);
 					if (s.unreadable) problems.add(`${at(e.line)}: node-version is ${s.unreadable}; ${readable}`);
 					for (const v of s.values ?? []) {
@@ -429,14 +529,14 @@ export function workflowProblems(workflows) {
 					}
 					continue;
 				}
-				if (e.key === 'node-version-file') {
+				if (key === 'node-version-file') {
 					const v = e.value?.kind === 'scalar' && e.value.style !== 'block' ? e.value.value : null;
 					if (v !== '.tool-versions') problems.add(`${at(e.line)}: node-version-file ${v ?? 'that is no plain value'}; name .tool-versions (the one file this guard holds to ${NODE_FLOOR}) or give node-version`);
 					continue;
 				}
 				// The jobs: each entry of the top-level `jobs` mapping.
 				if (depth === 0 && e.key === 'jobs' && e.value?.kind === 'map') for (const j of e.value.entries) walk(j.value, j.value, 2);
-				else walk(e.value, job, depth + 1);
+				else walk(e.value, job, depth + 1, e.key === 'with');
 			}
 		};
 		try {
