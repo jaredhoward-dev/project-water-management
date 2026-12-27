@@ -178,6 +178,7 @@ loop lengths and number types that the syntax does not show.
 | `allocations/mode.ts` `fullAllocationFactors`, year rows | a full allocation's factor, demand and registered volume a water year (`summary.allocations` `scaled`) | `demandOver`; the factor is filled with `Float64Array.fill`, so the function has no day loop left |
 | `allocations/mode.ts` `scaleDemandToAllocation`, `planAllocations` | the plan's `scaled` entry and a farm's re-planned demand objects, kept by the plan (arrays and the snapshot's `before` factor; no sum of the loop's, so exposed by the rule, not by the four conditions) | `scaleOver`; `abstractionDemandOver`, `totalOver` |
 | `run.ts` `capYears` | `summary.allocations`: `capReached` and `limitBound`, a capped source's rows a water year | `capYearOver`, once a water year; `capYears` builds the rows and no longer loops over days |
+| `allocations/limitBoundReplay.ts` `replayLimitBound` (test support) | the replay of a cap run's `limitBound` that `allocations/mode.test.ts` and `fuzz/capRunsOut.test.ts` read | `replayOver`, which counts each rule's days into a typed array; `boundRows` builds the rows from the counts (2026-12-26, after the third sweep) |
 
 Each is the same additions in the same order on the same operands.
 Checked on Node 24.15.0: the two stress catchments' whole outputs are the
@@ -243,24 +244,46 @@ code gives the same hashes (20 of 20 runs, Node 24.24.0, linux/x64). The
 direction probe was not repeated on the three. The test
 runs in `pnpm test` (about 2 s), on linux/x64 only (elsewhere the last bits
 differ, issue #553), and its pins are regenerated only with an
-`ENGINE_VERSION` bump (the head of the file says how). It pins what a run
-returns; the reshaped builders outside a run (the forecast summary, the farm
-projection, the outlook, the rain quality, gap-filling and recession
-functions) still rest on the second sweep's one-off comparison and their own
-unit tests.
+`ENGINE_VERSION` bump (the head of the file says how).
+
+The same file pins the reshaped builders a run does not call, or calls only
+on inputs those runs do not hold (2026-12-26, hashes in
+`packages/engine/fixtures/output-bits.builders.pins.json`): `zeroRainRuns`,
+`checkPeriods`, `chirpsBiasFactors` with a kept-dry winter that CHIRPS
+contradicts, `detectAccumulations`, `rainAccumulations`, `fitDonor` with
+`fillFlowGaps`, `fitScores` with `fdcSignatures`, `recessionPoints` and
+`fitRecession` by all three methods with `recessionHoldout`,
+`memberMetrics`, `outlookMember` on three analogue seasons, `farmProjection`
+for each farm, the forecast summary (`runForecastChecked`) and
+`replayLimitBound` on two capped inputs. They run on invented rain and flow
+records of twelve years and on the invented catchment, each result hashed
+field by field, and each case first asserts on its result that the moved
+loop ran (a doubted kept-dry run, windows and an outage with CHIRPS summed
+over them, 30 days filled from the donor, held-out days scored, a season of
+demand, twelve months with figures). Their hashes were written by running
+the test file on `origin/main` at `d847c9b87`, the engine before the second
+sweep, and the swept code gives the same hashes (15 of 15 cases, 84 fields,
+Node 24.24.0, linux/x64), so that sweep no longer rests on its one-off
+comparison for these builders. Two of the cases pin code whose loops had
+already moved at `d847c9b87` (the forecast summary's, in the first sweep,
+and the farm view's `windowSummary`): for those the pins guard later
+changes and do not compare with the code before the move. The first sweep's
+`classifyWaterYears`, `sharedDaysChange` and `heavyDayShare` have no pin
+here and rest on their own unit tests.
 
 ### Exposed by the criterion and not reshaped yet
 
 None that a run, a page or a report calls: the thirteen places listed on
 2026-12-25 and `capYears` are in the table above. Issue #973 stays open for
 what V2 leaves unknown (arm64, the Lambdas' Node patch), not for a listed
-place. One place the scan lists has the shape and is left as it is:
-`allocations/limitBoundReplay.ts` `replayLimitBound` carries a largest drift
-(a float) out of its day loop into the row it returns, but only two tests
-call it (`allocations/mode.test.ts`, `fuzz/capRunsOut.test.ts`), which read
-the rows at once; reshape it before anything else reads it. The scan still
-lists 93 places after the third sweep (the new helpers took the places of
-the frames they emptied).
+place. The last place with the shape, test support that only two tests call
+(`allocations/limitBoundReplay.ts` `replayLimitBound`, which carried a
+largest drift, a float, out of its day loop into the row it returned and
+built its water-year rows inside that loop), was reshaped on 2026-12-26 (the
+table's last row): its two inputs' results were pinned to the bit first, and
+the reshaped code gives the same hashes. The scan still lists 93 places
+after it (`replayOver`, a helper, took `replayLimitBound`'s place, as the new
+helpers of each sweep took the places of the frames they emptied).
 
 ### On the scan's list and not exposed
 

@@ -16,8 +16,12 @@
 // comparison, the cap's years, a full allocation's factors) on the invented
 // catchment in each allocation mode, resumed from a snapshot, on the capped
 // network of fixtures/limit-bound-summing-noise.input.json and on seeded
-// random networks. Not covered: the builders outside a run (forecast, farm
-// projection, outlook, rain quality, gap filling, recession analysis).
+// random networks. The builders a run does not call (forecast summary, farm
+// projection, outlook member, rain quality, accumulations, gap filling, fit
+// scores, recession analysis, an ensemble member's measures, the limit-bound
+// replay) have their own cases and pins file further down ("The builders a
+// run does not call"). Not covered: classifyWaterYears, the run comparison's
+// sharedDaysChange and heavyDayShare.
 //
 // Three of the runs are there for paths of the allocation code the others
 // do not enter (`reaching` below): a full allocation with demand objects and
@@ -49,23 +53,45 @@
 //   OUTPUT_BITS=write pnpm -C packages/engine exec vitest run --project unit src/outputBits.test.ts
 //
 // and the diff of the pins file then shows which fields moved; say why in
-// the commit. Never regenerate to get a refactor through.
+// the commit. Never regenerate to get a refactor through. `write` rewrites
+// both pins files; OUTPUT_BITS=write-builders only the builders'. Run the
+// whole file when writing: a case a `-t` filter skips is dropped from the
+// pins.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
+import { detectAccumulations, rainAccumulations } from './accumulation';
 import type { AllocationEntry } from './allocations/compare';
 import { INTAKE_SERIES } from './allocations/intake';
+import { replayLimitBound } from './allocations/limitBoundReplay';
 import { ALLOCATION_SERIES } from './allocations/mode';
-import { toEpochDay } from './calendar';
+import { fdcSignatures, fitScores } from './calibrate/objective';
+import { toEpochDay, waterYearOf } from './calendar';
+import { checkPeriods } from './checkPeriods';
+import { runApanRows } from './evaporation/apanUnits';
+import { fillFlowGaps, fitDonor, type FlowGapFillSpec } from './flowGapFill';
+import { runForecastChecked } from './forecast';
+import { outlookAnalogues, outlookBaseAndSnapshot, runOutlookMember } from './outlook/outlook';
+import type { OutlookSeason } from './outlook/season';
 import { testCatchment } from './outlook/testCatchment';
-import type { DemandObject, ModelInput, ModelOutput } from './project';
+import { recessionHoldout } from './plausibility/signatures';
+import { defaultZeroRainSettings, type DailySeries, type DemandObject, type ModelInput, type ModelOutput } from './project';
+import { zeroRainRuns } from './quality';
+import { chirpsBiasFactors } from './rain';
+import { fitRecession, recessionPoints } from './recession/analysis';
+import { recessionSegments } from './recession/segments';
 import { captureModelState, runModel, runModelFrom } from './run';
 import { randomInput } from './testing/fuzz';
+import { ensembleContext, memberMetrics, resolveEnsembleOptions } from './uncertainty/ensemble';
 import { ENGINE_VERSION } from './version';
+import { analyseSeason, farmProjection, type ProjectionRun } from './views/farmProjection';
 import { Hasher } from './warmstart/plain';
 import { openSnapshot, withAllocationKnownBefore, type ModelStateSnapshot } from './warmstart/snapshot';
 
 const PINS = new URL('../fixtures/output-bits.pins.json', import.meta.url);
+const BUILDER_PINS = new URL('../fixtures/output-bits.builders.pins.json', import.meta.url);
 const WRITE = process.env.OUTPUT_BITS === 'write';
+/** `OUTPUT_BITS=write-builders` rewrites only the builders' pins (the second file), leaving the runs' alone. */
+const WRITE_BUILDERS = WRITE || process.env.OUTPUT_BITS === 'write-builders';
 
 /** One run's hashes: its series together, and each summary field apart. */
 type Fingerprint = Record<string, string>;
@@ -314,6 +340,356 @@ describe.skipIf(!(process.platform === 'linux' && process.arch === 'x64'))('the 
 
 	afterAll(() => {
 		if (WRITE) writeFileSync(PINS, `${JSON.stringify(written, null, '\t')}\n`);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// The builders a run does not call
+// ---------------------------------------------------------------------------
+//
+// The second day-loop sweep (6cae9b8ab) also moved loops in functions that
+// runModel never reaches, or reaches only on inputs the runs above do not
+// hold: the rain record's checks, the CHIRPS fit's keep-dry guard, the
+// accumulation windows, the flow record's gap filling, the fit scores, the
+// recession analysis and its hold-out, an ensemble member's measures, an
+// outlook member's season and the farm view's projection. Each gets a case
+// here on invented records of twelve years (long enough for on-stack
+// replacement, the reason the loops were moved), its result hashed field by
+// field against ../fixtures/output-bits.builders.pins.json, and each first
+// asserts on its own result that the moved loop ran. replayLimitBound
+// (allocations/limitBoundReplay.ts, test support that tests read `limitBound`
+// against) is pinned the same way, and was before its own loop moved to
+// replayOver: a one-bit change to the room it sums again fails both of its
+// cases (tried once, 2026-12-26).
+//
+// These pins were written by running this file, unchanged, on origin/main at
+// d847c9b87, the engine before that sweep (and before replayLimitBound's
+// loop moved), so a pass here compares the moved loops with the code before
+// the move. Two cases pin code whose loops had already moved at d847c9b87
+// (the forecast summary; the farm view's window figures): their pins guard
+// from here on, and do not compare with the code before that first sweep.
+
+const RECORD_FROM = '2001-10-01';
+const RECORD_DAYS = toEpochDay('2013-09-30') - toEpochDay(RECORD_FROM) + 1;
+const R0 = toEpochDay(RECORD_FROM);
+const monthAt = (i: number) => new Date((R0 + i) * 86_400_000).getUTCMonth() + 1;
+const recordDay = (iso: string) => toEpochDay(iso) - R0;
+const winter = (m: number) => m >= 5 && m <= 9;
+/** A fixed sequence in [0, 1) (a 32-bit linear congruential generator): the same floats on every machine. */
+function sequence(seed: number): () => number {
+	let s = seed >>> 0;
+	return () => {
+		s = (Math.imul(s, 1_664_525) + 1_013_904_223) >>> 0;
+		return s / 4_294_967_296;
+	};
+}
+
+// Invented records, winter rain: a gauge's rain, CHIRPS beside it (wetter, and scattered about it), the flow those
+// rains would give a small river (a store that drains a little every day), a model's attempt at it and a
+// neighbouring record.
+const ZERO_FROM = '2005-06-01';
+const ZERO_TO = '2005-08-15';
+const BLANK_WINDOWS = ['2003-01-11', '2006-02-03', '2008-12-20', '2011-01-07'];
+const OUTAGE_FROM = '2009-03-01';
+const OUTAGE_DAYS = 20;
+function inventedRecords() {
+	const r = sequence(973);
+	const gauge: (number | null)[] = new Array(RECORD_DAYS);
+	const chirps: (number | null)[] = new Array(RECORD_DAYS);
+	const flow = new Float64Array(RECORD_DAYS);
+	const model = new Float64Array(RECORD_DAYS);
+	const neighbour: (number | null)[] = new Array(RECORD_DAYS);
+	let store = 4;
+	for (let i = 0; i < RECORD_DAYS; i++) {
+		const w = winter(monthAt(i));
+		const rain = r() < (w ? 0.42 : 0.1) ? r() * r() * (w ? 70 : 28) : 0;
+		gauge[i] = rain;
+		chirps[i] = rain * (0.75 + 0.9 * r()) + (r() < 0.08 ? r() * 6 : 0);
+		store = store * 0.965 + rain * 0.11 + 0.01;
+		flow[i] = store * 0.3;
+		model[i] = flow[i]! * (0.7 + 0.55 * r()) + 0.004;
+		neighbour[i] = flow[i]! * 1.35 * (0.85 + 0.3 * r());
+	}
+	return { gauge, chirps, flow, model, neighbour };
+}
+
+/** The gauge's rain as a record with faults: a zero run through a winter that CHIRPS saw rain in, four short blanks and an outage each ended by one large reading, three negative days and an impossible one. */
+function faultyRain() {
+	const { gauge, chirps } = inventedRecords();
+	const values = [...gauge];
+	const sat = [...chirps];
+	for (let i = recordDay(ZERO_FROM); i <= recordDay(ZERO_TO); i++) values[i] = 0;
+	for (const [k, iso] of BLANK_WINDOWS.entries()) {
+		const i = recordDay(iso);
+		for (let j = 0; j < 5; j++) values[i + j] = null;
+		values[i + 5] = 48.25 + k * 7.5;
+		// CHIRPS saw the rain inside the blank days and next to none round the reading.
+		sat[i + 1] = 18.125;
+		sat[i + 2] = 21.5 + k;
+		sat[i + 3] = 14.75;
+		sat[i + 4] = 0;
+		sat[i + 5] = 0.5;
+		sat[i + 6] = 0;
+	}
+	const o = recordDay(OUTAGE_FROM);
+	for (let j = 0; j < OUTAGE_DAYS; j++) {
+		values[o + j] = null;
+		sat[o + j] = j >= 12 && j <= 17 ? 11.25 + j / 8 : 0;
+	}
+	values[o + OUTAGE_DAYS] = 61.5;
+	sat[o + OUTAGE_DAYS] = 0.25;
+	sat[o + OUTAGE_DAYS + 1] = 0;
+	const series = { rain_catchment_mm: { startDate: RECORD_FROM, values }, rain_chirps_mm: { startDate: RECORD_FROM, values: sat } };
+	return { series, catchment: series.rain_catchment_mm as DailySeries, chirps: series.rain_chirps_mm as DailySeries };
+}
+const keptDry = () => ({ ...defaultZeroRainSettings(), keepDry: [{ start: '2005-05-15', end: '2005-08-31', reason: 'invented: the observer says it was dry' }] });
+
+/** The flow record with a three-day gap, a thirty-day gap and its last year missing. */
+const GAP_SHORT = '2004-07-10';
+const GAP_LONG = '2007-06-05';
+function gappyFlow(): { record: DailySeries; donor: DailySeries } {
+	const { flow, neighbour } = inventedRecords();
+	const values: (number | null)[] = Array.from(flow);
+	for (let j = 0; j < 3; j++) values[recordDay(GAP_SHORT) + j] = null;
+	for (let j = 0; j < 30; j++) values[recordDay(GAP_LONG) + j] = null;
+	return { record: { startDate: RECORD_FROM, values }, donor: { startDate: RECORD_FROM, values: neighbour } };
+}
+const FILL_SPEC = { interpolateMaxDays: 5, donor: 'flow_logger_m3s', donorMaxDays: 60, donorMinOverlapDays: 365 } as FlowGapFillSpec;
+
+/** A run as the backend hands it to the farm view (views/farmProjection.test.ts asRun): stored values, a missing day as null. */
+function storedRun(input: ModelInput, out: ModelOutput): ProjectionRun {
+	const byKey = new Map(out.series.map((s) => [`${s.nodeId ?? ''}|${s.key}`, s.values.map((v) => (Number.isFinite(v) ? v : null))]));
+	return {
+		startDate: out.startDate,
+		endDate: out.endDate,
+		nodes: input.model.nodes,
+		transfers: input.model.transfers,
+		crops: input.model.crops,
+		cropAreas: input.model.cropAreas,
+		...runApanRows(input.settings, input.model.nodes),
+		...(input.model.irrigationSystems ? { irrigationSystems: input.model.irrigationSystems } : {}),
+		...(input.model.demandObjects ? { demandObjects: input.model.demandObjects } : {}),
+		series: (nodeId, key) => byKey.get(`${nodeId ?? ''}|${key}`)
+	};
+}
+
+const OUTLOOK_SEASON: OutlookSeason = { decisionDate: '2008-10-01', seasonEnd: '2009-04-30' };
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+// Each case returns the fields to hash, one hash each, after asserting on them that the moved loop ran.
+const builderCases: [name: string, build: () => Record<string, unknown>][] = [
+	[
+		'zeroRainRuns: a zero run through a winter (quality.ts zeroRunOver)',
+		() => {
+			const z = zeroRainRuns(faultyRain().catchment);
+			const run = z.runs.find((x) => x.startDate <= ZERO_FROM && x.endDate >= ZERO_TO);
+			expect(run, 'the winter zero run is flagged').toBeDefined();
+			expect(run!.wetDays, 'its wet-season days were counted').toBeGreaterThan(60);
+			return z as unknown as Record<string, unknown>;
+		}
+	],
+	[
+		'checkPeriods: negative and impossible rain (checkPeriods.ts minOver, maxOver)',
+		() => {
+			const { catchment, chirps } = faultyRain();
+			const values = [...catchment.values];
+			const n = recordDay('2010-07-04');
+			values[n] = -2.5;
+			values[n + 1] = -0.125;
+			values[n + 2] = -7.75;
+			const x = recordDay('2012-08-19');
+			values[x] = 912.5;
+			values[x + 1] = 1_340.25;
+			const periods = checkPeriods('invented-gauge', 'rain_catchment_mm', { startDate: RECORD_FROM, values }, undefined, chirps);
+			const negative = periods.find((p) => p.check === 'negative');
+			const outlier = periods.find((p) => p.check === 'outlier');
+			expect((negative?.params as { min?: number } | undefined)?.min, 'the lowest of the negative days').toBe(-7.75);
+			expect((outlier?.params as { max?: number } | undefined)?.max, 'the highest of the outlier days').toBe(1_340.25);
+			return { periods, kinds: periods.map((p) => p.days) };
+		}
+	],
+	[
+		'chirpsBiasFactors: a kept-dry winter that CHIRPS contradicts (rain.ts keptDryChirpsOver)',
+		() => {
+			const c = chirpsBiasFactors(faultyRain().series, 'monthly', keptDry());
+			expect(c, 'a correction').not.toBeNull();
+			expect(c!.doubtfulKeepDry?.length, 'the kept-dry run is doubted').toBeGreaterThan(0);
+			expect(c!.doubtfulKeepDry![0]!.chirpsMm).toBeGreaterThan(c!.doubtfulKeepDry![0]!.limitMm);
+			return c as unknown as Record<string, unknown>;
+		}
+	],
+	[
+		'detectAccumulations: blanks ended by a large reading, and an outage (accumulation.ts chirpsSumOver)',
+		() => {
+			const { catchment, chirps } = faultyRain();
+			const found = detectAccumulations(catchment, chirps, () => 1.1);
+			for (const iso of BLANK_WINDOWS) expect(found.some((c) => c.from === toEpochDay(iso) && c.to === c.from + 5 && c.runChirpsMm > 0), `a window from ${iso}`).toBe(true);
+			expect(found.some((c) => c.outageDays === OUTAGE_DAYS && c.runChirpsMm > 0), 'the reading that ends the outage').toBe(true);
+			return { candidates: found };
+		}
+	],
+	[
+		'rainAccumulations: detected windows and a listed one (accumulation.ts listedReadingsOver, detectedReadingsOver)',
+		() => {
+			const { series } = faultyRain();
+			const zr = { ...defaultZeroRainSettings(), addAccumulations: [{ start: '2012-06-03', end: '2012-06-09', reason: 'invented: read once after a week away' }] };
+			const acc = rainAccumulations(series, zr, 'monthly');
+			expect(acc, 'accumulations').not.toBeNull();
+			expect(acc!.windows.length, 'the detected windows, the outage and the listed one').toBeGreaterThanOrEqual(BLANK_WINDOWS.length + 2);
+			expect(acc!.windows.some((w) => w.source === 'listed' && w.totalMm > 0), 'the listed window holds recorded rain').toBe(true);
+			expect(acc!.windows.filter((w) => w.source === 'detected' && w.totalMm > 0).length, 'detected windows with recorded rain').toBeGreaterThan(BLANK_WINDOWS.length);
+			return { mode: acc!.mode, windows: acc!.windows, skipped: acc!.skipped.length, values: [...acc!.values.entries()] };
+		}
+	],
+	[
+		'fitDonor and fillFlowGaps: a short gap, a long gap filled from a neighbour (flowGapFill.ts donorSumsOver, clampOver)',
+		() => {
+			const { record, donor } = gappyFlow();
+			const fit = fitDonor(record, donor, 'flow_logger_m3s');
+			expect(fit.overlapDays, 'the days both records hold').toBe(RECORD_DAYS - 33);
+			expect(fit.ratio).toBeGreaterThan(0);
+			const fill = fillFlowGaps('flow_observed_m3s', record, FILL_SPEC, donor);
+			expect(fill.summary.interpolatedDays).toBe(3);
+			expect(fill.summary.donorDays, 'the long gap came from the neighbour').toBe(30);
+			expect(fill.summary.donor?.ratio).toBe(fit.ratio);
+			return { fit, values: fill.values, code: fill.code, summary: fill.summary };
+		}
+	],
+	[
+		'fitScores and fdcSignatures: twelve years of flow against a model (calibrate/objective.ts pairSumsOver, fdcLowOver)',
+		() => {
+			const { flow, model } = inventedRecords();
+			const years = Int32Array.from(flow, (_, i) => waterYearOf(R0 + i));
+			const scores = fitScores(flow, model, years);
+			const fdc = fdcSignatures(flow, model);
+			expect(Object.values(scores).filter(finite).length, 'finite scores').toBeGreaterThan(3);
+			expect(finite(fdc.fdcLowPct), 'the low-flow bias').toBe(true);
+			return { ...(scores as unknown as Record<string, unknown>), fdcAlone: fdc };
+		}
+	],
+	[
+		'recessionPoints and fitRecession by each method, and the hold-out (recession/analysis.ts, plausibility/signatures.ts holdoutErrorsOver)',
+		() => {
+			const { gauge, flow, model } = inventedRecords();
+			const segments = recessionSegments({ flowM3s: flow, rainMm: gauge });
+			expect(segments.length, 'recession segments').toBeGreaterThan(10);
+			const res: Record<string, unknown> = { segments };
+			for (const method of ['ETS', 'BN', 'backwards'] as const) {
+				const points = recessionPoints(flow, segments, method);
+				expect(points.length, `${method}: points`).toBeGreaterThan(20);
+				const law = fitRecession(points);
+				expect(law, `${method}: a fitted law`).not.toBeNull();
+				res[`points.${method}`] = points;
+				res[`law.${method}`] = law;
+			}
+			const held = recessionHoldout(flow, model, segments);
+			expect(held.law, 'a law fitted on the kept segments').not.toBeNull();
+			expect(held.days, 'held-out days scored').toBeGreaterThan(0);
+			res.holdout = held;
+			return res;
+		}
+	],
+	[
+		'memberMetrics: a run of the invented catchment as an ensemble member (uncertainty/ensemble.ts flowSumsOver)',
+		() => {
+			const input = testCatchment({ recordWide: true });
+			// An ensemble needs an observed flow record: the invented one, from its own first day.
+			input.series.flow_observed_m3s = { startDate: RECORD_FROM, values: Array.from(inventedRecords().flow) };
+			const ctx = ensembleContext(input, resolveEnsembleOptions(input, { members: 40 }).options, false);
+			const m = memberMetrics(ctx, runModel(input));
+			expect(Object.values(m).filter(finite).some((v) => v > 0), 'a positive MAR').toBe(true);
+			return m as unknown as Record<string, unknown>;
+		}
+	],
+	[
+		'outlookMember: three analogue seasons of the invented catchment (outlook/outlook.ts nodeSeasonOver)',
+		() => {
+			const input = testCatchment();
+			const { baseRun, snapshot } = outlookBaseAndSnapshot(input, OUTLOOK_SEASON.decisionDate);
+			expect(snapshot, 'a snapshot of the decision date').not.toBeNull();
+			const res: Record<string, unknown> = {};
+			for (const a of outlookAnalogues(baseRun, OUTLOOK_SEASON).analogues.slice(0, 3)) {
+				const { member, problems } = runOutlookMember(snapshot!, input, baseRun, OUTLOOK_SEASON, a);
+				expect(problems).toEqual([]);
+				expect(member!.demandM3, 'a season of demand').toBeGreaterThan(0);
+				expect(Object.values(member!.farms).some((f) => f.suppliedM3 > 0), 'a farm was supplied').toBe(true);
+				res[`member.${a.waterYear}`] = member;
+			}
+			expect(Object.keys(res)).toHaveLength(3);
+			return res;
+		}
+	],
+	[
+		'farmProjection: each farm of the invented catchment (views/farmProjection.ts monthSumsOver, valSumOver)',
+		() => {
+			const input = testCatchment({ recordWide: true });
+			const run = storedRun(input, runModel(input));
+			const analysis = analyseSeason(run);
+			const res: Record<string, unknown> = {};
+			for (const n of input.model.nodes.filter((x) => x.kind === 'farm')) {
+				const p = farmProjection(run, n.id, analysis);
+				expect(p.monthly, `${n.id}: twelve months`).toHaveLength(12);
+				expect(JSON.stringify(p.monthly), `${n.id}: months with figures`).toMatch(/[1-9]\d*\.\d{3,}/);
+				res[`farm.${n.id}`] = p;
+			}
+			expect(Object.keys(res).length, 'farms').toBeGreaterThan(1);
+			return res;
+		}
+	],
+	[
+		'runForecastChecked: the forecast summary of the catchment with a forecast tail (forecast.ts farmForecastOver, forecastRainOver)',
+		() => {
+			const out = runForecastChecked(reaching());
+			expect(out.forecastFrom).toBe(TAIL_FROM);
+			expect(out.summary.forecast, 'a forecast summary').toBeDefined();
+			expect(JSON.stringify(out.summary.forecast), 'with figures').toMatch(/[1-9]\d*\.\d{3,}/);
+			return out.summary.forecast as unknown as Record<string, unknown>;
+		}
+	],
+	...(
+		[
+			['the capped invented catchment', capped, false],
+			['the capped network of limit-bound-summing-noise', () => JSON.parse(readFileSync(new URL('../fixtures/limit-bound-summing-noise.input.json', import.meta.url), 'utf8')) as ModelInput, true]
+		] as [string, () => ModelInput, boolean][]
+	).map(([what, input, drifts]): [string, () => Record<string, unknown>] => [
+		`replayLimitBound: ${what} (allocations/limitBoundReplay.ts)`,
+		() => {
+			const replay = replayLimitBound(input(), runModel(input()));
+			expect(replay.length, 'a capped source').toBeGreaterThan(0);
+			expect(replay.some((r) => r.now.some((y) => y.days > 0)), 'days the limit bound').toBe(true);
+			expect(replay.every((r) => Number.isFinite(r.maxDriftM3)), 'a drift figure for each').toBe(true);
+			expect(replay.some((r) => r.maxDriftM3 > 0), 'the use summed again leaves the run’s counter').toBe(drifts);
+			return Object.fromEntries(replay.map((r) => [`${r.nodeId}.${r.waterSource}`, r]));
+		}
+	])
+];
+
+describe.skipIf(!(process.platform === 'linux' && process.arch === 'x64'))('the builders a run does not call, to the bit', () => {
+	const pins = JSON.parse(readFileSync(BUILDER_PINS, 'utf8')) as Pins;
+	const written: Pins = { engineVersion: ENGINE_VERSION, platform: `${process.platform}/${process.arch}`, cases: {} };
+
+	for (const [name, build] of builderCases) {
+		it(name, () => {
+			const res = build();
+			const got: Fingerprint = {};
+			for (const k of Object.keys(res).sort()) if (res[k] !== undefined && typeof res[k] !== 'string') got[k] = bitsOf(res[k]);
+			expect(Object.keys(got).length, 'fields to hash').toBeGreaterThan(0);
+			written.cases[name] = got;
+			if (WRITE_BUILDERS) return;
+			const want = pins.cases[name];
+			expect(want, `no pin for "${name}": see the head of this file`).toBeDefined();
+			const moved = [...new Set([...Object.keys(want!), ...Object.keys(got)])].filter((k) => want![k] !== got[k]).sort();
+			expect(moved, `these fields' numbers changed at least one bit since the pins were written (engine ${pins.engineVersion}, now ${ENGINE_VERSION}): the head of this file`).toEqual([]);
+		});
+	}
+
+	it('pins every case, and no case that is gone', () => {
+		if (WRITE_BUILDERS) return;
+		expect(Object.keys(pins.cases).sort()).toEqual(builderCases.map(([name]) => name).sort());
+	});
+
+	afterAll(() => {
+		if (WRITE_BUILDERS) writeFileSync(BUILDER_PINS, `${JSON.stringify(written, null, '\t')}\n`);
 	});
 });
 

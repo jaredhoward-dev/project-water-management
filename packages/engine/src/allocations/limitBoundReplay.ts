@@ -36,6 +36,83 @@ export interface LimitBoundReplay {
 	maxDriftM3: number;
 }
 
+// The kinds in the order their counts are kept, three to a rule and water year.
+const KINDS = ['volumeDays', 'rateDays', 'monthsDays'] as const;
+/** The three rules replayLimitBound compares, in the order of its `now`, `before` and `resummed`. */
+const RULES = 3;
+
+/** One capped source's columns over the run's days, as replayOver reads them. */
+interface ReplayColumns {
+	source: 'surface' | 'groundwater';
+	day0: number;
+	days: number;
+	budget: Float64Array;
+	limit: Float64Array | null;
+	outside: Uint8Array | null;
+	/** What was left of the year's budget each day; absent in a run that stored only the room. */
+	left: ArrayLike<number> | undefined;
+	room: ArrayLike<number>;
+	supplied: ArrayLike<number>;
+	groundwater: ArrayLike<number> | undefined;
+	groundwaterToDam: ArrayLike<number> | undefined;
+	demand: ArrayLike<number>;
+	deficit: ArrayLike<number>;
+}
+
+/**
+ * replayLimitBound's loop over the run's days, in its own function (the
+ * day-loop rule, docs/engine-audit.md § Day loops and kept objects). Each
+ * day's kind under each rule is counted into `counts` (rule, then water year
+ * from `wy0`, then KINDS), a typed array, so no row is built beside the loop;
+ * replayLimitBound builds the rows from the counts and takes the two figures
+ * returned here apart at once.
+ */
+function replayOver(c: ReplayColumns, wy0: number, years: number, counts: Int32Array): { ranOutShortDays: number; maxDriftM3: number } {
+	const count = (k: number, y: number, kind: Kind) => {
+		if (kind) counts[(k * years + (y - wy0)) * KINDS.length + KINDS.indexOf(kind)]!++;
+	};
+	let wy = NaN;
+	let used = 0;
+	let ranOutShortDays = 0;
+	let maxDriftM3 = 0;
+	for (let t = 0; t < c.days; t++) {
+		const y = waterYearOf(c.day0 + t);
+		if (y !== wy) {
+			wy = y;
+			used = 0;
+		}
+		const b = c.budget[t]!;
+		if (!(b < Infinity)) continue;
+		const use = c.source === 'surface' ? c.supplied[t]! - (c.groundwater?.[t] ?? 0) : (c.groundwater?.[t] ?? 0) + (c.groundwaterToDam?.[t] ?? 0);
+		const lim = c.limit ? c.limit[t]! : Infinity;
+		const left = c.left ? c.left[t]! : c.room[t]!;
+		const o = c.outside?.[t] === 1;
+		const again = Math.max(0, b - used);
+		count(0, y, limitBoundKind(left, lim, o, use, c.demand[t]!, c.deficit[t]!, b));
+		count(1, y, limitBoundKindBefore(left, lim, o, use, c.demand[t]!, c.deficit[t]!, b));
+		count(2, y, limitBoundKindBefore(again, lim, o, use, c.demand[t]!, c.deficit[t]!, b));
+		// Without a left column the room hides what is left on a day the limit is lower: only compare where it shows.
+		if (c.left || !c.limit) maxDriftM3 = Math.max(maxDriftM3, Math.abs(left - again));
+		if (left <= 1e-9 * Math.max(b, 1) && c.deficit[t]! > 1e-9 * Math.max(c.demand[t]!, 1)) ranOutShortDays++;
+		used += use;
+	}
+	return { ranOutShortDays, maxDriftM3 };
+}
+
+/** One rule's rows from replayOver's counts: a row for each water year with a bound day, in date order (no loop over days). */
+function boundRows(counts: Int32Array, k: number, wy0: number, years: number): AllocationLimitBound[] {
+	const rows: AllocationLimitBound[] = [];
+	for (let y = 0; y < years; y++) {
+		const at = (k * years + y) * KINDS.length;
+		const volumeDays = counts[at]!;
+		const rateDays = counts[at + 1]!;
+		const monthsDays = counts[at + 2]!;
+		const days = volumeDays + rateDays + monthsDays;
+		if (days > 0) rows.push({ waterYear: wy0 + y, days, volumeDays, rateDays, monthsDays });
+	}
+	return rows;
+}
+
 /** Every capped source of a cap run, replayed from its columns. */
 export function replayLimitBound(input: ModelInput, out: ModelOutput): LimitBoundReplay[] {
 	const mode = resolveAllocationMode(input.settings?.allocationMode, []);
@@ -43,6 +120,8 @@ export function replayLimitBound(input: ModelInput, out: ModelOutput): LimitBoun
 	const nodes = input.model.nodes;
 	const plan = matchAllocations(input.model.allocations, mode, nodes, []);
 	const day0 = toEpochDay(out.startDate);
+	const wy0 = waterYearOf(day0);
+	const years = out.days > 0 ? waterYearOf(day0 + out.days - 1) - wy0 + 1 : 0;
 	const get = new Map(out.series.map((s) => [`${s.nodeId}|${s.key}`, s.values]));
 	const res: LimitBoundReplay[] = [];
 	for (let i = 0; i < nodes.length; i++) {
@@ -52,48 +131,36 @@ export function replayLimitBound(input: ModelInput, out: ModelOutput): LimitBoun
 			const budget = yearBudgets(allocs, source, day0, out.days);
 			const room = get.get(`${id}|${source === 'surface' ? ALLOCATION_SERIES.surfaceRoom.key : ALLOCATION_SERIES.groundwaterRoom.key}`);
 			if (!budget || !room) continue;
-			const LEFT = get.get(`${id}|${source === 'surface' ? ALLOCATION_SERIES.surfaceLeft.key : ALLOCATION_SERIES.groundwaterLeft.key}`);
-			const limit = dailyLimits(allocs, source, day0, out.days);
-			const outside = outsideMonths(allocs, source, day0, out.days);
-			const G = get.get(`${id}|supplied`)!;
-			const GW = get.get(`${id}|groundwater_used`);
-			const GD = get.get(`${id}|groundwater_to_dam`);
-			const D = get.get(`${id}|demand`)!;
-			const W = get.get(`${id}|deficit`)!;
-			const tallies = [new Map<number, AllocationLimitBound>(), new Map<number, AllocationLimitBound>(), new Map<number, AllocationLimitBound>()];
-			const add = (k: number, wy: number, kind: Kind) => {
-				if (!kind) return;
-				const y = tallies[k]!.get(wy) ?? { waterYear: wy, days: 0, volumeDays: 0, rateDays: 0, monthsDays: 0 };
-				y.days++;
-				y[kind]++;
-				tallies[k]!.set(wy, y);
-			};
-			let wy = NaN;
-			let used = 0;
-			let ranOutShortDays = 0;
-			let maxDriftM3 = 0;
-			for (let t = 0; t < out.days; t++) {
-				const y = waterYearOf(day0 + t);
-				if (y !== wy) {
-					wy = y;
-					used = 0;
-				}
-				const b = budget[t]!;
-				if (!(b < Infinity)) continue;
-				const use = source === 'surface' ? G[t]! - (GW?.[t] ?? 0) : (GW?.[t] ?? 0) + (GD?.[t] ?? 0);
-				const lim = limit ? limit[t]! : Infinity;
-				const left = LEFT ? LEFT[t]! : room[t]!;
-				const o = outside?.[t] === 1;
-				const again = Math.max(0, b - used);
-				add(0, y, limitBoundKind(left, lim, o, use, D[t]!, W[t]!, b));
-				add(1, y, limitBoundKindBefore(left, lim, o, use, D[t]!, W[t]!, b));
-				add(2, y, limitBoundKindBefore(again, lim, o, use, D[t]!, W[t]!, b));
-				// Without a left column the room hides what is left on a day the limit is lower: only compare where it shows.
-				if (LEFT || !limit) maxDriftM3 = Math.max(maxDriftM3, Math.abs(left - again));
-				if (left <= 1e-9 * Math.max(b, 1) && W[t]! > 1e-9 * Math.max(D[t]!, 1)) ranOutShortDays++;
-				used += use;
-			}
-			res.push({ nodeId: id, waterSource: source, now: [...tallies[0]!.values()], before: [...tallies[1]!.values()], resummed: [...tallies[2]!.values()], ranOutShortDays, maxDriftM3 });
+			const counts = new Int32Array(RULES * years * KINDS.length);
+			const { ranOutShortDays, maxDriftM3 } = replayOver(
+				{
+					source,
+					day0,
+					days: out.days,
+					budget,
+					limit: dailyLimits(allocs, source, day0, out.days),
+					outside: outsideMonths(allocs, source, day0, out.days),
+					left: get.get(`${id}|${source === 'surface' ? ALLOCATION_SERIES.surfaceLeft.key : ALLOCATION_SERIES.groundwaterLeft.key}`),
+					room,
+					supplied: get.get(`${id}|supplied`)!,
+					groundwater: get.get(`${id}|groundwater_used`),
+					groundwaterToDam: get.get(`${id}|groundwater_to_dam`),
+					demand: get.get(`${id}|demand`)!,
+					deficit: get.get(`${id}|deficit`)!
+				},
+				wy0,
+				years,
+				counts
+			);
+			res.push({
+				nodeId: id,
+				waterSource: source,
+				now: boundRows(counts, 0, wy0, years),
+				before: boundRows(counts, 1, wy0, years),
+				resummed: boundRows(counts, 2, wy0, years),
+				ranOutShortDays,
+				maxDriftM3
+			});
 		}
 	}
 	return res;
