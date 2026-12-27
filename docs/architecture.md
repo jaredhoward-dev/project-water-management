@@ -2147,7 +2147,9 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
   request's 120 s timeout still leaves the job's reserve of the Lambda's
   time, each reserve holds one such request at least, and no request (the
   other ECMWF copy's, a mid-step one and each CDS API call included) starts
-  with under its timeout plus 30 s left, so a host that hangs ends a run as
+  with under its timeout plus the job's `finish_s` left (30 s for one AWS
+  call that must follow, more for ECMWF and the CDS jobs; the table is in
+  `ingest/README.md`), so a host that hangs ends a run as
   `RetryLater`, never as a Lambda timeout. A body that trickles in under
   the per-read timeout has a deadline too: each attempt reads its body
   only until the invocation is down to what the job's reserve holds

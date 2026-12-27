@@ -661,6 +661,22 @@ class ABodyBotocoreReads(Loopback):
                     self.assertEqual(self.mirror(url)._list(""), ["rnl/zarr.json"])
                 self.assertEqual(seen["requests"], awsclient.TOTAL_ATTEMPTS)
 
+    def test_a_page_lost_late_is_not_asked_for_again(self):
+        # Another attempt's worst case is 11 s: with that left after the short body it is retried, with less it is not.
+        attempt = awsclient.worst_attempt_s()
+        for left, requests in ((attempt + 7, 2), (attempt - 1, 1)):
+            with self.subTest(left=left):
+                url, seen = self.endpoint(piece=50, every=0, length=0, payload=PAGE, chunked=True, stops_at=100)
+                self.after_sending(awsclient.WORST_CALL_S - left)
+                with offline_env(), unittest.mock.patch.object(awsclient, "RETRY_PAUSE_MAX_S", 0):
+                    if requests == 2:
+                        self.assertEqual(self.mirror(url)._list(""), ["rnl/zarr.json"])
+                    else:
+                        with self.assertRaisesRegex(awsclient.BodyTooSlow, "s3.ListObjectsV2's answer was lost part way with 10 s"):
+                            self.mirror(url)._list("")
+                self.assertEqual(seen["requests"], requests)
+                unittest.mock.patch.stopall()
+
     def test_a_page_that_goes_silent_is_botocores_read_timeout(self):
         from botocore.exceptions import ReadTimeoutError
 

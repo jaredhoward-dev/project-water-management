@@ -238,6 +238,10 @@ time ends within the 28 s the gate held back for it, and `WORST_CALL_S` and
 `BodyTooSlow`, which botocore does not retry (retries/standard.py:470-473
 retries its own transport errors), so the cut ends the call and not just
 the attempt; a write that is cut may have landed, as with any read timeout.
+A body that is lost before the deadline (a reset, a short body, a silence)
+is retried only while the call still has one attempt's worst case left
+(`worst_attempt_s`): the time that body took is in no sum, so a later retry
+could end past the 28 s (a probe took 32.6 s, 2026-12-26).
 What a read raises short of the deadline is given the names `send` gives it
 (httpsession.py:540-560), and the length is checked as `send` has urllib3
 check it (:522), so a reset or a short body is retried as before. An empty
@@ -345,7 +349,8 @@ class NotCalled(polite.RetryLater):
 
 class BodyTooSlow(polite.RetryLater):
     """A response's body was still arriving at its deadline: a get_object
-    body's own (BoundedBody), or the call's (_Sender)."""
+    body's own (BoundedBody), or the call's (_Sender). Or it was lost part way
+    with too little of the call's time left for another attempt."""
 
 
 #: The invocation being run: a callable giving its seconds left, or None outside one.
@@ -475,8 +480,17 @@ class BoundedBody:
             raise
 
 
-#: When the call being made must have its whole answer, on `_monotonic`'s clock; None outside a gated client's call.
-_CALL_ENDS: contextvars.ContextVar[float | None] = contextvars.ContextVar("awsclient_call_ends", default=None)
+class _Call:
+    """The call being made: when it must have its whole answer (on
+    `_monotonic`'s clock), and whether an attempt of it already lost its body."""
+
+    def __init__(self, ends: float):
+        self.ends = ends
+        self.body_failed = False
+
+
+#: The call being made; None outside a gated client's call.
+_CALL: contextvars.ContextVar[_Call | None] = contextvars.ContextVar("awsclient_call", default=None)
 #: The clock of a call's deadline (a test moves its own).
 _monotonic = time.monotonic
 
@@ -484,11 +498,11 @@ _monotonic = time.monotonic
 @contextlib.contextmanager
 def _one_call():
     """The block is one call (or one page): WORST_CALL_S from now for all of it."""
-    token = _CALL_ENDS.set(_monotonic() + WORST_CALL_S)
+    token = _CALL.set(_Call(_monotonic() + WORST_CALL_S))
     try:
         yield
     finally:
-        _CALL_ENDS.reset(token)
+        _CALL.reset(token)
 
 
 class _Sender:
@@ -518,6 +532,11 @@ class _Sender:
     def __call__(self, request, event_name: str = "the call", **_):
         from botocore.awsrequest import AWSPreparedRequest
 
+        what = f"{event_name.removeprefix('before-send.')}'s answer"
+        call = _CALL.get()
+        if call is not None and call.body_failed and call.ends - _monotonic() < worst_attempt_s():
+            # The time the lost body took is not in WORST_CALL_S's sum: another attempt could end past the gate's 28 s.
+            raise BodyTooSlow(f"{what} was lost part way with {max(0.0, call.ends - _monotonic()):.0f} s of the call's {WORST_CALL_S:.0f} s left, under the {worst_attempt_s():.0f} s another attempt can take")
         unread = AWSPreparedRequest(request.method, request.url, request.headers, request.body, True, request.context)
         response = self.session.send(unread)
         if request.stream_output and response.status_code < 300:
@@ -525,11 +544,14 @@ class _Sender:
         raw = response.raw
         raw.enforce_content_length = not request.stream_output  # what `send` asks of urllib3 when it reads the body itself
         if raw.length_remaining != 0:
-            ends = _CALL_ENDS.get()
-            seconds = WORST_CALL_S if ends is None else max(0.0, ends - _monotonic())
-            what = f"{event_name.removeprefix('before-send.')}'s answer"
-            # `content` keeps what it read: botocore's own look at it finds the body in memory.
-            _read_by(seconds, lambda: self._content(request, response), raw, raw, what)
+            seconds = WORST_CALL_S if call is None else max(0.0, call.ends - _monotonic())
+            try:
+                # `content` keeps what it read: botocore's own look at it finds the body in memory.
+                _read_by(seconds, lambda: self._content(request, response), raw, raw, what)
+            except Exception:
+                if call is not None:
+                    call.body_failed = True
+                raise
         return response
 
     @staticmethod
