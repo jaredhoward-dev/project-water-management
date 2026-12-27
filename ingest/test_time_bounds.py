@@ -41,6 +41,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "fixtures"))
 
 import agera5  # noqa: E402
+import awsclient  # noqa: E402
 import c3s_seasonal  # noqa: E402
 import chirps_final  # noqa: E402
 import cloudwatch  # noqa: E402
@@ -111,6 +112,25 @@ class EveryProductsNumbers(unittest.TestCase):
                 # And a run can start: the reserve is well inside the Lambda's own timeout.
                 self.assertLessEqual(reserve, lambda_timeout_s() / 2)
                 polite.PoliteClient(budget=polite.Budget(None, reserve))  # the client accepts it
+
+    def test_every_reserve_covers_the_gate_and_the_work_after_the_last_download(self):
+        # A download that starts at the reserve may end one timeout later (polite.py, an attempt's deadline: the
+        # invocation is then down to reserve - timeout). What the job still has to do, its AFTER_DOWNLOAD_S of
+        # decoding and writes, must be able to START every AWS call with awsclient.GATE_S left, or a run that
+        # fetched everything ends as NotCalled. From each module's own constants and its client's own timeout,
+        # so a new job, a longer timeout or a lower reserve fails here instead of thinning the margin unseen.
+        margins = {}
+        for product, (module, name) in REQUEST_RESERVES.items():
+            with self.subTest(product=product):
+                after = getattr(module, "AFTER_DOWNLOAD_S", None)
+                self.assertIsInstance(after, float, f"{module.__name__} names no AFTER_DOWNLOAD_S: what must still start after its last download ends")
+                self.assertGreater(after, 0.0)
+                reserve = getattr(module, name)
+                margins[product] = reserve - TIMEOUT - awsclient.GATE_S - after
+                self.assertGreaterEqual(reserve - TIMEOUT, awsclient.GATE_S + after, f"{module.__name__}.{name}: {reserve:.0f} - {TIMEOUT:.0f} s leaves under the gate's {awsclient.GATE_S:.0f} s plus the {after:.0f} s of work after the last download")
+        # The numbers the modules' comments and the README give.
+        self.assertEqual({p: getattr(m, n) for p, (m, n) in REQUEST_RESERVES.items()}, {"rnl, sat (CHIRPS)": 360.0, "imerg_late": 180.0, "imerg_final": 240.0, "power_et0": 210.0, "era5l": 270.0, "agera5_et0": 270.0, "c3s": 420.0, "ecmwf": 240.0})
+        self.assertEqual(margins, {"rnl, sat (CHIRPS)": 2.0, "imerg_late": 2.0, "imerg_final": 2.0, "power_et0": 2.0, "era5l": 2.0, "agera5_et0": 2.0, "c3s": 32.0, "ecmwf": 32.0})
 
     def test_every_reserve_constant_is_listed(self):
         listed = {(m.__name__, n) for m, n in REQUEST_RESERVES.values()} | NOT_A_REQUEST_RESERVE
@@ -262,7 +282,7 @@ class ImergNearTheDeadline(unittest.TestCase):
     slept 200 s and hung to 20 s past the deadline; the short body's retry
     hung to 150 s left and the Final run asked yet again."""
 
-    #: What either job needs to write what it fetched and its manifest (their reserves less one timeout: 60 and 90 s).
+    #: What either job needs to write what it fetched and its manifest (the larger of their AFTER_DOWNLOAD_S).
     WRITE_S = 90.0
 
     def setUp(self):
@@ -455,12 +475,38 @@ class CdsNearTheDeadline(unittest.TestCase):
                 with self.assertRaises(polite.RetryLater):
                     call(live)
                 self.assertEqual(live.client.calls, [])
-                # Control: with a few seconds more (find paces its three calls a second apart), the call is made.
-                live, t, ctx, _ = self.live(cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 5)
+                # Control: with a few seconds more (find paces its three calls a second apart), the call is made;
+                # a submit needs its own floor (test_ending.py: the save of its request id).
+                live, t, ctx, _ = self.live(cdsjob.SUBMIT_FLOOR_S if name == "submit" else cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 5)
                 live.http = unittest.mock.Mock(get=lambda url, dest=None: type("R", (), {"size": None})())
                 live.request_month = lambda request: (2024, 3)  # find's job is ours: it ends at the first one
-                call(live)
+                if name == "download":
+                    # Its get_results call is made; the download after it needs the job's whole reserve (below).
+                    with self.assertRaises(cdsjob.OutOfTime):
+                        call(live)
+                else:
+                    call(live)
                 self.assertGreater(len(live.client.calls), 0)
+
+    def test_the_download_starts_only_with_the_jobs_reserve_left(self):
+        # get_results took its whole 60 s since the run last looked at its reserve. A download started then,
+        # under the reserve, could end (one timeout later) with too little left for the gate and the write.
+        import cdsjob
+
+        for reserve in (era5land.COLLECT_RESERVE_S, c3s_seasonal.COLLECT_RESERVE_S):
+            for spare, starts in ((-1.0, False), (0.0, True)):
+                with self.subTest(reserve=reserve, spare=spare):
+                    live, t, ctx, _ = self.live(reserve + cdsjob.CDS_TIMEOUT_S + spare, takes=cdsjob.CDS_TIMEOUT_S, reserve=reserve)
+                    asked = []
+                    live.http = unittest.mock.Mock(get=lambda url, dest=None: asked.append(ctx.left()) or type("R", (), {"size": None})())
+                    if starts:
+                        live.download("r1", os.devnull)
+                        self.assertEqual(asked, [reserve])
+                    else:
+                        with self.assertRaisesRegex(cdsjob.OutOfTime, "was not asked"):
+                            live.download("r1", os.devnull)
+                        self.assertEqual(asked, [])
+                    self.assertEqual(live.client.calls, ["get_results"])
 
     def test_find_stops_between_its_calls(self):
         # Each call takes its whole 60 s: the list, then one job, and the next no longer fits.

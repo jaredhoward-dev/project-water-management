@@ -76,8 +76,13 @@ DOWNLOAD_INTERVAL_S = 60.0
 
 #: Don't start a download with less than this left of the Lambda's time: a
 #: ~350 MiB file took 37 s from af-south-1 (Round 0), and decoding, hashing
-#: and writing a year's chunks to S3 take a few minutes more.
+#: and writing a year's chunks to S3 take a few minutes more (AFTER_DOWNLOAD_S,
+#: 3.5 minutes: all of it starts after the download ends). Every AWS call of
+#: that work must start with awsclient.GATE_S (28 s) of the invocation left,
+#: so the reserve less one request timeout (120 s, when the download may end)
+#: covers both: 360 - 120 = 240 >= 28 + 210. Unchanged by the gate.
 DOWNLOAD_RESERVE_S = 360.0
+AFTER_DOWNLOAD_S = 210.0
 
 #: cellsChanged when the copy didn't hold the previous file's values (ingest_file): every cell of the region.
 REGION_CELLS = grid.ROWS * grid.COLS

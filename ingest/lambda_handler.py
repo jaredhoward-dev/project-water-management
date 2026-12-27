@@ -40,7 +40,8 @@ manifest write that no longer fits fails the invocation as RetryLater (the
 next run redoes the file); a lease that can't be released is left to expire;
 the lag metric, and the manifest reads for it and for the answer, are
 skipped with a warning (`lagDays`, `revision` and `finalThrough` are then
-null in the answer).
+null in the answer), in this handler and in every other job's, through
+cloudwatch.publish_lag and cloudwatch.answer.
 
 **A 403 (polite.StopRun), an implausible value, a listing that doesn't match
 its files**: the error propagates, so the Lambda errors and the event lands
@@ -230,16 +231,14 @@ def _release_hold(event, s3_client=None) -> dict:
 
 def _publish_lag(mirror, product: str, metrics, today: dt.date) -> int | None:
     """Publish the product's lag; best effort once the invocation has under
-    awsclient.GATE_S left: the manifest read is then not made (None), and the
-    sink skips its own call the same way."""
-    try:
+    awsclient.GATE_S left (cloudwatch.publish_lag): the manifest read is then
+    not made (None), and the sink skips its own call the same way."""
+
+    def lag() -> int:
         m = manifest.read(mirror, product)
-    except awsclient.NotCalled as e:
-        log.warning("%s: %s not published: %s", product, cloudwatch.METRIC, e)
-        return None
-    value = cloudwatch.lag_days(product, m["finalThrough"] if m else None, today)
-    metrics.publish(product, value)
-    return value
+        return cloudwatch.lag_days(product, m["finalThrough"] if m else None, today)
+
+    return cloudwatch.publish_lag(product, metrics, lag)
 
 
 #: The RetryLater classes that leave the Lambda under their own name, because
@@ -433,12 +432,8 @@ def _handle_ecmwf(event, context, s3_client, opener, metrics, clock, sleep, toda
 
 
 def _result(ev, source, mirror, out, lag) -> dict:
-    try:
-        m = manifest.read(mirror, ev["product"])
-    except awsclient.NotCalled as e:
-        # The run's work is done and saved; only the answer's summary is lost.
-        log.warning("%s: the answer names no revision: %s", ev["product"], e)
-        m = None
+    # The run's work is done and saved; only the answer's summary can be lost.
+    m = cloudwatch.answer(ev["product"], lambda: manifest.read(mirror, ev["product"]))
     return {
         "product": ev["product"],
         "mode": ev["mode"],

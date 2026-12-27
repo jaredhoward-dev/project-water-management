@@ -504,8 +504,8 @@ class OutOfTime(Base):
         self.assert_clean(out)
         self.assertEqual((inv.api, fake.calls), ([], []))
         self.assertEqual(self.state()["2024-03"]["submittedAt"], None)
-        # Control: with the floor left the CDS is asked (the state now exists, with no intent: no search first).
-        inv, out = self.run_timed(fake, self.FLOOR)
+        # Control: with a submit's floor left (the save of its id counted) the CDS is asked (the state now exists, with no intent: no search first).
+        inv, out = self.run_timed(fake, cdsjob.SUBMIT_FLOOR_S)
         self.assertNotIn("stopped", out)
         self.assertEqual((inv.api, fake.submits), (["submit"], ["2024-03"]))
 
@@ -529,7 +529,7 @@ class OutOfTime(Base):
         fake = fakecds.FakeCds(today=TODAY, ready_after=0)
         _, out = self.run_timed(fake, 900.0)
         rid = out["submitted"][0]["requestId"]
-        # The status (60 s) leaves the job's reserve; get_results (60 s more) leaves under the download's 150 s.
+        # The status (60 s) leaves the job's reserve; get_results (60 s more) leaves under the reserve, which the download needs again.
         inv, out = self.run_timed(fake, e5.COLLECT_RESERVE_S + 70, takes=60.0)
         self.assert_clean(out)
         self.assertEqual((inv.api, inv.downloads, out["collected"], out["inFlight"]), (["get_remote", "get_results"], [], [], 1))

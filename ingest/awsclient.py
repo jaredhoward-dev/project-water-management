@@ -127,8 +127,10 @@ loopback to see which timeout ends it.
   timeout: see ingest/README.md).
 - The response after its first byte: the read timeout is per socket read,
   as polite.py's were before its attempt deadline, so a body that trickles
-  in under 6 s a read is not cut by the read timeout (a get_object
-  body's own deadline, below, cuts it); a paginator is one call a page.
+  in under 6 s a read is not cut by the read timeout. A get_object body's
+  own deadline (below) cuts it; any other response's body (a listing page,
+  a secret, an error document), which botocore reads inside the call, has
+  no deadline. A paginator is one call a page.
 
 **The invocation's gate** (`invocation`, `gated`, 2026-12-26). One call's
 bound is not a run's: a job's ending makes several calls (the state or
@@ -145,8 +147,15 @@ left by construction, however many calls it makes: every call that starts
 can run to its worst case, and one that could not is not made. Nothing is
 reserved per call and no count of the ending's calls is kept by hand; a
 healthy ending (tens of milliseconds a call) runs whole from
-`polite.MIN_FINISH_S` (30 s). What a refused call leaves, in the order an
-ending makes them:
+`polite.MIN_FINISH_S` (30 s). The calls of an ending must each START with
+`GATE_S` left, so every job's reserve holds, besides one request timeout,
+`GATE_S` and the time its work after the last download takes (each
+module's `AFTER_DOWNLOAD_S`, the arithmetic beside its reserve;
+test_time_bounds.py computes it for every job). One call's answer cannot
+be had again, the CDS submit's request id: it starts only with its own
+timeout, `GATE_S` and the state write's time left (cdsjob.SUBMIT_FLOOR_S),
+so the write that saves the id can always start. What a refused call
+leaves, in the order an ending makes them:
 
 - *The state or manifest write* raises `NotCalled`: the invocation fails as
   a `RetryLater` (the backfill state machine retries it; a scheduled run's
@@ -156,9 +165,19 @@ ending makes them:
   lease is left to its expiry (a product's 20 minutes; a host slot's, the
   holder's deadline plus a minute), which is what a killed run leaves too.
   It never masks the error the block ended with.
-- *The metric* (`CloudWatchSink`) and lambda_handler's manifest reads for it
-  are skipped with a warning: best effort, and the lag alarm sees one
-  missing datapoint.
+- *The lag metric and the answer's reads*, in every job: best effort. Each
+  job publishes its lag through `cloudwatch.publish_lag` and reads the
+  manifest or index for its answer through `cloudwatch.answer`; a read the
+  gate refuses there (NotCalled, or a body cut at the Lambda's end,
+  BodyTooSlow) is a warning and nulls in the answer (`lagDays`, `revision`,
+  `finalThrough`/`prelimThrough`/`newestInit`), and `CloudWatchSink` skips
+  its own call with a warning the same way. The run's work is saved by then,
+  so the invocation succeeds and the lag alarm sees one missing datapoint.
+  test_ending.py reads the sources: a job that calls a sink's `publish`
+  itself, or reads the copy in its ending outside those two, fails it.
+
+Everything else raises: a chunk, manifest, index or state write or read the
+gate refuses is NotCalled, whichever job makes it.
 
 Outside `invocation` (a command line run, a test that calls a job
 directly) nothing is gated.
@@ -168,17 +187,34 @@ after the call returns, each socket read with `READ_TIMEOUT_S` to itself.
 The wrapper hands back the body inside a `BoundedBody`: its `read` starts a
 timer for `BODY_S` (30 s; inside an invocation no later than
 `READ_TIMEOUT_S` before the Lambda's end), and when it fires with the read
-still going it cuts the socket's timeout to `CUT_TIMEOUT_S` through
-botocore's own `StreamingBody.set_socket_timeout` (response.py:65). The
-socket read in flight keeps the timeout it started with, so the cut lands
-at most one `READ_TIMEOUT_S` after the deadline; the read then raises and
-`BoundedBody` raises `BodyTooSlow` (a `polite.RetryLater`). The body is
-still read through botocore's `read` (response.py:92), so its length check
-and S3's checksum (httpchecksum.py:292, `StreamingChecksumBody`) are kept;
-reading the raw stream piecewise would have skipped them. A fake body
-without a socket is read as it is. Only `read` is bounded (each call its
-own deadline; every caller reads the body in one), not `iter_chunks` or
-`iter_lines`, which no module uses.
+still going it **shuts the socket down** (`shutdown(SHUT_RDWR)`), reaching
+it where botocore's own `set_socket_timeout` does (response.py:65 and :78,
+compat.py:70: `_raw_stream._fp.fp.raw._sock`). That is a deadline: the
+socket read in flight returns at once and no later one waits, however fast
+the pieces were coming. (The first version lowered the socket's timeout to
+50 ms instead, which is a bound on each read, not on the body: a stream
+that delivered a piece more often than that was never cut.) The cut lands
+when the timer thread runs, so at the deadline plus that thread's
+scheduling, not a socket timeout later. Whatever the read then makes of it
+(botocore's ResponseStreamingError or IncompleteReadError, a bare OSError,
+or a return with what had arrived), `BoundedBody` raises `BodyTooSlow` (a
+`polite.RetryLater`) whenever the cut was set, so a partial body never
+passes for a whole one; a read that had just finished when the timer fired
+is not cut (the two are under one lock). The cut connection is closed, the
+body's and the pool's reference to it both: urllib3 closes a connection
+whose read failed before releasing it (response.py:960-976), and
+`BoundedBody` closes the one it held from before the read as well, so the
+pool has only a connection with no socket, which it opens anew
+(connectionpool.py:294-296). The timer is cancelled on every way out of
+`read`. The body is still read through botocore's `read` (response.py:92),
+so its length check and S3's checksum (httpchecksum.py:292,
+`StreamingChecksumBody`) are kept; reading the raw stream piecewise would
+have skipped them. A fake body without a socket is read as it is. Only
+`read` is bounded (each call its own deadline; every caller reads the body
+in one), not `iter_chunks` or `iter_lines`, which no module uses.
+test_aws_gate.py cuts a body that trickles a piece every 5 ms from a plain
+loopback endpoint; the same over TLS was tried once by hand, not in the
+suite.
 
 **The addresses: not bounded, stated.** Read again for this (urllib3 2.8.0
 util/connection.py:60-81): the walk over `getaddrinfo`'s answers gives each
@@ -214,6 +250,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import logging
+import socket
 import threading
 from typing import Callable
 
@@ -258,10 +295,8 @@ WORST_CALL_S = worst_call_s()
 GATE_S = WORST_CALL_S
 #: The addresses each service's af-south-1 name had on 2026-12-26 (a laptop's lookup; the Lambda's resolver may differ). Not enforced.
 ADDRESSES_SEEN = {"s3": 2, "cloudwatch": 3, "secretsmanager": 6}
-#: How long one `read` of a get_object body may take before its socket's timeout is cut.
+#: How long one `read` of a get_object body may take before its socket is shut down.
 BODY_S = 30.0
-#: The socket timeout a body past its deadline is cut to (not 0, which would make the socket non-blocking).
-CUT_TIMEOUT_S = 0.05
 
 
 def overrun_s(service: str) -> float:
@@ -330,35 +365,66 @@ class BoundedBody:
         left = time_left()
         return BODY_S if left is None else max(0.0, min(BODY_S, left - READ_TIMEOUT_S))
 
+    def _socket(self):
+        """The socket the body is read from, where botocore's own
+        set_socket_timeout finds it (compat.py:70); None once the response
+        has let go of it (the body is all in)."""
+        try:
+            return self._body._raw_stream._fp.fp.raw._sock
+        except AttributeError:
+            return None
+
     def read(self, amt=None):
         lock = threading.Lock()
         done = False
+        # The connection the body arrives on, held from before the read: urllib3's response drops its own reference when it releases it.
+        connection = getattr(getattr(self._body, "_raw_stream", None), "_connection", None)
 
         def cut():
             with lock:
                 if done:
                     return
                 self.cut = True
-                try:
-                    self._body.set_socket_timeout(CUT_TIMEOUT_S)
-                except AttributeError:
-                    # botocore's own answer when the response has let go of its socket: the body is all in, nothing to cut.
+                sock = self._socket()
+                if sock is None:
                     log.info("%s: its socket was gone at the deadline, so the body is in", self._what)
+                    return
+                try:
+                    # A deadline, not a timeout: the read in flight ends now, however fast the pieces were coming.
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError as e:
+                    log.info("%s: its socket was already down at the deadline (%s)", self._what, e)
 
         seconds = self._seconds()
         timer = threading.Timer(seconds, cut)
         timer.daemon = True
         timer.start()
         try:
-            return self._body.read() if amt is None else self._body.read(amt)
+            data = self._body.read() if amt is None else self._body.read(amt)
         except Exception as e:
+            with lock:
+                done = True
             if self.cut:
-                raise BodyTooSlow(f"{self._what} was still arriving {seconds:.0f} s into its read; the connection was cut") from e
+                raise self._too_slow(seconds, connection) from e
             raise
         finally:
             with lock:
                 done = True
             timer.cancel()
+        if self.cut:
+            # The deadline passed mid-read and the socket is shut, whatever the read made of it: never a partial body as a whole one.
+            raise self._too_slow(seconds, connection)
+        return data
+
+    def _too_slow(self, seconds: float, connection) -> BodyTooSlow:
+        """Close the cut connection (so the pool opens a new one, never reuses this) and name what happened."""
+        for closes in (self._body, connection):
+            try:
+                if closes is not None:
+                    closes.close()
+            except Exception as e:  # the cut is what is reported; a close that fails leaves a socket already shut down
+                log.info("%s: closing its cut connection: %s", self._what, e)
+        return BodyTooSlow(f"{self._what} was still arriving {seconds:.0f} s into its read; the connection was cut")
 
 
 class _GatedPaginator:

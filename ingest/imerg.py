@@ -132,8 +132,14 @@ KEEP_DAYS = 30
 #: request that hangs for the client's whole timeout (120 s; a subset is
 #: ~0.2 MB and takes seconds), then a minute to write the days fetched and the
 #: manifest. At 60 s, under the timeout, one hung request outlived the
-#: invocation (polite.py, "The time bound").
+#: invocation (polite.py, "The time bound"). Each day is written as it is
+#: fetched, so what must still start after the last download ends is one day:
+#: its decoding, its chunk's read and write and the manifest's write
+#: (AFTER_DOWNLOAD_S, 30 s allowed; a handful of calls of tens of
+#: milliseconds). Every one of those calls must start with awsclient.GATE_S
+#: (28 s) left: 180 - 120 = 60 >= 28 + 30. Unchanged by the gate.
 REQUEST_RESERVE_S = 180.0
+AFTER_DOWNLOAD_S = 30.0
 
 CMR_SEARCH = "https://cmr.earthdata.nasa.gov/search/granules.umm_json"
 OPENDAP_PREFIX = "https://opendap.earthdata.nasa.gov/"
@@ -661,10 +667,8 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
     day = (today or (lambda: dt.datetime.now(dt.UTC).date()))()
     stamp = (lambda: dt.datetime.fromtimestamp(clock(), dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")) if clock else _iso_now
 
-    def publish() -> int:
-        value = lag_days(read_manifest(mirror), day)
-        metrics.publish(PRODUCT, value)
-        return value
+    def publish() -> int | None:
+        return cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(read_manifest(mirror), day))
 
     def publish_token_days(value: int) -> None:
         try:
@@ -673,7 +677,7 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             log.exception("%s: could not publish %s", PRODUCT, earthdata.METRIC)
 
     def result(out: dict) -> dict:
-        m = read_manifest(mirror)
+        m = cloudwatch.answer(PRODUCT, lambda: read_manifest(mirror))
         return {"product": PRODUCT, "mode": ev["mode"], "source": source, "revision": m["revision"] if m else None, "prelimThrough": m["prelimThrough"] if m else None, "lagDays": lag, "requests": client.requests if client else 0, **out}
 
     client = None

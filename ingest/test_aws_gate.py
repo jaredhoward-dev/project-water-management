@@ -9,9 +9,13 @@ time as a whole (the per-call bound is test_awsclient.py's).
 - a daily run cut mid-upload by the gate ends as a plain RetryLater with no
   manifest, and the next run, once the leases have expired, ends in exactly
   the copy an uninterrupted run makes (fakes3.FakeS3, a fake clock);
-- a get_object body that trickles from a loopback endpoint is cut at its
-  deadline: asserted from the cut the body recorded and the bytes the
-  endpoint never got to send, not from a stopwatch.
+- a get_object body that trickles from a loopback endpoint (a piece every
+  5 ms, a body that would take half an hour) is cut at its deadline by
+  shutting its socket down, whatever the read then makes of it, and its
+  connection is closed, not reused; a body that arrives whole is returned and
+  its connection used again. Asserted from the cut the body recorded, the
+  bytes the endpoint never got to send and the connections it counted, not
+  from a stopwatch.
 
 No AWS, no credentials: FakeS3, made-up keys, loopback only.
 
@@ -24,6 +28,7 @@ import os
 import socket
 import sys
 import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -279,33 +284,49 @@ class ARunCutShortResumes(unittest.TestCase):
 
 
 class ABodyThatTrickles(unittest.TestCase):
-    """A loopback endpoint that answers get_object's headers at once and then
-    sends the body `piece` bytes every `every` seconds until the client hangs up."""
+    """A loopback endpoint that answers each get_object's headers at once and
+    then sends the body `piece` bytes every `every` seconds (both read from
+    `seen` before each request, so a test can change them) until the body is
+    out or the client hangs up. It keeps a connection open for the next
+    request, and counts connections and requests. A body nobody has cut
+    after GIVE_UP_S is dropped mid-way, so a client that does not cut fails
+    its test (`gave_up`) instead of hanging it; nothing is asserted on that time."""
 
+    #: A trickled body's length: at 10 bytes every 5 ms it would take over half an hour, so only a cut ends its read.
+    ENDLESS = 4_000_000
     LENGTH = 4000
+    GIVE_UP_S = 8.0
 
-    def endpoint(self, piece: int, every: float):
+    def endpoint(self, piece: int, every: float, length: int):
         stop = threading.Event()
         listener = socket.create_server(("127.0.0.1", 0))
         listener.settimeout(0.1)
-        seen = {"sent": 0, "hung_up": False, "requests": 0}
+        seen = {"sent": 0, "hung_up": False, "requests": 0, "connections": 0, "gave_up": False, "piece": piece, "every": every, "length": length}
+        threads = []
 
         def serve(conn):
             with conn:
                 conn.settimeout(5)
                 try:
-                    conn.recv(65536)
-                    seen["requests"] += 1
-                    conn.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {self.LENGTH}\r\nContent-Type: binary/octet-stream\r\nETag: "made-up"\r\n\r\n'.encode())
-                    while seen["sent"] < self.LENGTH and not stop.is_set():
-                        n = min(piece, self.LENGTH - seen["sent"])
-                        conn.sendall(b"x" * n)
-                        seen["sent"] += n
-                        if seen["sent"] < self.LENGTH:
-                            stop.wait(every)
+                    while not stop.is_set():
+                        if not conn.recv(65536):
+                            return
+                        seen["requests"] += 1
+                        length, piece, every = seen["length"], seen["piece"], seen["every"]
+                        conn.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nContent-Type: binary/octet-stream\r\nETag: "made-up"\r\n\r\n'.encode())
+                        seen["sent"] = 0
+                        started = time.monotonic()
+                        while seen["sent"] < length and not stop.is_set():
+                            if time.monotonic() - started > self.GIVE_UP_S:
+                                seen["gave_up"] = True
+                                return
+                            n = min(piece, length - seen["sent"])
+                            conn.sendall(b"x" * n)
+                            seen["sent"] += n
+                            if seen["sent"] < length:
+                                stop.wait(every)
                 except OSError:
                     seen["hung_up"] = True
-                    return
 
         def accept():
             while not stop.is_set():
@@ -315,19 +336,37 @@ class ABodyThatTrickles(unittest.TestCase):
                     continue
                 except OSError:
                     return
-                serve(conn)
+                seen["connections"] += 1
+                threads.append(threading.Thread(target=serve, args=(conn,), daemon=True))
+                threads[-1].start()
 
         thread = threading.Thread(target=accept, daemon=True)
         thread.start()
+
+        def join():
+            thread.join(5)
+            for t in threads:
+                t.join(5)
+
         self.addCleanup(listener.close)
-        self.addCleanup(thread.join, 5)
+        self.addCleanup(join)
         self.addCleanup(stop.set)
-        return f"http://127.0.0.1:{listener.getsockname()[1]}", seen, thread
+        return f"http://127.0.0.1:{listener.getsockname()[1]}", seen
+
+    def trickle(self):
+        # A piece every 5 ms: a tenth of the 50 ms socket timeout the first version cut to, which such a
+        # stream never reaches (each piece restarts a socket timeout), and far inside the 6 s read timeout.
+        return self.endpoint(piece=10, every=0.005, length=self.ENDLESS)
+
+    def cut_by_the_client(self, seen):
+        self.assertLess(seen["sent"], self.ENDLESS)  # the endpoint never got to send the rest
+        self.assertFalse(seen["gave_up"], "the read ended only when the endpoint dropped the body: nothing cut it")
+
+    def no_timer_is_left(self):
+        self.assertEqual([t for t in threading.enumerate() if isinstance(t, threading.Timer) and not t.finished.is_set()], [])
 
     def test_a_trickled_body_is_cut_at_its_deadline(self):
-        # Each socket read is well inside the read timeout (the factory's own 6 s), so nothing but the
-        # body's deadline can end this: 4000 bytes at 10 every 50 ms would take 20 s.
-        url, seen, thread = self.endpoint(piece=10, every=0.05)
+        url, seen = self.trickle()
         with offline_env(), unittest.mock.patch.object(awsclient, "BODY_S", 0.4):
             mirror = zarrstore.S3Mirror(awsclient.client("s3", endpoint_url=url), "bucket", "")
             got = mirror.client.get_object(Bucket="bucket", Key="chunk")
@@ -337,20 +376,40 @@ class ABodyThatTrickles(unittest.TestCase):
                 body.read()
         self.assertTrue(body.cut)
         self.assertEqual(seen["requests"], 1)  # the body's read is not retried
-        body.close()
-        thread.join(5)
-        self.assertLess(seen["sent"], self.LENGTH)  # the endpoint never got to send the rest
+        self.cut_by_the_client(seen)
+        self.no_timer_is_left()
+
+    def test_a_cut_connection_is_not_used_again(self):
+        url, seen = self.trickle()
+        with offline_env(), unittest.mock.patch.object(awsclient, "BODY_S", 0.4):
+            c = awsclient.client("s3", endpoint_url=url)
+            body = c.get_object(Bucket="bucket", Key="chunk")["Body"]
+            raw = body._raw_stream
+            connection = raw._connection
+            self.assertIsNotNone(connection.sock)
+            with self.assertRaises(awsclient.BodyTooSlow):
+                body.read()
+            self.cut_by_the_client(seen)
+            # Closed, not parked open in the pool (urllib3 opens a new socket for a connection whose `sock` is None).
+            self.assertIsNone(connection.sock)
+            self.assertTrue(raw.closed)
+            seen.update(piece=self.LENGTH, every=0, length=self.LENGTH)
+            again = c.get_object(Bucket="bucket", Key="chunk")["Body"]
+            self.assertEqual(again.read(), b"x" * self.LENGTH)
+        self.assertFalse(again.cut)
+        self.assertEqual((seen["requests"], seen["connections"]), (2, 2))  # the second request came on a new connection
+        self.no_timer_is_left()
 
     def test_the_same_through_the_mirrors_read(self):
-        url, seen, _ = self.endpoint(piece=10, every=0.05)
+        url, seen = self.trickle()
         with offline_env(), unittest.mock.patch.object(awsclient, "BODY_S", 0.4):
             mirror = zarrstore.S3Mirror(awsclient.client("s3", endpoint_url=url), "bucket", "")
             with self.assertRaises(awsclient.BodyTooSlow):
                 mirror.read_json("rnl/manifest.json")
-        self.assertLess(seen["sent"], self.LENGTH)
+        self.cut_by_the_client(seen)
 
     def test_inside_an_invocation_the_deadline_is_the_lambdas_end(self):
-        url, seen, _ = self.endpoint(piece=10, every=0.05)
+        url, seen = self.trickle()
         ctx = Left(900)
         with offline_env(), awsclient.invocation(ctx):
             c = awsclient.client("s3", endpoint_url=url)
@@ -359,15 +418,18 @@ class ABodyThatTrickles(unittest.TestCase):
             with self.assertRaises(awsclient.BodyTooSlow):
                 body.read()
         self.assertTrue(body.cut)
-        self.assertLess(seen["sent"], self.LENGTH)
+        self.cut_by_the_client(seen)
 
-    def test_the_control_a_body_that_arrives_is_read_whole(self):
-        url, seen, _ = self.endpoint(piece=self.LENGTH, every=0)
+    def test_the_control_a_body_that_arrives_is_read_whole_and_its_connection_used_again(self):
+        url, seen = self.endpoint(piece=self.LENGTH, every=0, length=self.LENGTH)
         with offline_env():
-            body = awsclient.client("s3", endpoint_url=url).get_object(Bucket="bucket", Key="chunk")["Body"]
-            data = body.read()
-        self.assertEqual(data, b"x" * self.LENGTH)
-        self.assertFalse(body.cut)
+            c = awsclient.client("s3", endpoint_url=url)
+            for _ in range(2):
+                body = c.get_object(Bucket="bucket", Key="chunk")["Body"]
+                self.assertEqual(body.read(), b"x" * self.LENGTH)
+                self.assertFalse(body.cut)
+        self.assertEqual((seen["requests"], seen["connections"]), (2, 1))  # the pool handed the same connection back
+        self.no_timer_is_left()
 
     def test_a_fakes_body_is_read_as_it_is(self):
         s3 = FakeS3()
@@ -375,12 +437,84 @@ class ABodyThatTrickles(unittest.TestCase):
         got = zarrstore.S3Mirror(s3, "mirror", "").client.get_object(Bucket="mirror", Key="a.json")
         self.assertNotIsInstance(got["Body"], awsclient.BoundedBody)
 
-    def test_the_cut_goes_through_botocores_own_seam(self):
-        # BoundedBody relies on these two: the pinned botocore still has them.
+    def test_the_socket_is_where_botocore_finds_it(self):
+        # BoundedBody reaches the socket by the path botocore's own set_socket_timeout takes, and reads through
+        # StreamingBody.read: the pinned botocore still has both.
+        import inspect
+
+        import botocore.compat
         from botocore.response import StreamingBody
 
-        self.assertTrue(callable(StreamingBody.set_socket_timeout))
+        self.assertIn("http_response._fp.fp.raw._sock.settimeout(timeout)", inspect.getsource(botocore.compat.set_socket_timeout))
+        self.assertIn("set_socket_timeout(self._raw_stream, timeout)", inspect.getsource(StreamingBody.set_socket_timeout))
         self.assertTrue(callable(StreamingBody.read))
+
+
+class _Stream:
+    """A body shaped like botocore's StreamingBody over a socket a test controls:
+    `read` waits for the socket to be shut down, then ends as `ending` says."""
+
+    def __init__(self, ending):
+        self.ending = ending
+        self.down = threading.Event()
+        self.shutdowns, self.closed = [], 0
+        self._raw_stream = self
+        self._connection = None
+        self._fp = self.fp = self.raw = self._sock = self
+
+    def set_socket_timeout(self, timeout):
+        raise AssertionError("a timeout is not a deadline")
+
+    def shutdown(self, how):
+        self.shutdowns.append(how)
+        self.down.set()
+
+    def read(self, amt=None):
+        if not self.down.wait(5):
+            raise AssertionError("the socket was never shut down")
+        return self.ending()
+
+    def close(self):
+        self.closed += 1
+
+
+class WhateverTheCutSurfacesAs(unittest.TestCase):
+    def cut(self, ending):
+        stream = _Stream(ending)
+        body = awsclient.BoundedBody(stream, "the chunk")
+        with unittest.mock.patch.object(awsclient, "BODY_S", 0.05), self.assertRaisesRegex(awsclient.BodyTooSlow, "the chunk was still arriving"):
+            body.read()
+        self.assertTrue(body.cut)
+        self.assertEqual(stream.shutdowns, [socket.SHUT_RDWR])
+        self.assertGreaterEqual(stream.closed, 1)
+
+    def test_a_read_that_returns_what_it_had(self):
+        # A read(amt) at end of stream, or a body with no length to check: a partial body must not pass for the whole.
+        self.cut(lambda: b"half")
+
+    def test_any_error_at_all(self):
+        def raises(error):
+            def ending():
+                raise error
+
+            return ending
+
+        for error in (OSError("Bad file descriptor"), ValueError("I/O operation on closed file"), TimeoutError("timed out"), RuntimeError("incomplete read")):
+            with self.subTest(error=error):
+                self.cut(raises(error))
+
+    def test_an_error_before_the_deadline_is_the_reads_own(self):
+        class Broken(_Stream):
+            def read(self, amt=None):
+                raise OSError("reset by peer")
+
+        stream = Broken(None)
+        body = awsclient.BoundedBody(stream)
+        with self.assertRaisesRegex(OSError, "reset by peer"):
+            body.read()
+        self.assertFalse(body.cut)
+        self.assertEqual(stream.shutdowns, [])
+        self.assertEqual([t for t in threading.enumerate() if isinstance(t, threading.Timer) and not t.finished.is_set()], [])
 
 
 if __name__ == "__main__":

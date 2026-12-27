@@ -153,8 +153,12 @@ BACKOFF_BASE_DAYS = 1
 BACKOFF_MAX_DAYS = 16
 #: ...and not after this many failures.
 MAX_ATTEMPTS = 5
-#: Don't start a download with less than this left of the Lambda's time (a month is a few MB; the write a minute or two).
-COLLECT_RESERVE_S = 180.0
+#: Don't start a download with less than this left of the Lambda's time (a month is a few MB; the write a minute or two):
+#: one request that hangs for the client's whole timeout (120 s), then the month's write, its manifest and the state
+#: (AFTER_DOWNLOAD_S, two minutes), every AWS call of which must start with awsclient.GATE_S (28 s) left:
+#: 270 - 120 = 150 >= 28 + 120. Was 180, which left 60 s for a write of a minute or two before the gate and 32 s after it.
+COLLECT_RESERVE_S = 270.0
+AFTER_DOWNLOAD_S = 120.0
 #: GRIB packing leaves tiny negative accumulations; above this (mm) they are 0, below it the check fails.
 NEGATIVE_NOISE_MM = 0.001
 #: The ERA5-Land phase in the file: 0001 is consolidated, anything else (0005) ERA5-Land-T.

@@ -131,8 +131,12 @@ GRID = grid.for_product(PRODUCT)
 #: Granules a CMR page asks for: 32 days or more even where a day lists both V07 and V08.
 PAGE_SIZE = 64
 #: Don't start a request with less than this left of the Lambda's time: one request that hangs for the client's whole
-#: timeout (120 s), then 90 s for a month's write and the manifest (polite.py, "The time bound"; at 90 s alone a hung request outlived the invocation).
-REQUEST_RESERVE_S = 210.0
+#: timeout (120 s), then 90 s for a month's write and the manifest (AFTER_DOWNLOAD_S: the month's buffer is flushed after
+#: its last download; polite.py, "The time bound"; at 90 s alone a hung request outlived the invocation), every AWS call of which
+#: must start with awsclient.GATE_S (28 s) left: 240 - 120 = 120 >= 28 + 90. Was 210 (120 + 90), which left the write to
+#: start within 62 s of the download's end once the gate came.
+REQUEST_RESERVE_S = 240.0
+AFTER_DOWNLOAD_S = 90.0
 #: The most days one event may ask for (`maxDays`); a run without it is bounded by the Lambda's time alone.
 MAX_DAYS_LIMIT = 20_000
 #: Fixtures mode's fake lists Final V07 for these days only, so a local run is a minute, not a day (the gap before is
@@ -441,10 +445,8 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
         metrics = cloudwatch.CloudWatchSink() if live else cloudwatch.LocalSink()
     stamp = (lambda: dt.datetime.fromtimestamp(clock(), dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")) if clock else imerg._iso_now
 
-    def publish() -> int:
-        value = lag_days(read_manifest(mirror), day)
-        metrics.publish(PRODUCT, value)
-        return value
+    def publish() -> int | None:
+        return cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(read_manifest(mirror), day))
 
     def publish_token_days(value: int) -> None:
         try:
@@ -453,7 +455,7 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
             log.exception("%s: could not publish %s", PRODUCT, earthdata.METRIC)
 
     def result(out: dict) -> dict:
-        m = read_manifest(mirror)
+        m = cloudwatch.answer(PRODUCT, lambda: read_manifest(mirror))
         return {"product": PRODUCT, "mode": ev["mode"], "source": source, "revision": m["revision"] if m else None, "finalThrough": m["finalThrough"] if m else None, "lagDays": lag, "requests": client.requests if client else 0, **out}
 
     client = None

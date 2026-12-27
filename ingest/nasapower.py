@@ -107,8 +107,11 @@ RECENT_DAYS = 30
 MAX_DAYS = 60
 KEEP_DAYS = 120
 #: Don't start a request with less than this left: one request that hangs for the client's whole timeout (120 s),
-#: then the write of up to 60 days, about a minute (polite.py, "The time bound").
-REQUEST_RESERVE_S = 180.0
+#: then the write of up to 60 days, about a minute (AFTER_DOWNLOAD_S: nothing is written until every response is in;
+#: polite.py, "The time bound"), every AWS call of which must start with awsclient.GATE_S (28 s) left:
+#: 210 - 120 = 90 >= 28 + 60. Was 180 (120 + 60), which left the last day's write to start within 32 s of the last response.
+REQUEST_RESERVE_S = 210.0
+AFTER_DOWNLOAD_S = 60.0
 PLAUSIBLE_MIN_MM = 0.0
 PLAUSIBLE_MAX_MM = 30.0
 URL_PREFIX = "power://temporal/daily/regional/fao56-et0/"
@@ -442,15 +445,13 @@ def handle(event, context=None, s3_client=None, opener=None, metrics=None, today
     day = (today or (lambda: dt.datetime.now(dt.UTC).date()))()
     stamp = (lambda: dt.datetime.fromtimestamp(clock(), dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")) if clock else _iso_now
 
-    def publish() -> int:
-        value = lag_days(manifest.read(mirror, PRODUCT), day)
-        metrics.publish(PRODUCT, value)
-        return value
+    def publish() -> int | None:
+        return cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(manifest.read(mirror, PRODUCT), day))
 
     client = None
 
-    def result(out: dict, lag: int) -> dict:
-        m = manifest.read(mirror, PRODUCT)
+    def result(out: dict, lag: int | None) -> dict:
+        m = cloudwatch.answer(PRODUCT, lambda: manifest.read(mirror, PRODUCT))
         return {"product": PRODUCT, "mode": ev["mode"], "source": source, "revision": m["revision"] if m else None, "prelimThrough": m["prelimThrough"] if m else None, "lagDays": lag, "requests": client.requests if client else 0, **out}
 
     try:
