@@ -15,14 +15,18 @@ import {
 	findProblems,
 	HOME,
 	homeTotals,
+	hourlyMetrics,
 	lineItemProblems,
+	metricCountProblems,
 	rateTable,
 	README,
 	readmeAssistantAmounts,
+	readmeTableProblems,
 	scannedFiles,
 	staleTotals,
 	summaryProblems,
-	tierTable
+	tierTable,
+	WORKER
 } from './tier_totals.mjs';
 
 // 10.40 + 2.30 + 0.80 = 13.50 (≈ $14; 13.50 + 1.20 = 14.70, ≈ $15) and
@@ -159,6 +163,11 @@ describe('staleTotals', () => {
 		assert.deepEqual(amounts('the idle with the assistant (~$87) off the line'), [87]);
 	});
 
+	it('leaves a daily range alone, and still reads a monthly one', () => {
+		assert.deepEqual(amounts('a botnet costs ~$12–240 a day in requests'), []);
+		assert.deepEqual(amounts('it costs ~$12–240 a month'), [12]);
+	});
+
 	it('leaves other amounts alone: exact prices, cents, days, thousands, far-off estimates', () => {
 		assert.deepEqual(amounts('ACTUAL 80% ($13) fires; an endpoint is ~$9.56 a month; ~$12/day; ≈ $1,146 a month; a NAT costs ~$33; wakes after idle), costs ~$30/month; Stop when idle | Up to ~$33 |'), []);
 	});
@@ -198,6 +207,7 @@ const RATED = [
 	'| RDS gp3, a GiB a month, single-AZ / Multi-AZ | $0.115 / $0.23 | $0.151 / $0.302 |',
 	'| Interface endpoint, an hour per AZ | $0.01 | $0.01309 |',
 	'| CloudWatch alarm (standard), a month | $0.10 | $0.10 |',
+	'| CloudWatch custom metric, a month | $0.30 | $0.30 |',
 	'| Secrets Manager secret, a month | $0.40 | $0.40 |',
 	'',
 	'## Summary',
@@ -213,8 +223,11 @@ const RATED = [
 	'| RDS `db.t4g.micro` single-AZ | 15.33 | 11.68 |',
 	'| RDS gp3 storage, 20 GiB | 3.02 | 2.30 |',
 	'| 4 interface endpoints × 1 AZ (Secrets Manager, SES, SQS, S3) | 38.22 | 29.20 |',
-	'| CloudWatch: 5 alarms (4 until the renderer exists), logs | ~4.80 | ~4.30 |',
-	'| **Total** | **≈ $61** | **≈ $47** |',
+	'| CloudWatch: 5 alarms (4 until the renderer exists) | 0.50 | 0.50 |',
+	'| CloudWatch: 3 custom metrics that report every hour | 0.90 | 0.90 |',
+	'| CloudWatch Logs | ~0.07 | ~0.05 |',
+	'| SQS polling, ECR images | ~1.90 | ~1.60 |',
+	'| **Total** | **≈ $60** | **≈ $46** |',
 	'| *With the assistant:* the Lambda interface endpoint × 1 AZ, 2 runtime secrets, 10 alarms | + ≈ 11.36 (9.56 + 0.80 + 1.00) | + ≈ 9.10 (7.30 + 0.80 + 1.00) |',
 	'',
 	'## Full deployment',
@@ -224,6 +237,8 @@ const RATED = [
 	'| RDS `db.t4g.small` Multi-AZ (730 h × $0.082 / $0.065) | 59.86 | 47.45 |',
 	'| RDS gp3 storage, 20 GiB, Multi-AZ | 6.04 | 4.60 |',
 	'| 4 interface endpoints × 2 AZs | 76.45 | 58.40 |',
+	'| CloudWatch: 5 alarms | 0.50 | 0.50 |',
+	'| CloudWatch: 3 custom metrics | 0.90 | 0.90 |',
 	'| *With the assistant:* the Lambda interface endpoint × 2 AZs, 2 runtime secrets, 10 alarms | + ≈ 20.91 (19.11 + 0.80 + 1.00) | + ≈ 16.40 (14.60 + 0.80 + 1.00) |',
 	'',
 	'## The assistant',
@@ -237,7 +252,27 @@ const RATED = [
 	'| af-south-1 | 125 (110 + 11.36) | 245 (220 + 20.91) |'
 ].join('\n');
 const RATED_README = [
-	'| CloudWatch: 5 alarms, 4 until the renderer is on (counted elsewhere), +10 with the assistant and its model proxy, logs | ~4.30 |',
+	'# infra',
+	'',
+	'## Cost',
+	'',
+	'| Item | $/month |',
+	'| --- | --- |',
+	'| RDS db.t4g.micro single-AZ (730 h × $0.016) | 11.68 |',
+	'| RDS gp3 20 GiB | 2.30 |',
+	'| RDS backups (free up to the provisioned size) | 0 |',
+	'| Secrets Manager interface endpoint, 1 AZ | 7.30 |',
+	'| SES API interface endpoint, 1 AZ | 7.30 |',
+	'| SQS interface endpoint, 1 AZ | 7.30 |',
+	'| S3 interface endpoint, 1 AZ | 7.30 |',
+	'| SQS polling by the event sources | ~1.16 |',
+	'| ECR: the renderer image | ~0.44 |',
+	'| CloudWatch: 5 alarms, 4 until the renderer is on (counted elsewhere), +10 with the assistant and its model proxy | 0.50 |',
+	'| CloudWatch: 3 custom metrics | 0.90 |',
+	'| CloudWatch Logs | ~0.05 |',
+	'| CloudFront, Lambda | ~0 |',
+	'| **Total** | **≈ $46** (list prices) |',
+	'',
 	'**The assistant (`assistant_enabled`, off by default) adds ≈ $11.36 a month',
 	'fixed**, before any model spend:',
 	'| **Assistant fixed** | **≈ $11.36** |',
@@ -284,11 +319,20 @@ const TF_DEFAULTS = [
 	''
 ].join('\n');
 const withDefaults = (tf, changes = (s) => s) => ({ 'infra/defaults.tf': changes(TF_DEFAULTS), 'infra/x.tf': tf });
+// One metric from two filters (the API's and the worker's), one that only the API's log group feeds.
+const filter = (name, count, group, metric, dflt = '    default_value = "0"\n') => `resource "aws_cloudwatch_log_metric_filter" "${name}" {\n  count          = ${count} ? 1 : 0\n  name           = "x-${name}"\n  log_group_name = aws_cloudwatch_log_group.${group}.name\n\n  metric_transformation {\n    name          = ${metric}\n    namespace     = "x"\n${dflt}  }\n}\n`;
+const WORKER_FILTERS = [
+	filter('self_check', 'local.alarms_full', 'lambda', '"SelfCheckFailed"'),
+	filter('self_check_worker', 'local.alarms_full', 'worker', 'aws_cloudwatch_log_metric_filter.self_check[0].metric_transformation[0].name'),
+	filter('login_failed', 'local.alarms_full', 'lambda', '"LoginFailed"')
+].join('\n');
 const RATED_FILES = {
 	'infra/defaults.tf': TF_DEFAULTS,
 	[HOME]: RATED,
 	[README]: RATED_README,
 	'infra/alarms.tf': RATED_TF,
+	[WORKER]: "Metrics: [\n	{ Name: 'JobsDead', Unit: 'Count' },\n	{ Name: 'JobsFailed', Unit: 'Count' }\n]",
+	'infra/filters.tf': WORKER_FILTERS,
 	'infra/variables.tf': 'worked out in docs/deployment-tiers.md § The assistant): 125 is the suggestion there, since',
 	'infra/terraform.tfvars.example': '# assistant_enabled                = false\n# budget_monthly_usd               = 125\n'
 };
@@ -338,6 +382,63 @@ describe('lineItemProblems', () => {
 		assert.match(lineItemProblems(RATED.replace('| 4 interface endpoints × 2 AZs |', '| The endpoints |'), RATES).join('\n'), /§ Full deployment: no line item matches .*interface endpoints/);
 		const gone = RATED.replace(/\| Interface endpoint, an hour.*\n/, '');
 		assert.match(lineItemProblems(gone, rateTable(gone).rates)[0], /has no "Interface endpoint" rate for af-south-1/);
+	});
+});
+
+describe('readmeTableProblems', () => {
+	it('accepts rows that add up to the Total and to the line items they split (positive control)', () => {
+		assert.deepEqual(readmeTableProblems(RATED, RATED_README), []);
+	});
+
+	it('fails a Total that is not the sum of its rows', () => {
+		assert.deepEqual(readmeTableProblems(RATED, RATED_README.replace('**≈ $46**', '**≈ $47**')), [`${README} § Cost: Total says ≈ $47, but its rows add up to $46.23 (≈ $46)`]);
+	});
+
+	it('fails a row that differs from its line item though the Total still rounds the same', () => {
+		const r = readmeTableProblems(RATED, RATED_README.replace('| ~0.44 |', '| ~0.60 |'));
+		assert.equal(r.length, 1);
+		assert.match(r[0], /rows matching .*ECR.* add up to \$1\.76, but docs\/deployment-tiers\.md § Minimal deployment has \$1\.60 for us-east-1/);
+	});
+
+	it('fails the pre-fix range, a row of no line item, a line item of no group, and an unbilled row with an amount', () => {
+		assert.match(readmeTableProblems(RATED, RATED_README.replace('| ~0.44 |', '| ~0.10–0.30 |'))[0], /"ECR: the renderer image" has no amount to add/);
+		assert.match(readmeTableProblems(RATED, RATED_README.replace('| CloudFront, Lambda | ~0 |', '| A NAT gateway | 33.00 |'))[0], /"A NAT gateway" is part of no line item/);
+		assert.match(readmeTableProblems(RATED.replace('| SQS polling, ECR images |', '| The rest |'), RATED_README)[0], /"The rest" matches no group/);
+		assert.match(readmeTableProblems(RATED, RATED_README.replace('size) | 0 |', 'size) | 0.10 |'))[0], /RDS backups.* add up to \$0\.10, but .* has \$0\.00/);
+	});
+
+	it('fails a table or a Total row that is gone', () => {
+		assert.match(readmeTableProblems(RATED, RATED_README.replace('## Cost', '## Costs'))[0], /has no "\| Item \| \$\/month \|" table/);
+		assert.match(readmeTableProblems(RATED, RATED_README.replace(/\| \*\*Total\*\*.*\n/, ''))[0], /has no Total row/);
+	});
+});
+
+describe('hourlyMetrics', () => {
+	const worker = RATED_FILES[WORKER];
+	const names = (tf) => [...hourlyMetrics({ 'infra/f.tf': tf }, worker).names].sort();
+
+	it("counts the worker's embedded metrics and the filters on its log group, a shared name once", () => {
+		assert.deepEqual(hourlyMetrics({ 'infra/f.tf': WORKER_FILTERS }, worker), { names: new Set(['JobsDead', 'JobsFailed', 'SelfCheckFailed']), problems: [] });
+	});
+
+	it('leaves out a filter with no default value (it reports only on a match) and one that is off by default', () => {
+		assert.deepEqual(names(filter('rare', 'local.alarms_full', 'worker', '"Rare"', '')), ['JobsDead', 'JobsFailed']);
+		assert.deepEqual(names(filter('chat', 'local.assistant_enabled && local.alarms_full', 'worker', '"Chat"')), ['JobsDead', 'JobsFailed']);
+		assert.deepEqual(names(filter('dead', 'local.alarms_full', 'worker', '"Dead"')), ['Dead', 'JobsDead', 'JobsFailed']);
+	});
+
+	it('fails what it cannot read: a condition, a name, a worker with no metrics', () => {
+		assert.match(hourlyMetrics({ 'infra/f.tf': filter('a', 'var.x', 'worker', '"A"') }, worker).problems[0], /filter\.a is created on "var\.x", a term this guard does not know/);
+		assert.match(hourlyMetrics({ 'infra/f.tf': filter('a', 'local.alarms_full', 'worker', 'local.name') }, worker).problems[0], /filter\.a publishes a metric whose name this guard can't read \(local\.name\)/);
+		assert.match(hourlyMetrics({}, '').problems[0], /has no embedded metric/);
+	});
+
+	it('fails each page that prices another number of them, or none', () => {
+		const four = { names: new Set(['A', 'B', 'C', 'D']), problems: [] };
+		const r = metricCountProblems(RATED, RATED_README, four);
+		assert.equal(r.length, 3);
+		assert.match(r[0], /§ Minimal deployment prices 3 custom metrics, but 4 report every hour \(A, B, C, D\)/);
+		assert.match(metricCountProblems(RATED, RATED_README.replace('3 custom metrics', 'custom metrics'), { ...four, names: new Set(['A', 'B', 'C']) })[0], /^infra\/README\.md § Cost has no "CloudWatch: <n> custom metrics" row/);
 	});
 });
 
@@ -495,6 +596,15 @@ describe('the real tree', () => {
 		const { readFileSync } = await import('node:fs');
 		const tf = Object.fromEntries(scannedFiles().filter((f) => /^infra\/[^/]+\.tf$/.test(f)).map((f) => [f, readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8')]));
 		assert.deepEqual(countAlarms(tf), { base: 47, renderer: 3, assistant: 10, problems: [] });
+	});
+
+	it('has 12 custom metrics that report every hour on the defaults', async () => {
+		const { readFileSync } = await import('node:fs');
+		const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
+		const tf = Object.fromEntries(scannedFiles().filter((f) => /^infra\/[^/]+\.tf$/.test(f)).map((f) => [f, read(f)]));
+		const { names, problems } = hourlyMetrics(tf, read(WORKER));
+		assert.deepEqual(problems, []);
+		assert.deepEqual([...names].sort(), ['AlertMailsFailed', 'AlertMailsSent', 'BillingStepsFailed', 'JobDead', 'JobsDead', 'JobsFailed', 'MailSendFailed', 'OldestDueJobAgeSeconds', 'PurgeStepsFailed', 'RunStampDrift', 'SelfCheckFailed', 'TickStepsFailed']);
 	});
 
 	it('scans the docs, the Terraform and its tests, but not the dated follow-up log', () => {

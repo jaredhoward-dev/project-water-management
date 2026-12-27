@@ -8,10 +8,10 @@
 > [infra/README.md § Cost](../infra/README.md#cost).
 
 Prices are AWS on-demand list prices from the AWS Price List API, checked
-on 2026-10-04, before tax, for idle to light use (a handful of catchments,
+on 2026-10-04 (CloudWatch's and the interface endpoints' on 2026-12-26), before tax, for idle to light use (a handful of catchments,
 tens of users). The fixed lines (RDS instance and storage, interface
-endpoints, WAF, alarms, KMS, Secrets Manager, Route 53) are list price times
-730 hours; the usage lines (SQS polling, logs, ECR, S3, Lambda) are
+endpoints, WAF, alarms, custom metrics, KMS, Secrets Manager, Route 53) are
+list price times 730 hours; the usage lines (SQS polling, logs, ECR, S3, Lambda) are
 estimates, marked ~. Check them in the
 [AWS Pricing Calculator](https://calculator.aws/) before you commit.
 
@@ -28,8 +28,12 @@ of those places follow. The same guard checks what the totals are made of:
 each line item that is a quantity times a rate against the rate table below,
 the assistant's fixed cost ([§ The assistant](#the-assistant)) against its
 parts and against infra/README.md, the alarm counts
-([§ The alarms](#the-alarms)) against the Terraform, and that the budget
-suggested with the assistant on is the same wherever it is stated.
+([§ The alarms](#the-alarms)) against the Terraform, the custom metrics
+([§ Custom metrics and logs](#custom-metrics-and-logs)) against the
+Terraform and the worker's code, infra/README.md's us-east-1 table (its own
+sum, and each group of its rows against the line item here that they
+split), and that the budget suggested with the assistant on is the same
+wherever it is stated.
 
 The rates that set the bill, as AWS lists them (by the hour, or by the
 month where AWS bills by the month):
@@ -41,13 +45,14 @@ month where AWS bills by the month):
 | RDS gp3, a GiB a month, single-AZ / Multi-AZ | $0.115 / $0.23 | $0.151 / $0.302 |
 | Interface endpoint, an hour per AZ | $0.01 | $0.01309 |
 | CloudWatch alarm (standard), a month | $0.10 | $0.10 |
+| CloudWatch custom metric, a month (first 10,000) | $0.30 | $0.30 |
 | Secrets Manager secret, a month | $0.40 | $0.40 |
 
 **How a line item follows from a rate.** A line item that is a quantity
 times one of these rates is worked out from the rate as written here, never
 from a rounded monthly figure, and rounded once, to the cent, at the end: an
 hourly rate × 730 hours × how many (instances, or endpoints × AZs), a
-monthly rate × how many (GiB, alarms, secrets). So a `db.t4g.micro` is
+monthly rate × how many (GiB, alarms, custom metrics, secrets). So a `db.t4g.micro` is
 $0.016 × 730 = $11.68 a month in us-east-1 and $0.021 × 730 = $15.33 in
 af-south-1 ($23.36 and $29.93 Multi-AZ; a `db.t4g.small` $23.36 and $29.93,
 $47.45 and $59.86 Multi-AZ), and four endpoints in af-south-1 are
@@ -87,8 +92,8 @@ monthly endpoint price in these files is neither figure.
 
 | | Minimal | Full |
 | --- | --- | --- |
-| **af-south-1** (the decided region) | **≈ $78 / month** | **≈ $167 / month** |
-| **us-east-1** (only with `data_outside_south_africa`) | **≈ $64 / month** | **≈ $134 / month** |
+| **af-south-1** (the decided region) | **≈ $82 / month** | **≈ $171 / month** |
+| **us-east-1** (only with `data_outside_south_africa`) | **≈ $69 / month** | **≈ $138 / month** |
 | Features | All of them | All of them |
 | Database | 1 instance, 1 AZ, `db.t4g.micro` | Multi-AZ standby, `db.t4g.small` |
 | VPC interface endpoints (Secrets Manager, SES, SQS, S3) | 1 AZ each | 2 AZs each |
@@ -159,12 +164,14 @@ Cost:
 | RDS gp3 storage, 20 GiB | 3.02 | 2.30 |
 | 4 interface endpoints × 1 AZ (Secrets Manager, SES, SQS, S3; S3's also $0.01/GB processed for the DEM, water and reference reads) | 38.22 | 29.20 |
 | WAF (ACL + 6 rules; billed globally) | 11.00 | 11.00 |
-| CloudWatch: 50 alarms (47 until the renderer exists; counted in [§ The alarms](#the-alarms)), logs, RDS log export | ~4.80 | ~4.30 |
+| CloudWatch: 50 alarms (47 until the renderer exists; counted in [§ The alarms](#the-alarms)) | 5.00 | 5.00 |
+| CloudWatch: 12 custom metrics that report every hour ([§ Custom metrics and logs](#custom-metrics-and-logs)) | 3.60 | 3.60 |
+| CloudWatch Logs: the Lambdas' logs and the RDS log export, ~0.1 GB | ~0.07 | ~0.05 |
 | 2 KMS keys (sops; the database's, `rds_customer_managed_key`), Route 53 zone, 4 Secrets Manager secrets (the RDS master + 3 runtime secrets) | 4.10 | 4.10 |
 | SQS polling by the six event sources (~2.9 M receives past the free tier), ECR images, S3 (incl. the tiles and reference buckets, ~$0.10, and the data mirror's ~6 GB, ~$0.20–0.30), SES, Lambda (the migrate Lambda's 3008 MB is billed only while it migrates or loads), CloudFront | ~1.90 | ~1.60 |
-| **Total** | **≈ $78** | **≈ $64** |
+| **Total** | **≈ $82** | **≈ $69** |
 | *With the assistant:* the Lambda interface endpoint to the model proxy × 1 AZ, 2 runtime secrets (the assistant's and the proxy's), 10 alarms ([§ The assistant](#the-assistant) has the arithmetic) | + ≈ 11.36 (9.56 + 0.80 + 1.00) | + ≈ 9.10 (7.30 + 0.80 + 1.00) |
-| *Total with the assistant*, before model spend | **≈ $90** | **≈ $73** |
+| *Total with the assistant*, before model spend | **≈ $94** | **≈ $78** |
 
 The line-by-line us-east-1 breakdown is
 [infra/README.md § Cost](../infra/README.md#cost).
@@ -214,12 +221,14 @@ Cost:
 | Backups beyond the free allowance (14 days) | ~1.20 | ~1.00 |
 | 4 interface endpoints × 2 AZs | 76.45 | 58.40 |
 | WAF (ACL + 6 rules + requests) | ~11.60 | ~11.60 |
-| CloudWatch alarms, logs, RDS log export | ~5.00 | ~4.50 |
+| CloudWatch: 50 alarms | 5.00 | 5.00 |
+| CloudWatch: 12 custom metrics that report every hour | 3.60 | 3.60 |
+| CloudWatch Logs: the Lambdas' logs and the RDS log export, ~0.1 GB | ~0.07 | ~0.05 |
 | 2 KMS keys (sops; the database's, `rds_customer_managed_key`), Route 53 zone, 4 Secrets Manager secrets (the RDS master + 3 runtime secrets) | 4.10 | 4.10 |
 | SQS polling, ECR image, S3 (incl. the map tiles and reference buckets, ~$0.10), SES, Lambda, CloudFront | ~3.00 | ~2.50 |
-| **Total** | **≈ $167** | **≈ $134** |
+| **Total** | **≈ $171** | **≈ $138** |
 | *With the assistant:* the Lambda interface endpoint × 2 AZs (`lambda_endpoint_az_count = 2`), 2 runtime secrets, 10 alarms | + ≈ 20.91 (19.11 + 0.80 + 1.00) | + ≈ 16.40 (14.60 + 0.80 + 1.00) |
-| *Total with the assistant*, before model spend | **≈ $188** | **≈ $151** |
+| *Total with the assistant*, before model spend | **≈ $192** | **≈ $155** |
 
 What it buys:
 
@@ -271,9 +280,10 @@ rates in the table at the top of this page:
 
 Left out because they have no fixed price: the two Lambdas (the assistant's
 and the proxy's) and their two log groups, which cost only while a turn
-runs, and the 7 log metric filters behind the alarms, which have no rate in
-the table above. The alarm count is the same on both tiers: it follows
-`alarm_tier` (`"full"` by default on both; `"essential"` drops the
+runs, and the 5 custom metrics that only its log group feeds, which bill
+only for the hours it logs in ([§ Custom metrics and
+logs](#custom-metrics-and-logs): at most $1.50 a month between them). The alarm count
+is the same on both tiers: it follows `alarm_tier` (`"full"` by default on both; `"essential"` drops the
 assistant's p95 duration alarm, 9 alarms and $0.10 less). Nearly all of the
 figure is the endpoint; the full tier's second ENI only keeps the chat up
 through one AZ's outage, so `lambda_endpoint_az_count = 1` is a fair saving
@@ -294,20 +304,29 @@ monthly spend limit at Anthropic is the hard stop.
 
 **The budget with the assistant on.** The default `budget_monthly_usd` is
 110 and its ACTUAL 80% alert fires at $88. The minimal tier's idle in
-af-south-1 is ≈ $78 without the assistant and ≈ $90 with it: on the default
-the idle then sits $2 over that line, and the alert would mail every month.
+af-south-1 is ≈ $82 without the assistant and ≈ $94 with it: on the default
+the idle then sits $6 over that line, and the alert would mail every month.
 The suggestion, which is the owner's to set, is the tier's budget plus the
-assistant's fixed cost, rounded up to the next 5, which keeps the gap
-between the idle and the 80% line that the tier has without the assistant:
+assistant's fixed cost, rounded up to the next 5. These suggestions were set
+before the custom metrics were priced (2026-12-26), which raised every idle
+by about $4 and left the budgets as they were, so the gaps are smaller than
+intended, and in us-east-1 on minimal the 80% line is now under the idle:
+85 (line $68) is $1 short without the assistant and 95 is $2 short with it.
+Whether to raise any of them is the owner's decision:
 
 | Suggested `budget_monthly_usd` with the assistant | Minimal | Full |
 | --- | --- | --- |
-| af-south-1 | 125 (110 + 11.36; 80% line $100, $10 above the ≈ $90 idle, as $88 is above ≈ $78) | 245 (220 + 20.91; 80% line $196, $8 above the ≈ $188 idle) |
-| us-east-1 | 95 (85 + 9.10; 80% line $76, $3 above the ≈ $73 idle) | 200 (180 + 16.40; 80% line $160, $9 above the ≈ $151 idle) |
+| af-south-1 | 125 (110 + 11.36; 80% line $100, $6 above the ≈ $94 idle, as $88 is above ≈ $82) | 245 (220 + 20.91; 80% line $196, $4 above the ≈ $192 idle) |
+| us-east-1 | 95 (85 + 9.10; 80% line $76, $2 below the ≈ $78 idle) | 200 (180 + 16.40; 80% line $160, $5 above the ≈ $155 idle) |
 
-Anything from 115 up clears the line on minimal in af-south-1 (80% of 115 is
-$92); 125 is suggested so a month with some real use doesn't mail either.
+Anything from 120 up clears the line on minimal in af-south-1 (80% of 120 is
+$96); 125 is suggested so a month with some real use doesn't mail either.
 The model spend isn't on the AWS bill, so the AWS budgets don't count it.
+
+These idles are the Terraform defaults'. An optional part that is on comes
+on top and is in none of them: the fixed egress, on in production, is about
+$13 a month ([deployment.md § Fixed egress](./deployment.md#fixed-egress)).
+Set a budget from the month's actual bill where there is one.
 
 ## The alarms
 
@@ -344,10 +363,65 @@ climate-index copies, observed ET, station API feeds, Stripe billing, the
 fixed-egress NAT), each at $0.10. On `alarm_tier = "essential"` the defaults
 create 18 and the assistant 9.
 
-The cost tables' CloudWatch line (~4.80, ~4.30) is an estimate from the
-2026-10-04 costing and was not repriced when the count here was corrected:
-50 alarms at $0.10 are $5.00 before the 10 an AWS Organization gets free, so
-read it as approximate until it is priced again.
+An alarm costs $0.10 a month in both regions, billed for the hours it
+exists. "Essential" therefore costs $3.80 a month less than "full": 32 fewer
+alarms ($3.20), and two of the hourly custom metrics below ($0.60), whose
+filters go with their alarms.
+
+## Custom metrics and logs
+
+The one place these are priced. Rates read on 2026-12-26 from the AWS Price
+List API's AmazonCloudWatch offer files (publication 2026-12-17) for
+[af-south-1](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/af-south-1/index.json)
+and
+[us-east-1](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/us-east-1/index.json);
+the billing rules are from
+[CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/), read the
+same day.
+
+| | af-south-1 | us-east-1 |
+| --- | --- | --- |
+| Alarm, standard resolution (`CW:AlarmMonitorUsage`) | $0.10 | $0.10 |
+| Custom metric, first 10,000 (`CW:MetricMonitorUsage`) | $0.30 | $0.30 |
+| Logs, a GB ingested, Standard class (`DataProcessing-Bytes`) | $0.678 | $0.50 |
+| Logs, a GB stored a month (`TimedStorage-ByteHrs`) | $0.036 | $0.03 |
+
+**A custom metric bills only for the hours it receives data in**
+("prorated by the hour and charges are incurred only when metrics are sent
+to CloudWatch in a given hour"), so what counts is how often a metric
+reports, not how many filters there are. A log metric filter with a
+`default_value` reports 0 in every minute its log group receives anything
+([AWS](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/MonitoringLogData.html)),
+and filters that share a metric name feed one metric. On the Terraform
+defaults:
+
+| Custom metrics | Count | Reports in | In the totals |
+| --- | --- | --- | --- |
+| The worker's embedded metrics (`backend/src/lambda-worker.ts`) | 8 | every hour: the 5-minute tick writes them | $2.40 |
+| Filters on the worker's log group: `JobDead`, `SelfCheckFailed`, `RunStampDrift`, `MailSendFailed` (the last three shared with the API's) | 4 | every hour, for the same reason | $1.20 |
+| Filters on the API's log group only: `UnhandledError`, `ClientError`, `LoginFailed`, `OriginSecretRejected` | 4 | the hours the API logs in | not included: $0 to $1.20, by use |
+| `FeedFetchFailed`, `ReportRenderFailed` | 2 | the hours a feed is fetched or a report rendered | not included: $0 to $0.60, by use |
+
+So the totals carry 12 × $0.30 = $3.60, and an app in use around the clock
+adds at most $1.80. The assistant adds 5 metrics (`AssistantChargeFailed`,
+`AssistantProviderFailed`, `AssistantWeightedTokens` and the Free pool's
+two), billed only for the hours someone chats: at most $1.50. The optional
+data copies and observations publish their own. One that reports once a day
+costs about a cent a month (30 of 730 hours), one that reports every hour
+the full $0.30.
+
+**The free allowances are not subtracted.** AWS gives 10 alarms, 10 custom
+metrics and 5 GB of logs a month free, but once across the whole AWS
+Organization, not per account
+([AWS](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/useconsolidatedbilling-effective.html)),
+and what the estate's other accounts use of them isn't known here. If this
+account had them all to itself the bill would be $4.07 lower (≈ $78.17 in
+af-south-1 on minimal, ≈ $89.53 with the assistant).
+
+**The logs line is an assumption, not a measurement:** 0.1 GB a month,
+ingested and stored once. The worker's ticks write a few MB, and Postgres
+logs only statements over a second. At these rates ten times as much would
+still be under a dollar.
 
 ## What grows with use
 
@@ -430,14 +504,14 @@ applied from the same code. That keeps each country's data under its own
 law, with no cross-border replication to justify. Don't build multi-region
 support before a second country is signed: each new jurisdiction needs its
 own legal review (residency, privacy notice, sub-processors) anyway, and
-the per-stack cost is the minimal tier's ~$64–78 a month, depending on the
+the per-stack cost is the minimal tier's ~$69–82 a month, depending on the
 region.
 
 ## Before choosing
 
 - Plan question 15 (may the data leave South Africa?) is still open; the
   recommendation above assumes af-south-1 regardless, which puts both
-  tiers about 22–25% above us-east-1.
+  tiers about 20–24% above us-east-1.
 - Loop in the CISO or Security Analyst on the tier choice if this deployment
   falls under the company's SOC 2 scope: availability commitments and backup
   retention are the Availability criteria's territory.

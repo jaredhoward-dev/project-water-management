@@ -973,8 +973,8 @@ From the client's four sketched outputs; research and recommendations in
     `icwbt.jaredhoward.com`, and later its own domain (`icwbt.co.za` or
     `icwbt.com`, not bought yet).*
 17. **Budget and support.** What is the expected monthly hosting budget, and
-    who pays? Who supports the users? *Expected: ≈ $78/month on the
-    minimal tier in af-south-1, ≈ $167 on the full (highly available)
+    who pays? Who supports the users? *Expected: ≈ $82/month on the
+    minimal tier in af-south-1, ≈ $171 on the full (highly available)
     tier ([deployment-tiers.md](./deployment-tiers.md)); suggest passing it
     through in the hosting fee.*
 

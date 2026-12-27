@@ -640,7 +640,12 @@ the us-east-1 one ([§ Budget alerts](#budget-alerts)).
 
 ## Cost
 
-Idle to light use, on-demand, us-east-1:
+Idle to light use, on-demand, us-east-1. The rows split the us-east-1 line
+items of [docs/deployment-tiers.md § Minimal
+deployment](../docs/deployment-tiers.md#minimal-deployment) further, and
+`scripts/guards/tier_totals.mjs` adds them up: to the Total here, and each
+group of rows to the line item it splits. Each row is one amount, not a
+range.
 
 | Item | $/month |
 | --- | --- |
@@ -651,23 +656,25 @@ Idle to light use, on-demand, us-east-1:
 | SES API interface endpoint, 1 AZ | 7.30 |
 | SQS interface endpoint, 1 AZ (job wake-ups, `jobs.tf`) | 7.30 |
 | SQS + EventBridge (the 5-minute tick: ~8,600 invocations) | ~0 |
-| SQS polling by the six event sources (`jobs`, `fetch-requests`, `ingest-results`, `render-requests`, `render-results`, `mail-events`: ~0.65 M receives a month each, ~2.9 M past the free tier) | ~1.16 |
-| ECR: the renderer image (~0.7 GB compressed; up to 10 releases kept, mostly shared layers) | ~0.10–0.30 |
-| The data mirror (`ingest.tf`): ~6 GB of Zarr in S3 + 30 days of old versions, the ingest image in ECR, a few seconds of Lambda a day; its two freshness alarms are in the CloudWatch line once `ingest_image_tag` is set | ~0.30–0.60 |
+| SQS polling by the six event sources (`jobs`, `fetch-requests`, `ingest-results`, `render-requests`, `render-results`, `mail-events`: ~0.65 M receives a month each, ~2.9 M past the free tier, at $0.40 a million) | ~1.16 |
+| ECR: the renderer image (~0.7 GB compressed, plus what later releases don't share; ~1 GB at $0.10; up to 10 releases kept) | ~0.10 |
+| The data mirror (`ingest.tf`): ~6 GB of Zarr in S3 at $0.023 (0.14) + 30 days of old versions and the ingest image in ECR (~0.10, estimated), a few seconds of Lambda a day; its two freshness alarms are in the alarms line once `ingest_image_tag` is set | ~0.24 |
 | S3 reports bucket (PDFs of ~1 MB, 7 days) | ~0 |
 | S3 packs bucket (an issued pack's PDF, ~1 MB, kept 10 years) | ~0 |
 | S3 interface endpoint, 1 AZ (the worker's check of a pack PDF before recording its hash, `packs.tf`; also the API's DEM reads and migrate's reference loads, at $0.01/GB) | 7.30 |
-| S3 tiles bucket (~3.5 GB: the basemap, relief and glyphs) and reference bucket (a few hundred MB), `map_data.tf` | ~0.10 |
+| S3 tiles bucket (~3.5 GB: the basemap, relief and glyphs) and reference bucket (a few hundred MB), at $0.023, `map_data.tf` | ~0.10 |
 | SES sending ($0.10 / 1,000 emails) | ~0 |
 | Secrets Manager (the RDS master secret + the API, worker and migrate runtime secrets, `secrets.tf`; reads are one per cold start, $0.05 / 10,000) | 1.60 |
 | WAF: ACL + 6 rules (+ $0.60 / 1M requests; CAPTCHA solves $0.40 / 1,000, only under pressure) | 11.00 |
 | Route 53 child zone (bootstrap-owned, billed here) | 0.50 |
 | KMS `alias/water-management-sops` (bootstrap-owned) | 1.00 |
 | KMS `alias/water-management-rds` (`rds_customer_managed_key`, default on; +$1 at each of the first two yearly rotations; requests within the free tier) | 1.00 |
-| CloudWatch: 50 alarms, 47 until the renderer is on (counted in [docs/deployment-tiers.md § The alarms](../docs/deployment-tiers.md#the-alarms)), +10 with the assistant and its model proxy (costed in its own table below), and 4 more once `ingest_image_tag` is set (`mirror-lag-rnl`, `mirror-lag-sat`, `mirror-ingest-errors`, `mirror-backfill-failed`; `ingest.tf`, `ingest_backfill.tf`), and 4 more with `dam_observations_enabled` (`dam-pass-waterbodies`, `dam-pass-wofs`, `dam-recency-wofs`, `dam-recency-waterbodies`, ≈ $0.40; `dam_observations.tf`), and 1 more with `climate_indices_enabled` (`mirror-lag-indices`, ≈ $0.10; `climate_indices.tf`), and 1 more with `c3s_enabled` (`mirror-lag-c3s`, ≈ $0.10; `c3s.tf`), and 1 more with `billing_provider = "stripe"` (`billing-orphan-failed`, its log metric filter on the API's log group, ≈ $0.10; docs/deployment.md § Billing alarms) (incl. the CloudFront request-flood, egress (bytes) and WAF blocked-requests alarms in us-east-1, the self-check-failed, mail-send-failed, run-stamp-drift, unhandled-error, client-error, login-failed, job-dead, feed-fetch-failed and report-render-failed log metric filters, the jobs backlog, alert-storm and alert-mail-failure embedded metrics, worker throttles, the worker heartbeat and tick-delivery failures, the six DLQ new-arrival alarms (jobs, the two feed and two render DLQs, mail-events; one metric each, metric math is free), fetcher errors and throttles, the fetch-requests and render-requests message age, renderer errors, throttles and duration, RDS CPU surplus credits charged), logs, RDS log export | ~4.30 |
+| CloudWatch: 50 alarms, 47 until the renderer is on (counted in [docs/deployment-tiers.md § The alarms](../docs/deployment-tiers.md#the-alarms)), +10 with the assistant and its model proxy (costed in its own table below), and 4 more once `ingest_image_tag` is set (`mirror-lag-rnl`, `mirror-lag-sat`, `mirror-ingest-errors`, `mirror-backfill-failed`; `ingest.tf`, `ingest_backfill.tf`), and 4 more with `dam_observations_enabled` (`dam-pass-waterbodies`, `dam-pass-wofs`, `dam-recency-wofs`, `dam-recency-waterbodies`, ≈ $0.40; `dam_observations.tf`), and 1 more with `climate_indices_enabled` (`mirror-lag-indices`, ≈ $0.10; `climate_indices.tf`), and 1 more with `c3s_enabled` (`mirror-lag-c3s`, ≈ $0.10; `c3s.tf`), and 1 more with `billing_provider = "stripe"` (`billing-orphan-failed`, its log metric filter on the API's log group, ≈ $0.10; docs/deployment.md § Billing alarms) (incl. the CloudFront request-flood, egress (bytes) and WAF blocked-requests alarms in us-east-1, the self-check-failed, mail-send-failed, run-stamp-drift, unhandled-error, client-error, login-failed, job-dead, feed-fetch-failed and report-render-failed log metric filters, the jobs backlog, alert-storm and alert-mail-failure embedded metrics, worker throttles, the worker heartbeat and tick-delivery failures, the six DLQ new-arrival alarms (jobs, the two feed and two render DLQs, mail-events; one metric each, metric math is free), fetcher errors and throttles, the fetch-requests and render-requests message age, renderer errors, throttles and duration, RDS CPU surplus credits charged) | 5.00 |
+| CloudWatch: 12 custom metrics that report every hour, at $0.30 (the worker's 8 embedded metrics and the 4 its log group's filters feed; the rest bill only for the hours they report in: [docs/deployment-tiers.md § Custom metrics and logs](../docs/deployment-tiers.md#custom-metrics-and-logs)) | 3.60 |
+| CloudWatch Logs: the Lambdas' logs and the RDS log export (~0.1 GB, assumed) | ~0.05 |
 | Budgets (monthly + daily: an account's first two are free) and Cost Anomaly Detection (free) | 0 |
-| CloudFront (PriceClass_All), CF Functions, S3, Lambda (incl. the fetcher: a daily CHIRPS feed is ~5 s at 512 MB; the renderer: ~5 s at 2 GB ≈ $0.0002 a PDF) | ~0 (free tiers; Lambda at 1 GB × 10k s ≈ $0.13) |
-| **Total** | **≈ $64** (list prices checked 2026-10-04; the database's KMS key added $1.00, the data feeds added ≈ $1.00, server-side reports ≈ $1.30–1.50, the runtime secrets $1.20, the site-wide backstop, sign-in CAPTCHA, tiles and elevation-model rules $1.00 each, the S3 endpoint $7.30) |
+| CloudFront (PriceClass_All), CF Functions, S3, Lambda (incl. the fetcher: a daily CHIRPS feed is ~5 s at 512 MB; the renderer: ~5 s at 2 GB ≈ $0.0002 a PDF); within the free tiers (Lambda at 1 GB × 10k s would be ≈ $0.13) | ~0 |
+| **Total** | **≈ $69** (list prices checked 2026-10-04, CloudWatch's 2026-12-26: its custom metrics, unpriced before, added $3.60 and the alarms, logs $0.75; the database's KMS key added $1.00, the data feeds added ≈ $1.00, server-side reports ≈ $1.30–1.50, the runtime secrets $1.20, the site-wide backstop, sign-in CAPTCHA, tiles and elevation-model rules $1.00 each, the S3 endpoint $7.30) |
 
 **The API Lambda's ceiling.** Reserved concurrency (`lambda_reserved_concurrency`,
 25) bounds it: 25 containers × 1 GB busy all month is 64.8 M GB-s, ≈ $1,146 at
@@ -722,14 +729,14 @@ Runbooks](../docs/deployment.md#runbooks), Request flood.
 **af-south-1** has higher RDS, endpoint and storage rates (RDS
 `db.t4g.micro` $0.021/h against $0.016, gp3 $0.151/GiB against $0.115, an
 interface endpoint $0.01309/h against $0.01, so $9.56 a month per AZ against
-$7.30), which comes to **≈ $78/month**
+$7.30), which comes to **≈ $82/month**
 (with the database's KMS key and the four endpoints;
 [docs/deployment-tiers.md](../docs/deployment-tiers.md) has the line items
 and how the endpoint price is worked out).
 Check the AWS pricing calculator before you commit to it. The default
 `budget_monthly_usd = 110` is set for af-south-1: its ACTUAL 80% alert ($88)
-sits above that idle, so it shouldn't fire every month (in us-east-1, ~85 is
-enough). See [§ Budget alerts](#budget-alerts). Main levers: the four
+sits above that idle, so it shouldn't fire every month (in us-east-1, 85 was
+suggested when the idle read $5 lower; its 80%, $68, is now $1 under it). See [§ Budget alerts](#budget-alerts). Main levers: the four
 endpoint AZ counts (`secretsmanager_endpoint_az_count`,
 `ses_endpoint_az_count`, `sqs_endpoint_az_count`, `s3_endpoint_az_count`,
 all 1 by default), and dropping WAF, which is not
@@ -748,7 +755,7 @@ for both tiers and regions; this table repeats it):
 | --- | --- |
 | `lambda` interface endpoint, 1 AZ (`lambda_endpoint_az_count`; $0.01309/h per AZ, AWS Price List API, AmazonVPC af-south-1, `AFS1-VpcEndpoint-Hours`, publication 2026-11-30; plus $0.01/GB processed). It replaced the bedrock-runtime endpoint one for one, at the same hourly price | 9.56 |
 | Its two runtime secrets (the assistant's and the model proxy's, `secrets.tf`) | 0.80 |
-| CloudWatch: 10 alarms at $0.10 on the default `alarm_tier = "full"`: 9 essential (errors, throttles, charge-failed, provider-failed, tokens-hourly, free-pool 50% and 80%, the proxy's errors and throttles) and the p95 duration. Their 7 log metric filters are not costed | 1.00 |
+| CloudWatch: 10 alarms at $0.10 on the default `alarm_tier = "full"`: 9 essential (errors, throttles, charge-failed, provider-failed, tokens-hourly, free-pool 50% and 80%, the proxy's errors and throttles) and the p95 duration. The 5 custom metrics only its log group feeds bill for the hours someone chats, at most $1.50 ([§ Custom metrics and logs](../docs/deployment-tiers.md#custom-metrics-and-logs)) | 1.00 |
 | Lambda (`water-management-assistant`, 1 GB arm64: a turn of ~15 s ≈ $0.0003; the proxy, 256 MB, waiting on the model for most of it) | ~0 |
 | **Assistant fixed** | **≈ $11.36** |
 
@@ -767,7 +774,7 @@ same figure, is the bill's backstop. **With the assistant on, raise
 defaults, the owner's to set;
 [docs/deployment-tiers.md § The
 assistant](../docs/deployment-tiers.md#the-assistant) has the reasoning)**:
-the idle becomes ≈ $90, $2 over the default $110 budget's ACTUAL 80%
+the idle becomes ≈ $94, $6 over the default $110 budget's ACTUAL 80%
 line ($88), which would then mail every month. The worst case AWS bounds
 is the assistant's own Lambda at its
 reserved concurrency (2 × 1 GB all month, ≈ $106 with requests) plus the
@@ -776,8 +783,8 @@ and the workspace limit, and `assistant-tokens-hourly` reports it within
 the hour.
 
 These are the minimal (default) figures. The full, highly available
-configuration (Multi-AZ `db.t4g.small`, endpoints in 2 AZs, ≈ $167 in
-af-south-1, ≈ $134 in us-east-1) is costed in
+configuration (Multi-AZ `db.t4g.small`, endpoints in 2 AZs, ≈ $171 in
+af-south-1, ≈ $138 in us-east-1) is costed in
 [docs/deployment-tiers.md](../docs/deployment-tiers.md).
 
 ### Budget alerts
@@ -790,7 +797,7 @@ alarms are what bound and report a runaway while it happens.
 
 | Alert | Fires when | Notes |
 | --- | --- | --- |
-| Daily budget, ACTUAL 100% | a single day costs more than `budget_daily_usd` (default `ceil(budget_monthly_usd × 2.25 / 30)` = **$9** on $110, ~3.5× af-south-1's ~$2.60/day idle) | The first-month guard: works from day one. Daily budgets support ACTUAL only, no FORECASTED. At most one mail a day. |
+| Daily budget, ACTUAL 100% | a single day costs more than `budget_daily_usd` (default `ceil(budget_monthly_usd × 2.25 / 30)` = **$9** on $110, ~3.3× af-south-1's ~$2.70/day idle) | The first-month guard: works from day one. Daily budgets support ACTUAL only, no FORECASTED. At most one mail a day. |
 | Monthly, ACTUAL 80% | the month's spend passes $88 (on the default $110) | Early warning, set above the idle so it doesn't fire every month. |
 | Monthly, ACTUAL 100% | the month's spend passes the budget | |
 | Monthly, FORECASTED 100% | AWS forecasts the month past the budget | Needs ~5 weeks of cost history, so it is silent through the first month. |

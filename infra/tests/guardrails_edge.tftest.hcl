@@ -1138,7 +1138,7 @@ run "alarms" {
   # --- Budgets, anomaly detection and the alert topic policies -------------
   assert {
     condition     = length(aws_budgets_budget.monthly) == 1 && aws_budgets_budget.monthly[0].limit_amount == "110" && aws_budgets_budget.monthly[0].time_unit == "MONTHLY"
-    error_message = "A $110 monthly budget exists by default (its 80% alert, $88, above af-south-1's ~$78 idle)."
+    error_message = "A $110 monthly budget exists by default (its 80% alert, $88, above af-south-1's ~$82 idle)."
   }
   assert {
     condition = toset([for n in aws_budgets_budget.monthly[0].notification : "${n.notification_type}:${n.threshold}:${n.threshold_type}:${n.comparison_operator}"]) == toset([
@@ -1305,7 +1305,7 @@ run "full_tier" {
   }
   assert {
     condition     = aws_budgets_budget.monthly[0].limit_amount == "220" && aws_budgets_budget.daily[0].limit_amount == "17"
-    error_message = "The full tier's af-south-1 budget: $220 a month (80% = $176, above its ~$167 idle), ceil(220 × 2.25 / 30) = $17 a day."
+    error_message = "The full tier's af-south-1 budget: $220 a month (80% = $176, above its ~$171 idle), ceil(220 × 2.25 / 30) = $17 a day."
   }
 }
 
