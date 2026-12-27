@@ -1531,6 +1531,11 @@ the first `dated-*` probes. Trying the points the text leaves open on
   climatology has no usual annual rain, so the guard's limit is 50 mm
   (`dated-keep-dry-short-record`). These three aren't independent evidence
   that the engine is right, only pins.
+- **Open for the hydrologist, a pin and not evidence**: §2.4e doesn't say
+  whether the guard reaches a fitted rain-source period. The engine keeps a
+  doubted year in the catchment side of the period's fit, and
+  `dated-keep-dry-rain-source-fit` and its mutant pin that; if the answer
+  (#953) changes the engine, the probe changes with it.
 - **Not said, and agreed without a probe**: a negative reading adds nothing
   to a listed window's total; a window whose last day is blank but which
   holds another reading is spread; a window may run past either end of the

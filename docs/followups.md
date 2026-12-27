@@ -3819,7 +3819,11 @@ Still open:
       August and September and 5 mm a day from 1 October, and the gauge at
       1.5 × its usual ratio to CHIRPS in the rest of water year 2013 (else
       the factors don't show it). The run is doubted; the engine leaves water
-      year 2014 out of the fit and keeps 2013. `verify/` keeps the text's
+      year 2014 out of the fit and keeps 2013. In a review probe of the same
+      shape the October to December factors were 1.81, 1.87 and 1.92 where the
+      text gives 1.70, 1.75 and 1.80, and natural flow moved by up to 1 % of
+      its maximum. Either reading can be defended: a year whose kept days have
+      no CHIRPS adds no contradicted day to the fit. `verify/` keeps the text's
       reading (`test_doubted_keep_dry_years`), so an input that reaches this
       disagrees. **Durable fix**, by the hydrologist's answer (#953): add the
       year before the reading check, with an `ENGINE_VERSION` bump, or say in

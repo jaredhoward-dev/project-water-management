@@ -74,6 +74,14 @@ describe('BN on detected segments of a noisy record: present behaviour, a known 
 		for (const [i, v] of bn.entries()) expect(v).toBeLessThan(ets[i]!);
 	});
 
+	it('`backwards`, the same one-day falls at Q(t), reads slow too', () => {
+		// Rate ÷ true at 1, 2 and 4 % noise on 5 %/day: means of seeds 1–8 (seeds 1–200 in a one-off run: 0.98, 0.87, 0.82).
+		for (const [sigma, ratio] of [[0.01, 0.976], [0.02, 0.878], [0.04, 0.786]] as const) {
+			const got = mean(fits(exponential(0.05), 0.05, sigma, 'backwards').map((f) => f.ratio));
+			expect(Math.abs(got - ratio)).toBeLessThan(0.02);
+		}
+	});
+
 	it('power law b = 2: the slow low flows are pulled down most, so b reads high at 1 and 2 % noise', () => {
 		// True rate 10 %/day at 10 m³/s but 2 %/day at 2 m³/s. Means of seeds 1–8 (seeds 1–40): rate ÷ true 0.994, 0.929, 0.884
 		// (0.989, 0.928, 0.866); b 2.113, 2.129, 2.037 (2.093, 2.104, 2.031): at 4 % the low flows are mostly not detected.

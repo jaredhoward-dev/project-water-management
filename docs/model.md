@@ -10430,7 +10430,8 @@ its first day (γ < 0 → 0); it steps while i + m ≤ the segment's last day.
 `backwards` the same at Q(t) (Thomas et al. 2015). Both read a noisy
 recession slow, because the fit averages the logs of one-day falls that noise
 scatters: on synthetic 5 %/day recessions with 1, 2 and 4 % daily noise `BN`
-gave on average 0.95, 0.86 and 0.77 of the true rate, `ETS` 0.98–0.99
+gave on average 0.95, 0.86 and 0.77 of the true rate over eight seeds (0.80,
+not 0.77, over 200), `ETS` 0.98–0.99
 (`analysis.bn.noise.test.ts`). No run uses either. Points whose −dQ/dt is not
 positive are dropped, as TOSSH does. One power law −dQ/dt = a·Q^b is fitted
 through every segment's points (TOSSH `fit_individual = false`, `fitting_type
