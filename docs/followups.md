@@ -4254,6 +4254,17 @@ Still open:
       model's, so Excel recomputes the model independently. Trigger was: after
       the client catchment run and the hydrologist persona review confirm it's
       wanted.
+- [ ] **The export worker carries the audit workbook's whole plan**
+      (2026-12-26). Its gzip ceiling went 34 → 36 → 39 → 41 KB in two days
+      as the workbook learned river off-takes, demand objects and river
+      abstractions (`scripts/guards/check_web_bundle_budget.mjs`
+      `largestSpreadsheetWorkerKb`), and every plain run export loads that
+      code without using it. Durable fix: build the plan
+      (`packages/engine/src/verify/audit.ts` and what it imports) in a
+      chunk of its own that the worker imports only for an audit download,
+      with the ceiling brought back down and a ceiling for the new chunk.
+      Trigger: before the workbook's next case (pools at a river
+      abstraction).
 - [ ] **Audit workbook: the farms it refuses today** (from issue #68). The
       workbook names and refuses a farm with
       priority users downstream, an allocation

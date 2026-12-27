@@ -147,7 +147,11 @@ export const BUDGET = Object.freeze({
 	// 39 on 2026-12-26: the plan carries demand objects, read from the engine's own demand-object, schedule and
 	// development modules (verify/audit.ts -> network/demandObjects.ts, demandSchedule.ts, development.ts). 39 KB measured
 	// locally; engine code, no library.
-	largestSpreadsheetWorkerKb: 39,
+	// 41 on 2026-12-26: the plan carries demand objects under a full allocation and river abstractions beside the dam
+	// (verify/audit.ts: formula text and labels, no new engine module). 41 KB measured locally; engine code, no library.
+	// Three raises in two days (34 -> 41) for one feature: the next step is the audit workbook's plan in a chunk of its
+	// own, loaded only for an audit download (docs/followups.md), not another raise.
+	largestSpreadsheetWorkerKb: 41,
 	largestAssetKb: 100,
 	landingKb: 25,
 	// Measured 2026-10-25 (issue #92): 115 KB, welcome.html 25 KB with its inlined CSS + 41 preloaded modules 90 KB.
