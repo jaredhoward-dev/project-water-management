@@ -24,17 +24,36 @@ summary here, [deployment.md](./deployment.md),
 and comments) repeats those figures. Change a line item and the
 `scripts/guards/tier_totals.mjs` guard (`pnpm test:guards`, and CI's
 `claude-tooling` job on a docs-only PR) fails until the Total rows and each
-of those places follow.
+of those places follow. The same guard checks what the totals are made of:
+each line item that is a quantity times a rate against the rate table below,
+the assistant's fixed cost ([§ The assistant](#the-assistant)) against its
+parts and against infra/README.md, the alarm counts
+([§ The alarms](#the-alarms)) against the Terraform, and that the budget
+suggested with the assistant on is the same wherever it is stated.
 
-The rates that set the bill, per month:
+The rates that set the bill, as AWS lists them (by the hour, or by the
+month where AWS bills by the month):
 
-| | us-east-1 | af-south-1 |
+| Rate | us-east-1 | af-south-1 |
 | --- | --- | --- |
-| RDS `db.t4g.micro`, single-AZ / Multi-AZ | $11.68 / $23.36 | $15.33 / $29.93 |
-| RDS `db.t4g.small`, single-AZ / Multi-AZ | $23.36 / $47.45 | $29.93 / $59.86 |
-| RDS gp3, per GiB, single-AZ / Multi-AZ | $0.115 / $0.23 | $0.151 / $0.302 |
-| Interface endpoint, per AZ | $7.30 | $9.56 |
-| CloudWatch alarm (standard) | $0.10 | $0.10 |
+| RDS `db.t4g.micro`, an hour, single-AZ / Multi-AZ | $0.016 / $0.032 | $0.021 / $0.041 |
+| RDS `db.t4g.small`, an hour, single-AZ / Multi-AZ | $0.032 / $0.065 | $0.041 / $0.082 |
+| RDS gp3, a GiB a month, single-AZ / Multi-AZ | $0.115 / $0.23 | $0.151 / $0.302 |
+| Interface endpoint, an hour per AZ | $0.01 | $0.01309 |
+| CloudWatch alarm (standard), a month | $0.10 | $0.10 |
+| Secrets Manager secret, a month | $0.40 | $0.40 |
+
+**How a line item follows from a rate.** A line item that is a quantity
+times one of these rates is worked out from the rate as written here, never
+from a rounded monthly figure, and rounded once, to the cent, at the end: an
+hourly rate × 730 hours × how many (instances, or endpoints × AZs), a
+monthly rate × how many (GiB, alarms, secrets). So a `db.t4g.micro` is
+$0.016 × 730 = $11.68 a month in us-east-1 and $0.021 × 730 = $15.33 in
+af-south-1 ($23.36 and $29.93 Multi-AZ; a `db.t4g.small` $23.36 and $29.93,
+$47.45 and $59.86 Multi-AZ), and four endpoints in af-south-1 are
+$0.01309 × 730 × 4 = $38.2228, so $38.22, not four times the rounded $9.56
+($38.24). The guard recomputes each such line item, and the parts of the
+assistant's fixed cost, from this table.
 
 ### Interface endpoint price
 
@@ -77,7 +96,7 @@ monthly endpoint price in these files is neither figure.
 | Database failure | ~10 min recovery, by AWS, on a new host | ~1–2 min automatic failover |
 | AZ outage | API down until the AZ recovers | API keeps serving |
 | Suggested `budget_monthly_usd` (its ACTUAL 80% alert above the idle; daily budget derived: `ceil(× 2.25 / 30)`) | 110 (af-south-1, the default) / 85 (us-east-1): $9 / $7 a day | 220 (af-south-1) / 180 (us-east-1): $17 / $14 a day |
-| The AI assistant (`assistant_enabled`, off by default; [§ The assistant](#the-assistant)) | + ≈ $10.90 fixed + model spend (billed by Anthropic, capped by the workspace's spend limit); budget + the fixed cost: 125 | + ≈ $20.50 fixed (endpoint in 2 AZs) + model spend; budget + the fixed cost: 245 |
+| The AI assistant (`assistant_enabled`, off by default; [§ The assistant](#the-assistant)) | + ≈ $11.36 fixed in af-south-1 + model spend (billed by Anthropic, capped by the workspace's spend limit); suggested budget with it: 125 | + ≈ $20.91 fixed in af-south-1 (endpoint in 2 AZs) + model spend; suggested budget with it: 245 |
 
 **Recommendation:** start on **minimal** in af-south-1. It is a complete,
 secure production deployment, not a demo: every feature, WAF, private
@@ -136,16 +155,16 @@ Cost:
 
 | Item | af-south-1 | us-east-1 |
 | --- | --- | --- |
-| RDS `db.t4g.micro` single-AZ | 15.33 | 11.70 |
+| RDS `db.t4g.micro` single-AZ | 15.33 | 11.68 |
 | RDS gp3 storage, 20 GiB | 3.02 | 2.30 |
 | 4 interface endpoints × 1 AZ (Secrets Manager, SES, SQS, S3; S3's also $0.01/GB processed for the DEM, water and reference reads) | 38.22 | 29.20 |
 | WAF (ACL + 6 rules; billed globally) | 11.00 | 11.00 |
-| CloudWatch: 44 alarms (41 until the renderer exists; 4 more, ≈ $0.40, with `dam_observations_enabled`: the two dam pass heartbeats and the WOfS and Waterbodies recencies), logs, RDS log export | ~4.80 | ~4.30 |
+| CloudWatch: 50 alarms (47 until the renderer exists; counted in [§ The alarms](#the-alarms)), logs, RDS log export | ~4.80 | ~4.30 |
 | 2 KMS keys (sops; the database's, `rds_customer_managed_key`), Route 53 zone, 4 Secrets Manager secrets (the RDS master + 3 runtime secrets) | 4.10 | 4.10 |
 | SQS polling by the six event sources (~2.9 M receives past the free tier), ECR images, S3 (incl. the tiles and reference buckets, ~$0.10, and the data mirror's ~6 GB, ~$0.20–0.30), SES, Lambda (the migrate Lambda's 3008 MB is billed only while it migrates or loads), CloudFront | ~1.90 | ~1.60 |
 | **Total** | **≈ $78** | **≈ $64** |
-| *With the assistant:* the Lambda interface endpoint to the model proxy × 1 AZ, two runtime secrets (the assistant's and the proxy's), 7 essential alarms (the proxy's errors and throttles among them) + 3 log metrics | + ≈ 10.90 (9.56 + 0.80 + ~0.55) | + ≈ 8.65 (7.30 + 0.80 + ~0.55) |
-| *Total with the assistant*, before model spend | **≈ $89** | **≈ $73** |
+| *With the assistant:* the Lambda interface endpoint to the model proxy × 1 AZ, 2 runtime secrets (the assistant's and the proxy's), 10 alarms ([§ The assistant](#the-assistant) has the arithmetic) | + ≈ 11.36 (9.56 + 0.80 + 1.00) | + ≈ 9.10 (7.30 + 0.80 + 1.00) |
+| *Total with the assistant*, before model spend | **≈ $90** | **≈ $73** |
 
 The line-by-line us-east-1 breakdown is
 [infra/README.md § Cost](../infra/README.md#cost).
@@ -199,8 +218,8 @@ Cost:
 | 2 KMS keys (sops; the database's, `rds_customer_managed_key`), Route 53 zone, 4 Secrets Manager secrets (the RDS master + 3 runtime secrets) | 4.10 | 4.10 |
 | SQS polling, ECR image, S3 (incl. the map tiles and reference buckets, ~$0.10), SES, Lambda, CloudFront | ~3.00 | ~2.50 |
 | **Total** | **≈ $167** | **≈ $134** |
-| *With the assistant:* the Lambda interface endpoint × 2 AZs (`lambda_endpoint_az_count = 2`), two runtime secrets, 8 alarms + 3 log metrics | + ≈ 20.50 (19.11 + 0.80 + ~0.60) | + ≈ 16.00 (14.60 + 0.80 + ~0.60) |
-| *Total with the assistant*, before model spend | **≈ $188** | **≈ $150** |
+| *With the assistant:* the Lambda interface endpoint × 2 AZs (`lambda_endpoint_az_count = 2`), 2 runtime secrets, 10 alarms | + ≈ 20.91 (19.11 + 0.80 + 1.00) | + ≈ 16.40 (14.60 + 0.80 + 1.00) |
+| *Total with the assistant*, before model spend | **≈ $188** | **≈ $151** |
 
 What it buys:
 
@@ -218,7 +237,7 @@ Each upgrade is independent. Monthly deltas over minimal, us-east-1
 | Change | Delta | Buys |
 | --- | --- | --- |
 | `db_multi_az = true` (on micro) | +$14 | DB failover, AZ resilience for the data |
-| `db_instance_class = "db.t4g.small"` (single-AZ) | +$11.70 | 2 GiB RAM |
+| `db_instance_class = "db.t4g.small"` (single-AZ) | +$11.68 | 2 GiB RAM |
 | Both of the above | +$38 | |
 | Each endpoint to 2 AZs (`secretsmanager_`, `ses_`, `sqs_`, `s3_endpoint_az_count`) | +$7.30 each (+$29.20 for all four); af-south-1 +$9.56 each (+$38.22) | Cold starts, email, job wake-ups, pack bundles, delineation and reference loads survive an AZ loss |
 | `db_backup_retention_days = 14` | ~+$1 | Longer PITR window |
@@ -235,11 +254,32 @@ instance cuts the database line by roughly a third.
 
 The AI assistant (issue #610, [deployment.md § The
 assistant](./deployment.md#the-assistant)) is off on both tiers until
-`assistant_enabled = true`. Its fixed cost is almost all the Lambda
-interface endpoint the assistant reaches the model proxy through (the rows
-above; the two Lambdas cost only while they run); the full tier's second
-ENI only keeps the chat up through one AZ's outage, so
-`lambda_endpoint_az_count = 1` is a fair saving even there. The model's
+`assistant_enabled = true`.
+
+**Its fixed monthly cost** is worked out here and nowhere else;
+[infra/README.md § Cost](../infra/README.md#cost), the Terraform
+descriptions and the tables above repeat these figures. It is what
+`assistant_enabled` adds that bills whether or not anyone chats, at the
+rates in the table at the top of this page:
+
+| What the Terraform adds | Minimal, af-south-1 | Minimal, us-east-1 | Full, af-south-1 | Full, us-east-1 |
+| --- | --- | --- | --- | --- |
+| The `lambda` interface endpoint (`assistant.tf`), hourly rate × 730 × `lambda_endpoint_az_count` (1 minimal, 2 full) | 9.56 | 7.30 | 19.11 | 14.60 |
+| 2 runtime secrets, the assistant's and the model proxy's (`secrets.tf`), × $0.40 | 0.80 | 0.80 | 0.80 | 0.80 |
+| 10 alarms (`alarms.tf`, listed in [§ The alarms](#the-alarms)), × $0.10 | 1.00 | 1.00 | 1.00 | 1.00 |
+| **Fixed cost** | **≈ $11.36** | **≈ $9.10** | **≈ $20.91** | **≈ $16.40** |
+
+Left out because they have no fixed price: the two Lambdas (the assistant's
+and the proxy's) and their two log groups, which cost only while a turn
+runs, and the 7 log metric filters behind the alarms, which have no rate in
+the table above. The alarm count is the same on both tiers: it follows
+`alarm_tier` (`"full"` by default on both; `"essential"` drops the
+assistant's p95 duration alarm, 9 alarms and $0.10 less). Nearly all of the
+figure is the endpoint; the full tier's second ENI only keeps the chat up
+through one AZ's outage, so `lambda_endpoint_az_count = 1` is a fair saving
+even there.
+
+The model's
 spend comes on top, billed by Anthropic to the `icwbt` workspace, not on
 the AWS bill: Claude Sonnet 5.5 costs $2.00 per million input and $10.00
 per million output tokens at the API's default global routing (1.1 × for
@@ -252,11 +292,57 @@ paid seat + a margin), so the month's model spend stays near that figure;
 `assistant-tokens-hourly` alarms within the hour, and the workspace's
 monthly spend limit at Anthropic is the hard stop.
 
-Raise `budget_monthly_usd` by the assistant's fixed cost when you turn it
-on (≈ $11 minimal, ≈ $21 full, af-south-1): on minimal it alone puts the
-idle (≈ $89) a dollar over the default $110 budget's ACTUAL 80% line
-($88), so on the default that alert would mail every month. The model spend
-isn't on the AWS bill, so the AWS budgets no longer count it.
+**The budget with the assistant on.** The default `budget_monthly_usd` is
+110 and its ACTUAL 80% alert fires at $88. The minimal tier's idle in
+af-south-1 is ≈ $78 without the assistant and ≈ $90 with it: on the default
+the idle then sits $2 over that line, and the alert would mail every month.
+The suggestion, which is the owner's to set, is the tier's budget plus the
+assistant's fixed cost, rounded up to the next 5, which keeps the gap
+between the idle and the 80% line that the tier has without the assistant:
+
+| Suggested `budget_monthly_usd` with the assistant | Minimal | Full |
+| --- | --- | --- |
+| af-south-1 | 125 (110 + 11.36; 80% line $100, $10 above the ≈ $90 idle, as $88 is above ≈ $78) | 245 (220 + 20.91; 80% line $196, $8 above the ≈ $188 idle) |
+| us-east-1 | 95 (85 + 9.10; 80% line $76, $3 above the ≈ $73 idle) | 200 (180 + 16.40; 80% line $160, $9 above the ≈ $151 idle) |
+
+Anything from 115 up clears the line on minimal in af-south-1 (80% of 115 is
+$92); 125 is suggested so a month with some real use doesn't mail either.
+The model spend isn't on the AWS bill, so the AWS budgets don't count it.
+
+## The alarms
+
+Counted from the `aws_cloudwatch_metric_alarm` resources under `infra/` and
+the condition each is created on; the guard recounts them and fails when
+this page or [infra/README.md § Cost](../infra/README.md#cost) says another
+number. The deployment tier doesn't change the count: only `alarm_tier`
+(default `"full"`) and the switches below do.
+
+| Alarms on the Terraform defaults (`alarm_tier = "full"`) | Count |
+| --- | --- |
+| `alarms.tf`: the API Lambda (3), self-check, run-stamp drift, the billing, purge and other tick steps (3), mail sends, unhandled and client errors, failed sign-ins, the origin secret, migrate errors, RDS (6), SES (2), CloudFront (3), WAF | 26 |
+| `jobs.tf`: the jobs DLQ, worker errors, throttles, heartbeat and tick delivery, the backlog, dead jobs, the alert storm and alert mail failures | 9 |
+| `feeds.tf`: fetcher errors and throttles; the fetch-requests and ingest-results DLQs, the fetch-requests age and failed feed fetches (these 4 only while feeds are fetched one by one, which is the default: `chirps_source = "mirror"` with `dws_source = "store"` removes them) | 6 |
+| `reports.tf`: the two render DLQs, the render-requests age, failed renders | 4 |
+| `ses.tf`: the mail-events DLQ | 1 |
+| `ingest.tf`: the mirror ingest DLQ | 1 |
+| **Until the renderer exists** | **47** |
+| `reports.tf`, once `renderer_image_tag` is set: renderer errors, throttles and duration | 3 |
+| **With the renderer** (what the cost tables count) | **50** |
+| With `assistant_enabled` (`alarms.tf`): the assistant's errors, throttles and p95 duration, the model proxy's errors and throttles, charge-failed, provider-failed, tokens-hourly, the Free pool at 50% and at 80% | + 10 |
+
+More come with each optional part: 4 once `ingest_image_tag` is set (the two
+mirror freshness alarms, ingest errors, a failed backfill), 4 with
+`dam_observations_enabled` (≈ $0.40: the two dam pass heartbeats and the
+WOfS and Waterbodies recencies), and one or two for each other switch that
+has an alarm (the daily, DWS, ERA5-Land, IMERG, ECMWF, AgERA5, C3S and
+climate-index copies, observed ET, station API feeds, Stripe billing, the
+fixed-egress NAT), each at $0.10. On `alarm_tier = "essential"` the defaults
+create 18 and the assistant 9.
+
+The cost tables' CloudWatch line (~4.80, ~4.30) is an estimate from the
+2026-10-04 costing and was not repriced when the count here was corrected:
+50 alarms at $0.10 are $5.00 before the 10 an AWS Organization gets free, so
+read it as approximate until it is priced again.
 
 ## What grows with use
 

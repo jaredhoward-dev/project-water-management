@@ -11,6 +11,19 @@
 // (c) docs/ or infra/ state an idle cost that is no tier's total, or an
 //     approximate amount ("≈ $77", "~$166") a dollar or two off one.
 //
+// The totals were right and the page still disagreed with itself and with
+// infra/README.md about what they were made of, so it also fails when
+// (d) a line item that is a quantity times a rate (the RDS instance and its
+//     storage, the interface endpoints) is not that rate, from the page's own
+//     rate table, times the quantity, computed unrounded and rounded once,
+// (e) the assistant's fixed cost is not its endpoint, secrets and alarms at
+//     those rates, or § The assistant, § Summary or infra/README.md state
+//     another figure for it,
+// (f) the alarm counts on the page or in infra/README.md are not the alarm
+//     resources in infra/*.tf, counted by the condition each is created on, or
+// (g) the budget suggested with the assistant on differs between the page,
+//     infra/README.md, the budget variable's description and the tfvars example.
+//
 // docs/followups.md is not read: it is a dated log, and its old figures were
 // right when they were written.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -194,6 +207,269 @@ export function findProblems(files, read) {
 	return problems;
 }
 
+// --- (d)–(g): what the totals are made of -----------------------------------
+
+export const README = 'infra/README.md';
+export const HOURS = 730;
+const cents = (x) => Math.round(x * 100 + 1e-6);
+const money = (c) => (c / 100).toFixed(2);
+
+/**
+ * The page's rate table: `| Rate | us-east-1 | af-south-1 |`, each cell one
+ * rate or "single-AZ / Multi-AZ". → { rates: Map(name → { region: [n, …] }) }.
+ */
+export function rateTable(text) {
+	const lines = text.split('\n');
+	const head = lines.findIndex((l) => /^\| *Rate *\|/.test(l));
+	if (head < 0) return { rates: null, problems: [`${HOME} has no "| Rate | <region> | <region> |" rate table`] };
+	const regions = cells(lines[head]).slice(1);
+	if (REGIONS.some((r) => !regions.includes(r))) return { rates: null, problems: [`${HOME}: the rate table has no column for each of ${REGIONS.join(', ')}`] };
+	const rates = new Map();
+	const problems = [];
+	for (const line of lines.slice(head + 2)) {
+		if (!line.startsWith('|')) break;
+		const [name, ...values] = cells(line);
+		const row = {};
+		values.forEach((v, i) => {
+			const parts = plain(v).split(' / ').map((s) => s.match(/^\$(\d+(?:\.\d+)?)$/));
+			if (parts.every(Boolean)) row[regions[i]] = parts.map((m) => Number(m[1]));
+			else problems.push(`${HOME}: the rate table's "${plain(name)}" is not "$<rate>" or "$<rate> / $<rate>" for ${regions[i]}`);
+		});
+		rates.set(plain(name), row);
+	}
+	return { rates, problems };
+}
+
+function rate(rates, prefix, region, part = 0) {
+	const key = [...rates.keys()].find((k) => k.startsWith(prefix));
+	return key === undefined ? undefined : rates.get(key)[region]?.[part];
+}
+
+/** A tier's cost table as rows: [{ label, amounts: [af-south-1, us-east-1] }]. */
+function tierRows(text, tier) {
+	const lines = (section(text, TIERS[tier]) ?? '').split('\n');
+	const head = lines.findIndex((l) => /^\| *Item *\|/.test(l));
+	if (head < 0) return [];
+	const rows = [];
+	for (const line of lines.slice(head + 2)) {
+		if (!line.startsWith('|')) break;
+		const [name, ...amounts] = cells(line);
+		rows.push({ label: plain(name), amounts: amounts.map(plain) });
+	}
+	return rows;
+}
+
+/** The line items that are quantity × rate: label → [rate name, part, quantity]. */
+const FORMULAS = [
+	[/^RDS db\.t4g\.(micro|small) (single-AZ|Multi-AZ)/, (m) => [`RDS db.t4g.${m[1]}, an hour`, m[2] === 'Multi-AZ' ? 1 : 0, HOURS, `${HOURS} h`]],
+	[/^RDS gp3 storage, (\d+) GiB(, Multi-AZ)?/, (m) => ['RDS gp3', m[2] ? 1 : 0, Number(m[1]), `${m[1]} GiB`]],
+	[/^(\d+) interface endpoints × (\d+) AZ/, (m) => ['Interface endpoint', 0, HOURS * m[1] * m[2], `${HOURS} h × ${m[1]} × ${m[2]}`]]
+];
+
+/** (d) Each quantity × rate line item of both tiers against the rate table. */
+export function lineItemProblems(text, rates) {
+	const problems = [];
+	for (const tier of Object.keys(TIERS)) {
+		const where = `${HOME} § ${TIERS[tier].slice(3)}`;
+		const seen = new Set();
+		for (const { label, amounts } of tierRows(text, tier)) {
+			FORMULAS.forEach(([re, of], f) => {
+				const m = label.match(re);
+				if (!m) return;
+				seen.add(f);
+				const [name, part, quantity, shown] = of(m);
+				REGIONS.forEach((region, i) => {
+					const r = rate(rates, name, region, part);
+					if (r === undefined) return problems.push(`${where}: "${label.slice(0, 50)}" has no "${name}" rate for ${region} in the rate table`);
+					const want = cents(r * quantity);
+					if (amounts[i] !== money(want)) problems.push(`${where}: "${label.slice(0, 50)}" says ${amounts[i]} for ${region}, but $${r} × ${shown} = $${(r * quantity).toFixed(4)}, so ${money(want)}`);
+				});
+			});
+		}
+		FORMULAS.forEach(([re], f) => {
+			if (!seen.has(f)) problems.push(`${where}: no line item matches ${re} (an RDS instance, its storage and the interface endpoints are each checked against the rate table)`);
+		});
+	}
+	return problems;
+}
+
+/**
+ * (e) The assistant's fixed cost, per tier and region, in cents, from each
+ * tier's "With the assistant:" row: its endpoint × AZs, secrets and alarms at
+ * the table's rates. → { fixed: { minimal: [af, us], full: […] }, alarms, problems }.
+ */
+export function assistantFixed(text, rates) {
+	const problems = [];
+	const fixed = {};
+	let alarms = null;
+	for (const tier of Object.keys(TIERS)) {
+		const where = `${HOME} § ${TIERS[tier].slice(3)}`;
+		const row = tierRows(text, tier).find((r) => /^With the assistant:/.test(r.label));
+		if (!row) {
+			problems.push(`${where}: no "With the assistant:" row`);
+			continue;
+		}
+		const az = row.label.match(/× (\d+) AZ/);
+		const secrets = row.label.match(/\b(\d+) runtime secrets\b/);
+		const count = row.label.match(/\b(\d+) alarms\b/);
+		if (!az || !secrets || !count) {
+			problems.push(`${where}: the "With the assistant:" row must name "× <n> AZ", "<n> runtime secrets" and "<n> alarms", the quantities its amount is made of`);
+			continue;
+		}
+		if (alarms !== null && alarms !== Number(count[1])) problems.push(`${where}: the assistant has ${count[1]} alarms here and ${alarms} on the other tier; the deployment tier doesn't change the count`);
+		alarms = Number(count[1]);
+		fixed[tier] = REGIONS.map((region, i) => {
+			const parts = [
+				['Interface endpoint', HOURS * az[1], `the endpoint, ${HOURS} h × ${az[1]} AZ`],
+				['Secrets Manager secret', Number(secrets[1]), `${secrets[1]} secrets`],
+				['CloudWatch alarm', Number(count[1]), `${count[1]} alarms`]
+			].map(([name, quantity, what]) => ({ what, want: cents((rate(rates, name, region) ?? NaN) * quantity) }));
+			const total = parts.reduce((s, p) => s + p.want, 0);
+			const want = `+ ≈ ${money(total)} (${parts.map((p) => money(p.want)).join(' + ')})`;
+			if (row.amounts[i] !== want) problems.push(`${where}: the assistant's addition for ${region} says "${row.amounts[i]}", but ${parts.map((p) => `${p.what} = ${money(p.want)}`).join(', ')}: "${want}"`);
+			return total;
+		});
+	}
+	return { fixed, alarms, problems };
+}
+
+/** (e) § The assistant's Fixed cost row and § Summary's row repeat those figures. */
+export function assistantStatedProblems(text, fixed) {
+	if (!fixed.minimal || !fixed.full) return [];
+	const problems = [];
+	const body = section(text, '## The assistant') ?? '';
+	const row = body.split('\n').find((l) => /^\| *\*\*Fixed cost\*\* *\|/.test(l));
+	const want = [fixed.minimal[0], fixed.minimal[1], fixed.full[0], fixed.full[1]].map((c) => `≈ $${money(c)}`);
+	if (!row) problems.push(`${HOME} § The assistant has no "| **Fixed cost** | …" row (minimal then full, ${REGIONS.join(' then ')})`);
+	else if (cells(row).slice(1).map(plain).join(' | ') !== want.join(' | ')) problems.push(`${HOME} § The assistant: the Fixed cost row says "${cells(row).slice(1).map(plain).join(' | ')}", but the cost tables' additions are "${want.join(' | ')}"`);
+	const summary = (section(text, '## Summary') ?? '').split('\n').find((l) => /^\| *The AI assistant/.test(l));
+	const got = summary ? cells(summary).slice(1).map((c) => plain(c).match(/^\+ ≈ \$(\d+\.\d\d) fixed/)?.[1]) : [];
+	[fixed.minimal[0], fixed.full[0]].forEach((c, t) => {
+		if (got[t] !== money(c)) problems.push(`${HOME} § Summary: the assistant's fixed cost, ${t ? 'full' : 'minimal'}, says ${got[t] === undefined ? 'nothing readable ("+ ≈ $<dollars.cents> fixed …")' : `≈ $${got[t]}`}, but its line items come to ≈ $${money(c)} in ${REGIONS[0]}`);
+	});
+	return problems;
+}
+
+/** Amounts the README gives for the assistant's fixed cost (dollars.cents strings). */
+export function readmeAssistantAmounts(readme) {
+	const flat = readme.replace(/\s+/g, ' ');
+	return [...flat.matchAll(/adds ≈ \$(\d+\.\d\d) a month fixed/g), ...flat.matchAll(/\| \*\*Assistant fixed\*\* \| \*\*≈ \$(\d+\.\d\d)\*\* \|/g)].map((m) => m[1]);
+}
+
+const TIERS_ALARMS = /CloudWatch: (\d+) alarms \((\d+) until the renderer exists/;
+const README_ALARMS = /CloudWatch: (\d+) alarms, (\d+) until the renderer is on[^|]*?\+(\d+) with the assistant/;
+
+/**
+ * (f) The alarms infra/*.tf creates on the Terraform defaults, from each
+ * `aws_cloudwatch_metric_alarm`'s count or for_each: `alarm_tier` is "full"
+ * and feeds are fetched one by one by default, so those terms are true; the
+ * renderer's and the assistant's are counted apart; an alarm behind any other
+ * switch is optional and not counted. → { base, renderer, assistant, problems }.
+ */
+export function countAlarms(tf) {
+	const ON = ['local.alarms_essential', 'local.alarms_full', 'local.per_feed_fetching'];
+	const GROUPS = { 'local.renderer_enabled': 'renderer', 'local.assistant_enabled': 'assistant' };
+	const out = { base: 0, renderer: 0, assistant: 0, problems: [] };
+	const blocks = new Map();
+	for (const [file, text] of Object.entries(tf)) {
+		for (const m of text.matchAll(/^resource "(aws_cloudwatch_metric_alarm|aws_cloudwatch_composite_alarm|aws_cloudwatch_log_metric_filter)" "(\w+)" \{\n([\s\S]*?)^\}/gm)) {
+			const meta = m[3].match(/^  (count|for_each)\s*=\s*(.*)$/m);
+			blocks.set(`${m[1]}.${m[2]}`, { file, alarm: !m[1].endsWith('filter'), expr: meta ? meta[2].trim() : null });
+		}
+	}
+	const resolve = (name, depth = 0) => {
+		const { file, expr } = blocks.get(name);
+		const id = `${file}: ${name}`;
+		if (expr === null) return { group: 'base', n: 1 };
+		if (blocks.has(expr) && depth < 3) return resolve(expr, depth + 1);
+		const m = expr.match(/^(.*?)\s*\?\s*(.*?)\s*:\s*(0|\{\}|toset\(\[\]\))$/);
+		if (!m) return { problem: `${id} is created on "${expr}", which this guard can't count (want "<terms joined by &&> ? <1 or toset([…])> : <none>")` };
+		let group = 'base';
+		for (const term of m[1].split('&&').map((s) => s.trim())) {
+			if (ON.includes(term)) continue;
+			if (!(term in GROUPS)) return { group: null, n: 0 };
+			group = GROUPS[term];
+		}
+		const set = m[2].match(/^toset\(\[(.*)\]\)$/);
+		const n = m[2] === '1' ? 1 : set ? set[1].split(',').length : null;
+		if (n === null) return { problem: `${id} creates "${m[2]}" alarms, which this guard can't count` };
+		return { group, n };
+	};
+	for (const [name, block] of blocks) {
+		if (!block.alarm) continue;
+		const r = resolve(name);
+		if (r.problem) out.problems.push(r.problem);
+		else if (r.group) out[r.group] += r.n;
+	}
+	return out;
+}
+
+/** (f) The counts the page and the README state against the Terraform's. */
+export function alarmProblems(text, readme, counted, assistantAlarms) {
+	const problems = [...counted.problems];
+	const want = { all: counted.base + counted.renderer, before: counted.base, assistant: counted.assistant };
+	const said = (file, m, withAssistant) => {
+		if (!m) return problems.push(`${file} no longer states the alarm count the guard reads ("CloudWatch: <n> alarms … <n> until the renderer …")`);
+		const got = { all: Number(m[1]), before: Number(m[2]), assistant: withAssistant };
+		for (const [k, label] of [['all', 'alarms with the renderer'], ['before', 'alarms until the renderer exists'], ['assistant', 'more alarms with the assistant']]) {
+			if (got[k] !== null && got[k] !== want[k]) problems.push(`${file} says ${got[k]} ${label}, but infra/*.tf creates ${want[k]} on the Terraform defaults`);
+		}
+	};
+	said(HOME, tierRows(text, 'minimal').map((r) => r.label.match(TIERS_ALARMS)).find(Boolean), assistantAlarms);
+	if (readme !== null) {
+		const m = readme.match(README_ALARMS);
+		said(README, m, m ? Number(m[3]) : null);
+	}
+	return problems;
+}
+
+/** (g) Where the budget suggested with the assistant on (minimal, af-south-1) is stated. */
+export const BUDGET_PLACES = [
+	[HOME, /\| af-south-1 \| (\d+) \(/, '§ The assistant\'s suggestion table'],
+	[HOME, /suggested budget with it: (\d+) \|/, '§ Summary'],
+	[README, /\(suggested: (\d+) on the\s+defaults/, '§ Cost'],
+	['infra/variables.tf', /: (\d+) is the suggestion there/, 'budget_monthly_usd\'s description'],
+	['infra/terraform.tfvars.example', /^# budget_monthly_usd +=\s*(\d+)$/m, 'the assistant block\'s commented value']
+];
+
+export function budgetProblems(read) {
+	const problems = [];
+	const got = [];
+	for (const [file, re, where] of BUDGET_PLACES) {
+		const text = read(file);
+		if (text === null) continue;
+		const m = text.match(re);
+		if (!m) problems.push(`${file} (${where}) no longer states the budget suggested with the assistant on where the guard reads it`);
+		else got.push({ file, where, value: Number(m[1]) });
+	}
+	for (const g of got.slice(1)) {
+		if (g.value !== got[0].value) problems.push(`${g.file} (${g.where}) suggests a budget of ${g.value} with the assistant on, but ${got[0].file} (${got[0].where}) suggests ${got[0].value}`);
+	}
+	return problems;
+}
+
+/** (d)–(g) for a tree. */
+export function derivedProblems(files, read) {
+	const home = read(HOME);
+	if (home === null) return [];
+	const { rates, problems } = rateTable(home);
+	if (!rates) return problems;
+	problems.push(...lineItemProblems(home, rates));
+	const assistant = assistantFixed(home, rates);
+	problems.push(...assistant.problems, ...assistantStatedProblems(home, assistant.fixed));
+	const readme = read(README);
+	if (readme !== null && assistant.fixed.minimal) {
+		const want = money(assistant.fixed.minimal[0]);
+		const amounts = readmeAssistantAmounts(readme);
+		if (amounts.length < 2) problems.push(`${README} no longer states the assistant's fixed cost where the guard reads it ("adds ≈ $<x> a month fixed" and the "**Assistant fixed**" row)`);
+		for (const a of amounts) if (a !== want) problems.push(`${README} says the assistant's fixed cost is ≈ $${a}, but ${HOME} works it out as ≈ $${want} (minimal, ${REGIONS[0]})`);
+	}
+	const tf = Object.fromEntries(files.filter((f) => /^infra\/[^/]+\.tf$/.test(f)).map((f) => [f, read(f) ?? '']));
+	problems.push(...alarmProblems(home, readme, countAlarms(tf), assistant.alarms));
+	problems.push(...budgetProblems(read));
+	return problems;
+}
+
 export function scannedFiles(root = ROOT) {
 	const list = (dir, ok) => readdirSync(join(root, dir)).filter(ok).map((f) => `${dir}/${f}`);
 	return [
@@ -211,7 +487,8 @@ export function check(root = ROOT) {
 			return null;
 		}
 	};
-	return findProblems(scannedFiles(root), read);
+	const files = scannedFiles(root);
+	return [...findProblems(files, read), ...derivedProblems(files, read)];
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

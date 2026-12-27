@@ -3,7 +3,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { check, findProblems, HOME, homeTotals, scannedFiles, staleTotals, summaryProblems, tierTable } from './tier_totals.mjs';
+import {
+	alarmProblems,
+	assistantFixed,
+	assistantStatedProblems,
+	budgetProblems,
+	check,
+	countAlarms,
+	derivedProblems,
+	findProblems,
+	HOME,
+	homeTotals,
+	lineItemProblems,
+	rateTable,
+	README,
+	readmeAssistantAmounts,
+	scannedFiles,
+	staleTotals,
+	summaryProblems,
+	tierTable
+} from './tier_totals.mjs';
 
 // 10.40 + 2.30 + 0.80 = 13.50 (≈ $14; 13.50 + 1.20 = 14.70, ≈ $15) and
 // 8.00 + 2.00 + 0.40 = 10.40 (≈ $10; + 1.00 = 11.40, ≈ $11);
@@ -164,7 +183,225 @@ describe('findProblems', () => {
 	});
 });
 
+// A page whose line items follow from its rates, as the real one's do:
+// micro 0.016 × 730 = 11.68 and 0.021 × 730 = 15.33; four endpoints
+// 0.01309 × 730 × 4 = 38.2228 (38.22, not 4 × 9.56 = 38.24) and 29.20;
+// the assistant 9.56 + 0.80 + 1.00 = 11.36 and 7.30 + 0.80 + 1.00 = 9.10.
+const RATED = [
+	'# Deployment tiers',
+	'',
+	'| Rate | us-east-1 | af-south-1 |',
+	'| --- | --- | --- |',
+	'| RDS `db.t4g.micro`, an hour, single-AZ / Multi-AZ | $0.016 / $0.032 | $0.021 / $0.041 |',
+	'| RDS `db.t4g.small`, an hour, single-AZ / Multi-AZ | $0.032 / $0.065 | $0.041 / $0.082 |',
+	'| RDS gp3, a GiB a month, single-AZ / Multi-AZ | $0.115 / $0.23 | $0.151 / $0.302 |',
+	'| Interface endpoint, an hour per AZ | $0.01 | $0.01309 |',
+	'| CloudWatch alarm (standard), a month | $0.10 | $0.10 |',
+	'| Secrets Manager secret, a month | $0.40 | $0.40 |',
+	'',
+	'## Summary',
+	'',
+	'| | Minimal | Full |',
+	'| --- | --- | --- |',
+	'| The AI assistant (off by default) | + ≈ $11.36 fixed in af-south-1 + model spend; suggested budget with it: 125 | + ≈ $20.91 fixed in af-south-1; suggested budget with it: 245 |',
+	'',
+	'## Minimal deployment',
+	'',
+	'| Item | af-south-1 | us-east-1 |',
+	'| --- | --- | --- |',
+	'| RDS `db.t4g.micro` single-AZ | 15.33 | 11.68 |',
+	'| RDS gp3 storage, 20 GiB | 3.02 | 2.30 |',
+	'| 4 interface endpoints × 1 AZ (Secrets Manager, SES, SQS, S3) | 38.22 | 29.20 |',
+	'| CloudWatch: 5 alarms (4 until the renderer exists), logs | ~4.80 | ~4.30 |',
+	'| **Total** | **≈ $61** | **≈ $47** |',
+	'| *With the assistant:* the Lambda interface endpoint × 1 AZ, 2 runtime secrets, 10 alarms | + ≈ 11.36 (9.56 + 0.80 + 1.00) | + ≈ 9.10 (7.30 + 0.80 + 1.00) |',
+	'',
+	'## Full deployment',
+	'',
+	'| Item | af-south-1 | us-east-1 |',
+	'| --- | --- | --- |',
+	'| RDS `db.t4g.small` Multi-AZ (730 h × $0.082 / $0.065) | 59.86 | 47.45 |',
+	'| RDS gp3 storage, 20 GiB, Multi-AZ | 6.04 | 4.60 |',
+	'| 4 interface endpoints × 2 AZs | 76.45 | 58.40 |',
+	'| *With the assistant:* the Lambda interface endpoint × 2 AZs, 2 runtime secrets, 10 alarms | + ≈ 20.91 (19.11 + 0.80 + 1.00) | + ≈ 16.40 (14.60 + 0.80 + 1.00) |',
+	'',
+	'## The assistant',
+	'',
+	'| What the Terraform adds | Minimal, af-south-1 | Minimal, us-east-1 | Full, af-south-1 | Full, us-east-1 |',
+	'| --- | --- | --- | --- | --- |',
+	'| **Fixed cost** | **≈ $11.36** | **≈ $9.10** | **≈ $20.91** | **≈ $16.40** |',
+	'',
+	'| Suggested `budget_monthly_usd` with the assistant | Minimal | Full |',
+	'| --- | --- | --- |',
+	'| af-south-1 | 125 (110 + 11.36) | 245 (220 + 20.91) |'
+].join('\n');
+const RATED_README = [
+	'| CloudWatch: 5 alarms, 4 until the renderer is on (counted elsewhere), +10 with the assistant and its model proxy, logs | ~4.30 |',
+	'**The assistant (`assistant_enabled`, off by default) adds ≈ $11.36 a month',
+	'fixed**, before any model spend:',
+	'| **Assistant fixed** | **≈ $11.36** |',
+	'raise it (suggested: 125 on the',
+	'defaults, the owner\'s to set)'
+].join('\n');
+const alarm = (name, meta) => `resource "aws_cloudwatch_metric_alarm" "${name}" {\n${meta ? `  ${meta}\n` : ''}  alarm_name = "x-${name}"\n\n  dimensions = {\n    A = "b"\n  }\n}\n`;
+const RATED_TF = [
+	alarm('api_errors', 'count               = local.alarms_essential ? 1 : 0'),
+	alarm('api_duration', 'count = local.alarms_full ? 1 : 0'),
+	alarm('fetch_dlq', 'count = local.alarms_essential && local.per_feed_fetching ? 1 : 0'),
+	alarm('always'),
+	alarm('renderer_errors', 'count = local.renderer_enabled && local.alarms_full ? 1 : 0'),
+	alarm('optional_lag', 'count = var.era5l_enabled && local.alarms_essential ? 1 : 0'),
+	alarm('optional_each', 'for_each = local.dams_enabled && local.alarms_essential ? local.dam_sources : toset([])'),
+	...['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => alarm(`assistant_${n}`, 'count = local.assistant_enabled && local.alarms_essential ? 1 : 0')),
+	alarm('assistant_duration', 'count = local.assistant_enabled && local.alarms_full ? 1 : 0'),
+	'resource "aws_cloudwatch_log_metric_filter" "assistant_free_pool" {\n  for_each       = local.assistant_enabled && local.alarms_essential ? toset(["50", "80"]) : toset([])\n  name = "x"\n}\n',
+	alarm('assistant_free_pool', 'for_each            = aws_cloudwatch_log_metric_filter.assistant_free_pool')
+].join('\n');
+const RATED_FILES = {
+	[HOME]: RATED,
+	[README]: RATED_README,
+	'infra/alarms.tf': RATED_TF,
+	'infra/variables.tf': 'worked out in docs/deployment-tiers.md § The assistant): 125 is the suggestion there, since',
+	'infra/terraform.tfvars.example': '# assistant_enabled                = false\n# budget_monthly_usd               = 125\n'
+};
+const derived = (changes = {}) => {
+	const files = { ...RATED_FILES, ...changes };
+	return derivedProblems(Object.keys(files), reader(files));
+};
+const { rates: RATES } = rateTable(RATED);
+
+describe('rateTable', () => {
+	it('reads each rate by region, whatever the column order', () => {
+		assert.deepEqual(RATES.get('Interface endpoint, an hour per AZ'), { 'us-east-1': [0.01], 'af-south-1': [0.01309] });
+		assert.deepEqual(RATES.get('RDS db.t4g.micro, an hour, single-AZ / Multi-AZ')['af-south-1'], [0.021, 0.041]);
+	});
+
+	it('fails a page without one, and a rate it cannot read', () => {
+		assert.match(rateTable(PAGE).problems[0], /has no "\| Rate \|/);
+		assert.match(rateTable(RATED.replace('| $0.01 | $0.01309 |', '| about a cent | $0.01309 |')).problems[0], /"Interface endpoint, an hour per AZ" is not "\$<rate>".* for us-east-1/);
+	});
+});
+
+describe('lineItemProblems', () => {
+	it('accepts line items that are the rate × the quantity, rounded once (positive control)', () => {
+		assert.deepEqual(lineItemProblems(RATED, RATES), []);
+	});
+
+	it('fails the pre-fix RDS line: 11.70 where 730 h × $0.016 is 11.68', () => {
+		const r = lineItemProblems(RATED.replace('| 15.33 | 11.68 |', '| 15.33 | 11.70 |'), RATES);
+		assert.deepEqual(r, [`${HOME} § Minimal deployment: "RDS db.t4g.micro single-AZ" says 11.70 for us-east-1, but $0.016 × 730 h = $11.6800, so 11.68`]);
+	});
+
+	it('fails four times the rounded monthly endpoint price (38.24) for the unrounded rate\'s 38.22', () => {
+		const r = lineItemProblems(RATED.replace('| 38.22 | 29.20 |', '| 38.24 | 29.20 |'), RATES);
+		assert.equal(r.length, 1);
+		assert.match(r[0], /says 38\.24 for af-south-1, but \$0\.01309 × 730 h × 4 × 1 = \$38\.2228, so 38\.22$/);
+	});
+
+	it('fails a line item left behind when a rate changes, on the full tier and for storage too', () => {
+		const changed = RATED.replace('| $0.115 / $0.23 | $0.151 / $0.302 |', '| $0.115 / $0.25 | $0.16 / $0.302 |');
+		const r = lineItemProblems(changed, rateTable(changed).rates);
+		assert.equal(r.length, 2);
+		assert.match(r[0], /§ Minimal deployment: "RDS gp3 storage, 20 GiB" says 3\.02 for af-south-1, but \$0\.16 × 20 GiB = \$3\.2000, so 3\.20/);
+		assert.match(r[1], /§ Full deployment: "RDS gp3 storage, 20 GiB, Multi-AZ" says 4\.60 for us-east-1, .* so 5\.00/);
+	});
+
+	it('fails a table whose checked line item was renamed out of the check, or a rate row that is gone', () => {
+		assert.match(lineItemProblems(RATED.replace('| 4 interface endpoints × 2 AZs |', '| The endpoints |'), RATES).join('\n'), /§ Full deployment: no line item matches .*interface endpoints/);
+		const gone = RATED.replace(/\| Interface endpoint, an hour.*\n/, '');
+		assert.match(lineItemProblems(gone, rateTable(gone).rates)[0], /has no "Interface endpoint" rate for af-south-1/);
+	});
+});
+
+describe('assistantFixed', () => {
+	it('works the fixed cost out of the endpoint, the secrets and the alarms (positive control)', () => {
+		assert.deepEqual(assistantFixed(RATED, RATES), { fixed: { minimal: [1136, 910], full: [2091, 1640] }, alarms: 10, problems: [] });
+	});
+
+	it('fails the pre-fix row: 7 alarms and ~0.55 for a total of 10.90', () => {
+		const before = RATED.replace('2 runtime secrets, 10 alarms | + ≈ 11.36 (9.56 + 0.80 + 1.00) | + ≈ 9.10 (7.30 + 0.80 + 1.00) |', '2 runtime secrets, 7 alarms | + ≈ 10.90 (9.56 + 0.80 + ~0.55) | + ≈ 8.65 (7.30 + 0.80 + ~0.55) |');
+		const r = assistantFixed(before, RATES);
+		assert.match(r.problems[0], /the assistant's addition for af-south-1 says "\+ ≈ 10\.90 \(9\.56 \+ 0\.80 \+ ~0\.55\)", but the endpoint, 730 h × 1 AZ = 9\.56, 2 secrets = 0\.80, 7 alarms = 0\.70: "\+ ≈ 11\.06 \(9\.56 \+ 0\.80 \+ 0\.70\)"/);
+		assert.match(r.problems.join('\n'), /the assistant has 10 alarms here and 7 on the other tier/);
+	});
+
+	it('fails a row that does not name its quantities, as the pre-fix "two runtime secrets" did not', () => {
+		assert.match(assistantFixed(RATED.replace('× 1 AZ, 2 runtime secrets', '× 1 AZ, two runtime secrets'), RATES).problems[0], /must name "× <n> AZ", "<n> runtime secrets" and "<n> alarms"/);
+	});
+
+	it('fails § The assistant and § Summary when they state another figure', () => {
+		const { fixed } = assistantFixed(RATED, RATES);
+		assert.deepEqual(assistantStatedProblems(RATED, fixed), []);
+		assert.match(assistantStatedProblems(RATED.replace('**≈ $11.36** | **≈ $9.10**', '**≈ $10.90** | **≈ $9.10**'), fixed)[0], /§ The assistant: the Fixed cost row says "≈ \$10\.90 \| ≈ \$9\.10 \| ≈ \$20\.91 \| ≈ \$16\.40", but/);
+		assert.match(assistantStatedProblems(RATED.replace('+ ≈ $20.91 fixed', '+ ≈ $20.50 fixed'), fixed)[0], /§ Summary: the assistant's fixed cost, full, says ≈ \$20\.50, but its line items come to ≈ \$20\.91/);
+	});
+});
+
+describe('countAlarms', () => {
+	it('counts the alarms the defaults create, the renderer\'s and the assistant\'s apart, and leaves optional ones out', () => {
+		assert.deepEqual(countAlarms({ 'infra/alarms.tf': RATED_TF }), { base: 4, renderer: 1, assistant: 10, problems: [] });
+	});
+
+	it('fails an alarm it cannot count, so a new shape is not silently left out', () => {
+		const r = countAlarms({ 'infra/x.tf': alarm('odd', 'count = length(var.things)') });
+		assert.match(r.problems[0], /^infra\/x\.tf: aws_cloudwatch_metric_alarm\.odd is created on "length\(var\.things\)", which this guard can't count/);
+		assert.match(countAlarms({ 'infra/x.tf': alarm('each', 'for_each = local.alarms_full ? local.some_map : {}') }).problems[0], /creates "local\.some_map" alarms/);
+	});
+});
+
+describe('derivedProblems', () => {
+	it('passes a tree whose pages, README and Terraform agree (positive control)', () => {
+		assert.deepEqual(derived(), []);
+	});
+
+	it('fails the pre-fix README: ≈ $10.80 for the assistant, 46 and 43 alarms', () => {
+		const readme = RATED_README.replaceAll('11.36', '10.80').replace('5 alarms, 4 until', '46 alarms, 43 until');
+		assert.deepEqual(readmeAssistantAmounts(readme), ['10.80', '10.80']);
+		assert.deepEqual(derived({ [README]: readme }), [
+			`${README} says the assistant's fixed cost is ≈ $10.80, but ${HOME} works it out as ≈ $11.36 (minimal, af-south-1)`,
+			`${README} says the assistant's fixed cost is ≈ $10.80, but ${HOME} works it out as ≈ $11.36 (minimal, af-south-1)`,
+			`${README} says 46 alarms with the renderer, but infra/*.tf creates 5 on the Terraform defaults`,
+			`${README} says 43 alarms until the renderer exists, but infra/*.tf creates 4 on the Terraform defaults`
+		]);
+	});
+
+	it('fails both pages when the Terraform gains an alarm', () => {
+		const r = derived({ 'infra/jobs.tf': alarm('new_one', 'count = local.alarms_full ? 1 : 0') });
+		assert.equal(r.length, 4);
+		assert.match(r[0], /^docs\/deployment-tiers\.md says 5 alarms with the renderer, but infra\/\*\.tf creates 6/);
+		assert.match(r[3], /^infra\/README\.md says 4 alarms until the renderer exists, but infra\/\*\.tf creates 5/);
+	});
+
+	it('fails an assistant alarm count the Terraform does not have, on either page', () => {
+		const r = derived({ 'infra/alarms.tf': RATED_TF.replace(alarm('assistant_duration', 'count = local.assistant_enabled && local.alarms_full ? 1 : 0'), '') });
+		assert.deepEqual(r, [`${HOME} says 10 more alarms with the assistant, but infra/*.tf creates 9 on the Terraform defaults`, `${README} says 10 more alarms with the assistant, but infra/*.tf creates 9 on the Terraform defaults`]);
+	});
+
+	it('fails a page that drops the sentence a count or the fixed cost is read from', () => {
+		assert.match(derived({ [README]: RATED_README.replace('**Assistant fixed**', '**Fixed**') })[0], /no longer states the assistant's fixed cost/);
+		assert.match(alarmProblems(RATED.replace('until the renderer exists', 'before it'), null, { base: 4, renderer: 1, assistant: 10, problems: [] }, 10)[0], /no longer states the alarm count/);
+	});
+
+	it('fails the pre-fix budget suggestions: 125 on the page, 120 in the README, the description and the example', () => {
+		const r = derived({
+			[README]: RATED_README.replace('suggested: 125', 'suggested: 120'),
+			'infra/terraform.tfvars.example': '# budget_monthly_usd               = 120\n'
+		});
+		assert.deepEqual(r, [
+			`${README} (§ Cost) suggests a budget of 120 with the assistant on, but ${HOME} (§ The assistant's suggestion table) suggests 125`,
+			`infra/terraform.tfvars.example (the assistant block's commented value) suggests a budget of 120 with the assistant on, but ${HOME} (§ The assistant's suggestion table) suggests 125`
+		]);
+		assert.match(budgetProblems(reader({ ...RATED_FILES, 'infra/variables.tf': 'raise it by ~$10: ~120, since' }))[0], /^infra\/variables\.tf \(budget_monthly_usd's description\) no longer states the budget/);
+	});
+});
+
 describe('the real tree', () => {
+	it('counts 47 alarms on the defaults, 3 more with the renderer and 10 with the assistant, and can count every one', async () => {
+		const { readFileSync } = await import('node:fs');
+		const tf = Object.fromEntries(scannedFiles().filter((f) => /^infra\/[^/]+\.tf$/.test(f)).map((f) => [f, readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8')]));
+		assert.deepEqual(countAlarms(tf), { base: 47, renderer: 3, assistant: 10, problems: [] });
+	});
+
 	it('scans the docs, the Terraform and its tests, but not the dated follow-up log', () => {
 		const files = scannedFiles();
 		for (const f of [HOME, 'docs/deployment.md', 'docs/plan.md', 'infra/README.md', 'infra/alarms.tf', 'infra/variables.tf', 'infra/terraform.tfvars.example', 'infra/tests/guardrails_edge.tftest.hcl']) {
