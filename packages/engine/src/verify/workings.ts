@@ -154,3 +154,16 @@ export function objectsScaledFirstForRun(engineVersion?: string): boolean {
 	if (!engineVersion || !/^\d+\.\d+\.\d+$/.test(engineVersion)) return true;
 	return compareEngineVersions(engineVersion, OBJECTS_SCALED_FIRST_SINCE) >= 0;
 }
+
+/** The engine from which a river abstraction's pool is storage only, with no evaporation off it (issue #523 B2, docs/model.md §2.7j). */
+export const POOLS_STORAGE_ONLY_SINCE = '1.86.0';
+
+/**
+ * Whether the run that saved `engineVersion` kept its river abstractions'
+ * pools as storage only (engine ≥ 1.86.0; 1.65.0–1.85.x took evaporation off
+ * them). A run with no recorded version is taken as the current engine's.
+ */
+export function poolsStorageOnlyForRun(engineVersion?: string): boolean {
+	if (!engineVersion || !/^\d+\.\d+\.\d+$/.test(engineVersion)) return true;
+	return compareEngineVersions(engineVersion, POOLS_STORAGE_ONLY_SINCE) >= 0;
+}

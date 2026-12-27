@@ -374,7 +374,7 @@ carries `auditNodeId`: the engine's plan (`verify/audit.ts`) laid out by
 never wrote, so the writer's formula cells and its `fullCalcOnLoad` flag are
 pinned by `audit/auditWorkbook.test.ts` and `writer.formula.test.ts` rather
 than by the byte comparison (a workbook without formulas is unchanged). That
-code (the plan, the network modules it reads and the layout, 28 KB gzip) is a
+code (the plan, the network modules it reads and the layout, 29 KB gzip) is a
 chunk of its own, `workers/chunks/<hash>.js`: `export/job.ts` imports
 `audit/download.ts` dynamically, only for an audit request, so a plain run
 export never downloads it (until 2026-12-26 it was in the worker, 41 KB then). A

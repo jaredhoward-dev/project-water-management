@@ -462,6 +462,28 @@ describe('river abstractions beside the dam', async () => {
 		expect(plain).toContain('Of the demands that draw on the dam, what the dam side supplies is shared by supply level');
 		expect(plain).toContain('which demands have a river abstraction and whether its pump has a capacity');
 		expect(unescape((await text(await buildAuditWorkbook({ plan: fx.plan, run: { label: 'Baseline', engineVersion: '9.9.9' } }), 'xl/worksheets/sheet2.xml')))).not.toContain('River abstractions');
+		expect(plain).not.toContain('An abstraction with a pool');
+	});
+
+	it('carries a pool’s storage from the row above, starting full, and explains pools on the About sheet', async () => {
+		const pooled = structuredClone(input);
+		Object.assign(pooled.model.demandObjects!.find((o) => o.id === 'audit-b')!, { riverPoolM3: 300 });
+		const ran = runModel(pooled);
+		const r = farmAuditPlan(auditRunOf(pooled, ran, fx.nodeId), fx.nodeId);
+		if (!('plan' in r)) throw new Error(`unsupported: ${r.unsupported.join(', ')}`);
+		const file = await buildAuditWorkbook({ plan: r.plan, run: { label: 'Baseline', engineVersion: '9.9.9' } });
+		const [aboutPool, auditPool, modelPool] = await Promise.all([2, 4, 5].map((i) => text(file, `xl/worksheets/sheet${i}.xml`)));
+		const at = (key: string) => auditLayout(r.plan).letter.get(key)!;
+		const start = `${SHEETS.params}!$B$${r.plan.params.findIndex((p) => p.id === 'river_take_1_pool_start') + 2}`;
+		expect(formulaOf(auditPool!, `${at('river_take_1_held')}2`)).toBe(`MAX(0,${start}-${at('river_take_1_drawn')}2)`);
+		expect(formulaOf(auditPool!, `${at('river_take_1_held')}5`)).toBe(`MAX(0,${at('river_pool@audit-b')}4-${at('river_take_1_drawn')}5)`);
+		expect(formulaOf(auditPool!, `${at('river_pool@audit-b')}5`)).toBe(`${at('river_take_1_held')}5+${at('river_take_1_refill')}5`);
+		expect(valueOf(modelPool!, `${at('river_pool@audit-b')}5`)).toBe(ran.series.find((s) => s.nodeId === fx.nodeId && s.key === 'river_pool@audit-b')!.values[3]);
+		expect(Math.max(...evaluateAudit(r.plan).largestDifference)).toBeLessThan(1e-6);
+		const plain = unescape(aboutPool!);
+		expect(plain).toContain('An abstraction with a pool draws what the flow left it short of from its pool');
+		expect(plain).toContain('whether its pump has a capacity or a pool');
+		expect(plain).toContain("(the dam's storage and the river abstractions’ pools carry from day to day; day one starts from the storage parameters)");
 	});
 });
 

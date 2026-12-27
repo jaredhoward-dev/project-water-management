@@ -10,7 +10,7 @@ import { runModel } from '../run';
 import { supplyOf } from '../network/supply';
 import { randomInput } from '../testing/fuzz';
 import { FARM_COLUMNS } from './columns';
-import { AUDIT_MIXED_TOP_UP, AUDIT_OBJECTS_FULL_ALLOCATION, AUDIT_RIVER_POOL, AUDIT_REQUIRED_SERIES, AUDIT_UNSUPPORTED_SERIES, auditFormula, evaluateAudit, farmAuditPlan, isFormula, type AuditExpr, type AuditRun } from './audit';
+import { AUDIT_MIXED_TOP_UP, AUDIT_OBJECTS_FULL_ALLOCATION, AUDIT_RIVER_POOL_EVAPORATION, AUDIT_REQUIRED_SERIES, AUDIT_UNSUPPORTED_SERIES, auditFormula, evaluateAudit, farmAuditPlan, isFormula, type AuditExpr, type AuditRun } from './audit';
 
 function auditRun(input: ModelInput, out: ModelOutput, nodeId: string): AuditRun {
 	const of = (id: string | null) => new Map(out.series.filter((s) => s.nodeId === id).map((s) => [s.key, s.values]));
@@ -236,7 +236,32 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		return biased;
 	}
 
-	it('reproduce every supported farm of 60 random networks, plain and with the carried features put on them', () => {
+	/**
+	 * A river abstraction with a pool on every audited farm with demand objects (model.md §2.7j), in a pass of its own
+	 * so the farms with abstractions, and with pools, are in the tens rather than the few withCarriedFeatures reaches:
+	 * the first object, supplied first, through a pump below its demand; a second object in the crops' level without a
+	 * pump capacity; on every other farm the crops too. The pools hold from under a day's demand to weeks of it. Null
+	 * when none of the farms has an object.
+	 */
+	function withPoolsPut(input: ModelInput, farms: readonly string[], seed: number): ModelInput | null {
+		const biased = structuredClone(input);
+		let put = false;
+		farms.forEach((id, k) => {
+			const objs = (biased.model.demandObjects ?? []).filter((o) => o.nodeId === id && o.enabled !== false).sort((a, b) => (a.id < b.id ? -1 : 1));
+			if (!objs.length) return;
+			put = true;
+			const n = biased.model.nodes.find((x) => x.id === id)!;
+			const asks = objs[0]!.sizing === 'perUnit' ? ((objs[0]!.count ?? 0) * (objs[0]!.litresPerUnitDay ?? 0)) / 1000 : Math.max(...(objs[0]!.monthlyM3Day ?? [0]).map((v) => v ?? 0));
+			const size = Math.max(asks, 5) * [0.5, 5, 30][(seed + k) % 3]!;
+			Object.assign(objs[0]!, { waterSource: 'river', riverPumpM3Day: asks > 0 ? asks * 0.8 : 5, riverPoolM3: size, priority: 'first', rank: 1 });
+			if (objs[1]) Object.assign(objs[1], { waterSource: 'river', riverPumpM3Day: null, riverPoolM3: size * 2, priority: 'shared' });
+			if ((seed + k) % 2 === 0) Object.assign(n, { cropWaterSource: 'river', cropRiverPumpM3Day: null, cropRiverPoolM3: size * 10 });
+			else Object.assign(n, { cropWaterSource: 'dam' });
+		});
+		return put ? biased : null;
+	}
+
+	it('reproduce every supported farm of 60 random networks, plain, with the carried features and with pools put on them', () => {
 		let audited = 0;
 		let refused = 0;
 		// Farms audited with a release rule that released something (model.md §2.7a item 3), by rule.
@@ -262,6 +287,9 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		// a dam side that supplied its own demands beside them; one beside a pass-inflow release without amounts that kept the EWR
 		// required here from them (the flow they may take below the flow past the dam on a day with an EWR).
 		const rivered = { any: 0, took: 0, short: 0, pumpHeld: 0, crops: 0, levels: 0, damSide: 0, keptEwr: 0 };
+		// Farms audited with a pool at a river abstraction: any; one drawn; one emptied; one refilled short of its room; one
+		// back at its capacity after a draw; two pools on one farm; and one whose pump left demand unmet although the water was there.
+		const pools = { any: 0, drawn: 0, emptied: 0, partRefill: 0, full: 0, two: 0, pumpLimited: 0 };
 		/** Audits every supported farm of one run; returns their ids. */
 		const audit = (input: ModelInput, where: string): string[] => {
 			const out = runModel(input);
@@ -331,6 +359,19 @@ describe('farmAuditPlan + evaluateAudit', () => {
 					if (v.get('dam_side_supplied')!.some((x) => x > 0)) rivered.damSide++;
 					const free = v.get('river_free')!;
 					if (n.damReleaseRule === 'passInflow' && !n.damReleaseM3Day && !r.plan.columns.some((c) => c.key === 'release_amount') && v.get('river_flow_past')!.some((x, t) => v.get('ewr_cumulative')![t]! > 0 && free[t]! < x - 1e-6)) rivered.keptEwr++;
+					const held = out.series.filter((s) => s.nodeId === n.id && s.key.startsWith('river_pool@'));
+					for (const s of held) expect(r.plan.columns.some((c) => c.key === s.key && isFormula(c) && !!c.model), `${where} ${n.id} ${s.key}`).toBe(true);
+					if (held.length) {
+						const capOf = (key: string) => r.plan.params.find((p) => p.id === r.plan.initial[key])!.value;
+						const refills = r.plan.columns.filter((c) => /^river_take_\d+_refill$/.test(c.key)).map((c) => v.get(c.key)!);
+						pools.any++;
+						if (held.length > 1) pools.two++;
+						if (r.plan.columns.some((c) => /^river_take_\d+_drawn$/.test(c.key) && v.get(c.key)!.some((x) => x > 1e-6))) pools.drawn++;
+						if (held.some((s) => s.values.some((x) => x === 0))) pools.emptied++;
+						if (v.get('river_pool_room')!.some((room, t) => refills.reduce((a, x) => a + x[t]!, 0) > 1e-6 && refills.reduce((a, x) => a + x[t]!, 0) < room - 1e-6)) pools.partRefill++;
+						if (held.some((s) => s.values.some((x, t) => t > 0 && x === capOf(s.key) && s.values[t - 1]! < x - 1e-6))) pools.full++;
+						if (out.series.some((s) => s.nodeId === n.id && s.key.startsWith('river_pump_limited@') && s.values.some((x) => x > 1e-6))) pools.pumpLimited++;
+					}
 				}
 				const gw = out.series.some((s) => s.nodeId === n.id && s.key === 'groundwater_used');
 				expect(r.plan.columns.some((c) => c.key === 'groundwater_used'), `${where} ${n.id}`).toBe(gw);
@@ -352,6 +393,8 @@ describe('farmAuditPlan + evaluateAudit', () => {
 			const farms = audit(input, `seed ${seed}`);
 			plain += farms.length;
 			if (farms.length) audit(withCarriedFeatures(input, farms, seed), `seed ${seed} with the carried features`);
+			const pooled = withPoolsPut(input, farms, seed);
+			if (pooled) audit(pooled, `seed ${seed} with pools`);
 		}
 		// Enough of both for the property to mean something.
 		expect(plain).toBeGreaterThan(40);
@@ -378,10 +421,13 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		const objd = Object.entries(objected).map(([k, v]) => `${k} ${v}`).join(', ');
 		console.info(`audit: farms with demand objects: ${objd}`);
 		for (const v of Object.values(objected)) expect(v, objd).toBeGreaterThan(0);
-		// Nor do river abstractions beside the dam (without pools).
+		// Nor do river abstractions beside the dam, nor pools at them.
 		const rivd = Object.entries(rivered).map(([k, v]) => `${k} ${v}`).join(', ');
 		console.info(`audit: farms with river abstractions: ${rivd}`);
 		for (const v of Object.values(rivered)) expect(v, rivd).toBeGreaterThan(0);
+		const poold = Object.entries(pools).map(([k, v]) => `${k} ${v}`).join(', ');
+		console.info(`audit: farms with pools at river abstractions: ${poold}`);
+		for (const v of Object.values(pools)) expect(v, poold).toBeGreaterThan(0);
 		console.info(`audit: farms audited ${audited} (${plain} plain), refused ${refused}; river pumps that took water: ${reached}`);
 	});
 
@@ -509,7 +555,10 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		basic_needs: 'a formula column on a farm with a demand object that has a basic-needs floor',
 		// River abstractions beside the dam (engine 1.65.0; the unmet demand since 1.111.0).
 		'river_take@': 'a formula column on a farm with a river abstraction',
-		'river_short@': 'a formula column on a farm with a river abstraction'
+		'river_short@': 'a formula column on a farm with a river abstraction',
+		// Engine ≥ 1.66.0, only with a pump capacity.
+		'river_pump_limited@': 'a formula column on a farm with a river abstraction whose pump has a capacity',
+		'river_pool@': 'a formula column on a farm with a pool at a river abstraction'
 	};
 	// Diagnostics beside the balance, or already inside an input column (runoff I, transfer J).
 	const BESIDE: Record<string, string> = {
@@ -527,16 +576,12 @@ describe('farmAuditPlan + evaluateAudit', () => {
 		reach_loss: 'lost in the reach below the farm, after its outflow U; the next unit’s H has it off already',
 		// Engine ≥ 1.82.0: the allocation comparison's input only; nothing in the simulation reads them.
 		intake_take: 'accounting only: the surface take at the river intake, from columns the formulas already have',
-		received_at_intake: 'accounting only: water from a dam beside the river, counted at its intake',
-		// Engine ≥ 1.66.0: what a river abstraction's pump left unmet although the water was there; it changes nothing else.
-		'river_pump_limited@': 'a diagnostic of a river abstraction’s pump, beside what it took'
+		received_at_intake: 'accounting only: water from a dam beside the river, counted at its intake'
 	};
 	// Written only beside a series or model feature that already refuses the farm.
 	const WITH_REFUSED: Record<string, string> = {
 		passed_for_senior: 'senior_requirement',
-		senior_reach_loss: 'senior_requirement',
-		// A pool at a river abstraction (engine 1.65.0) refuses the farm by the model itself.
-		'river_pool@': AUDIT_RIVER_POOL
+		senior_reach_loss: 'senior_requirement'
 	};
 	const base = (key: string) => (key.includes('@') ? key.slice(0, key.indexOf('@') + 1) : key);
 
@@ -1226,9 +1271,11 @@ describe('farmAuditPlan: demand objects', () => {
 		expect(farmAuditPlan({ ...older, engineVersion: '1.69.9' }, 'low')).toEqual({ unsupported: [AUDIT_OBJECTS_FULL_ALLOCATION] });
 		// A farm of that older run without objects is not refused for it.
 		expect(farmAuditPlan({ ...auditRun(full, fullOut, 'up'), engineVersion: '1.69.9' }, 'up')).toHaveProperty('plan');
-		// An object on a river abstraction of its own with a pool at its pump: refused, by the pool's name.
+		// An object on a river abstraction of its own with a pool at its pump: carried, but not in a run of an engine that took evaporation off it.
 		const river = withObjects((_low, inp) => Object.assign(inp.model.demandObjects![2]!, { waterSource: 'river', riverPumpM3Day: 100, riverPoolM3: 500 }));
-		expect(farmAuditPlan(auditRun(river, runModel(river), 'low'), 'low')).toEqual({ unsupported: [AUDIT_RIVER_POOL] });
+		const riverRun = auditRun(river, runModel(river), 'low');
+		expect(farmAuditPlan(riverRun, 'low')).toHaveProperty('plan');
+		expect(farmAuditPlan({ ...riverRun, engineVersion: '1.85.9' }, 'low')).toEqual({ unsupported: [AUDIT_RIVER_POOL_EVAPORATION] });
 		const legacy = auditRun(input, out, 'low');
 		legacy.farm = new Map([...legacy.farm].filter(([k]) => k !== 'object_supplied@d-kraal' && k !== 'basic_needs'));
 		expect(farmAuditPlan(legacy, 'low')).toEqual({ unsupported: ['no object_supplied@d-kraal column (a run saved by an older engine)', 'no basic_needs column (a run saved by an older engine)'] });
@@ -1405,9 +1452,101 @@ describe('farmAuditPlan: river abstractions beside the dam', () => {
 		expect(plan.params.filter((p) => /^river_take_\d+_pump$/.test(p.id)).map((p) => [p.id, p.value])).toEqual([['river_take_1_pump', 180], ['river_take_2_pump', 5000]]);
 	});
 
-	it('refuses by name a pool at a river abstraction, and a run without an abstraction’s column', () => {
-		const pooled = beside((low) => Object.assign(low, { cropWaterSource: 'river', cropRiverPumpM3Day: 400, cropRiverPoolM3: 2000 }));
-		expect(farmAuditPlan(auditRun(pooled, runModel(pooled), 'low'), 'low')).toEqual({ unsupported: [AUDIT_RIVER_POOL] });
+	/**
+	 * Three pools: the works' (its pump small), and the feedlot's and the kraal's, sharing one supply level and each
+	 * refill, both asking twice what `beside` has so the river runs short for long enough to empty them.
+	 */
+	const withPools = (over: (low: NetworkNode, input: ModelInput) => void = () => {}) =>
+		beside((low, input) => {
+			const [, works, feedlot, kraal] = input.model.demandObjects!;
+			Object.assign(works!, { riverPoolM3: 900 });
+			Object.assign(feedlot!, { riverPoolM3: 20_000, monthlyM3Day: Array(12).fill(5200), riverPumpM3Day: 10_000 });
+			Object.assign(kraal!, { riverPoolM3: 5000, monthlyM3Day: Array(12).fill(1800) });
+			over(low, input);
+		});
+
+	it('reproduces pools: full at the start, drawn after the flow, emptied, and refilled from the flow left pro rata to their room', () => {
+		const input = withPools();
+		const out = runModel(input);
+		expect(disagreement(input, out, 'low')).toBeNull();
+		const plan = planOf(input, out, 'low');
+		const values = evaluateAudit(plan).values;
+		const caps = { 'b-works': 900, 'c-feedlot': 20_000, 'd-kraal': 5000 };
+		for (const id of Object.keys(caps)) expect(plan.columns.some((c) => c.key === `river_pool@${id}` && isFormula(c) && !!c.model), id).toBe(true);
+		const pool = (id: string) => of(out, 'low', `river_pool@${id}`);
+		const drawn = (k: number) => values.get(`river_take_${k}_drawn`)!;
+		const refill = (k: number) => values.get(`river_take_${k}_refill`)!;
+		// The cases the formulas must take: a pool drawn to empty and one back at exactly its capacity, a refill that falls
+		// short and is shared between the two pools by the same share of their room, and a draw beside a take from the flow.
+		expect(some(pool('d-kraal'), (v) => v === 0)).toBe(true);
+		expect(some(pool('d-kraal'), (v, t) => t > 0 && v === 5000 && pool('d-kraal')[t - 1]! < 4999)).toBe(true);
+		const room = (k: number, cap: number, t: number) => cap - values.get(`river_take_${k}_held`)![t]!;
+		expect(some(refill(2), (v, t) => v > 1e-6 && v < room(2, 20_000, t) - 1e-6 && refill(3)[t]! > 1e-6 && Math.abs(v / room(2, 20_000, t) - refill(3)[t]! / room(3, 5000, t)) < 1e-9)).toBe(true);
+		expect(some(drawn(2), (v, t) => v > 1e-6 && values.get('river_take_2_flow')![t]! > 1e-6)).toBe(true);
+		// Water is kept: over the run what the pools gave and took back is their change.
+		(['b-works', 'c-feedlot', 'd-kraal'] as const).forEach((id, k) => {
+			let v = caps[id];
+			for (let t = 0; t < out.days; t++) {
+				v += refill(k + 1)[t]! - drawn(k + 1)[t]!;
+				if (Math.abs(v - pool(id)[t]!) > 1e-6) throw new Error(`${id} day ${t}: ${v} ≠ ${pool(id)[t]}`);
+			}
+		});
+	});
+
+	it('reproduces pools beside a release that keeps flow, a unit pump, boreholes and off-take water, with the crops on a pool of their own', () => {
+		const cases: [string, (low: NetworkNode, input: ModelInput) => void][] = [
+			['the crops’ pool, no objects', (low, input) => void (Object.assign(low, { cropWaterSource: 'river', cropRiverPumpM3Day: 9000, cropRiverPoolM3: 2000 }), (input.model.cropAreas[0]!.areaM2 *= 4), (input.model.demandObjects = []))],
+			['the crops’ pool beside the objects’', (low) => Object.assign(low, { cropWaterSource: 'river', cropRiverPumpM3Day: null, cropRiverPoolM3: 30_000 })],
+			['a pass-inflow release', (low) => Object.assign(low, { damReleaseRule: 'passInflow', damReleaseM3Day: Array(12).fill(120) })],
+			['river first and boreholes', (low) => Object.assign(low, { supplyRule: 'riverFirst', pumpCapacityM3Day: 300, boreholeCapacityM3Day: 200, boreholeRule: 'supplemental', streamDepletionFrac: 0.25, streamDepletionLagDays: 10 })],
+			['a pump of 0 at a full pool, beside one that is drawn', (_low, input) => void (Object.assign(input.model.demandObjects![2]!, { riverPumpM3Day: 0 }), Object.assign(input.model.demandObjects![3]!, { monthlyM3Day: Array(12).fill(7000) }))]
+		];
+		for (const [name, over] of cases) {
+			const input = withPools(over);
+			const out = runModel(input);
+			expect(disagreement(input, out, 'low'), name).toBeNull();
+			expect(out.series.some((s) => s.nodeId === 'low' && s.key.startsWith('river_pool@') && s.values.some((v, t) => t > 0 && v !== s.values[t - 1])), name).toBe(true);
+		}
+	});
+
+	it('reproduces what each pump left unmet, with and without a pool', () => {
+		for (const input of [beside(), withPools()]) {
+			const out = runModel(input);
+			const plan = planOf(input, out, 'low');
+			expect(disagreement(input, out, 'low')).toBeNull();
+			// The works' pump is below its demand: spent, and short while the river had more. The kraal's has no capacity: no such series.
+			expect(plan.columns.some((c) => c.key === 'river_pump_limited@b-works' && isFormula(c) && !!c.model)).toBe(true);
+			expect(some(of(out, 'low', 'river_pump_limited@b-works'), (v) => v > 0)).toBe(true);
+			expect(some(of(out, 'low', 'river_pump_limited@b-works'), (v) => v === 0)).toBe(true);
+			expect(plan.columns.some((c) => c.key === 'river_pump_limited@d-kraal')).toBe(false);
+		}
+	});
+
+	it('writes the pool columns in Excel as documented', () => {
+		const input = withPools();
+		const plan = planOf(input, runModel(input), 'low');
+		const text = (key: string) => auditFormula(plan.columns.find((c) => c.key === key)!.expr!, (col, before) => `${col}${before ? '[t-1]' : ''}`, (id) => `$${id}`);
+		expect(text('river_take_1_drawn')).toBe('MIN(MAX(0,MIN(object_demand@b-works,$river_take_1_pump))-river_take_1_flow,river_pool@b-works[t-1])');
+		expect(text('river_take_1_held')).toBe('MAX(0,river_pool@b-works[t-1]-river_take_1_drawn)');
+		expect(text('river_take@b-works')).toBe('river_take_1_flow+river_take_1_drawn');
+		expect(text('river_pump_limited@b-works')).toBe('IF(1e-12*MAX(1,$river_take_1_pump)<$river_take_1_pump-river_take_1_flow-river_take_1_drawn,0,MAX(0,MIN(object_demand@b-works-river_take@b-works,river_level_2_left+river_take_1_held)))');
+		expect(text('river_pool_room')).toBe('MAX(0,$river_take_1_pool-river_take_1_held)+MAX(0,$river_take_2_pool-river_take_2_held)+MAX(0,$river_take_3_pool-river_take_3_held)');
+		expect(text('river_take_3_refill')).toBe('IF(river_level_3_left<river_pool_room,MAX(0,$river_take_3_pool-river_take_3_held)*(river_level_3_left/river_pool_room),MAX(0,$river_take_3_pool-river_take_3_held))');
+		expect(text('river_pool@d-kraal')).toBe('river_take_3_held+river_take_3_refill');
+		expect(text('river_taken')).toBe('river_level_2_takes+river_level_3_takes+river_take_1_refill+river_take_2_refill+river_take_3_refill');
+		expect(plan.initial['river_pool@d-kraal']).toBe('river_take_3_pool_start');
+		expect(plan.params.find((p) => p.id === 'river_take_3_pool_start')?.value).toBe(5000);
+	});
+
+	it('refuses by name a pool in a run saved before engine 1.86.0 or without its storage column, and a run without an abstraction’s column', () => {
+		const pooled = withPools();
+		const saved = auditRun(pooled, runModel(pooled), 'low');
+		expect(farmAuditPlan({ ...saved, engineVersion: '1.86.0' }, 'low')).toHaveProperty('plan');
+		expect(farmAuditPlan({ ...saved, engineVersion: '1.85.9' }, 'low')).toEqual({ unsupported: [AUDIT_RIVER_POOL_EVAPORATION] });
+		expect(farmAuditPlan({ ...saved, farm: new Map([...saved.farm].filter(([k]) => k !== 'river_pool@d-kraal')) }, 'low')).toEqual({ unsupported: ['no river_pool@d-kraal column (a run saved by an older engine)'] });
+		// Without a pool an older run's abstractions are carried.
+		const plainRiver = beside();
+		expect(farmAuditPlan({ ...auditRun(plainRiver, runModel(plainRiver), 'low'), engineVersion: '1.85.9' }, 'low')).toHaveProperty('plan');
 		const input = beside();
 		const out = runModel(input);
 		const legacy = auditRun(input, out, 'low');

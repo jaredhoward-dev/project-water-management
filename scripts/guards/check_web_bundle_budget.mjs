@@ -153,8 +153,8 @@ export const BUDGET = Object.freeze({
 	// on 2026-12-26 while the export worker carried the audit workbook's plan, now a chunk of its own (below): the
 	// export worker is 14 KB without it.
 	largestSpreadsheetWorkerKb: 33,
-	// The audit workbook's chunk: the engine's farmAuditPlan with the network modules it reads, and the layout. Measured 28 KB (27.1).
-	largestSpreadsheetChunkKb: 28,
+	// The audit workbook's chunk: the engine's farmAuditPlan with the network modules it reads, and the layout. Measured 29 KB with the pools at river abstractions (28 without).
+	largestSpreadsheetChunkKb: 29,
 	largestAssetKb: 100,
 	landingKb: 25,
 	// Measured 2026-10-25 (issue #92): 115 KB, welcome.html 25 KB with its inlined CSS + 41 preloaded modules 90 KB.
