@@ -10407,7 +10407,11 @@ at their mean, weighted by the line's R², with m = 1 + ⌈0.1·L·e^(−1/(γk)
 the k-th day and γ the segment's decay rate fitted in semilog space through
 its first day (γ < 0 → 0); it steps while i + m ≤ the segment's last day.
 `BN` (Brutsaert & Nieber 1977) takes Q(t − 1) − Q(t) at the pair's mean,
-`backwards` the same at Q(t) (Thomas et al. 2015). Points whose −dQ/dt is not
+`backwards` the same at Q(t) (Thomas et al. 2015). Both read a noisy
+recession slow, because the fit averages the logs of one-day falls that noise
+scatters: on synthetic 5 %/day recessions with 1, 2 and 4 % daily noise `BN`
+gave on average 0.95, 0.86 and 0.77 of the true rate, `ETS` 0.98–0.99
+(`analysis.bn.noise.test.ts`). No run uses either. Points whose −dQ/dt is not
 positive are dropped, as TOSSH does. One power law −dQ/dt = a·Q^b is fitted
 through every segment's points (TOSSH `fit_individual = false`, `fitting_type
 = 'linear'`): least squares of log(−dQ/dt) on log Q with each row multiplied
