@@ -109,6 +109,24 @@ describe('a reference load (docs/deployment.md § Reference datasets)', () => {
 		expect(read).toBe(0);
 	});
 
+	it('a load that names an originals manifest reads it first: a missing one stops the load before the dataset’s own file is read', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { loadReference } = await import('./lambda-migrate.js');
+		const MANIFEST = 'reference/rivers/v1.0.originals.json';
+		const rivers = { kind: 'rivers', key: 'reference/rivers/r.geojson', sha256: 'a'.repeat(64), dataset: 'HydroRIVERS-v10', source: 's', originalsManifest: MANIFEST, originalsManifestSha256: 'e'.repeat(64) };
+		const reads: string[] = [];
+		const read = async (key: string) => (reads.push(key), null);
+		const err = await loadReference(rivers, context, read).catch((e: Error) => e);
+		expect(JSON.parse((err as Error).message)).toMatchObject({ code: 'not_found', reason: 'no originals manifest at that key in the reference bucket' });
+		expect(reads).toEqual([MANIFEST]);
+		// Present but other bytes than the approved hash: still before the dataset's file.
+		reads.length = 0;
+		const other = new TextEncoder().encode('{}');
+		const wrong = await loadReference(rivers, context, async (key: string) => (reads.push(key), key === MANIFEST ? { contentLength: other.byteLength, bytes: async () => other } : null)).catch((e: Error) => e);
+		expect(JSON.parse((wrong as Error).message)).toMatchObject({ code: 'checksum_mismatch', reason: 'the originals manifest’s SHA-256 is not the one given' });
+		expect(reads).toEqual([MANIFEST]);
+	});
+
 	it('the bundle carries the reference loaders but no raster or HDF5 code (geo/loadCropland.ts, the feeds’ GeoTIFF reader, geo/loadEvaporation.ts and h5wasm)', async () => {
 		const { build } = await import('esbuild');
 		const out = await build({

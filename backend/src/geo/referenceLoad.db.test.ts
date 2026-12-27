@@ -63,7 +63,7 @@ import { ATLAS_APAN } from './evaporationGrid.js';
 import { GEONAMES_SOURCE } from './gazetteer.js';
 import { asOwner } from '../__tests__/helpers.js';
 import { replaceCroplandDataset } from './croplandGrid.js';
-import { LoadError, loadReferenceText, parseLoadRequest, readReferenceText, REFERENCE_KINDS, type ReadObject } from './referenceLoad.js';
+import { LoadError, loadReferenceText, parseLoadRequest, readReferenceText, readTableOriginals, REFERENCE_KINDS, type ReadObject } from './referenceLoad.js';
 
 const LC = 'test-reference-load-lc';
 const RV = 'test-reference-load-rv';
@@ -373,7 +373,9 @@ describe('rivers', () => {
 		};
 		const run = async (extra: Record<string, unknown>) => {
 			const req = parseLoadRequest({ ...rivers, sha256: sha(network), originalsManifest: MANIFEST, ...extra });
-			return loadReferenceText(client, req, await readReferenceText(req, read));
+			// The manifest first, as lambda-migrate.ts loadReference does.
+			const originals = await readTableOriginals(req, read);
+			return loadReferenceText(client, req, await readReferenceText(req, read), undefined, originals);
 		};
 		// With the folder too: the files are what is stored, not the folder.
 		const result = await run({ originalsManifestSha256: sha(manifest), originals: 'originals/rivers/v1.0/' });
