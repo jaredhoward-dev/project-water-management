@@ -2226,8 +2226,9 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
 
 - **What a run does.** The rule `water-management-mirror-ingest-ecmwf`
   (`infra/ecmwf.tf`) invokes the job with `{"product":"ecmwf","mode":"daily"}`
-  every 20 minutes from 10:00 to 13:40 UTC. ECMWF publishes the 00 UTC run's
-  0.1° files about 09:40 UTC (two hours after the 0.25° ones). A run tries
+  every 20 minutes from 14:10 to 17:50 UTC. ECMWF publishes the 00 UTC run's
+  0.1° files on AWS from about 09:40 UTC; Google Cloud's copy, which the job
+  reads first, holds the whole run some hours later (13:42 on 2026-12-02). A run tries
   today's issue, else yesterday's: it reads each step's `.index` and then
   one range request per member for that member's `tp` field (765 requests
   an issue, one a second, ~1.1 GB), never a whole 4 GB step file. It saves
@@ -2284,9 +2285,9 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
   and AWS's when Google's lacks a file or keeps throttling
   (`ingest/ecmwf_forecast.py` § Which copy). A log line `ecmwf: … asking
   https://ecmwf-forecasts… for the rest of this run` is that switch. Seen 2026-11-01: enabled 21:07 UTC,
-  ALARM at 22:05 UTC, no run until 10:00 UTC the next day. Apply after
-  13:40 UTC only if you accept that night's alarm; applying before 10:00 UTC
-  avoids it.
+  ALARM at 22:05 UTC, no run until the next day's window. Apply after
+  17:50 UTC only if you accept an alarm until the next afternoon; applying
+  shortly before 14:10 UTC keeps it short.
 - **Quantile mapping** (D17, "quantile-mapped to our corrected rain"). Once
   the copy has archived a few months of issues, the operator fits the
   mapping offline and writes `ecmwf/qm.json` into the mirror; feeds apply it

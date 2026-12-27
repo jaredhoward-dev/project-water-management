@@ -5924,11 +5924,6 @@ role and not before it.
         block ended with, and turns a run whose work is saved into a failure.
         **Durable fix:** decide the same for those errors. **Trigger:** the
         next change to `lease.py`.
-      - *[deployment.md](./deployment.md) gives the ECMWF job's old hours.*
-        Its "What a run does" says every 20 minutes from 10:00 to 13:40 UTC;
-        `infra/ecmwf.tf` schedules 14:10 to 17:50, as the alarm note further
-        down the same section says. That note's advice on when to apply
-        ("after 13:40", "before 10:00") reads from the old window too.
       - *Fewer attempts than before for the S3 writes.* botocore's default
         was three attempts; the factory gives two so the worst case fits 30
         s. A month's write is up to 868 `put_object` calls, and a call that
