@@ -22,9 +22,14 @@
 // (f) the alarm counts on the page or in infra/README.md are not the alarm
 //     resources in infra/*.tf, counted by the condition each is created on
 //     (every term of a condition must be on the guard's list, ALARM_TERMS, and
-//     be what the list says on the defaults infra's variables and locals give), or
+//     be what the list says on the defaults infra's variables and locals give),
 // (g) the budget suggested with the assistant on differs between the page,
-//     infra/README.md, the budget variable's description and the tfvars example.
+//     infra/README.md, the budget variable's description and the tfvars example,
+// (h) infra/README.md § Cost's own us-east-1 table does not add up to its
+//     Total, or a group of its rows (README_GROUPS) to the line item it splits, or
+// (i) the custom metrics the pages price are not the ones that report every
+//     hour: the worker's embedded metrics (backend/src/lambda-worker.ts) and
+//     the log metric filters on its log group (infra/*.tf).
 //
 // docs/followups.md is not read: it is a dated log, and its old figures were
 // right when they were written.
@@ -155,11 +160,12 @@ export function homeTotals(text) {
 	return { totals, problems };
 }
 
-const AMOUNT = String.raw`[≈~] ?\$(\d{2,3})(?:–(\d{2,3}))?(?![\d.,]\d)`;
+const AMOUNT = String.raw`[≈~] ?\$(\d{2,3})(?!\d)(?:–(\d{2,3})(?!\d))?(?![.,]\d)`;
 // An idle cost: "idle ≈ $78", "idle with the assistant (~$89)", "~$167 idle".
 const IDLE_THEN = new RegExp(String.raw`\bidle\b[^$|.;,)]{0,30}?${AMOUNT}`, 'gi');
 const THEN_IDLE = new RegExp(String.raw`${AMOUNT} idle\b`, 'gi');
-const ANY = new RegExp(`${AMOUNT}(?!/day| a day)`, 'g');
+// Not a daily amount, nor the first figure of a daily range ("~$140–240 a day").
+const ANY = new RegExp(`${AMOUNT}(?!(?:–\\d+)?(?:/day| a day))`, 'g');
 
 /**
  * Totals a file states that the tables don't have: [{ amount, excerpt, why }].
@@ -209,7 +215,7 @@ export function findProblems(files, read) {
 	return problems;
 }
 
-// --- (d)–(g): what the totals are made of -----------------------------------
+// --- (d)–(i): what the totals are made of -----------------------------------
 
 export const README = 'infra/README.md';
 export const HOURS = 730;
@@ -265,7 +271,9 @@ function tierRows(text, tier) {
 const FORMULAS = [
 	[/^RDS db\.t4g\.(micro|small) (single-AZ|Multi-AZ)/, (m) => [`RDS db.t4g.${m[1]}, an hour`, m[2] === 'Multi-AZ' ? 1 : 0, HOURS, `${HOURS} h`]],
 	[/^RDS gp3 storage, (\d+) GiB(, Multi-AZ)?/, (m) => ['RDS gp3', m[2] ? 1 : 0, Number(m[1]), `${m[1]} GiB`]],
-	[/^(\d+) interface endpoints × (\d+) AZ/, (m) => ['Interface endpoint', 0, HOURS * m[1] * m[2], `${HOURS} h × ${m[1]} × ${m[2]}`]]
+	[/^(\d+) interface endpoints × (\d+) AZ/, (m) => ['Interface endpoint', 0, HOURS * m[1] * m[2], `${HOURS} h × ${m[1]} × ${m[2]}`]],
+	[/^CloudWatch: (\d+) alarms/, (m) => ['CloudWatch alarm', 0, Number(m[1]), `${m[1]} alarms`]],
+	[/^CloudWatch: (\d+) custom metrics/, (m) => ['CloudWatch custom metric', 0, Number(m[1]), `${m[1]} metrics`]]
 ];
 
 /** (d) Each quantity × rate line item of both tiers against the rate table. */
@@ -289,7 +297,7 @@ export function lineItemProblems(text, rates) {
 			});
 		}
 		FORMULAS.forEach(([re], f) => {
-			if (!seen.has(f)) problems.push(`${where}: no line item matches ${re} (an RDS instance, its storage and the interface endpoints are each checked against the rate table)`);
+			if (!seen.has(f)) problems.push(`${where}: no line item matches ${re} (an RDS instance, its storage, the interface endpoints, the alarms and the custom metrics are each checked against the rate table)`);
 		});
 	}
 	return problems;
@@ -627,7 +635,121 @@ export function budgetProblems(read) {
 	return problems;
 }
 
-/** (d)–(g) for a tree. */
+/**
+ * (h) infra/README.md § Cost's rows by the us-east-1 line item each is part
+ * of: [the minimal tier's label, the README's labels]. The first match wins.
+ * A null first entry is a row AWS doesn't bill, which must say 0.
+ */
+export const README_GROUPS = [
+	[/interface endpoints? /, /interface endpoint,/],
+	[/^RDS db\./, /^RDS db\./],
+	[/^RDS gp3/, /^RDS gp3/],
+	[/^WAF/, /^WAF/],
+	[/^CloudWatch: \d+ alarms/, /^CloudWatch: \d+ alarms/],
+	[/^CloudWatch: \d+ custom metrics/, /^CloudWatch: \d+ custom metrics/],
+	[/^CloudWatch Logs/, /^CloudWatch Logs/],
+	[/^2 KMS keys/, /^(?:KMS|Route 53|Secrets Manager \()/],
+	[/^SQS polling/, /^(?:SQS|ECR|The data mirror|S3|SES sending|CloudFront)/],
+	[null, /^(?:RDS backups|Budgets)/]
+];
+
+/** (h) The README's us-east-1 table: its own sum, and each group against the page's line item. */
+export function readmeTableProblems(text, readme) {
+	const where = `${README} § Cost`;
+	const lines = (section(readme, '## Cost') ?? '').split('\n');
+	const head = lines.findIndex((l) => /^\| *Item *\| *\$\/month *\|/.test(l));
+	if (head < 0) return [`${where} has no "| Item | $/month |" table`];
+	const problems = [];
+	const parts = README_GROUPS.map(() => 0);
+	let sum = 0;
+	let total = null;
+	for (const line of lines.slice(head + 2)) {
+		if (!line.startsWith('|')) break;
+		const [name, amount] = cells(line).map(plain);
+		const label = name.slice(0, 50);
+		if (name === 'Total') {
+			total = amount.match(/^≈ \$(\d+)(?: \(.*\))?$/)?.[1] ?? null;
+			if (total === null) problems.push(`${where}: the Total row is not "≈ $<whole dollars> (…)"`);
+			continue;
+		}
+		const m = amount.match(/^~?(\d+\.\d\d|0)$/);
+		if (!m) {
+			problems.push(`${where}: "${label}" has no amount to add (want "<dollars.cents>", "~<dollars.cents>", "0" or "~0")`);
+			continue;
+		}
+		const c = cents(Number(m[1]));
+		sum += c;
+		const g = README_GROUPS.findIndex(([, re]) => re.test(name));
+		if (g < 0) problems.push(`${where}: "${label}" is part of no line item of ${HOME} (README_GROUPS in scripts/guards/tier_totals.mjs)`);
+		else parts[g] += c;
+	}
+	if (problems.length) return problems;
+	if (total === null) return [`${where}: the table has no Total row`];
+	if (Number(total) !== Math.round(sum / 100)) problems.push(`${where}: Total says ≈ $${total}, but its rows add up to $${money(sum)} (≈ $${Math.round(sum / 100)})`);
+	const us = REGIONS.indexOf('us-east-1');
+	const want = README_GROUPS.map(() => 0);
+	for (const { label, amounts } of tierRows(text, 'minimal')) {
+		if (/^(?:Total|With the assistant:)/.test(label)) continue;
+		const g = README_GROUPS.findIndex(([re]) => re?.test(label));
+		if (g < 0) problems.push(`${HOME} § Minimal deployment: "${label.slice(0, 50)}" matches no group of ${where}'s rows (README_GROUPS in scripts/guards/tier_totals.mjs)`);
+		else want[g] += cents(Number(amounts[us]?.replace('~', '')));
+	}
+	README_GROUPS.forEach(([, re], g) => {
+		if (parts[g] !== want[g]) problems.push(`${where}: the rows matching ${re} add up to $${money(parts[g])}, but ${HOME} § Minimal deployment has $${money(want[g])} for us-east-1`);
+	});
+	return problems;
+}
+
+export const WORKER = 'backend/src/lambda-worker.ts';
+
+/**
+ * (i) The custom metrics that report in every hour, whoever uses the app: the
+ * worker writes a log line on each 5-minute tick, so its embedded metrics and
+ * every filter on its log group with a `default_value` do. Filters that share
+ * a metric name are one metric. → { names: Set, problems }.
+ */
+export function hourlyMetrics(tf, worker) {
+	const problems = [];
+	const names = new Set([...worker.matchAll(/\{ Name: '(\w+)', Unit: /g)].map((m) => m[1]));
+	if (names.size === 0) problems.push(`${WORKER} has no embedded metric this guard can read ("{ Name: '…', Unit: …")`);
+	const filters = new Map();
+	for (const [file, text] of Object.entries(tf)) {
+		for (const m of text.matchAll(/^resource "aws_cloudwatch_log_metric_filter" "(\w+)" \{\n([\s\S]*?)^\}/gm)) filters.set(m[1], { file, body: m[2] });
+	}
+	const metricName = (id) => filters.get(id)?.body.match(/metric_transformation \{[\s\S]*?^ +name +=\s*(.*)$/m)?.[1].trim();
+	for (const [id, { file, body }] of filters) {
+		if (!body.includes('aws_cloudwatch_log_group.worker.name') || !/^ +default_value +=/m.test(body)) continue;
+		const where = `${file}: aws_cloudwatch_log_metric_filter.${id}`;
+		const terms = [...(body.match(/^  (?:count|for_each)\s*=\s*([^?\n]*)\?/m)?.[1] ?? '').split('&&')].map((t) => t.trim()).filter(Boolean);
+		const unknown = terms.find((t) => !ALARM_TERMS.has(t));
+		if (unknown) {
+			problems.push(`${where} is created on "${unknown}", a term this guard does not know (ALARM_TERMS in scripts/guards/tier_totals.mjs)`);
+			continue;
+		}
+		if (terms.some((t) => !ALARM_TERMS.get(t).on)) continue;
+		const own = metricName(id);
+		const shared = own?.match(/^aws_cloudwatch_log_metric_filter\.(\w+)\[0\]\.metric_transformation\[0\]\.name$/);
+		const name = (shared ? metricName(shared[1]) : own)?.match(/^"(\w+)"$/)?.[1];
+		if (name) names.add(name);
+		else problems.push(`${where} publishes a metric whose name this guard can't read (${own})`);
+	}
+	return { names, problems };
+}
+
+/** (i) The number of custom metrics each page prices against that count. */
+export function metricCountProblems(text, readme, counted) {
+	const problems = [...counted.problems];
+	const said = (where, label) => {
+		const n = label?.match(/^(?:\| *)?CloudWatch: (\d+) custom metrics/)?.[1];
+		if (n === undefined) problems.push(`${where} has no "CloudWatch: <n> custom metrics" row`);
+		else if (Number(n) !== counted.names.size) problems.push(`${where} prices ${n} custom metrics, but ${counted.names.size} report every hour (${[...counted.names].sort().join(', ')})`);
+	};
+	for (const tier of Object.keys(TIERS)) said(`${HOME} § ${TIERS[tier].slice(3)}`, tierRows(text, tier).find((r) => /custom metrics/.test(r.label))?.label);
+	if (readme !== null) said(`${README} § Cost`, readme.split('\n').find((l) => /^\| *CloudWatch: \d+ custom metrics/.test(l)));
+	return problems;
+}
+
+/** (d)–(i) for a tree. */
 export function derivedProblems(files, read) {
 	const home = read(HOME);
 	if (home === null) return [];
@@ -645,6 +767,8 @@ export function derivedProblems(files, read) {
 	}
 	const tf = Object.fromEntries(files.filter((f) => /^infra\/[^/]+\.tf$/.test(f)).map((f) => [f, read(f) ?? '']));
 	problems.push(...alarmProblems(home, readme, countAlarms(tf), assistant.alarms));
+	if (readme !== null) problems.push(...readmeTableProblems(home, readme));
+	problems.push(...metricCountProblems(home, readme, hourlyMetrics(tf, read(WORKER) ?? '')));
 	problems.push(...budgetProblems(read));
 	return problems;
 }

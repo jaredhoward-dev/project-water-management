@@ -139,7 +139,7 @@ What was checked (September 2026):
 | API latency from SA | ~20–50 ms | ~150–200 ms | ~230+ ms |
 | SES API + VPC endpoint | Yes (no SMTP; not needed) | Yes | Yes |
 | Opt-in region | Yes: enable first (operator step 2) | No | No |
-| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04) | ≈ $78/month | Not priced: deployment-tiers.md has no line items for it | ≈ $64/month |
+| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04, CloudWatch 2026-12-26) | ≈ $82/month | Not priced: deployment-tiers.md has no line items for it | ≈ $69/month |
 | SES sending reputation | Separate per region; a new account starts in the sandbox anywhere | same | same |
 
 Tradeoffs of af-south-1 to accept: ~30% higher prices on RDS, endpoints
@@ -766,7 +766,8 @@ Applied 2026-10-04 (minimal tier), and tested plan-only with mocked providers in
   (§ Billing alarms).
   Everything else listed above is declared but not created; its metrics and
   log lines are still there, just unpaged. Set `alarm_tier = "full"` in the
-  prod tfvars to page on all of it (~$5/month in af-south-1). The RDS event
+  prod tfvars to page on all of it (≈ $3.80/month more;
+  [deployment-tiers.md § The alarms](./deployment-tiers.md#the-alarms)). The RDS event
   subscription, the KMS key EventBridge rule, the budgets and Cost Anomaly
   Detection are not CloudWatch alarms and run on every tier.
 
@@ -1956,8 +1957,8 @@ below, production keeps `CHIRPS_SOURCE=chc` and behaves as before.
 - **Cost:** under $1/month in steady state. ~6 GB of Zarr in S3 Standard
   (~$0.20) plus a month of old versions, a few seconds of Lambda a day and a
   couple of minutes once a month, a few images in ECR (cents), two custom
-  metrics and the two essential alarms (about $0.30 each past the free
-  tier, in af-south-1). The one-off backfill is about $3.
+  metrics that report once a day (about a cent each) and the two essential
+  alarms ($0.10 each). The one-off backfill is about $3.
 
 ### The daily ingest (preliminary days)
 
@@ -6640,8 +6641,8 @@ those two. The shared CHIRPS cell cache
 cell-year: a 100-cell project over 1981–2026 is about 7 MB, and the 20 GiB
 volume holds thousands of such projects; a project over cells another
 already read adds nothing and downloads nothing. The database's customer-managed KMS key
-(§ Decide before the first apply) adds $1–3. Total ≈ $78/month in
-af-south-1, ≈ $64 in us-east-1; the breakdown is in
+(§ Decide before the first apply) adds $1–3. Total ≈ $82/month in
+af-south-1, ≈ $69 in us-east-1; the breakdown is in
 [deployment-tiers.md](./deployment-tiers.md) and
 [infra/README.md § Cost](../infra/README.md#cost). CloudFront and WAF
 request charges have no ceiling, and nor does egress (the map's tiles are
@@ -6658,8 +6659,8 @@ Detection monitor (`alarms.tf`, all free), mailed through the **us-east-1**
 alerts topic to `budget_alert_email`:
 
 - **Daily budget, ACTUAL 100%** (`budget_daily_usd`, default
-  `ceil(budget_monthly_usd × 2.25 / 30)` = $9/day on $110, about 3.5× the
-  ~$2.60/day af-south-1 idle): a single day cost more than that. This is the
+  `ceil(budget_monthly_usd × 2.25 / 30)` = $9/day on $110, about 3.3× the
+  ~$2.70/day af-south-1 idle): a single day cost more than that. This is the
   one that works in the **first month**, when the monthly forecast has no
   history. Daily budgets support ACTUAL notifications only.
 - **Monthly, ACTUAL 80%** ($88 on the default $110, above the
