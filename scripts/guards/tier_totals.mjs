@@ -20,7 +20,9 @@
 //     those rates, or § The assistant, § Summary or infra/README.md state
 //     another figure for it,
 // (f) the alarm counts on the page or in infra/README.md are not the alarm
-//     resources in infra/*.tf, counted by the condition each is created on, or
+//     resources in infra/*.tf, counted by the condition each is created on
+//     (every term of a condition must be on the guard's list, ALARM_TERMS, and
+//     be what the list says on the defaults infra's variables and locals give), or
 // (g) the budget suggested with the assistant on differs between the page,
 //     infra/README.md, the budget variable's description and the tfvars example.
 //
@@ -360,15 +362,185 @@ const TIERS_ALARMS = /CloudWatch: (\d+) alarms \((\d+) until the renderer exists
 const README_ALARMS = /CloudWatch: (\d+) alarms, (\d+) until the renderer is on[^|]*?\+(\d+) with the assistant/;
 
 /**
+ * Every term an alarm's `count` or `for_each` condition may be made of, and
+ * what it is on the Terraform defaults: `on` (the alarm is created) or not,
+ * and for the two switches the pages count apart, their group. countAlarms
+ * works each term out from infra's own variables and locals and fails when
+ * that disagrees with this list, and fails any term that is not on it: a new
+ * switch is added here, with the pages' counts corrected if it is on.
+ */
+export const ALARM_TERMS = new Map([
+	// alarm_tier is "full" by default.
+	['local.alarms_essential', { on: true }],
+	['local.alarms_full', { on: true }],
+	// Feeds are fetched one by one until both chirps_source and dws_source read our own copies.
+	['local.per_feed_fetching', { on: true }],
+	// Counted apart: "<n> until the renderer exists", "+<n> with the assistant".
+	['local.renderer_enabled', { on: false, group: 'renderer' }],
+	['local.assistant_enabled', { on: false, group: 'assistant' }],
+	// Optional parts, each off until the operator turns it on.
+	['local.ingest_enabled', { on: false }],
+	['local.agera5_on', { on: false }],
+	['local.power_et0_on', { on: false }],
+	['local.c3s_on', { on: false }],
+	['local.climate_indices_enabled', { on: false }],
+	['local.dams_enabled', { on: false }],
+	['local.dam_s1_on', { on: false }],
+	['local.dam_s2_on', { on: false }],
+	['local.ecmwf_enabled', { on: false }],
+	['local.et_enabled', { on: false }],
+	['local.imerg_on', { on: false }],
+	['local.imerg_final_on', { on: false }],
+	['var.daily_ingest_enabled', { on: false }],
+	['var.dws_weekly_enabled', { on: false }],
+	['var.era5l_enabled', { on: false }],
+	['var.station_api_feeds', { on: false }],
+	['var.billing_provider == "stripe"', { on: false }],
+	['var.imerg_final_lag_alarm_days != null', { on: false }]
+]);
+
+/**
+ * What the Terraform itself says: each variable's `default` and each local's
+ * expression, as text, from every file. → { vars: Map, locals: Map }.
+ */
+export function terraformDefaults(tf) {
+	const vars = new Map();
+	const locals = new Map();
+	for (const text of Object.values(tf)) {
+		for (const m of text.matchAll(/^variable "(\w+)" \{\n([\s\S]*?)^\}/gm)) {
+			const d = m[2].match(/^  default\s*=\s*(.*)$/m);
+			vars.set(m[1], d ? d[1].trim() : null);
+		}
+		for (const m of text.matchAll(/^locals \{\n([\s\S]*?)^\}/gm)) {
+			for (const l of m[1].matchAll(/^  (\w+)\s*=\s*(.*)$/gm)) locals.set(l[1], l[2].trim());
+		}
+	}
+	return { vars, locals };
+}
+
+class Unread extends Error {}
+const TOKEN = /\s*(?:("(?:[^"\\$]|\\.)*")|((?:var|local)\.\w+)|(true|false|null)\b|(\d+(?:\.\d+)?)\b|(&&|\|\||==|!=|[!()?:]))/y;
+
+/**
+ * The value of a Terraform expression on the defaults: literals (strings
+ * without interpolation, numbers, true, false, null), `var.x` (its default),
+ * `local.x` (its expression, worked out the same way), `!`, `&&`, `||`, `==`,
+ * `!=`, `c ? a : b` and brackets. → { value }, or { unread: why } for
+ * anything else (a function call, a list, a variable with no default), so the
+ * caller fails instead of assuming.
+ */
+export function defaultOf(expr, env, depth = 0) {
+	const tokens = [];
+	const src = expr.replace(/\s+(#|\/\/).*$/, '');
+	const bool = (v, what) => {
+		if (typeof v !== 'boolean') throw new Unread(`${what} of "${expr}" is no true or false`);
+		return v;
+	};
+	const ref = (name) => {
+		const [kind, id] = name.split('.');
+		const from = kind === 'var' ? env.vars : env.locals;
+		if (!from.has(id)) throw new Unread(`${name} is not in infra/*.tf`);
+		const text = from.get(id);
+		if (text === null) throw new Unread(`${name} has no default`);
+		if (depth > 20) throw new Unread(`${name} refers to itself`);
+		const got = defaultOf(text, env, depth + 1);
+		if (got.unread) throw new Unread(`${name} = ${text}: ${got.unread}`);
+		return got.value;
+	};
+	let at = 0;
+	const peek = () => tokens[at]?.op;
+	const take = (op) => {
+		if (peek() !== op) throw new Unread(`"${expr}" is no expression this guard reads`);
+		at += 1;
+	};
+	const primary = () => {
+		const t = tokens[at++];
+		if (t === undefined) throw new Unread(`"${expr}" ends early`);
+		if (t.op === '(') {
+			const v = ternary();
+			take(')');
+			return v;
+		}
+		if (t.ref) return ref(t.ref);
+		if (!('value' in t)) throw new Unread(`"${expr}" is no expression this guard reads`);
+		return t.value;
+	};
+	const unary = () => {
+		if (peek() !== '!') return primary();
+		at += 1;
+		return !bool(unary(), 'what ! negates');
+	};
+	const equality = () => {
+		const a = unary();
+		const op = peek();
+		if (op !== '==' && op !== '!=') return a;
+		at += 1;
+		const b = unary();
+		return op === '==' ? a === b : a !== b;
+	};
+	const and = () => {
+		let v = equality();
+		while (peek() === '&&') {
+			at += 1;
+			const b = bool(equality(), 'a side of &&');
+			v = bool(v, 'a side of &&') && b;
+		}
+		return v;
+	};
+	const or = () => {
+		let v = and();
+		while (peek() === '||') {
+			at += 1;
+			const b = bool(and(), 'a side of ||');
+			v = bool(v, 'a side of ||') || b;
+		}
+		return v;
+	};
+	function ternary() {
+		const c = or();
+		if (peek() !== '?') return c;
+		at += 1;
+		const a = ternary();
+		take(':');
+		const b = ternary();
+		return bool(c, 'the condition') ? a : b;
+	}
+	try {
+		TOKEN.lastIndex = 0;
+		let from = 0;
+		while (from < src.trimEnd().length) {
+			TOKEN.lastIndex = from;
+			const m = TOKEN.exec(src);
+			if (!m) throw new Unread(`"${expr}" is no expression this guard reads (literals, var.x, local.x, !, &&, ||, ==, !=, ?:)`);
+			from = TOKEN.lastIndex;
+			if (m[1] !== undefined) tokens.push({ value: JSON.parse(m[1]) });
+			else if (m[2] !== undefined) tokens.push({ ref: m[2] });
+			else if (m[3] !== undefined) tokens.push({ value: m[3] === 'null' ? null : m[3] === 'true' });
+			else if (m[4] !== undefined) tokens.push({ value: Number(m[4]) });
+			else tokens.push({ op: m[5] });
+		}
+		const value = ternary();
+		if (at < tokens.length) throw new Unread(`"${expr}" is no expression this guard reads`);
+		return { value };
+	} catch (e) {
+		if (!(e instanceof Unread)) throw e;
+		return { unread: e.message };
+	}
+}
+
+/**
  * (f) The alarms infra/*.tf creates on the Terraform defaults, from each
- * `aws_cloudwatch_metric_alarm`'s count or for_each: `alarm_tier` is "full"
- * and feeds are fetched one by one by default, so those terms are true; the
- * renderer's and the assistant's are counted apart; an alarm behind any other
- * switch is optional and not counted. → { base, renderer, assistant, problems }.
+ * `aws_cloudwatch_metric_alarm`'s count or for_each. Every term of its
+ * condition must be on ALARM_TERMS, and be what the list says once worked out
+ * from the variables' defaults and the locals in `tf` (defaultOf): a term
+ * that is on creates the alarm, the renderer's and the assistant's are
+ * counted apart, and one that is off leaves the alarm out. A term that is not
+ * on the list, one the Terraform's defaults contradict and one that cannot be
+ * worked out are problems naming the resource and the term, never a silent
+ * zero. → { base, renderer, assistant, problems }.
  */
 export function countAlarms(tf) {
-	const ON = ['local.alarms_essential', 'local.alarms_full', 'local.per_feed_fetching'];
-	const GROUPS = { 'local.renderer_enabled': 'renderer', 'local.assistant_enabled': 'assistant' };
+	const env = terraformDefaults(tf);
 	const out = { base: 0, renderer: 0, assistant: 0, problems: [] };
 	const blocks = new Map();
 	for (const [file, text] of Object.entries(tf)) {
@@ -377,6 +549,7 @@ export function countAlarms(tf) {
 			blocks.set(`${m[1]}.${m[2]}`, { file, alarm: !m[1].endsWith('filter'), expr: meta ? meta[2].trim() : null });
 		}
 	}
+	const LIST = 'ALARM_TERMS in scripts/guards/tier_totals.mjs';
 	const resolve = (name, depth = 0) => {
 		const { file, expr } = blocks.get(name);
 		const id = `${file}: ${name}`;
@@ -385,11 +558,17 @@ export function countAlarms(tf) {
 		const m = expr.match(/^(.*?)\s*\?\s*(.*?)\s*:\s*(0|\{\}|toset\(\[\]\))$/);
 		if (!m) return { problem: `${id} is created on "${expr}", which this guard can't count (want "<terms joined by &&> ? <1 or toset([…])> : <none>")` };
 		let group = 'base';
+		let off = false;
 		for (const term of m[1].split('&&').map((s) => s.trim())) {
-			if (ON.includes(term)) continue;
-			if (!(term in GROUPS)) return { group: null, n: 0 };
-			group = GROUPS[term];
+			const known = ALARM_TERMS.get(term);
+			if (!known) return { problem: `${id} is created on "${term}", a term this guard does not know, so it cannot say whether the defaults create the alarm: add the term to ${LIST} with what it is on the Terraform defaults, and correct the stated alarm counts if it is on` };
+			const got = defaultOf(term, env);
+			if (got.unread !== undefined) return { problem: `${id} is created on "${term}", which this guard cannot work out on the Terraform defaults (${got.unread})` };
+			if (got.value !== known.on) return { problem: `${id} is created on "${term}", which is ${String(got.value)} on the Terraform defaults (infra's variables and locals), but ${LIST} says it is ${known.on ? 'on' : 'off'}: correct the list, and the stated alarm counts with it` };
+			if (known.group) group = known.group;
+			else if (!known.on) off = true;
 		}
+		if (off) return { group: null, n: 0 };
 		const set = m[2].match(/^toset\(\[(.*)\]\)$/);
 		const n = m[2] === '1' ? 1 : set ? set[1].split(',').length : null;
 		if (n === null) return { problem: `${id} creates "${m[2]}" alarms, which this guard can't count` };

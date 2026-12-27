@@ -48,7 +48,8 @@ test('a workflow on the 24 line or an exact fixed release passes (positive contr
 	assert.deepEqual(workflowProblems(wf('          node-version: 24', '          cache: pnpm')), []);
 	assert.deepEqual(workflowProblems(wf("          node-version: '24.x'")), []);
 	assert.deepEqual(workflowProblems(wf('          node-version: 24.24.0 # pinned')), []);
-	assert.deepEqual(workflowProblems(wf('          # node-version: 22')), []);
+	// A commented-out line is no key (the step's own node-version is what is read).
+	assert.deepEqual(workflowProblems(wf('          node-version: 24', '          # node-version: 22')), []);
 });
 
 test('a workflow on an old exact release, another major or a loose spec fails, with its line', () => {
@@ -68,7 +69,7 @@ test('a matrix of Node versions is read through its axis: the 24 line and fixed 
 	assert.deepEqual(workflowProblems(matrixWf('        node: [24.24.0, 24.x]')), []);
 	assert.deepEqual(workflowProblems(matrixWf('        node: [ "24", \'24.23.0\' ] # two legs')), []);
 	assert.deepEqual(workflowProblems(matrixWf('        node:', '          - 24.24.0', '          # the newest 24', '          - 24')), []);
-	assert.deepEqual(workflowProblems(matrixWf('        shard: [1, 2]', '        include:', '          - node: 24.24.0', '            shard: 1')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        shard: [1, 2]', '        include:', '          - node: 24.24.0', '            shard: 1', '          - node: 24', '            shard: 2')), []);
 });
 
 test('a matrix leg below the floor fails, in a one-line list, a block list and an include entry, with its line', () => {
@@ -140,7 +141,7 @@ test('a flow-mapping matrix axis named node-version is read: at the floor it pas
 
 test('a flow-mapping matrix axis read through ${{ matrix.node }} is read: at the floor it passes, below it fails', () => {
 	assert.deepEqual(workflowProblems(flowMatrixWf('matrix: { node: [24, 24.24.0] }')), []);
-	assert.deepEqual(workflowProblems(flowMatrixWf('matrix: { shard: [1, 2], include: [{ node: 24.24.0, shard: 1 }] }')), []);
+	assert.deepEqual(workflowProblems(flowMatrixWf('matrix: { shard: [1, 2], include: [{ node: 24.24.0, shard: 1 }, { node: 24, shard: 2 }] }')), []);
 	assert.match(workflowProblems(flowMatrixWf('matrix: { node: [20] }'))[0], /x\.yml:4: matrix\.node \(a node-version\) 20;/);
 	assert.match(workflowProblems(flowMatrixWf('matrix: { node: 22 }'))[0], /x\.yml:4: matrix\.node \(a node-version\) 22;/);
 	assert.match(workflowProblems(flowMatrixWf('matrix: { shard: [1], include: [{ shard: 1, node: 24.22.3 }] }'))[0], /x\.yml:4: matrix\.node \(a node-version\) 24\.22\.3;/);
@@ -207,6 +208,91 @@ test('a matrix the guard cannot resolve to values fails: an expression, an inclu
 	assert.match(workflowProblems([{ where: 'w.yml', text: 'defaults:\n  with:\n    node-version: ${{ matrix.node }}\njobs: {}' }])[0], /w\.yml:3: node-version reads matrix\.node outside any job/);
 	// An axis's values and an include entry's are both held.
 	assert.match(workflowProblems(job('    strategy:', '      matrix:', '        node: [24]', '        include:', '          - { os: macos, node: 24.22.3 }'))[0], /w\.yml:7: matrix\.node \(a node-version\) 24\.22\.3;/);
+});
+
+// An action's input names are case-insensitive: `Node-Version: 20` is setup-node's node-version. Before, only the
+// lower-case spelling was read, so any other passed unchecked.
+test("an action input's name is read whatever its case: Node-Version and NODE-VERSION-FILE are held like node-version", () => {
+	assert.match(workflowProblems(stepWf('        with: { Node-Version: 20 }'))[0], /x\.yml:6: node-version 20;/);
+	assert.match(workflowProblems(wf('          NODE-VERSION: 24.22.3'))[0], /x\.yml:6: node-version 24\.22\.3;/);
+	assert.match(workflowProblems(wf('          Node-Version: ${{ env.NODE }}'))[0], /x\.yml:6: node-version \$\{\{ env\.NODE \}\};/);
+	assert.match(workflowProblems(wf('          Node-Version-File: .nvmrc'))[0], /x\.yml:6: node-version-file \.nvmrc; name \.tool-versions/);
+	// At or past the floor they pass (positive control).
+	assert.deepEqual(workflowProblems(stepWf('        with: { Node-Version: 24 }')), []);
+	assert.deepEqual(workflowProblems(wf('          NODE-VERSION: 24.24.0')), []);
+	assert.deepEqual(workflowProblems(wf('          Node-Version-File: .tool-versions')), []);
+	// Two spellings in one `with:` are two keys to YAML: each is held.
+	assert.equal(workflowProblems(wf('          node-version: 24', '          Node-Version: 20')).length, 1);
+});
+
+test('only input names are read that way: a matrix axis keeps its own case', () => {
+	// `Node` is no axis `node` to this guard (YAML keys are case-sensitive), so the use still finds no value.
+	assert.match(workflowProblems(matrixWf('        Node: [24]'))[0], /x\.yml:9: node-version reads matrix\.node, but its job's strategy\.matrix gives it no value/);
+	// An axis that merely looks like the input is not held as one when nothing reads it.
+	const text = ['jobs:', '  a:', '    strategy:', '      matrix:', '        Node-Version: [20]', '    steps:', '      - uses: actions/setup-node@abc', '        with:', '          node-version: 24'].join('\n');
+	assert.deepEqual(workflowProblems([{ where: 'w.yml', text }]), []);
+});
+
+// Before, one `include` entry with the axis made it "given": `os: [a, b]` with `include: [{ os: a, node: 24 }]`
+// passed, though leg b gets an empty node-version and setup-node leaves the runner's own Node.
+test('every leg of the matrix must get the axis a node-version reads: an include entry that reaches only some legs fails', () => {
+	const some = workflowProblems(matrixWf('        os: [a, b]', '        include:', '          - { os: a, node: 24 }'));
+	assert.equal(some.length, 1);
+	assert.match(some[0], /x\.yml:11: node-version reads matrix\.node, but the leg os: b of its job's matrix gets no value for it/);
+	// Below the floor as well: the value and the leg without one are both reported.
+	const low = workflowProblems(matrixWf('        os: [a, b]', '        include:', '          - { os: a, node: 20 }'));
+	assert.equal(low.length, 2);
+	assert.match(low[0], /x\.yml:7: matrix\.node \(a node-version\) 20;/);
+	assert.match(low[1], /the leg os: b of its job's matrix gets no value/);
+	// The old positive control was this hole: shard 2 got nothing.
+	assert.match(workflowProblems(matrixWf('        shard: [1, 2]', '        include:', '          - node: 24.24.0', '            shard: 1'))[0], /the leg shard: 2 of its job's matrix gets no value/);
+});
+
+test('include entries that reach every leg pass: one per leg, one with no axis of the matrix, an exclude that drops the bare leg (positive control)', () => {
+	assert.deepEqual(workflowProblems(matrixWf('        os: [a, b]', '        include:', '          - { os: a, node: 24 }', '          - { os: b, node: 24.24.0 }')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        os: [a, b]', '        shard: [1, 2]', '        include:', '          - node: 24')), []);
+	assert.deepEqual(workflowProblems(matrixWf('        os: [a, b]', '        exclude:', '          - os: b', '        include:', '          - { os: a, node: 24 }')), []);
+	// A real axis, and include entries that only extend its legs or bring their own value.
+	assert.deepEqual(workflowProblems(matrixWf('        node: [24, 24.24.0]', '        include:', '          - { node: 24, experimental: true }', '          - { node: 24.23.0, os: macos }')), []);
+	// include alone: each entry is a leg.
+	assert.deepEqual(workflowProblems(matrixWf('        include:', '          - { node: 24 }', '          - { node: 24.24.0, os: macos }')), []);
+});
+
+test("GitHub's include rules are followed: a new combination has only its own keys, is never extended, and exclude runs first", () => {
+	// `os: b` fits no original leg, so it is a leg of its own, without the real axis `node`.
+	assert.match(workflowProblems(matrixWf('        node: [24]', '        os: [a]', '        include:', '          - os: b'))[0], /the leg added by the include entry at line 8 \(os: b\) of its job's matrix gets no value/);
+	// A later entry does not extend that new leg: it makes another.
+	const two = workflowProblems(matrixWf('        os: [a]', '        include:', '          - os: b', '          - { os: b, node: 24 }', '          - { os: a, node: 24 }'));
+	assert.equal(two.length, 1);
+	assert.match(two[0], /the leg added by the include entry at line 7 \(os: b\)/);
+	// include alone, one entry without the axis.
+	assert.match(workflowProblems(matrixWf('        include:', '          - { node: 24 }', '          - { os: macos }'))[0], /the leg added by the include entry at line 7 \(os: macos\)/);
+	// exclude removes a leg before include is applied, so the entry for it becomes a leg of its own (with its value).
+	assert.deepEqual(workflowProblems(matrixWf('        os: [a, b]', '        exclude:', '          - os: b', '        include:', '          - { os: a, node: 24 }', '          - { os: b, node: 24 }')), []);
+	// An exclude that matches nothing leaves the bare leg.
+	assert.match(workflowProblems(matrixWf('        os: [a, b]', '        exclude:', '          - os: c', '        include:', '          - { os: a, node: 24 }'))[0], /the leg os: b of/);
+});
+
+test('a matrix whose legs the guard cannot work out fails as unreadable when an include is what gives the axis', () => {
+	const cannot = /node-version reads matrix\.node, but this guard cannot work out the legs of its job's matrix/;
+	assert.match(workflowProblems(matrixWf('        os: ${{ fromJSON(inputs.os) }}', '        include:', '          - { os: a, node: 24 }'))[0], cannot);
+	assert.match(workflowProblems(matrixWf('        os: [a, "${{ inputs.os }}"]', '        include:', '          - { os: a, node: 24 }'))[0], cannot);
+	assert.match(workflowProblems(matrixWf('        os: [a]', '        exclude: ${{ fromJSON(inputs.skip) }}', '        include:', '          - { os: a, node: 24 }'))[0], cannot);
+	assert.match(workflowProblems(matrixWf('        os: [a]', '        include:', '          - { os: "${{ inputs.os }}", node: 24 }'))[0], cannot);
+	// 1 and '1' are a number and a string to GitHub: whether they match is not this guard's to guess.
+	assert.match(workflowProblems(matrixWf('        shard: [1]', '        include:', "          - { shard: '1', node: 24 }"))[0], cannot);
+});
+
+// setup-node with neither input leaves whichever Node the runner image has. Before, the guard read only the keys that were there.
+test('a setup-node step with no node-version and no node-version-file fails; with either it passes', () => {
+	assert.match(workflowProblems(stepWf())[0], /x\.yml:4: actions\/setup-node with no node-version and no node-version-file/);
+	assert.match(workflowProblems(stepWf('        with:', '          cache: pnpm'))[0], /x\.yml:4: actions\/setup-node with no node-version/);
+	assert.match(workflowProblems([{ where: 'w.yml', text: 'jobs:\n  a:\n    steps:\n      - uses: Actions/Setup-Node@abc\n' }])[0], /w\.yml:4: actions\/setup-node with no node-version/);
+	assert.match(workflowProblems(wf("          node-version: ''"))[0], /x\.yml:6: node-version ;/);
+	assert.deepEqual(workflowProblems(stepWf('        with: { NODE-VERSION: 24 }')), []);
+	assert.deepEqual(workflowProblems(wf('          node-version-file: .tool-versions')), []);
+	// Another action is not setup-node.
+	assert.deepEqual(workflowProblems([{ where: 'w.yml', text: 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@abc\n      - uses: someone/setup-node-like@abc\n' }]), []);
 });
 
 // Before, a key after `{` or `,` was read as YAML wherever it stood: a script's JSON or a sentence in a string failed the guard.
