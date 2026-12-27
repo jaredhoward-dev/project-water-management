@@ -2407,9 +2407,9 @@ points of the fit (a fifth, the run window, is at the end of this section), each
 **What a save refuses, and what a run does with the same value.** The save
 and the run apply one check (`rainSourcePeriodError`; the API's schema calls
 `rainSourceError`, `backend/src/projects/settings.ts`), so every period a
-run would drop is refused when it is saved: `400`, the generic `invalid
-request` body with the reason in `details` (path `rainSource`, "Rain-source
-period 1 …"; no error `code`), and nothing is stored. That includes fixed
+run would drop is refused when it is saved: `400` `invalid_settings` with
+the reason in `details` (path `settings.rainSource`, "Rain-source
+period 1 …"), and nothing is stored. That includes fixed
 factors without their `provenance` (or with a `fitReference`, or with a
 `provenance` whose contents are bad), period dates that are bad or reversed,
 a reason that is missing or too long, an invalid `quantileMap`, `'fit'`
@@ -2424,7 +2424,9 @@ out: the run drops the invalid period with "rain-source period *dates*
 *reason*; ignored" (of two that overlap, the later in the list; past 100,
 all after the first 100), keeps the others, and runs the dropped period's
 days on the primary series; sending the stored list back in a save is
-refused until the period is put right. Two things the save does **not**
+refused until the period is put right. Importing the project's download
+leaves the period out as the run does and names it in the import report
+([api.md § Import a project file](./api.md#import-a-project-file)). Two things the save does **not**
 check, because only the records can say and they can be uploaded later:
 whether the project has the period's series (without it every day falls
 through, and the period's warning says so), and whether the reference era

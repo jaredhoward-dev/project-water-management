@@ -20,6 +20,8 @@ import { modelProblems } from '../model/validate.js';
 import { runLiveModel } from '../runs/execute.js';
 import { requireTeamRole } from '../teams/access.js';
 import { ProjectFile } from './document.js';
+import { readRainSource } from './importRainSource.js';
+import { insertImportReport, withServerNotes, type ImportReport, type ImportReportNote } from './importReport.js';
 import { normaliseBaselineEwrRules } from './ewrRules.js';
 import { remapSettingSeriesIds } from './flowMissingSettings.js';
 import { locatedSettings } from './calibrationSite.js';
@@ -46,16 +48,24 @@ export const IMPORT_RUN_LABEL = 'Initial run (import)';
  * Validate a project document: the zod shape (a ZodError → 400 with its
  * issues), then the structural rules zod can't express. Unknown top-level keys
  * (an export's `format`, `version`, `exportedAt`, `engineVersion`) are ignored.
+ * A rain-source period stored before a rule a save now holds it to is left
+ * out, as a run leaves it out, and named in `serverNotes`, which
+ * insertProjectFile keeps in the import report (importRainSource.ts).
  */
-export function parseProjectFile(raw: unknown): ProjectFile {
-	const data = ProjectFile.parse(raw);
+export function parseProjectFile(raw: unknown): ParsedProjectFile {
+	const rain = readRainSource(raw);
+	const data = ProjectFile.parse(rain.raw);
+	rain.restore(data.settings as Record<string, unknown>);
 	const problems = projectFileProblems(data);
 	// An automated fit must match the file's own calibration rules, as a save must match the saved ones (issue #153).
 	const autoError = importedAutoFitError(data.settings as Record<string, unknown>);
 	if (autoError) problems.push(`settings.fitRecord: ${autoError}`);
 	if (problems.length) throw new ApiError(400, 'invalid project file', problems.map((message) => ({ message })));
-	return data;
+	return { ...data, serverNotes: rain.notes };
 }
+
+/** A validated document, with what the import itself has to say about it (for the import report; empty = nothing). */
+export type ParsedProjectFile = ProjectFile & { serverNotes: ImportReportNote[] };
 
 /** Human-readable problems with a parsed document; empty = valid. */
 export function projectFileProblems(data: ProjectFile): string[] {
@@ -102,6 +112,8 @@ export interface InsertOptions {
 	name?: string;
 	/** Put the project in this team (member or admin of it); null/omitted = personal. */
 	teamId?: string | null;
+	/** The import report sent beside the document, kept with the project; the document's `serverNotes` are added to it. */
+	report?: ImportReport;
 }
 
 /**
@@ -110,7 +122,7 @@ export interface InsertOptions {
  * Every id is fresh (the document's ids are only references between its own
  * rows), so one file can be imported any number of times.
  */
-export async function insertProjectFile(db: Db, data: ProjectFile, opts: InsertOptions = {}): Promise<string> {
+export async function insertProjectFile(db: Db, data: ParsedProjectFile, opts: InsertOptions = {}): Promise<string> {
 	// Same rule and messages as POST /projects: 404 unless you're in the team,
 	// 403 for a team viewer. RLS (project_insert) enforces it as well.
 	if (opts.teamId) await requireTeamRole(db, opts.teamId, 'member', 'team not found');
@@ -172,6 +184,9 @@ export async function insertProjectFile(db: Db, data: ProjectFile, opts: InsertO
 	}
 	// The project's history starts with the imported state (030_history.sql).
 	await recordModelRevision(db, id, { source: 'import', before: null, ...(note ? { reason: note } : {}) });
+	// What the import left out is said even when no report was sent.
+	const report = withServerNotes(opts.report, data.serverNotes);
+	if (report) await insertImportReport(db, id, report);
 	return id;
 }
 
@@ -240,7 +255,7 @@ export interface ImportOptions extends InsertOptions {
  * transaction, then run it if asked. The scripts' entry point; the route does
  * the same in steps so it can answer with the project as its transaction sees it.
  */
-export async function importProjectFile(userId: string, data: ProjectFile, opts: ImportOptions = {}): Promise<{ projectId: string } & RunOutcome> {
+export async function importProjectFile(userId: string, data: ParsedProjectFile, opts: ImportOptions = {}): Promise<{ projectId: string } & RunOutcome> {
 	const projectId = await withUser(userId, (db) => insertProjectFile(db, data, opts));
 	return { projectId, ...(opts.run ? await runImported(userId, projectId) : {}) };
 }

@@ -456,6 +456,11 @@ the frontend catalogue (same contract: add, never rename):
   again in a few minutes, and that the plan may already have ended, which
   lets the same delete go through; the team page shows it as it is
   ([billing.md § Deleting an account](./billing.md#deleting-an-account)).
+- `invalid_settings` (`400` from `PATCH /projects/:id`): the schema refuses
+  the body's `settings`. `error` is the generic `"invalid request"` and
+  `details` the zod issues, each with its `path` (`["settings", "rainSource"]`)
+  and reason; nothing is stored. A body refused for another field only has no
+  code. The settings forms are English workspace pages.
 - `team_move_admin` (`403` from `PATCH /projects/:id` with `teamId`):
   taking a project out of its team, or into a different one, needs admin on
   the team it is in; a plain member or an outside person who owns it
@@ -1081,15 +1086,17 @@ alongside teams, e.g. to give an outside client `viewer` access.
   wetDayMm }`: water years 1800–2200, from ≤ to, and a wet-day threshold of
   0.1–10 mm (no other keys). No other keys, and no two periods overlapping. The check is
   the engine's own (`rainSourceError`), so a stored value never runs
-  differently from what was validated; anything else is a `400`: the
-  generic `{ error: 'invalid request', details }` with no `code`, the reason
-  in `details[0].message` ("Rain-source period 2 overlaps period 1") at
-  path `rainSource`. The check reads the settings only, never the project's
+  differently from what was validated; anything else is a `400`:
+  `{ error: 'invalid request', code: 'invalid_settings', details }`, the
+  reason in `details[0].message` ("Rain-source period 2 overlaps period 1")
+  at path `settings.rainSource`. The check reads the settings only, never the project's
   records: a period whose series isn't uploaded, or whose reference era has
   no data, is saved, and the run says what its days fell through to. A list
   already stored with a period a later rule refuses is left alone by a
   `PATCH` that doesn't send `rainSource` (the run drops that period with a
-  warning) and refused when sent back unchanged. Settings
+  warning) and refused when sent back unchanged; a project file that holds
+  one still imports, without it
+  ([Import a project file](#import-a-project-file)). Settings
   stored before it read back as `[]`.
   [model.md §2.4e](./model.md#24e-rain-source-periods-engine--0300-issue-40-b).
   `zeroRainRuns` (engine ≥ 0.15.0) is `{ mode, keepDry, missing }`:
@@ -1306,6 +1313,20 @@ into an environment with no database access, such as production (WP-1.8).
   `roundTrip.db.test.ts` lists) follow the new ids. Settings are stored as the file has them (a workbook import's
   partial settings keep tracking the defaults); a `fitRecord`'s
   `editedParams` is recomputed as on `PATCH`.
+- **A rain-source period a save refuses** (one stored before the rule, in an
+  older project's download) doesn't stop the import. The import does what a
+  run does (`backend/src/projects/importRainSource.ts`): it leaves out each
+  period of `settings.rainSource` a run would drop, keeps the others, and
+  names each one left out in the import report (note
+  `rain-source-period-left-out`, a warning: its dates, the reason and the
+  period as the file had it). The imported project runs to the same results
+  as the original. A fit record's own list (`fitRecord.forcing.rainSource`,
+  and each calibration location's) is what the fit ran on and no run reads
+  it, so it is kept word for word, with a `fit-record-rain-source-kept` note.
+  Still a `400`: a `rainSource` that isn't a list, an entry that isn't an
+  object with real `start` and `end` dates, more than 100 periods, and a
+  period too long for the report to hold in full (a note is at most 2000
+  characters). `PATCH /projects/:id` stays strict.
 - **Response:** `201 { project }`, where `project` has the same shape
   `POST /projects` returns. With `run=1` it also carries `runId`, or, when
   the run fails, `runError` (for example `"model run failed: …"` when GR4J has
@@ -1349,7 +1370,12 @@ interpreted or couldn't map long after the import. Code:
 **Sent with the import.** `POST /projects/import` takes it as an optional
 top-level `importReport` key beside the document, so a body that is exactly a
 `ProjectFile` (every existing caller, `pnpm import:project`, an export) works
-as before and stores no report:
+as before and stores no report, unless the import left something out
+([A rain-source period a save refuses](#import-a-project-file)): then the
+server's notes go first in the report sent, or in one it makes
+(`source: "project-file"`, `fileName: "(sent without a file name)"`). They
+count towards the caps below, and the client's last items give way
+(`notesOmitted`, `unmappedOmitted`):
 
 ```jsonc
 {
@@ -1381,8 +1407,8 @@ as before and stores no report:
 the newest import's report: the fields above plus `importedAt` (ISO time) and
 `importedBy` (the importer's display name, `null` once their account is
 deleted, 138). `200 { report: null }` when the
-project wasn't imported through the dialog (made by hand, copied, or imported
-with no report): the Project page asks on every visit, so "none" is an answer,
+project has no report (made by hand, copied, or imported with none and
+nothing left out): the Project page asks on every visit, so "none" is an answer,
 not an error. `404 not found` for a project you can't see.
 
 **Not in `export.json`.** The export is the project's inputs, the document
