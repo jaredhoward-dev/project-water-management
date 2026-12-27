@@ -612,8 +612,24 @@ MUTANTS = [
     ("rain-source fit: a period ratio of 0 gives the largest factor, 4, not none", "        if era[m] is not None and own[m] is not None and own[m] > 0:\n            out[m] = min(FACTOR_MAX, max(FACTOR_MIN, era[m] / own[m]))", "        if era[m] is not None and own[m] is not None:\n            out[m] = min(FACTOR_MAX, max(FACTOR_MIN, era[m] / own[m])) if own[m] > 0 else FACTOR_MAX"),
     # The next one pins the reference era's side as the engine does today (provisional: §2.4e leaves it to the client's hydrologist).
     ("rain-source fit: a reference-era ratio of 0 gives no factor, not the smallest, 0.25", "        if era[m] is not None and own[m] is not None and own[m] > 0:", "        if era[m] and own[m] is not None and own[m] > 0:"),
-    ("rain-source fit: with accumulations as recorded the catchment side reads the window days", 'base_left_out | window_days | set(outage_readings), low_years)\n            fitted_months', 'base_left_out | (set() if acc_mode == "asRecorded" else window_days | set(outage_readings)), low_years)\n            fitted_months'),
+    ("rain-source fit: with accumulations as recorded the catchment side reads the window days", 'base_left_out | fit_window_days, low_years)\n            fitted_months', 'base_left_out | (set() if acc_mode == "asRecorded" else fit_window_days), low_years)\n            fitted_months'),
     ("rain-source fit: a fitted period that carries a provenance is kept and fitted", 'if not (p["factors"] == "fit" and "provenance" in p)]', "]"),
     # The pooled ratio's 50 mm alone, at about 100 shared days (probes rain-source-fit-pool-mm-under, -over).
     ("rain-source fit: the pooled ratio needs 90 shared days but no 50 mm of reference rain", "pooled = sum(num) / pd_ if pn >= FIT_MIN_DAYS and pd_ >= FIT_MIN_MM else None\n    return [None] + [num[m]", "pooled = sum(num) / pd_ if pn >= FIT_MIN_DAYS and pd_ > 0 else None\n    return [None] + [num[m]"),
+    # `keepReadings` (§2.4d; probes keep-readings-chirps-fit, -outage, -fit, -fit-as-recorded).
+    ("kept readings: the kept periods are ignored", 'kept_readings = days_of(zr.get("keepReadings"))', "kept_readings = set()"),
+    ("kept readings: a kept reading stays on its day but is still left out of the CHIRPS fit", "factors = fit_chirps_factors(c, h, base_left_out | fit_window_days, low_years, ranges)", 'factors = fit_chirps_factors(c, h, base_left_out | fit_window_days | {o for w in all_windows for o in w["days"]} | set(all_outage_readings), low_years, ranges)'),
+    ("kept readings: a kept reading is still left out of a fitted period's catchment side", "base_left_out | fit_window_days, low_years)\n            fitted_months", 'base_left_out | fit_window_days | {o for w in all_windows for o in w["days"]} | set(all_outage_readings), low_years)\n            fitted_months'),
+    ("kept readings: with accumulations as recorded the kept periods are ignored", 'kept_readings = days_of(zr.get("keepReadings"))', 'kept_readings = days_of(zr.get("keepReadings")) if acc_mode != "asRecorded" else set()'),
+    ("kept readings: a window's reading is kept but not a reading set aside after an outage", "outage_readings = [r for r in all_outage_readings if r not in kept_readings]", "outage_readings = list(all_outage_readings)"),
+    ("kept readings: a reading set aside after an outage is kept but not a window's", 'windows = [w for w in all_windows if w["reading"] not in kept_readings]', "windows = list(all_windows)"),
+    ("kept readings: a kept period must hold the whole window, not its reading day", 'windows = [w for w in all_windows if w["reading"] not in kept_readings]', 'windows = [w for w in all_windows if not all(o in kept_readings for o in w["days"])]'),
+    (
+        "kept readings: one kept reading keeps every detection",
+        ('windows = [w for w in all_windows if w["reading"] not in kept_readings]', "windows = [w for w in all_windows if not kept_readings]"),
+        ("outage_readings = [r for r in all_outage_readings if r not in kept_readings]", "outage_readings = [r for r in all_outage_readings if not kept_readings]"),
+    ),
+    ("kept readings: the blank days before a kept reading run dry, as if its total covered them", "    spread: dict[int, float] = {}\n", '    spread: dict[int, float] = {o: 0.0 for w in all_windows if w["reading"] in kept_readings for o in w["days"][:-1]}\n'),
+    # A later period over a dropped fitted period (§2.4e; probe rain-source-over-dropped).
+    ("rain-source fit: a period listed over a dropped fitted period is dropped with it", 'return [p for p in settings.get("rainSource") or [] if not (p["factors"] == "fit" and "provenance" in p)]', 'return [p for p in settings.get("rainSource") or [] if not any(g["factors"] == "fit" and "provenance" in g and p["start"] <= g["end"] and g["start"] <= p["end"] for g in settings.get("rainSource") or [])]'),
 ]

@@ -3002,6 +3002,111 @@ def rain_source_fit_gaps(variant: str) -> dict:
     return doc
 
 
+def keep_readings(variant: str) -> dict:
+    """`keepReadings` (§2.4d): a detection whose reading day is inside a kept
+    period is confirmed as one day's rain. It stays as recorded and counts
+    in the fits. Each case holds a second, unconfirmed detection as the
+    control, and the kept period is the reading day alone. All invented.
+
+    'chirps-fit' (§2.4b): October 2018 to September 2022, CHIRPS 2–6 mm a
+    day, the gauge 1.5 × CHIRPS. From 13 to 19 October 2019 the gauge is
+    blank and on the 20th it reads 70 mm; CHIRPS reads 6 mm a day from the
+    13th to the 18th and nothing from the 19th to the 21st: a detected
+    window, and its reading is kept. The same in October 2020 is not
+    confirmed. The kept 70 mm stays on its day and enters October's factor
+    (its own sample: over 90 shared days), which the seven blank days
+    before it are then filled at, as any blank day is; the 2020 window is
+    spread and left out of the fit.
+
+    'outage': `outage-reading-set-aside` twice over: a 30 mm reading after
+    150 blank days, kept, and another after 160 blank days, not confirmed.
+    The kept reading runs as recorded (30 mm on its day); the other is set
+    aside (CHIRPS fills its day, 0 mm).
+
+    'fit', 'fit-as-recorded' (§2.4e): `rain-source-fit`'s network with the
+    'chirps-fit' window in October 2006 (kept) and October 2007 (not
+    confirmed), both in the fitted period's reference era, with
+    accumulations spread and run as recorded. In either mode the kept
+    70 mm enters the catchment side of October's ratio, and the
+    unconfirmed window's days stay out of it."""
+    kept = lambda day: [{"start": day, "end": day, "reason": "invented: the observer's log has a thunderstorm that day"}]
+
+    def window(catch: list, ch: list, r: int) -> None:
+        for j in range(r - 7, r):
+            catch[j] = None
+        catch[r] = 70.0
+        for j in range(r - 7, r - 1):
+            ch[j] = 6.0
+        for j in (r - 1, r, r + 1):
+            ch[j] = 0.0
+
+    if variant == "outage":
+        days = 400
+        catch: list = [1.0] * days
+        ch = [0.0] * days
+        for first, reading in ((20, 170), (200, 360)):
+            for j in range(first, reading):
+                catch[j] = None
+            catch[reading] = 30.0
+            for j in range(first, reading - 1):
+                ch[j] = 2.0
+        for j in range(20):
+            catch[j] = 0.0
+        nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
+        series = {
+            "rain_catchment_mm": {"startDate": "2020-01-01", "values": catch},
+            "rain_chirps_mm": {"startDate": "2020-01-01", "values": ch},
+        }
+        zr = {"mode": "missing", "keepDry": [], "missing": [], "accumulationMode": "spread", "keepReadings": kept("2020-06-19"), "addAccumulations": []}
+        return {"settings": _settings(zeroRainRuns=zr), "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []}, "series": series}
+    if variant == "chirps-fit":
+        start = dt.date(2018, 10, 1)
+        n = (dt.date(2022, 9, 30) - start).days + 1
+        ch = [2.0 + (k % 5) for k in range(n)]
+        catch = [1.5 * h for h in ch]
+        window(catch, ch, (dt.date(2019, 10, 20) - start).days)
+        window(catch, ch, (dt.date(2020, 10, 20) - start).days)
+        nodes = [_node("o", "gauge", None), _node("f", "farm", "o", areaKm2=5)]
+        series = {
+            "rain_catchment_mm": {"startDate": start.isoformat(), "values": catch},
+            "rain_chirps_mm": {"startDate": start.isoformat(), "values": ch},
+        }
+        zr = {"mode": "missing", "keepDry": [], "missing": [], "accumulationMode": "spread", "keepReadings": kept("2019-10-20"), "addAccumulations": []}
+        return {"settings": _settings(zeroRainRuns=zr, chirpsBiasCorrection="monthly"), "model": {"nodes": nodes, "crops": [], "cropAreas": [], "transfers": []}, "series": series}
+    if variant not in ("fit", "fit-as-recorded"):
+        raise ValueError(variant)
+    doc = rain_source_fit()
+    start = dt.date(2004, 10, 1)
+    catch = doc["series"]["rain_catchment_mm"]["values"]
+    ch = doc["series"]["rain_chirps_mm"]["values"]
+    window(catch, ch, (dt.date(2006, 10, 20) - start).days)
+    window(catch, ch, (dt.date(2007, 10, 20) - start).days)
+    doc["settings"]["zeroRainRuns"] = {
+        "mode": "missing", "keepDry": [], "missing": [], "accumulationMode": "asRecorded" if variant == "fit-as-recorded" else "spread",
+        "keepReadings": kept("2006-10-20"), "addAccumulations": [],
+    }
+    return doc
+
+
+def rain_source_over_dropped() -> dict:
+    """A later period over a dropped one (§2.4e): `rain-source-fit-provenance`
+    (the fitted period, October 2012 to September 2016, carries a
+    `provenance`, so the run drops it and treats its days as if it weren't
+    listed) with a third period listed after it, inside its span: water
+    year 2013 on fixed factors of 0.9. Nothing is listed over those days
+    once the fitted period is gone, so the third period stays: the
+    alternative gauge × 0.9 there (its blank June 2014 on CHIRPS × the
+    §2.4b factor), and the rest of the dropped period's days on the
+    catchment gauge."""
+    doc = rain_source_fit_gaps("provenance")
+    prov = {"source": "invented", "fittedFrom": "2005-10-01", "fittedTo": "2007-09-30", "method": "invented"}
+    doc["settings"]["rainSource"].append({
+        "start": "2013-10-01", "end": "2014-09-30", "series": "rain_catchment_alt_mm", "factors": [0.9] * 12, "provenance": prov,
+        "reason": "invented: the gauge's funnel was blocked that year",
+    })
+    return doc
+
+
 PROBES = {
     "forecast-tail-warmup": forecast_tail_warmup(),
     "band-and-room": band_and_room(),
@@ -3057,6 +3162,14 @@ PROBES = {
     "rain-source-fit-as-recorded": rain_source_fit_gaps("as-recorded"),
     "rain-source-fit-provenance": rain_source_fit_gaps("provenance"),
     "rain-source-fit-window-no-factor": rain_source_fit_gaps("window-no-factor"),
+    # A later period over a dropped one: the dropped period's span is no period's.
+    "rain-source-over-dropped": rain_source_over_dropped(),
+    # `keepReadings` (§2.4d): a kept reading in the §2.4b fit, after an outage, and in a fitted period's catchment
+    # side (§2.4e) with accumulations spread and as recorded; each beside an unconfirmed detection.
+    "keep-readings-chirps-fit": keep_readings("chirps-fit"),
+    "keep-readings-outage": keep_readings("outage"),
+    "keep-readings-fit": keep_readings("fit"),
+    "keep-readings-fit-as-recorded": keep_readings("fit-as-recorded"),
     "zero-catchment-area": zero_catchment_area(),
     "binding-site-tie": binding_site_tie(),
     "scaled-no-demand-tail-year": scaled_no_demand_tail_year(),
