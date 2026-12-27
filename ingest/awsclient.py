@@ -117,7 +117,8 @@ loopback to see which timeout ends it.
 
 **What that does not bound.**
 
-- More addresses timing out than `ADDRESSES_ASSUMED` (above).
+- More addresses timing out than `ADDRESSES_ASSUMED` (above; what it costs
+  a run is `overrun_s`, below).
 - The name lookup: `getaddrinfo` runs before any socket exists, with the
   resolver's own timeouts and no part in these numbers.
 - Sending: each socket send has the connect timeout to itself, so a peer
@@ -126,12 +127,76 @@ loopback to see which timeout ends it.
   timeout: see ingest/README.md).
 - The response after its first byte: the read timeout is per socket read,
   as polite.py's were before its attempt deadline, so a body that trickles
-  in under 6 s a read is not cut; a paginator is one call a page.
-- A job's ending. It is one call, not a run: a run makes several (the
-  state, the lease, the metric), each with the bound to itself, and the
-  jobs' reserves are sized for their work, not proved against a region
-  where every call hangs. No call is gated on the invocation's time left
-  the way `polite.PoliteClient` and `cdsjob.LiveCds._call` gate theirs.
+  in under 6 s a read is not cut by the read timeout (a get_object
+  body's own deadline, below, cuts it); a paginator is one call a page.
+
+**The invocation's gate** (`invocation`, `gated`, 2026-12-26). One call's
+bound is not a run's: a job's ending makes several calls (the state or
+manifest write, the lease's read and delete, the manifest read for the lag,
+the metric), and each had the bound to itself. So every client the Lambda
+uses is wrapped (`gated`: `client()` here wraps what it builds,
+`zarrstore.S3Mirror` and `cloudwatch.CloudWatchSink` wrap what they are
+given, a test's fake included), and `lambda_handler.handler` runs each event
+inside `invocation(context)`. Inside it **no call starts with under
+`GATE_S` (`WORST_CALL_S`, 28 s) of the Lambda's time left**: the wrapper
+raises `NotCalled` (a `polite.RetryLater`) without calling, each page of a
+paginator counted as the call it is. The ending therefore fits the time
+left by construction, however many calls it makes: every call that starts
+can run to its worst case, and one that could not is not made. Nothing is
+reserved per call and no count of the ending's calls is kept by hand; a
+healthy ending (tens of milliseconds a call) runs whole from
+`polite.MIN_FINISH_S` (30 s). What a refused call leaves, in the order an
+ending makes them:
+
+- *The state or manifest write* raises `NotCalled`: the invocation fails as
+  a `RetryLater` (the backfill state machine retries it; a scheduled run's
+  next invocation continues). The chunks written without their manifest are
+  written again by that run: a manifest names only what was whole.
+- *The lease's release* (`lease._hold`) is skipped with a warning and the
+  lease is left to its expiry (a product's 20 minutes; a host slot's, the
+  holder's deadline plus a minute), which is what a killed run leaves too.
+  It never masks the error the block ended with.
+- *The metric* (`CloudWatchSink`) and lambda_handler's manifest reads for it
+  are skipped with a warning: best effort, and the lag alarm sees one
+  missing datapoint.
+
+Outside `invocation` (a command line run, a test that calls a job
+directly) nothing is gated.
+
+**A body has a deadline** (`BoundedBody`). `get_object`'s `Body` is read
+after the call returns, each socket read with `READ_TIMEOUT_S` to itself.
+The wrapper hands back the body inside a `BoundedBody`: its `read` starts a
+timer for `BODY_S` (30 s; inside an invocation no later than
+`READ_TIMEOUT_S` before the Lambda's end), and when it fires with the read
+still going it cuts the socket's timeout to `CUT_TIMEOUT_S` through
+botocore's own `StreamingBody.set_socket_timeout` (response.py:65). The
+socket read in flight keeps the timeout it started with, so the cut lands
+at most one `READ_TIMEOUT_S` after the deadline; the read then raises and
+`BoundedBody` raises `BodyTooSlow` (a `polite.RetryLater`). The body is
+still read through botocore's `read` (response.py:92), so its length check
+and S3's checksum (httpchecksum.py:292, `StreamingChecksumBody`) are kept;
+reading the raw stream piecewise would have skipped them. A fake body
+without a socket is read as it is. Only `read` is bounded (each call its
+own deadline; every caller reads the body in one), not `iter_chunks` or
+`iter_lines`, which no module uses.
+
+**The addresses: not bounded, stated.** Read again for this (urllib3 2.8.0
+util/connection.py:60-81): the walk over `getaddrinfo`'s answers gives each
+address the whole connect timeout, and botocore builds
+`Timeout(connect=, read=)` and nothing else (httpsession.py:319, :478), with
+no option for a total over the walk; urllib3's own `Timeout(total=)` would
+not help either, since it caps each connect, not their sum. Bounding it
+would mean replacing botocore's connection classes, which is not a
+supported seam. So the gate is sized for one address timing out and the
+rest is said, not hidden: `ADDRESSES_SEEN` holds the counts looked up on
+2026-12-26 and `overrun_s(service)` what the last call of a run can outlast
+the Lambda by when every address of that service swallows the connection:
+4 s for S3 (32 - 28), 8 s for CloudWatch, 20 s for Secrets Manager (asked
+once, at a run's start, never in an ending). Gating at those sums instead
+would refuse a healthy ending that starts from `MIN_FINISH_S` (30 s) after
+a request used its whole timeout, a far commoner day than a region none of
+whose addresses answer; raising `MIN_FINISH_S` past them moves every
+reserve and is the follow-up.
 
 **Outside the Lambda** (`operator_client`): the operator's command line
 tools that read S3 from a laptop (`verify_copy.py`, `cmip6_delta.py`'s
@@ -145,6 +210,16 @@ imported by fixture-mode runs and tests that never reach AWS.
 """
 
 from __future__ import annotations
+
+import contextlib
+import contextvars
+import logging
+import threading
+from typing import Callable
+
+import polite
+
+log = logging.getLogger("ingest")
 
 #: The Lambda's clients (module docstring). Seconds.
 #: The socket's timeout while connecting (each address its own), through the TLS handshake and while sending.
@@ -179,6 +254,160 @@ def worst_call_s(addresses: int = ADDRESSES_ASSUMED) -> float:
 #: One call's worst case with ADDRESSES_ASSUMED addresses timing out: 28 s, inside polite.MIN_FINISH_S.
 WORST_CALL_S = worst_call_s()
 
+#: No call starts, inside `invocation`, with less than this of the Lambda's time left: one call's worst case.
+GATE_S = WORST_CALL_S
+#: The addresses each service's af-south-1 name had on 2026-12-26 (a laptop's lookup; the Lambda's resolver may differ). Not enforced.
+ADDRESSES_SEEN = {"s3": 2, "cloudwatch": 3, "secretsmanager": 6}
+#: How long one `read` of a get_object body may take before its socket's timeout is cut.
+BODY_S = 30.0
+#: The socket timeout a body past its deadline is cut to (not 0, which would make the socket non-blocking).
+CUT_TIMEOUT_S = 0.05
+
+
+def overrun_s(service: str) -> float:
+    """How far past the Lambda's end the last gated call to `service` can run
+    when every address in ADDRESSES_SEEN times out on connect in both
+    attempts: the part of the worst case the gate does not hold back."""
+    return worst_call_s(ADDRESSES_SEEN[service]) - GATE_S
+
+
+class NotCalled(polite.RetryLater):
+    """An AWS call was not made: under GATE_S of the invocation was left."""
+
+
+class BodyTooSlow(polite.RetryLater):
+    """A get_object body was still arriving at its deadline (BoundedBody)."""
+
+
+#: The invocation being run: a callable giving its seconds left, or None outside one.
+_INVOCATION: contextvars.ContextVar[Callable[[], float] | None] = contextvars.ContextVar("awsclient_invocation", default=None)
+
+
+@contextlib.contextmanager
+def invocation(context):
+    """The block runs one Lambda invocation: every gated client's calls are
+    refused (NotCalled) once under GATE_S of `context`'s time is left. No
+    context (a command line run): no gate."""
+    token = _INVOCATION.set(None if context is None else (lambda: context.get_remaining_time_in_millis() / 1000.0))
+    try:
+        yield
+    finally:
+        _INVOCATION.reset(token)
+
+
+def time_left() -> float | None:
+    """The invocation's seconds left; None outside one."""
+    remaining = _INVOCATION.get()
+    return None if remaining is None else remaining()
+
+
+def fits() -> bool:
+    """Whether one more AWS call may start: no invocation, or GATE_S of it left."""
+    left = time_left()
+    return left is None or left >= GATE_S
+
+
+def gate(what: str) -> None:
+    """Raise NotCalled unless one more call fits (`what` names it in the message)."""
+    left = time_left()
+    if left is not None and left < GATE_S:
+        raise NotCalled(f"{what} was not called: {left:.0f} s of this invocation is left, under the {GATE_S:.0f} s one AWS call can take")
+
+
+class BoundedBody:
+    """A get_object body whose `read` has a deadline (module docstring, "A
+    body has a deadline"). Everything else is the body's own."""
+
+    def __init__(self, body, what: str = "the body"):
+        self._body, self._what = body, what
+        #: Whether a read's deadline passed and its socket was cut (tests read it).
+        self.cut = False
+
+    def __getattr__(self, name):
+        return getattr(self._body, name)
+
+    def _seconds(self) -> float:
+        left = time_left()
+        return BODY_S if left is None else max(0.0, min(BODY_S, left - READ_TIMEOUT_S))
+
+    def read(self, amt=None):
+        lock = threading.Lock()
+        done = False
+
+        def cut():
+            with lock:
+                if done:
+                    return
+                self.cut = True
+                try:
+                    self._body.set_socket_timeout(CUT_TIMEOUT_S)
+                except AttributeError:
+                    # botocore's own answer when the response has let go of its socket: the body is all in, nothing to cut.
+                    log.info("%s: its socket was gone at the deadline, so the body is in", self._what)
+
+        seconds = self._seconds()
+        timer = threading.Timer(seconds, cut)
+        timer.daemon = True
+        timer.start()
+        try:
+            return self._body.read() if amt is None else self._body.read(amt)
+        except Exception as e:
+            if self.cut:
+                raise BodyTooSlow(f"{self._what} was still arriving {seconds:.0f} s into its read; the connection was cut") from e
+            raise
+        finally:
+            with lock:
+                done = True
+            timer.cancel()
+
+
+class _GatedPaginator:
+    def __init__(self, inner, what: str):
+        self._inner, self._what = inner, what
+
+    def paginate(self, **kwargs):
+        pages = iter(self._inner.paginate(**kwargs))
+        while True:
+            gate(self._what)  # each page is a call
+            try:
+                page = next(pages)
+            except StopIteration:
+                return
+            yield page
+
+
+class Gated:
+    """A boto3 client (or a test's stand-in) whose every call goes through
+    `gate` first, whose paginators gate each page, and whose get_object
+    bodies come back in a BoundedBody. Attributes that are not calls
+    (`exceptions`, `meta`) are the client's own."""
+
+    def __init__(self, inner, service: str):
+        self._inner, self._service = inner, service
+
+    def __getattr__(self, name):
+        attr = getattr(self._inner, name)
+        if name.startswith("_") or isinstance(attr, type) or not callable(attr):
+            return attr
+        what = f"{self._service} {name}"
+        if name == "get_paginator":
+            return lambda *a, **k: _GatedPaginator(attr(*a, **k), f"{self._service} {a[0] if a else name}")
+
+        def call(*args, **kwargs):
+            gate(what)
+            out = attr(*args, **kwargs)
+            if isinstance(out, dict) and hasattr(out.get("Body"), "set_socket_timeout"):
+                out["Body"] = BoundedBody(out["Body"], f"{what}'s body")
+            return out
+
+        return call
+
+
+def gated(client, service: str):
+    """`client` behind the invocation's gate (once: a gated client is returned as it is)."""
+    return client if isinstance(client, Gated) else Gated(client, service)
+
+
 #: The command line tools' clients: botocore 1.44's defaults, written out.
 OPERATOR_CONNECT_TIMEOUT_S = 60.0
 OPERATOR_READ_TIMEOUT_S = 60.0
@@ -193,12 +422,12 @@ def _build(service: str, base: dict, region_name: str | None, endpoint_url: str 
 
 
 def client(service: str, *, region_name: str | None = None, endpoint_url: str | None = None, **overrides):
-    """A boto3 client for `service` with the Lambda's time bound (module
-    docstring). `overrides`: other `botocore.config.Config` options; one
+    """A boto3 client for `service` with the Lambda's time bound, behind the
+    invocation's gate (module docstring). `overrides`: other `botocore.config.Config` options; one
     that names a timeout or `retries` replaces ours whole, so the caller
     then owns the arithmetic (none does today)."""
     base = {"connect_timeout": CONNECT_TIMEOUT_S, "read_timeout": READ_TIMEOUT_S, "retries": {"total_max_attempts": TOTAL_ATTEMPTS, "mode": "standard"}}
-    return _build(service, base, region_name, endpoint_url, overrides)
+    return gated(_build(service, base, region_name, endpoint_url, overrides), service)
 
 
 def operator_client(service: str, *, region_name: str | None = None, endpoint_url: str | None = None, **overrides):
