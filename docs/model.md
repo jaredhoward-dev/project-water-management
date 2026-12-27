@@ -1294,6 +1294,14 @@ review of issue #4 phase 6.
   days), so CHIRPS putting that much rain on a "dry" run says it wasn't dry.
   The annual share scales the limit to the climate, so a semi-arid record
   isn't doubted on rain it would call ordinary.
+
+  *The engine's present behaviour on two points not settled above* (what it
+  does today, not a decision; the first is with the hydrologist,
+  [followups.md](./followups.md)): a kept day inside a listed accumulation
+  (§2.4d) is spread, not dry, so its CHIRPS isn't added up, and a run the
+  guard would doubt can stop being doubted when part of it is also listed as
+  an accumulation; and a record too short for a climatology has no usual
+  annual rain, so the limit is 50 mm.
 - **Minimum sample.** A month's own factor needs **90 shared days** (about
   three years of that month) and **50 mm of CHIRPS** on them, so a dry month
   with a few millimetres can't produce a wild ratio. A month short of either
@@ -2206,6 +2214,15 @@ missing. The hydrologist may move the limit (issue #90 Q31).
   over a detection it overlaps. A listed window that touches a missing period
   is skipped (the missing period wins, as before), so to spread a reading
   over days listed as missing, take them off the missing list first.
+- **Listed windows: the engine's present behaviour** where this section is
+  otherwise silent (what it does today, not a decision). Listed windows are
+  taken in date order, whatever their order in the list, so the "earlier
+  listed window" that wins an overlap is the one that starts first. A window
+  skipped for an overlap bars nothing. A window with no catchment reading in
+  it is ignored with a warning, but a later window that overlaps it is still
+  skipped ([followups.md](./followups.md) § Verification). A negative reading
+  is no reading and adds nothing to a window's total. A window whose last day
+  is blank is still spread when it holds another reading.
 - **Mode `'asRecorded'`** leaves the reading on its day; it is still left out
   of the fit, and the run warns that the outage's rain may be counted twice.
 - **The cross-check** (`verify/model.py` `detect_accumulations`) states the
