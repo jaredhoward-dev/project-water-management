@@ -151,8 +151,9 @@ export const BUDGET = Object.freeze({
 	largestWorkerKb: 21,
 	// The import worker, measured 33 KB (32.9). 34 from issue #455 (the b023 import's [EWR options] reader); 36, 39 and 41
 	// on 2026-12-26 while the export worker carried the audit workbook's plan, now a chunk of its own (below): the
-	// export worker is 14 KB without it.
-	largestSpreadsheetWorkerKb: 33,
+	// export worker is 14 KB without it. Back at 34, not 33: the import worker is 21 bytes under 33 KB, so the next
+	// dependency patch would trip it.
+	largestSpreadsheetWorkerKb: 34,
 	// The audit workbook's chunk: the engine's farmAuditPlan with the network modules it reads, and the layout. Measured 29 KB with the pools at river abstractions (28 without).
 	largestSpreadsheetChunkKb: 29,
 	largestAssetKb: 100,
