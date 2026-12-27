@@ -19,9 +19,9 @@
 // random networks. The builders a run does not call (forecast summary, farm
 // projection, outlook member, rain quality, accumulations, gap filling, fit
 // scores, recession analysis, an ensemble member's measures, the limit-bound
-// replay) have their own cases and pins file further down ("The builders a
-// run does not call"). Not covered: classifyWaterYears, the run comparison's
-// sharedDaysChange and heavyDayShare.
+// replay, water-year classes, the run comparison's shared days, the heavy-day
+// share) have their own cases and pins file further down ("The builders a run
+// does not call").
 //
 // Three of the runs are there for paths of the allocation code the others
 // do not enter (`reaching` below): a full allocation with demand objects and
@@ -67,6 +67,7 @@ import { ALLOCATION_SERIES } from './allocations/mode';
 import { fdcSignatures, fitScores } from './calibrate/objective';
 import { toEpochDay, waterYearOf } from './calendar';
 import { checkPeriods } from './checkPeriods';
+import { sharedDaysChange } from './compare';
 import { runApanRows } from './evaporation/apanUnits';
 import { fillFlowGaps, fitDonor, type FlowGapFillSpec } from './flowGapFill';
 import { runForecastChecked } from './forecast';
@@ -76,6 +77,7 @@ import { testCatchment } from './outlook/testCatchment';
 import { recessionHoldout } from './plausibility/signatures';
 import { defaultZeroRainSettings, type DailySeries, type DemandObject, type ModelInput, type ModelOutput } from './project';
 import { zeroRainRuns } from './quality';
+import { heavyDayShare } from './quantileMap';
 import { chirpsBiasFactors } from './rain';
 import { fitRecession, recessionPoints } from './recession/analysis';
 import { recessionSegments } from './recession/segments';
@@ -83,7 +85,8 @@ import { captureModelState, runModel, runModelFrom } from './run';
 import { randomInput } from './testing/fuzz';
 import { ensembleContext, memberMetrics, resolveEnsembleOptions } from './uncertainty/ensemble';
 import { ENGINE_VERSION } from './version';
-import { analyseSeason, farmProjection, type ProjectionRun } from './views/farmProjection';
+import { analyseSeason, farmProjection, windowSummary, type ProjectionRun } from './views/farmProjection';
+import { classifyWaterYears, YEAR_CLASS_IDS, YEAR_CLASS_QUINTILE_MIN_YEARS } from './views/yearClasses';
 import { Hasher } from './warmstart/plain';
 import { openSnapshot, withAllocationKnownBefore, type ModelStateSnapshot } from './warmstart/snapshot';
 
@@ -365,9 +368,18 @@ describe.skipIf(!(process.platform === 'linux' && process.arch === 'x64'))('the 
 // These pins were written by running this file, unchanged, on origin/main at
 // d847c9b87, the engine before that sweep (and before replayLimitBound's
 // loop moved), so a pass here compares the moved loops with the code before
-// the move. Two cases pin code whose loops had already moved at d847c9b87
-// (the forecast summary; the farm view's window figures): their pins guard
-// from here on, and do not compare with the code before that first sweep.
+// the move. Five cases pin code whose loops the first sweep had already moved
+// at d847c9b87 (the forecast summary; the farm view's window figures; and
+// classifyWaterYears, sharedDaysChange and heavyDayShare, added later the
+// same day with their pins from d847c9b87 too). So the file was also run on
+// d6b71ea83, the engine before that first sweep: every builder's hashes are
+// the same there, except replayLimitBound's, which did not exist yet.
+//
+// A pin fails on a changed order of additions only where its values make the
+// rounding depend on the order. Each sum was reversed on its own in a scratch
+// copy to see that it does (docs/engine-audit.md § Day loops and kept
+// objects, with the sums that cannot show it and why). A new case needs the
+// same check: whole numbers, one value or a rounded result hide the order.
 
 const RECORD_FROM = '2001-10-01';
 const RECORD_DAYS = toEpochDay('2013-09-30') - toEpochDay(RECORD_FROM) + 1;
@@ -473,6 +485,47 @@ function storedRun(input: ModelInput, out: ModelOutput): ProjectionRun {
 	};
 }
 
+// A longer natural flow, m³ a day, winter peaks and wet and dry years: 28 complete water years (one of them with a
+// day missing) and a part year at either end, so `auto` takes quintiles and every class holds years.
+const LONG_FROM = '1985-07-10';
+const LONG_TO = '2013-12-20';
+const LONG_MISSING = '1996-08-09';
+function longNaturalFlow(): number[] {
+	const r = sequence(1985);
+	const d0 = toEpochDay(LONG_FROM);
+	const q: number[] = [];
+	let store = 3;
+	let year = NaN;
+	let wetness = 1;
+	for (let d = d0; d <= toEpochDay(LONG_TO); d++) {
+		if (waterYearOf(d) !== year) {
+			year = waterYearOf(d);
+			wetness = 0.4 + 1.3 * r();
+		}
+		const w = winter(new Date(d * 86_400_000).getUTCMonth() + 1);
+		const rain = r() < (w ? 0.4 : 0.1) ? r() * r() * (w ? 60 : 25) * wetness : 0;
+		store = store * 0.97 + rain * 0.1 + 0.01;
+		q.push(store * 25_920);
+	}
+	q[toEpochDay(LONG_MISSING) - d0] = NaN;
+	return q;
+}
+
+/** Two versions of one rain record: the later one starts and ends later, has every fifth day revised, and lacks days the first holds (and the first some that it holds). */
+const REVISED_FROM = '2002-02-15';
+function twoVersions(): { x: DailySeries; y: DailySeries } {
+	const { gauge, chirps } = inventedRecords();
+	const first = recordDay(REVISED_FROM);
+	const x = gauge.slice(0, RECORD_DAYS - 200);
+	const y = gauge.slice(first).map((v, i) => (i % 5 === 0 ? chirps[first + i]! : v));
+	// Blank only in x, only in y, and in both.
+	for (let i = 900; i < 960; i++) x[i] = null;
+	for (let i = 1_500; i < 1_570; i++) y[i - first] = null;
+	for (let i = 2_300; i < 2_310; i++) x[i] = y[i - first] = null;
+	return { x: { startDate: RECORD_FROM, values: x }, y: { startDate: REVISED_FROM, values: y } };
+}
+const HEAVY_MM = [10, 25] as const;
+
 const OUTLOOK_SEASON: OutlookSeason = { decisionDate: '2008-10-01', seasonEnd: '2009-04-30' };
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -515,7 +568,11 @@ const builderCases: [name: string, build: () => Record<string, unknown>][] = [
 			expect(c, 'a correction').not.toBeNull();
 			expect(c!.doubtfulKeepDry?.length, 'the kept-dry run is doubted').toBeGreaterThan(0);
 			expect(c!.doubtfulKeepDry![0]!.chirpsMm).toBeGreaterThan(c!.doubtfulKeepDry![0]!.limitMm);
-			return c as unknown as Record<string, unknown>;
+			// The same guard on CHIRPS as it reads (no month factors): with the factors, this record's sum comes out the same bits in either direction.
+			const raw = chirpsBiasFactors(faultyRain().series, 'none', keptDry())?.doubtfulKeepDry;
+			expect(raw?.length, 'doubted without the factors too').toBeGreaterThan(0);
+			expect(raw![0]!.chirpsMm).not.toBe(c!.doubtfulKeepDry![0]!.chirpsMm);
+			return { ...c, 'doubtfulKeepDry.raw': raw };
 		}
 	],
 	[
@@ -586,6 +643,13 @@ const builderCases: [name: string, build: () => Record<string, unknown>][] = [
 			expect(held.law, 'a law fitted on the kept segments').not.toBeNull();
 			expect(held.days, 'held-out days scored').toBeGreaterThan(0);
 			res.holdout = held;
+			// The scattered flow on the same segments: its windows' lines fit badly, so the squared residuals are not lost in R² = 1 − a hair, as they are on the smooth one.
+			const scattered = recessionPoints(model, segments, 'ETS');
+			expect(scattered.filter((p) => p.weight < 0.9).length, 'windows a line fits badly').toBeGreaterThan(20);
+			res['points.scattered'] = scattered;
+			const swapped = recessionHoldout(model, flow, segments);
+			expect(swapped.lawSkill, "the law's skill on the scattered flow").not.toBeNull();
+			res['holdout.scattered'] = swapped;
 			return res;
 		}
 	],
@@ -643,7 +707,80 @@ const builderCases: [name: string, build: () => Record<string, unknown>][] = [
 			expect(out.forecastFrom).toBe(TAIL_FROM);
 			expect(out.summary.forecast, 'a forecast summary').toBeDefined();
 			expect(JSON.stringify(out.summary.forecast), 'with figures').toMatch(/[1-9]\d*\.\d{3,}/);
-			return out.summary.forecast as unknown as Record<string, unknown>;
+			// The tail's rain above is whole millimetres, whose sum is exact in any order: once more with fractions.
+			const fractions = reaching();
+			const tail = fractions.series.rain_forecast_mm!;
+			fractions.series.rain_forecast_mm = { ...tail, values: tail.values.map((v, i) => (v ? v * 1.13 + (i % 7) * 0.3 : v)) };
+			const again = runForecastChecked(fractions).summary.forecast;
+			expect(again!.rainMm, 'rain with fractions').toBeGreaterThan(out.summary.forecast!.rainMm);
+			expect(Number.isInteger(again!.rainMm)).toBe(false);
+			return { ...out.summary.forecast, fractions: again };
+		}
+	],
+	[
+		'classifyWaterYears: 27 complete years and 11, by each method (views/yearClasses.ts yearOver)',
+		() => {
+			const long = { startDate: LONG_FROM, naturalM3Day: longNaturalFlow() };
+			// The twelve-year record's flow with a day missing: eleven years, whose tercile bounds fall on a rank exactly.
+			const flow = Array.from(inventedRecords().flow, (v) => v * 86_400);
+			flow[recordDay('2005-02-11')] = NaN;
+			const short = { startDate: RECORD_FROM, naturalM3Day: flow };
+			const res = {
+				'long.auto': classifyWaterYears(long),
+				'long.terciles': classifyWaterYears(long, { method: 'terciles' }),
+				'long.quintiles': classifyWaterYears(long, { method: 'quintiles' }),
+				'short.auto': classifyWaterYears(short),
+				'short.quintiles': classifyWaterYears(short, { method: 'quintiles' })
+			};
+			expect(res['long.auto'].years.length, 'enough complete years for auto to take quintiles').toBeGreaterThanOrEqual(YEAR_CLASS_QUINTILE_MIN_YEARS);
+			expect(res['long.auto'].method).toBe('quintiles');
+			expect(res['short.auto'].method, 'auto on the short record').toBe('terciles');
+			expect(res['long.auto'].excluded.map((y) => y.reason), 'a part year at either end and a year with a missing day').toEqual(['partial', 'missingDays', 'partial']);
+			expect(res['short.auto'].excluded.map((y) => y.reason)).toEqual(['missingDays']);
+			for (const [k, c] of Object.entries(res)) {
+				expect(c.classes.map((x) => x.id), k).toEqual(YEAR_CLASS_IDS[c.method]);
+				expect(c.classes.every((x) => x.waterYears.length > 0), `${k}: years in every class`).toBe(true);
+				expect(c.boundsM3, `${k}: bounds`).toHaveLength(c.classes.length - 1);
+			}
+			const totals = (c: (typeof res)['long.auto']) => new Set(c.years.map((y) => y.naturalM3));
+			expect(res['long.terciles'].boundsM3.some((b) => totals(res['long.terciles']).has(b)), 'bounds between two years').toBe(false);
+			expect(res['short.auto'].boundsM3.every((b) => totals(res['short.auto']).has(b)), "bounds on a year's own total").toBe(true);
+			return res;
+		}
+	],
+	[
+		'sharedDaysChange: two versions of a rain record (compare.ts sharedDaysOver)',
+		() => {
+			const { x, y } = twoVersions();
+			const c = sharedDaysChange(x, y);
+			expect(c, 'shared days').not.toBeNull();
+			expect(c!.shared, 'fewer days than either record').toBeLessThan(Math.min(x.values.length, y.values.length));
+			expect(c!.first).toBe(REVISED_FROM);
+			const pairs = Array.from({ length: c!.shared }, (_, i) => [x.values[i + recordDay(REVISED_FROM)], y.values[i]] as const);
+			const missing = [pairs.filter(([a, b]) => a === null && b !== null).length, pairs.filter(([a, b]) => a !== null && b === null).length, pairs.filter(([a, b]) => a === null && b === null).length];
+			expect(missing, 'days missing in the first only, the second only, both').toEqual([60, 70, 10]);
+			const unequal = pairs.filter(([a, b]) => a !== null && b !== null && a !== b).length;
+			expect(unequal, 'days with two unequal values').toBeGreaterThan(100);
+			expect(c!.changed, 'a day missing in one only differs too; one missing in both does not').toBe(unequal + 130);
+			expect(c!.totalA).not.toBe(c!.totalB);
+			return c as unknown as Record<string, unknown>;
+		}
+	],
+	[
+		'heavyDayShare: twelve years of rain at two thresholds (quantileMap.ts heavyDaysOver)',
+		() => {
+			const rain = inventedRecords().gauge as number[];
+			const wet = rain.filter((v) => v > 0).length;
+			const res: Record<string, unknown> = {};
+			for (const mm of HEAVY_MM) {
+				const h = heavyDayShare(rain, mm);
+				expect(h.heavyDays, `days of ${mm} mm or more`).toBeGreaterThan(50);
+				expect(h.heavyDays, `wet days under ${mm} mm`).toBeLessThan(wet);
+				expect(h.share, `a part share at ${mm} mm`).toBeGreaterThan(0);
+				expect(h.share).toBeLessThan(1);
+				res[`from${mm}mm`] = h;
+			}
+			return res;
 		}
 	],
 	...(
@@ -690,6 +827,67 @@ describe.skipIf(!(process.platform === 'linux' && process.arch === 'x64'))('the 
 
 	afterAll(() => {
 		if (WRITE_BUILDERS) writeFileSync(BUILDER_PINS, `${JSON.stringify(written, null, '\t')}\n`);
+	});
+});
+
+// A pin only sees a changed order of additions where the case's values make the rounding depend on it. For the
+// builders whose result is plain sums of the days handed to them, giving them the same days in the other direction is
+// that change, so it can be committed: each sum must move in its bits and stay the same sum. (For the rest it was
+// tried by reversing the loops in a scratch copy: docs/engine-audit.md § Day loops and kept objects.)
+describe('the builder cases hold sums that show a changed order of additions', () => {
+	const moves = (what: string, a: number, b: number) => {
+		expect(a, `${what}: the same bits in the other direction, so its pin would not see a reversed sum`).not.toBe(b);
+		expect(Math.abs(a - b), `${what}: still the same sum`).toBeLessThan(1e-9 * Math.abs(a));
+	};
+
+	it('classifyWaterYears: most years, and a bound', () => {
+		const q = longNaturalFlow();
+		const back = [...q];
+		const ends = (y: number) => [toEpochDay(`${y}-10-01`), toEpochDay(`${y + 1}-09-30`)].map((d) => d - toEpochDay(LONG_FROM)) as [number, number];
+		const forward = classifyWaterYears({ startDate: LONG_FROM, naturalM3Day: q });
+		for (const { waterYear } of forward.years) {
+			const [from, to] = ends(waterYear);
+			back.splice(from, to - from + 1, ...q.slice(from, to + 1).reverse());
+		}
+		const reversed = classifyWaterYears({ startDate: LONG_FROM, naturalM3Day: back });
+		const moved = forward.years.filter((y, i) => y.naturalM3 !== reversed.years[i]!.naturalM3);
+		expect(moved.length).toBeGreaterThan(forward.years.length / 2);
+		for (const y of moved) moves(`${y.waterYear}`, y.naturalM3, reversed.years.find((z) => z.waterYear === y.waterYear)!.naturalM3);
+		expect(forward.boundsM3).not.toEqual(reversed.boundsM3);
+	});
+
+	it('sharedDaysChange: both totals', () => {
+		const { x, y } = twoVersions();
+		const c = sharedDaysChange(x, y)!;
+		const n = recordDay(REVISED_FROM);
+		const back = sharedDaysChange({ startDate: REVISED_FROM, values: x.values.slice(n, n + c.shared).reverse() }, { startDate: REVISED_FROM, values: y.values.slice(0, c.shared).reverse() })!;
+		expect([back.shared, back.changed]).toEqual([c.shared, c.changed]);
+		moves('totalA', c.totalA, back.totalA);
+		moves('totalB', c.totalB, back.totalB);
+	});
+
+	it('heavyDayShare: the total and the heavy days, at each threshold', () => {
+		const rain = inventedRecords().gauge as number[];
+		for (const mm of HEAVY_MM) {
+			const a = heavyDayShare(rain, mm);
+			const b = heavyDayShare([...rain].reverse(), mm);
+			expect(b.heavyDays).toBe(a.heavyDays);
+			moves(`the total (${mm} mm)`, a.totalMm, b.totalMm);
+			moves(`the heavy days (${mm} mm)`, a.heavyTotalMm, b.heavyTotalMm);
+		}
+	});
+
+	it("windowSummary: a year of each farm's demand and supply", () => {
+		const input = testCatchment({ recordWide: true });
+		const run = storedRun(input, runModel(input));
+		const [from, to] = ['2008-10-01', '2009-09-30'];
+		const i = toEpochDay(from) - toEpochDay(run.startDate);
+		const n = toEpochDay(to) - toEpochDay(from) + 1;
+		for (const farm of input.model.nodes.filter((x) => x.kind === 'farm'))
+			for (const key of ['demand', 'supplied']) {
+				const days = Array.from(run.series(farm.id, key)!).slice(i, i + n);
+				moves(`${farm.id} ${key}`, windowSummary(days, from, from, to)!.sum, windowSummary([...days].reverse(), from, from, to)!.sum);
+			}
 	});
 });
 

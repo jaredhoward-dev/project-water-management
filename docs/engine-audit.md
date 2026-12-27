@@ -241,7 +241,8 @@ runs of one invented catchment enter all of them, and each asserts on its
 own output that it did; their hashes were written by running the test file
 on the engine at `1ebc313ba`, the commit before the sweep, and the swept
 code gives the same hashes (20 of 20 runs, Node 24.24.0, linux/x64). The
-direction probe was not repeated on the three. The test
+direction probe, repeated later that day on `demandOver` and
+`yearUseOver`'s modelled use, failed all three. The test
 runs in `pnpm test` (about 2 s), on linux/x64 only (elsewhere the last bits
 differ, issue #553), and its pins are regenerated only with an
 `ENGINE_VERSION` bump (the head of the file says how).
@@ -264,12 +265,48 @@ demand, twelve months with figures). Their hashes were written by running
 the test file on `origin/main` at `d847c9b87`, the engine before the second
 sweep, and the swept code gives the same hashes (14 of 14 cases, 82 fields,
 Node 24.24.0, linux/x64), so that sweep no longer rests on its one-off
-comparison for these builders. Two of the cases pin code whose loops had
-already moved at `d847c9b87` (the forecast summary's, in the first sweep,
-and the farm view's `windowSummary`): for those the pins guard later
-changes and do not compare with the code before the move. The first sweep's
-`classifyWaterYears`, `sharedDaysChange` and `heavyDayShare` have no pin
-here and rest on their own unit tests.
+comparison for these builders.
+
+Later the same day the first sweep's `classifyWaterYears`,
+`sharedDaysChange` and `heavyDayShare` got a case each, and three cases got
+fields that show rounding (below): 17 cases, 97 fields, hashes written on
+`origin/main` at `d847c9b87` again, and the same on this code. The loops of
+those three, of the forecast summary and of the farm view's `windowSummary`
+had already moved at `d847c9b87`, so the file was also run on `d6b71ea83`,
+the engine before the first sweep: every hash of the 15 cases it can run is
+the same (`replayLimitBound`, two cases, did not exist there; its hashes
+were written before its one move). So every pinned builder is compared with
+the code before its loops moved.
+
+**Do the pins see a changed order of additions?** Each sum of the moved
+loops was reversed on its own, in a scratch copy, and the builder cases run
+(2026-12-26, Node 24.24.0, linux/x64; a value that is not a sum was moved by
+one bit instead):
+
+| Case | Reversed, and the pin fails | Cannot show it, and why |
+|---|---|---|
+| `classifyWaterYears` | the year's sum | |
+| `sharedDaysChange` | both totals | |
+| `heavyDayShare` | the total, the heavy days' total | |
+| `zeroRainRuns` | the usual rain of a run's days | |
+| `checkPeriods` | the usual rain again; the lowest and highest day, by one bit | those two are not sums (the case's own check of the value fails, before the hash) |
+| `chirpsBiasFactors` | the kept-dry days' CHIRPS, without the month factors (field added: with them the sum came out the same bits) | |
+| `detectAccumulations` | the run's CHIRPS | |
+| `rainAccumulations` | the run's CHIRPS, a listed window's readings | a detected window's readings: its other days are blank or 0, so it adds one value |
+| `fitDonor`, `fillFlowGaps` | both sums; the ceiling, by one bit | |
+| `fitScores`, `fdcSignatures` | both flow sums, both low-flow log sums | |
+| `recessionPoints`, `fitRecession`, `recessionHoldout` | each float sum of the line, the residuals, the law and the hold-out (fields added on a scattered flow: on the smooth one the residuals were lost in R² = 1 − a hair, and one hold-out sum came out the same bits) | Σx and Σx² of the line (whole numbers), the decay rate (only sets a whole number of days) |
+| `memberMetrics` | none | its two sums feed means rounded to six significant figures, like every other volume and rate it returns, and the rest are day counts: the last bits never leave the function |
+| `outlookMember` | demand and supply, by season and by month | |
+| `farmProjection` | a month's demand and supply, `windowSummary`'s sum | |
+| forecast summary | a farm's demand and supply, the tail's rain (field added with fractions: whole millimetres add up exactly) | |
+| `replayLimitBound`, both inputs | the year's use, added newest first at each day (on the capped catchment the case's own drift check fails, before the hash) | the day counts did not move |
+
+So a change of order in `memberMetrics` passes its pin, and changes nothing
+it returns beyond a rounding tie; its pin guards the rounded figures. The
+probe is not committed (it edits the engine's source); for the builders that
+only add up the days handed to them, a committed test gives them the same
+days backwards and requires the last bits to move.
 
 ### Exposed by the criterion and not reshaped yet
 
