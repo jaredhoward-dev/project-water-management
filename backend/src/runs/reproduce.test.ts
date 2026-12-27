@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { jsonDifferences, REPRODUCE_DIFFERENCES_MAX, reproductionDifferences, type StoredSeries } from './reproduce.js';
+import { ENGINE_VERSION } from '@water-management/engine';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NODE_26_FLOOR, NODE_FLOOR } from '../config/nodeVersion.js';
+import { ApiError } from '../http/errors.js';
+import { jsonDifferences, REPRODUCE_DIFFERENCES_MAX, reproduceStored, reproductionDifferences, type StoredSeries } from './reproduce.js';
 
 const out = (series: { nodeId: string | null; key: string; label: string; values: number[] }[], summary: unknown = { a: 1 }) =>
 	({ summary, series }) as unknown as Parameters<typeof reproductionDifferences>[1];
@@ -55,5 +58,71 @@ describe('reproductionDifferences', () => {
 		const r = reproductionDifferences(stored([], many), out([], {}));
 		expect(r.differences).toHaveLength(REPRODUCE_DIFFERENCES_MAX);
 		expect(r.total).toBe(REPRODUCE_DIFFERENCES_MAX + 7);
+	});
+});
+
+describe('reproduceStored and the Node floor (issue #973)', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	/** A stored run whose input counts its reads and is no model: an engine that is handed it refuses it, answering `failed`. */
+	const storedRun = () => {
+		let reads = 0;
+		const stored = {
+			projectId: 'p1',
+			runId: 'r1',
+			base: { identical: false, engineVersionThen: ENGINE_VERSION, engineVersionNow: ENGINE_VERSION, differences: [], truncated: 0 },
+			summary: {},
+			startDate: '2020-01-01',
+			input: new Proxy({}, {
+				get: () => {
+					reads++;
+					return undefined;
+				}
+			}),
+			series: []
+		} as unknown as Parameters<typeof reproduceStored>[0];
+		return { stored, reads: () => reads };
+	};
+	const thrownBy = (f: () => unknown): unknown => {
+		try {
+			return f();
+		} catch (err) {
+			return err;
+		}
+	};
+
+	it('below the floor runs nothing and gives no verdict: a coded 503 naming the Node, and a warning', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		for (const node of ['24.22.0', '24.22.9', '22.20.0', '25.9.0', '26.11.0']) {
+			warn.mockClear();
+			const { stored, reads } = storedRun();
+			const err = thrownBy(() => reproduceStored(stored, node));
+			expect(err, node).toBeInstanceOf(ApiError);
+			expect(err, node).toMatchObject({ status: 503, code: 'reproduce_node_below_floor' });
+			expect((err as ApiError).message).toContain(`it runs Node ${node}, without a fix that Node ${NODE_FLOOR} has`);
+			expect((err as ApiError).message).toContain('The run was not re-run');
+			expect(reads(), node).toBe(0);
+			expect(warn.mock.calls.map(([line]) => JSON.parse(line as string) as unknown), node).toEqual([
+				{ event: 'run_reproduce_node_below_floor', projectId: 'p1', runId: 'r1', node, floor: NODE_FLOOR, engine: ENGINE_VERSION }
+			]);
+		}
+	});
+
+	it('treats a version it can’t read as below the floor, and repeats none of its text', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const err = thrownBy(() => reproduceStored(storedRun().stored, 'v24.x <script>')) as ApiError;
+		expect(err).toMatchObject({ status: 503, code: 'reproduce_node_below_floor' });
+		expect(err.message).toContain('Node unknown');
+		expect(err.message + String(warn.mock.calls[0]![0])).not.toContain('script');
+	});
+
+	it('hands the input to the engine from the floor up (positive control)', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		for (const node of [NODE_FLOOR, '24.24.0', NODE_26_FLOOR, '27.0.0']) {
+			const { stored, reads } = storedRun();
+			expect(reproduceStored(stored, node).status, node).toBe('failed');
+			expect(reads(), node).toBeGreaterThan(0);
+		}
+		expect(warn).not.toHaveBeenCalled();
 	});
 });

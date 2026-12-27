@@ -1116,7 +1116,8 @@ line at every cold start (`backend/src/config/nodeVersion.ts`):
 
 at INFO when the release carries the fix and at WARN when it does not. It
 never refuses to start: the engine's workarounds and the `checkUnitEwr`
-self-check hold on any Node. One thing does stop below the floor: the
+self-check hold on any Node. Two things do stop below the floor, both
+verdicts on stored figures from a re-run. The first is the
 server's re-run of an issued evidence pack. On a Node without the fix the
 `pack_reproduce` and `pack_reproduce_part` jobs read no bundle, check
 nothing and record nothing; each is dead at once, not retried, and logs
@@ -1125,7 +1126,12 @@ because an outcome stands once per pack and engine and a false "not
 reproduced" would stay on the pack's page. The pack's bar says the re-run
 couldn't be done and why, and an editor runs it again once the runtime has
 moved ([evidence-pack.md § Reproduction](./evidence-pack.md#reproduction),
-The Node floor). To read the cold-start line (a Logs Insights query over the
+The Node floor). The second is **Check reproduction** of a saved run on the
+API Lambda (`backend/src/runs/reproduce.ts`): the run isn't re-run, the
+answer is `503 reproduce_node_below_floor` with no verdict (nothing is ever
+stored by this check), the panel says *Not checked*, and
+`run_reproduce_node_below_floor` is logged at WARN with the Node and the
+floor. Those 503s count towards the CloudFront 5xx alarm. To read the cold-start line (a Logs Insights query over the
 function's log group, for example
 `filter message.event = "node_version" | stats count() by message.node`),
 name the profile: `AWS_PROFILE=water-management aws logs …`.

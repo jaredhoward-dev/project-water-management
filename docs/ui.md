@@ -12433,7 +12433,10 @@ read it before.
   node's series with its differing days, first date (day first) and largest
   difference, "by less than 0.0001" for float noise rather than an exponent;
   an error when the engine is the same version, a warning when it changed),
-  **Not reproducible**, or why a stored input can't be used. The button keeps
+  **Not reproducible**, or why a stored input can't be used. When the server's
+  Node is below the floor (issue #973; `503 reproduce_node_below_floor`) it
+  says **Not checked**, with the server's reason, as a warning and with no
+  verdict either way (`notCheckedHeadline`). The button keeps
   the focus while it checks (`aria-disabled`), and a failed check replaces an
   earlier answer rather than sitting under it. *Changes since this run* dates
   its recorded changes and the restore dialog's run day first ("26 Oct 2026

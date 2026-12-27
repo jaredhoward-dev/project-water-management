@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
 	import { api, type Reproduction, type RunMeta } from '#lib/api/index.js';
-	import { differenceText, reproductionHeadline } from './reproduce';
+	import { differenceText, notCheckedHeadline, reproductionHeadline, type Headline } from './reproduce';
 
 	let { projectId, run, nodeName }: { projectId: string; run: RunMeta; nodeName: (id: string) => string | undefined } = $props();
 
@@ -14,18 +14,22 @@
 	let checking = $state(false);
 	let result = $state<Reproduction | null>(null);
 	let error = $state<string | null>(null);
-	const headline = $derived(result ? reproductionHeadline(result) : null);
+	/** The server can't check a run right now: no verdict, so not an answer and not a failure of the run's. */
+	let notChecked = $state<Headline | null>(null);
+	const headline = $derived(result ? reproductionHeadline(result) : notChecked);
 
 	async function check() {
 		if (checking) return;
 		checking = true;
 		error = null;
+		notChecked = null;
 		try {
 			result = await api.runs.reproduce(projectId, run.id);
 		} catch (err) {
 			// A failed check replaces an earlier answer rather than sitting under it.
 			result = null;
-			error = err instanceof Error ? err.message : String(err);
+			notChecked = notCheckedHeadline(err);
+			if (!notChecked) error = err instanceof Error ? err.message : String(err);
 		} finally {
 			checking = false;
 		}
@@ -53,11 +57,11 @@
 		</p>
 	{/if}
 	<div role="status" aria-live="polite">
-		{#if headline && result}
+		{#if headline}
 			<p class="alert {headline.tone === 'ok' ? 'alert-info' : headline.tone === 'warn' ? 'alert-warning' : 'alert-error'}" data-testid="reproduce-result">
 				{headline.text}
 			</p>
-			{#if result.differences.length}
+			{#if result?.differences.length}
 				<ul class="diffs" aria-label="Differences">
 					{#each result.differences as d, i (i)}<li>{differenceText(d, nodeName)}</li>{/each}
 				</ul>
