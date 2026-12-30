@@ -689,24 +689,24 @@ test('a closed grid modal’s late close event leaves the grid opened after it a
 	// with the URL drop, and a grid opened before that task ran got the removed dialog's event: its `open`
 	// write reached the binding the new modal shares, which shut it and dropped `grid` again (CI run
 	// 40790517572, the test above). The event is held here and let go once the new modal is open: an
-	// order a busy browser can run them in, made certain.
+	// order a busy browser can run them in, made certain. Held on the dialog itself, ahead of the app's
+	// own listener: once the dialog is out of the page (the URL drop can come before the task) its event
+	// no longer passes the window.
 	void owner;
 	const project = await seedRunnableProject(page.request, 'Grid late close');
 	await page.goto(`/projects/${project.id}?tab=network`);
 	const grid = page.getByRole('dialog', { name: 'Planted areas' });
 	await (await gridLink(page, 'Planted areas')).click();
 	await expect(grid).toBeVisible();
-	type Held = { held: EventTarget | null; release: boolean };
-	await page.evaluate(() => {
+	type Held = { dialog: HTMLDialogElement; release: boolean };
+	await grid.evaluate((d) => {
 		const w = window as unknown as Held;
-		w.held = null;
+		w.dialog = d as HTMLDialogElement;
 		w.release = false;
-		addEventListener(
+		d.addEventListener(
 			'close',
 			(e) => {
-				if (w.release || w.held) return;
-				e.stopImmediatePropagation();
-				w.held = e.target;
+				if (!w.release) e.stopImmediatePropagation();
 			},
 			{ capture: true }
 		);
@@ -722,7 +722,7 @@ test('a closed grid modal’s late close event leaves the grid opened after it a
 	const removed = await page.evaluate(() => {
 		const w = window as unknown as Held;
 		w.release = true;
-		const d = w.held as HTMLDialogElement;
+		const d = w.dialog;
 		d.dispatchEvent(new Event('close'));
 		return !d.isConnected;
 	});
