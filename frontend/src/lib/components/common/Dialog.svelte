@@ -74,6 +74,8 @@
 	// What had the focus when it opened: the native dialog hands it back on close(). When that was
 	// <body> (a link's navigation reset it, see lastFocused), the element that had it before.
 	let opener: HTMLElement | null = null;
+	// Shown, and its `close` event not handled yet: the hand-back below is still owed (see the teardown).
+	let closeOwed = false;
 
 	$effect(() => {
 		if (!el) return;
@@ -86,6 +88,7 @@
 						? lastFocused
 						: null;
 			el.showModal();
+			closeOwed = true;
 			place(el);
 			// Chromium makes a scrolling container keyboard-focusable, and showModal() then focuses the
 			// scrolling body itself when its content overflows: hand the focus to the first real control.
@@ -104,12 +107,18 @@
 	// while it is still open, and a removed dialog hands the focus to nobody:
 	// it fell to <body>, and the next Tab started from the top of the page.
 	// Put it back on the opener, as close() would have.
+	// The same for one removed after it closed but before its `close` event ran (the browser fires it
+	// from a queued task, and a removed dialog's event no longer reaches `onclose` as this one's): the
+	// grid modal, whose `{#if}` follows the URL, once SvelteKit 3.5.3 stopped waiting on the error
+	// pages before a navigation and the URL drop took the dialog out ahead of that task. The hand-back
+	// `onclose` does is done here, so it never depends on which of the two comes first.
 	$effect(() => {
 		const d = el;
 		if (!d) return;
 		return () => {
 			// Svelte removes the DOM before teardowns run, so an open `d` here is already detached.
-			if (!d.open) return;
+			if (!d.open && !closeOwed) return;
+			closeOwed = false;
 			const active = document.activeElement;
 			if (opener?.isConnected && (!active || active === document.body || d.contains(active))) opener.focus();
 		};
@@ -155,6 +164,7 @@
 	function onclose(e: Event) {
 		if (!el || e.currentTarget !== el || el.open) return;
 		open = false;
+		closeOwed = false;
 		// The native dialog hands the focus back to what had it when it opened; with nothing to hand it to
 		// (<body> after a link's navigation) it stays on the closed dialog's control: the opener instead,
 		// unless something outside took the focus meanwhile.

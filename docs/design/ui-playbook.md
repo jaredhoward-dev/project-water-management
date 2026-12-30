@@ -1866,7 +1866,11 @@ Interaction details that bit:
   dialog sits in `{#if open}` (its own chunk), so closing it took it out of
   the page still open, and a removed `<dialog>` restores nothing: the focus
   fell to `<body>`. `Dialog.svelte` now refocuses what opened it when it is
-  unmounted open (`signoff.spec.ts` checks `toBeFocused()`).
+  unmounted open (`signoff.spec.ts` checks `toBeFocused()`). The same when
+  it is unmounted closed but before its `close` event ran (the grid modal,
+  whose `{#if}` follows the URL: the browser queues that event, and the URL
+  drop can come first), so the hand-back never depends on which of the two
+  happens first (`focus-after-actions.spec.ts`).
 - **A sheet a link opens through the URL hands the focus back to the link.**
   A plain link to `?settings=1`, `?grid=…` or `?new=1` navigates, and
   SvelteKit puts the focus on `<body>` before the sheet opens, so closing it
