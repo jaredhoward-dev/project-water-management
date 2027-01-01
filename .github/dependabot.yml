@@ -43,6 +43,11 @@ updates:
       # lacks. Lift this with the runtime.
       - dependency-name: "@types/node"
         versions: [">=25"]
+      # Svelte stays on 5.61: 5.62 deprecates class: directives and, in runes
+      # mode, {@const} tags, and svelte-check runs with --fail-on-warnings. Lift
+      # this once the frontend's class: and {@const} uses are migrated.
+      - dependency-name: "svelte"
+        versions: [">=5.62.0"]
       # The frontend stays on TypeScript 6: svelte-check and @sveltejs/kit
       # accept typescript ^5 || ^6 only, and TypeScript 7 (the native port)
       # ships no JS compiler API, which svelte-check and two frontend guard
