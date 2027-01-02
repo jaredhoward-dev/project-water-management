@@ -1,0 +1,4 @@
+{
+	"addKb": 1,
+	"why": "The audit workbook carries pools at river abstractions and each pump's unmet demand as formulas (packages/engine/src/verify/audit.ts and the About sheet), in the chunk only an audit download loads: 751 bytes gzip on a local build. The chunk went 28 to 29 KB."
+}

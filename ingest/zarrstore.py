@@ -41,6 +41,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+import awsclient
 import grid
 
 FINALS_CHUNKS = grid.CHC.finals_chunks
@@ -77,9 +78,7 @@ class Mirror:
             if not u.netloc:
                 raise ValueError(f"MIRROR_URL {url!r} names no bucket")
             if s3_client is None:
-                import boto3
-
-                s3_client = boto3.client("s3")
+                s3_client = awsclient.client("s3")
             return S3Mirror(s3_client, u.netloc, u.path.strip("/"))
         raise ValueError(f"MIRROR_URL {url!r} must start with file:// or s3://")
 
@@ -107,7 +106,8 @@ class LocalMirror(Mirror):
 
 class S3Mirror(Mirror):
     def __init__(self, client, bucket: str, prefix: str):
-        self.client = client
+        #: Behind the invocation's gate, its get_object bodies under a deadline (awsclient.py).
+        self.client = awsclient.gated(client, "s3")
         self.bucket = bucket
         self.prefix = prefix
 

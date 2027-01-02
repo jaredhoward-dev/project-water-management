@@ -456,6 +456,17 @@ the frontend catalogue (same contract: add, never rename):
   again in a few minutes, and that the plan may already have ended, which
   lets the same delete go through; the team page shows it as it is
   ([billing.md § Deleting an account](./billing.md#deleting-an-account)).
+- `reproduce_node_below_floor` (`503` from
+  `GET /projects/:id/runs/:runId/reproduce`, [§ Runs](#runs)): the server's
+  Node lacks the V8 fix of issue #973, so a re-run there could differ for no
+  fault of the run's. The run was not re-run and nothing is said about it
+  either way; the message names the Node, and the Reproduction panel shows it
+  as *Not checked*. Ask again once the server's runtime has moved.
+- `invalid_settings` (`400` from `PATCH /projects/:id`): the schema refuses
+  the body's `settings`. `error` is the generic `"invalid request"` and
+  `details` the zod issues, each with its `path` (`["settings", "rainSource"]`)
+  and reason; nothing is stored. A body refused for another field only has no
+  code. The settings forms are English workspace pages.
 - `team_move_admin` (`403` from `PATCH /projects/:id` with `teamId`):
   taking a project out of its team, or into a different one, needs admin on
   the team it is in; a plain member or an outside person who owns it
@@ -1067,7 +1078,8 @@ alongside teams, e.g. to give an outside client `viewer` access.
   whole by a `PATCH`: `{ start, end, series, factors, provenance?,
   fitReference?, fallback?, gaugeInChirps?, quantileMap?, reason }`. `start` ≤ `end` are
   `YYYY-MM-DD`; `series` is `rain_catchment_alt_mm`; `reason` 1–500
-  characters, trimmed. `factors` is either 12 numbers (Oct … Sep, each
+  characters once trimmed (the length is checked on the trimmed text and a
+  run uses it trimmed; the API stores it as sent). `factors` is either 12 numbers (Oct … Sep, each
   0.25–4) with `provenance: { source, fittedFrom, fittedTo, method }`
   (source and method 1–200 characters, the dates `YYYY-MM-DD`, from ≤ to),
   or `'fit'` with `fitReference: { series, fromWaterYear, toWaterYear }`
@@ -1080,7 +1092,17 @@ alongside teams, e.g. to give an outside client `viewer` access.
   wetDayMm }`: water years 1800–2200, from ≤ to, and a wet-day threshold of
   0.1–10 mm (no other keys). No other keys, and no two periods overlapping. The check is
   the engine's own (`rainSourceError`), so a stored value never runs
-  differently from what was validated; anything else is a `400`. Settings
+  differently from what was validated; anything else is a `400`:
+  `{ error: 'invalid request', code: 'invalid_settings', details }`, the
+  reason in `details[0].message` ("Rain-source period 2 overlaps period 1")
+  at path `settings.rainSource`. The check reads the settings only, never the project's
+  records: a period whose series isn't uploaded, or whose reference era has
+  no data, is saved, and the run says what its days fell through to. A list
+  already stored with a period a later rule refuses is left alone by a
+  `PATCH` that doesn't send `rainSource` (the run drops that period with a
+  warning) and refused when sent back unchanged; a project file that holds
+  one still imports, without it
+  ([Import a project file](#import-a-project-file)). Settings
   stored before it read back as `[]`.
   [model.md §2.4e](./model.md#24e-rain-source-periods-engine--0300-issue-40-b).
   `zeroRainRuns` (engine ≥ 0.15.0) is `{ mode, keepDry, missing }`:
@@ -1297,6 +1319,23 @@ into an environment with no database access, such as production (WP-1.8).
   `roundTrip.db.test.ts` lists) follow the new ids. Settings are stored as the file has them (a workbook import's
   partial settings keep tracking the defaults); a `fitRecord`'s
   `editedParams` is recomputed as on `PATCH`.
+- **A rain-source period a save refuses** (one stored before the rule, in an
+  older project's download) doesn't stop the import. The import does what a
+  run does (`backend/src/projects/importRainSource.ts`): it leaves out each
+  period of `settings.rainSource` a run would drop, keeps the others, and
+  names each one left out in the import report (note
+  `rain-source-period-left-out`, a warning: its dates, the reason and the
+  period as the file had it). The imported project runs to the same results
+  as the original. A fit record's own list (`fitRecord.forcing.rainSource`,
+  and each calibration location's) is what the fit ran on and no run reads
+  it, so it is kept word for word, with a `fit-record-rain-source-kept` note,
+  when each period still has a period's fields and types (an unknown field, a
+  wrong type or a text over 500 characters is a `400`); the settings' 64,000
+  characters are counted with it back in.
+  Still a `400`: a `rainSource` that isn't a list, an entry that isn't an
+  object with real `start` and `end` dates, more than 100 periods, and a
+  period too long for the report to hold in full (a note is at most 2000
+  characters). `PATCH /projects/:id` stays strict.
 - **Response:** `201 { project }`, where `project` has the same shape
   `POST /projects` returns. With `run=1` it also carries `runId`, or, when
   the run fails, `runError` (for example `"model run failed: …"` when GR4J has
@@ -1340,7 +1379,12 @@ interpreted or couldn't map long after the import. Code:
 **Sent with the import.** `POST /projects/import` takes it as an optional
 top-level `importReport` key beside the document, so a body that is exactly a
 `ProjectFile` (every existing caller, `pnpm import:project`, an export) works
-as before and stores no report:
+as before and stores no report, unless the import left something out
+([A rain-source period a save refuses](#import-a-project-file)): then the
+server's notes go first in the report sent, or in one it makes
+(`source: "project-file"`, `fileName: "(sent without a file name)"`). They
+count towards the caps below, and the client's last items give way
+(`notesOmitted`, `unmappedOmitted`):
 
 ```jsonc
 {
@@ -1372,8 +1416,8 @@ as before and stores no report:
 the newest import's report: the fields above plus `importedAt` (ISO time) and
 `importedBy` (the importer's display name, `null` once their account is
 deleted, 138). `200 { report: null }` when the
-project wasn't imported through the dialog (made by hand, copied, or imported
-with no report): the Project page asks on every visit, so "none" is an answer,
+project has no report (made by hand, copied, or imported with none and
+nothing left out): the Project page asks on every visit, so "none" is an answer,
 not an error. `404 not found` for a project you can't see.
 
 **Not in `export.json`.** The export is the project's inputs, the document
@@ -2439,7 +2483,7 @@ engine's `runModelChecked` (`runModel` plus its self-checks, [model.md § Verifi
 | GET | `/projects/:id/evidence` | – | `{ nominations: Nomination[] }`, **oldest first**; the last is the current nomination, unless it is a withdrawal (then no run is the evidence); `[]` when none. `Nomination = { id, withdrawn, runId, runLabel, runCreatedAt, runoffModel, engineVersion, reason, nominatedAt, nominatedBy }`; a withdrawal has `withdrawn: true` and every run field `null` | viewer |
 | POST | `/projects/:id/evidence` | `{ runId, reason }` | `201 { nomination, nominations }`: the new row and the whole history. `reason` is required: trimmed, 1–2 000 characters, no NUL. No other field is accepted (`400`): who, when, the runoff model and the engine version are stamped by the database. `404 run not found` for a run not in this project; `409` for a legacy-model run (a stored run from before engine 1.0.0; workbook comparison only), a run whose stored inputs have flow shares over 100 % (made before engine 0.27.1 refused them), the run that is already current, a forecast run (WP-2.12: evidence is judged on the record, and a forecast run's last days are modelled on forecast rain), a scenario run (its scenario's changes on a base run, also once the scenario is deleted; an application is assessed against the nominated run instead), or a project at its limit of 50 nominations | editor |
 | POST | `/projects/:id/evidence/withdraw` | `{ reason }` | `201 { nomination, nominations }`: withdraws the current nomination (098): a history row with no run, stamped like a nomination, the reason required (as above). Nothing is the evidence until a run is nominated again; the withdrawn run shows as past evidence and stays kept, and the project stays undeletable. `409` when no run is nominated (nothing yet, or the last row is already a withdrawal) or at the limit of 50 rows (withdrawals count) | editor |
-| GET | `/projects/:id/runs/:runId/reproduce` | – | `200 Reproduction`: the run re-run on the server from its stored inputs (`loadRunInput`) with the current engine, its summary and every daily output compared with what was stored (WP-3.1). `{ status, identical, engineVersionThen, engineVersionNow, differences, truncated, message? }`: `status` is `identical`, `differs` (`differences` lists up to 50: `{ kind: 'summary', path }`, `{ kind: 'series', key, nodeId, label, days, firstDate, maxAbsDiff }`, `{ kind: 'series_missing' \| 'series_extra', key, nodeId, label }`; `truncated` counts the rest), `not_reproducible` (a run from before stored inputs, `message` says so), `inconsistent` (a stored input fails its check against the run's record: never presented as the run) or `failed` (today's engine refuses the stored input, `message` has its reason). `404` for a run not in this project | viewer |
+| GET | `/projects/:id/runs/:runId/reproduce` | – | `200 Reproduction`: the run re-run on the server from its stored inputs (`loadRunInput`) with the current engine, its summary and every daily output compared with what was stored (WP-3.1). `{ status, identical, engineVersionThen, engineVersionNow, differences, truncated, message? }`: `status` is `identical`, `differs` (`differences` lists up to 50: `{ kind: 'summary', path }`, `{ kind: 'series', key, nodeId, label, days, firstDate, maxAbsDiff }`, `{ kind: 'series_missing' \| 'series_extra', key, nodeId, label }`; `truncated` counts the rest), `not_reproducible` (a run from before stored inputs, `message` says so), `inconsistent` (a stored input fails its check against the run's record: never presented as the run) or `failed` (today's engine refuses the stored input, `message` has its reason). `404` for a run not in this project. On a server whose Node is below the floor (issue #973, [deployment.md § The Lambdas' Node version](./deployment.md#the-lambdas-node-version)) the run isn't re-run and there is no verdict: `503 reproduce_node_below_floor`; `not_reproducible` and `inconsistent`, which run no model, are still answered | viewer |
 
 - **What a viewer kept from each registered volume gets of a run** (D3,
   issue #523 finding I, `runs/withheldSeries.ts`,
@@ -3694,7 +3738,8 @@ what](./allocations.md#who-sees-what)).
   `'fullAllocation'`; `RunSummary.allocations` is the run's own
   comparison ([model.md §2.12a](./model.md#212a-allocations-and-full-allocation-runs-engine--1180-issue-72)).
   In a cap run each of its sources carries `capReached: [{ waterYear,
-  budgetM3, usedM3 }]` (the years the volume was used up) and, engine ≥
+  budgetM3, usedM3 }]` (the years the volume was used up; `usedM3` is the
+  run's own count of the year's use, engine ≥ 1.126.3) and, engine ≥
   1.40.0, `limitBound: [{ waterYear, days, volumeDays, rateDays, monthsDays
   }]` (the days per year the licence limit held use back, by limit; only
   years with one). A capped source whose licence states months or a rate has
@@ -5945,8 +5990,8 @@ columns and their formulas (`packages/engine/src/verify/audit.ts`
 | --- | --- |
 | Read this first | The disclaimer, as in the run workbook |
 | About | The unit, run, engine and period; the largest difference over the run as a formula (`=MAX(Audit!…)`); how to read the file |
-| Parameters | The farm's fixed inputs, one cell each: dam capacity, starting storage, dead storage, A_full, b, seepage (and the share returning, when not all), the two % to the dam, the diversion capacity, e, β; the outlet capacity when the dam's release rule has one; the river pump's capacity when the supply rule pumps from the river and one is entered, and under the trigger rule the trigger and stop storages (m³) and the switch's start (0, on the dam); for each borehole (the unit's combined boreholes first, then its boreholes by id) its capacity, its annual cap and the water year's start (0) when it has a cap, its emergency level × capacity in emergency mode and its depletion share when above 0, then the share of the depletion lag store falling due each day (1 − e^(−1/lag)) and the store's and the deficit's starts (0) |
-| Audit | `date`; the inputs taken from the run as given, not recomputed (`From the run: …` headers): the catchment's rain (`rain_final`, blank on a gap), the open-water evaporation depth, gross demand, effective rain used, the demand factor, H, I, J and Z, and for a dam with a release rule that has monthly amounts, the month's amount on each day (from the run's model), and for a borehole with an annual cap a calendar column that is 1 on 1 October and on the first day; then the formula columns F, D, K … O, the dam's area, rain on it, evaporation, seepage (and seepage lost), the release X of a dam with a release rule (model.md §2.7a item 3: before irrigation, so G, P and U read it), for a supply rule that pumps from the river what the pump takes Gr (river first: MIN(pump, MAX(0, S − a pass-inflow release's target), D) before the dam; run of river: after what the unit holds, K = M = O = 0; trigger: as river first on the days its working column *On the river today* is 1, a formula over the row above and the start-of-day storage that the run stores no series for, so the Model sheet leaves it blank and the difference column leaves it out; G, P and U read Gr), for a farm with boreholes (model.md §2.7d) a working column per borehole `borehole_<n>_pumped` in the supply order (primary to the crop; a river-first pump; those into the dam, with the working column *Demand left for the dam*; the dam, working column *Supplied from the dam*; a run-of-river pump; supplemental, then emergency while the start-of-day storage is below its level), each MAX(0, MIN(capacity, annual cap − `borehole_<n>_year` of the row above (0 on 1 October), what its step asks)), GW and GWd as their sums, G = MIN(from the dam + GW + Gr, D), P with GWd in and only the dam's part out, the flow leaving before depletion and the depletion falling due (working columns), Sd, Dep, Dd and U = that flow − Dep, V with GW, GWd and Dep; working columns are blank on the Model sheet and out of the difference; G, P, Q, R, S, T, U, V, W, AA, each on day one reading the storage parameter and after that the row above; last, each day's largest \|Audit − Model\| over the formula columns |
+| Parameters | The farm's fixed inputs, one cell each: dam capacity, starting storage, dead storage, A_full, b, seepage (and the share returning, when not all), the two % to the dam, the diversion capacity, e, β; the outlet capacity when the dam's release rule has one; the river pump's capacity when the supply rule pumps from the river and one is entered, and under the trigger rule the trigger and stop storages (m³) and the switch's start (0, on the dam); for each borehole (the unit's combined boreholes first, then its boreholes by id) its capacity, its annual cap and the water year's start (0) when it has a cap, its emergency level × capacity in emergency mode and its depletion share when above 0, then the share of the depletion lag store falling due each day (1 − e^(−1/lag)) and the store's and the deficit's starts (0); for each demand object (model.md §2.7f, by id) its return share (0 when piped out of the catchment) and, for a domestic or municipal one that has it, its basic-needs floor |
+| Audit | `date`; the inputs taken from the run as given, not recomputed (`From the run: …` headers): the catchment's rain (`rain_final`, blank on a gap), the open-water evaporation depth, gross demand, effective rain used, the demand factor, H, I, J and Z, and for a farm with river off-takes (model.md §2.6a) what they deliver into it (`offtake_in`), take from the flow leaving it (`offtake_out`) and seep back below it (`offtake_loss_return`), each when the run has the series (they are settled between the units, as J is), and for a dam with a release rule that has monthly amounts, the month's amount on each day (from the run's model), and for a borehole with an annual cap a calendar column that is 1 on 1 October and on the first day, and for each demand object (model.md §2.7f) its month's demand `object_<n>_amount` (0 before the unit's abstraction date), its demand factor `object_<n>_factor` (the unit's × its category's, 1 = none) and its schedule's factor `object_<n>_schedule` when it has a schedule (from the run's model), and on a full-allocation run the allocation's factor `allocation_demand_factor` (the run's own series; model.md §2.12a); then the formula columns F, D (on a farm with demand objects: the working column *The crops' abstraction demand* F ÷ e, each object's demand `object_demand@<id>` = amount × factor × schedule, never below MIN(its basic-needs floor, amount × schedule) while the factor is below 1; on a full-allocation run amount × schedule × `allocation_demand_factor` × factor, never below MIN(floor, amount × schedule × `allocation_demand_factor`) while the factor is below 1, the engine's order; the unit's `basic_needs` = Σ MIN(floor, demand) when an object has a floor, and D = the crops' + the objects'; each compared with the model's), for a farm river off-takes deliver into what met the demand directly `offtake_used` = MIN(what arrived, D) and what went into the dam `offtake_to_dam` (what the demand left when its rules top up the dam, 0 when they don't; both compared with the model's) and the working columns *flowed on* (the rest, which joins U) and *Demand left for the unit's own sources* (D − used, which the dam, the river pump and the boreholes read where a farm without off-take water reads D; G is the water used plus what they gave, and P has the water into the dam in and only the dam's part out), K … O, the dam's area, rain on it, evaporation, seepage (and seepage lost), the release X of a dam with a release rule (model.md §2.7a item 3: before irrigation, so G, P and U read it), for a supply rule that pumps from the river what the pump takes Gr (river first: MIN(pump, MAX(0, S − a pass-inflow release's target), D) before the dam; run of river: after what the unit holds, K = M = O = 0; trigger: as river first on the days its working column *On the river today* is 1, a formula over the row above and the start-of-day storage that the run stores no series for, so the Model sheet leaves it blank and the difference column leaves it out; G, P and U read Gr), for a farm with boreholes (model.md §2.7d) a working column per borehole `borehole_<n>_pumped` in the supply order (primary to the crop; a river-first pump; those into the dam, with the working column *Demand left for the dam*; the dam, working column *Supplied from the dam*; a run-of-river pump; supplemental, then emergency while the start-of-day storage is below its level), each MAX(0, MIN(capacity, annual cap − `borehole_<n>_year` of the row above (0 on 1 October), what its step asks)), GW and GWd as their sums, G = MIN(from the dam + GW + Gr, D), P with GWd in and only the dam's part out, the flow leaving before depletion and the depletion falling due (working columns), Sd, Dep, Dd and U = that flow − Dep, V with GW, GWd and Dep; on a farm with off-takes U = MAX(0, the flow leaving − `offtake_out`) + `offtake_loss_return`, and V with what arrived and the seepage back in and what was taken out; on a farm with demand objects G is shared by supply level (the classes and ranks of model.md §2.7f; the crops in the shared class): per level the working columns `supply_level_<n>_asks` (the sum of its members' demand) and `supply_level_<n>_left` (MAX(G, 0) for level 1, then what the level before left), each object's `object_supplied@<id>` = its demand when G ≥ D or its level is met, else its demand × (left ÷ asks), compared with the model's, the crops' part the same way as a working column, and T = r × the crops' part + Σ each object's return share × its part; working columns are blank on the Model sheet and out of the difference; G, P, Q, R, S, T, U, V, W, AA, each on day one reading the storage parameter and after that the row above; last, each day's largest \|Audit − Model\| over the formula columns |
 | Model | The same columns with the run's stored numbers |
 
 Each formula keeps the engine's order of operations (it is parenthesised
@@ -5956,7 +6001,46 @@ random networks against `runModel`. The file asks Excel to recompute on
 open (`fullCalcOnLoad`); its cells also carry the values as computed when it
 was written. The demand side (gross demand, the soil-water store's effective
 rain) and what arrives from the rest of the network are inputs, not formulas.
-A farm with a feature the formulas don't carry is refused, naming it (docs/ui.md).
+The volumes river off-takes move are inputs too: how much each takes is
+decided between the units, and the formulas carry what the unit does with them.
+A farm with a feature the formulas don't carry is refused, naming it (docs/ui.md);
+one of them is a farm with off-takes into it of which only some top up its dam
+(the share into the dam then needs each rule's own volume, which the farm's
+columns don't have). Demand objects are carried (their demand, the supply
+levels' sharing and their return shares), on a full-allocation run too (the
+allocation's factor scales an object's demand before its own factor and
+floor, model.md §2.12a, and the object's formula writes that), except on a
+full-allocation run an engine before 1.70.0 saved, refused as "demand objects
+under a full allocation's demand factor, in a run saved before engine 1.70.0"
+(it scaled the object after its factor and floor), River abstractions beside the dam (model.md §2.7j), for the crops or an
+object, are carried: the working columns `dam_side_demand` and
+`dam_side_supplied` (the dam side's D and G: the demands that draw on the dam
+only), `river_flow_past` (spill + the flow below the dam the unit's pump left
++ returned seepage + a release + off-take water flowing on) and `river_free`
+(that above a pass-inflow release's target, never below 0), per supply level
+with an abstraction `river_level_<n>_wants` (Σ MAX(0, MIN(demand, pump))),
+`river_level_<n>_takes` (MIN(wants, the flow left)) and
+`river_level_<n>_left`, each abstraction's `river_take@<key>` (its want, ×
+takes ÷ wants when the level is short) and `river_short@<key>` (when the run
+has it), a river-sourced object's `object_supplied@<id>` = its take,
+`river_taken` (Σ the levels' takes), G = `dam_side_supplied` + Σ takes, T
+with each take's own return share, and U = MAX(0, `river_flow_past` −
+`river_taken`) + T; each pump with a capacity is a parameter
+`river_take_<n>_pump`. An abstraction with a pool (a parameter
+`river_take_<n>_pool`, and its start `river_take_<n>_pool_start`, full) has
+the working columns `river_take_<n>_flow` (its share of the flow),
+`river_take_<n>_drawn` (MIN(its want − flow, the pool's storage on the row
+above)) and `river_take_<n>_held` (the storage less that), and its
+`river_take@<key>` is flow + drawn; after the last level each pool refills,
+`river_take_<n>_refill` = its room (capacity − held) × MIN(1, the flow left ÷
+`river_pool_room`, Σ the rooms), its storage `river_pool@<key>` = held +
+refill is compared with the model's, `river_taken` gains the refills and V
+the pools' change. `river_pump_limited@<key>` (when the run has it) is 0
+unless the pump is spent, else MAX(0, MIN(demand − take, the flow left after
+its level + its pool's `held`)). A unit with a pool in a run an engine before
+1.86.0 saved is refused as "a pool at a river abstraction, in a run saved
+before engine 1.86.0" (those took evaporation off the pool); without a pool
+such a run is carried.
 
 **Number formats (decision D11).** Each numeric cell carries a display format
 chosen from its column's unit (`lib/spreadsheet/export/formats.ts`): volumes

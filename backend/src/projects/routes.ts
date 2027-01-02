@@ -36,7 +36,7 @@ import { AUTO_RUNS_OFF, autoRunsStartedOff } from '../billing/liveStart.js';
 import { copyAllocations } from './copyAllocations.js';
 import { copyCatchmentMap, remapWr2012Lookup } from './copyMap.js';
 import { freshIds, IMPORT_MAX_BYTES, insertProjectFile, parseProjectFile, runImported } from './import.js';
-import { insertImportReport, latestImportReport, parseImportReport } from './importReport.js';
+import { latestImportReport, parseImportReport } from './importReport.js';
 import { loadMyOutcomes } from '../portfolio/portfolio.js';
 import { rainCopy } from '../feeds/rainCopy.js';
 import { recordedRainUntilSql } from '../series/lastDay.js';
@@ -185,6 +185,18 @@ const PatchBody = z.object({
 	/** Why the settings changed, kept with the revision (ignored without settings). */
 	reason: Reason
 });
+/**
+ * PATCH /projects/:id's body. Settings the schema refuses answer 400
+ * `invalid_settings` (http/errors.ts MACHINE_ERROR_CODES) with the issues in
+ * `details`; any other refusal is the generic one.
+ */
+export function parsePatchBody(raw: unknown): z.infer<typeof PatchBody> {
+	const parsed = PatchBody.safeParse(raw);
+	if (parsed.success) return parsed.data;
+	const { issues } = parsed.error;
+	if (issues.some((i) => i.path[0] === 'settings')) throw ApiError.coded(400, 'invalid_settings', 'invalid request', undefined, issues);
+	throw parsed.error;
+}
 // 'contributor': a licence applicant (044/045, WP-3.3). Farmers are added through /farmers.
 /**
  * A member row's authority columns (229_authority_delegates), for `m` a project_member: actsForAuthority, only for a
@@ -343,12 +355,12 @@ export const projectRoutes = new Hono<AuthEnv>()
 			const data = parseProjectFile(raw);
 			// The optional `importReport` beside the document (the review's notes
 			// and unmapped report): validated before anything is written, and
-			// stored in the same transaction, so a failure keeps neither.
+			// stored in the same transaction (with what the import itself left
+			// out), so a failure keeps neither.
 			const report = parseImportReport(raw);
 			const userId = c.get('userId');
 			const { project, autoRunsOff } = await withUser(userId, async (db) => {
-				const id = await insertProjectFile(db, data, { teamId: query.teamId ?? null });
-				if (report) await insertImportReport(db, id, report);
+				const id = await insertProjectFile(db, data, { teamId: query.teamId ?? null, report });
 				// A file with automatic runs on, on an account at its live catchments, imports with them off (340).
 				return { project: full(await getProject(db, id)), autoRunsOff: await autoRunsStartedOff(db, id, data.settings) };
 			});
@@ -373,7 +385,7 @@ export const projectRoutes = new Hono<AuthEnv>()
 		})
 	)
 	.patch('/:id', async (c) => {
-		const body = PatchBody.parse(await readJson(c));
+		const body = parsePatchBody(await readJson(c));
 		const id = c.req.param('id');
 		return withUser(c.get('userId'), async (db) => {
 			// Moving the project and its two-step setting are an owner's; both are stepped up where the project

@@ -174,7 +174,7 @@ sides share.
   ([deployment.md](./deployment.md), [plan.md Phase 6](./plan.md#phase-6-deploy-to-aws)).
 
 pnpm monorepo with four workspaces (`frontend`, `backend`, `packages/*`, `e2e`).
-Node 24 (`.tool-versions`), pnpm 10 (`packageManager: pnpm@10.34.10`).
+Node 24, at or past 24.23.0 (`.tool-versions` names the release; the floor and why: `scripts/guards/check_node_floor.mjs`, issue #973), pnpm 10 (`packageManager: pnpm@10.34.10`).
 
 ## Commands (run from repo root)
 
@@ -304,7 +304,7 @@ pnpm gen:bundle-budget <slug> <kb> "<why>"  # raise the total ceiling: one new e
 pnpm check:compliance       # advisory: privacy-doc drift vs origin/main (exits 2 when it can't find that base; testing.md § Git history in CI)
 pnpm check:terms            # no client-identifying term in any tracked file (needs the terms list in ../infra-secrets; else a no-op)
 pnpm check:migrations       # every migration this branch adds sorts after origin/main's highest (git fetch first; data-model.md § Migrations)
-pnpm check:pins             # the Playwright pins agree (backend, e2e, the renderer image's tag and npm lock), and the renderer image's base digest and apt versions + snapshot are pinned, the ingest image's arm64 Lambda base by digest and its pip install by hash, bin/tiles-dev.sh's GDAL image and docker-compose.yml's images (Postgres, Mailpit, MinIO) by digest, and every URL tarball in pnpm-lock.yaml (SheetJS) carries the integrity scripts/guards/tarball-pins.json pins (a missing one fails with the line to put back), with packageManager on a pnpm that keeps it (>= 10.34.10) and the root postinstall, which checks the installed files against the pin, still wired (when Dependabot drops it, the failure prints the line to put back); bump them together as backend/renderer.Dockerfile's header says; and CI's actionlint, a release tarball by exact version and SHA-256 (scripts/ci/actionlint.pin; Dependabot can't see it, so bump both lines by hand: deployment.md § The actionlint pin)
+pnpm check:pins             # the Node floor holds (engines, .tool-versions, the workflows and the Node running it are at or past 24.23.0, the V8 fix of issue #973; in a workflow every setup-node step names its Node, an input's or a matrix axis's name is read whatever its case, two axes that differ only in case fail, and every leg of a matrix a node-version reads must get a value, include and exclude entries matched by YAML value; not the Dockerfiles, none of which runs the model on Node; scripts/guards/check_node_floor.mjs, its YAML reader yaml_subset.mjs); the Playwright pins agree (backend, e2e, the renderer image's tag and npm lock), and the renderer image's base digest and apt versions + snapshot are pinned, the ingest image's arm64 Lambda base by digest and its pip install by hash, bin/tiles-dev.sh's GDAL image and docker-compose.yml's images (Postgres, Mailpit, MinIO) by digest, and every URL tarball in pnpm-lock.yaml (SheetJS) carries the integrity scripts/guards/tarball-pins.json pins (a missing one fails with the line to put back), with packageManager on a pnpm that keeps it (>= 10.34.10) and the root postinstall, which checks the installed files against the pin, still wired (when Dependabot drops it, the failure prints the line to put back); bump them together as backend/renderer.Dockerfile's header says; and CI's actionlint, a release tarball by exact version and SHA-256 (scripts/ci/actionlint.pin; Dependabot can't see it, so bump both lines by hand: deployment.md § The actionlint pin)
 pnpm check:renderer-image   # build the report renderer's container image and smoke-test it as Lambda runs it (docker; ~3.5 GB)
 pnpm check:apt-snapshot     # how old the renderer image's apt snapshot (APT_SNAPSHOT) is; a weekly workflow opens an issue past 90 days
                              # check:pins also refuses any workflow `services:` image (serviceImageProblems): one is pulled from its registry on every run, which Docker Hub and ECR Public refused (issues #492, #521); CI starts docker-compose.yml's services through scripts/ci/service-image.sh, so a Dependabot compose bump moves CI with it
@@ -387,7 +387,8 @@ Releases: `gh release create backend@X.Y.Z` / `web@X.Y.Z --target main
 Local dev needs **no env setup**. `backend/.env.development` and
 `frontend/.env.development` are committed and hold only non-sensitive local
 defaults (localhost URLs, the throwaway docker DB passwords, a dev-only JWT
-secret). Needs Node 24, pnpm 10, and docker (with compose).
+secret). Needs Node 24.23.0 or later on the 24 line, pnpm 10, and docker
+(with compose).
 
 ```bash
 pnpm run setup

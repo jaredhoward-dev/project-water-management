@@ -31,7 +31,18 @@
 // named only once the files and manifest check (until then bundle.json's
 // claim isn't shown), and without --expect the output says the hash wasn't
 // compared with the verify lookup. Output escapes control characters. Exits 0 when everything matches, 1 on any mismatch, 2 on a usage
-// error or an unreadable file. --json prints the checks as JSON instead.
+// error, an unreadable file or a Node it won't re-run on. --json prints the checks as JSON instead.
+//
+// The Node floor (issue #973, engine-audit.md V2): a Node without V8 commit
+// 7d5eb1df2a72 (before 24.23.0) can miscompile the model's day loops, so a
+// re-run on it can give other figures than the stored ones for no fault of
+// the pack's. The verdict here is an exit code and a NOT reproduced line that
+// an assessor, or a script reading --json, takes as being about the pack; a
+// warning printed above a false one would not change either. So a re-run on
+// such a Node is refused (exit 2, nothing checked, never 1), and --no-run,
+// which runs no model, still checks the files and says which Node it was on.
+// The floor is scripts/guards/check_node_floor.mjs's, the one the repo's own
+// pins are held to.
 //
 // Run through the backend's tsx (root package.json `reproduce:pack`); a
 // relative path is taken from where you typed the command (pnpm's INIT_CWD).
@@ -40,6 +51,15 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkPackBundle, type BundleCheckResult } from '../../packages/engine/src/evidence/bundle';
+// @ts-ignore a dependency-free .mjs guard with no types: hasFix(version) is true, false, or null for a version it can't read.
+import { hasFix, NODE_FLOOR } from '../guards/check_node_floor.mjs';
+
+/** Whether this Node carries the V8 fix a re-run needs (issue #973); only a clear yes counts. */
+const nodeCanRerun = (version: string): boolean => (hasFix as (v: string) => boolean | null)(version) === true;
+
+/** Why a re-run is refused on this Node, and what to do. */
+export const refusal = (version: string) =>
+	`This is Node ${version}. Re-running an evidence pack needs Node ${NODE_FLOOR as string} or a later Node 24: an older one can miscompile the model's day loops (issue #973, docs/engine-audit.md V2), so a re-run on it could differ from the pack's stored results for no fault of the pack's. Nothing was checked. Install that Node (.tool-versions names the release) and run this again, or add --no-run to check the files and the manifest without re-running.\n`;
 
 export const USAGE = 'usage: pnpm reproduce:pack <bundle.zip> [--expect <manifest hash>] [--no-run] [--json]';
 
@@ -130,10 +150,20 @@ export function formatResult(r: BundleCheckResult, file: string, expect: string 
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 
 /** The command; returns its exit code. `env.INIT_CWD` (pnpm) is where a relative path is taken from. */
-export async function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.env, write: (s: string) => void = (s) => process.stdout.write(s)): Promise<number> {
+export async function main(
+	argv: readonly string[],
+	env: NodeJS.ProcessEnv = process.env,
+	write: (s: string) => void = (s) => process.stdout.write(s),
+	nodeVersion: string = process.versions.node
+): Promise<number> {
 	const args = parseArgs(argv);
 	if ('error' in args) {
 		write(`${args.error}\n${USAGE}\n`);
+		return 2;
+	}
+	const canRerun = nodeCanRerun(nodeVersion);
+	if (args.rerun && !canRerun) {
+		write(refusal(printable(nodeVersion)));
 		return 2;
 	}
 	const path = resolve(env.INIT_CWD ?? process.cwd(), args.file);
@@ -148,8 +178,10 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv = pro
 	// --json: `pack` is null unless checked (as in the text), and `expectManifestSha256` says whether it was held to the verify lookup's hash.
 	write(
 		args.json
-			? `${JSON.stringify({ file: path, bundleSha256: sha256(bytes), expectManifestSha256: args.expect, ...result }, null, 2)}\n`
-			: `${formatResult(result, path, args.expect)}\nBundle SHA-256: ${sha256(bytes)}\n`
+			? `${JSON.stringify({ file: path, bundleSha256: sha256(bytes), expectManifestSha256: args.expect, node: { version: nodeVersion, floor: NODE_FLOOR as string, canRerun }, ...result }, null, 2)}\n`
+			: `${formatResult(result, path, args.expect)}\nBundle SHA-256: ${sha256(bytes)}\n${
+					canRerun ? '' : `Note: this is Node ${printable(nodeVersion)}, without the V8 fix a re-run needs (Node ${NODE_FLOOR as string} or a later Node 24, issue #973); the files were checked, and nothing was re-run.\n`
+				}`
 	);
 	return result.ok ? 0 : 1;
 }

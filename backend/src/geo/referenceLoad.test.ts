@@ -16,7 +16,23 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { loadFailureSummary } from '../lambda-migrate.js';
-import { limitsFor, LoadError, MAX_OBJECT_BYTES, parseLoadRequest, readReferenceText, REFERENCE_KINDS, type ReadObject, type ReferenceDataset, type ReferenceKind } from './referenceLoad.js';
+import type pg from 'pg';
+import {
+	limitsFor,
+	LoadError,
+	loadReferenceText,
+	MAX_OBJECT_BYTES,
+	parseLoadRequest,
+	readReferenceText,
+	readTableOriginals,
+	REFERENCE_KINDS,
+	type LoadRequest,
+	type ReadObject,
+	type ReferenceDataset,
+	type ReferenceKind,
+	type VerifiedOriginals
+} from './referenceLoad.js';
+import { MAX_ORIGINALS_MANIFEST_BYTES, TABLE_ORIGINALS_FORMAT } from './referenceOrigin.js';
 
 const MAPS_MD = fileURLToPath(new URL('../../../docs/maps.md', import.meta.url));
 const GATES = new URL('../../../scripts/release/map-data-gates.mjs', import.meta.url).href;
@@ -51,7 +67,7 @@ describe('a table load’s originals folder and upstream version (reference_load
 	it('both are optional, pass through as given, and empty or absent is null', () => {
 		expect(parseLoadRequest({ ...ok, originals: 'originals/land-cover/2021-v200/', upstreamVersion: 'v200 (2021)' })).toMatchObject({ originals: 'originals/land-cover/2021-v200/', upstreamVersion: 'v200 (2021)' });
 		expect(parseLoadRequest({ ...ok, originals: 'originals/land-cover/' })).toMatchObject({ originals: 'originals/land-cover/', upstreamVersion: null });
-		expect(parseLoadRequest({ ...ok, originals: '', upstreamVersion: null })).toMatchObject({ originals: null, upstreamVersion: null });
+		expect(parseLoadRequest({ ...ok, originals: '', upstreamVersion: null })).toMatchObject({ originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 		expect(parseLoadRequest({ ...ok, upstreamVersion: 'x'.repeat(100) }).upstreamVersion).toHaveLength(100);
 	});
 
@@ -64,7 +80,9 @@ describe('a table load’s originals folder and upstream version (reference_load
 		LOAD_SOURCE: '',
 		LOAD_MIN_ORDER: '1',
 		LOAD_ORIGINALS: typeof load.originals === 'string' ? load.originals : '',
-		LOAD_UPSTREAM_VERSION: typeof load.upstreamVersion === 'string' ? load.upstreamVersion : ''
+		LOAD_UPSTREAM_VERSION: typeof load.upstreamVersion === 'string' ? load.upstreamVersion : '',
+		LOAD_ORIGINALS_MANIFEST: typeof load.originalsManifest === 'string' ? load.originalsManifest : '',
+		LOAD_ORIGINALS_MANIFEST_SHA256: typeof load.originalsManifestSha256 === 'string' ? load.originalsManifestSha256 : ''
 	});
 	const gates = async () => ((await import(GATES)) as { loadProblems: (env: Record<string, string>, hasText: () => boolean) => string[] }).loadProblems;
 
@@ -116,7 +134,7 @@ describe('a table load’s originals folder and upstream version (reference_load
 
 	it('tiles takes neither: the provenance file carries the archive’s own', () => {
 		const tiles = { kind: 'tiles', key: 'reference/tiles/terrain.provenance.json', sha256: 'a'.repeat(64), dataset: 'terrain' };
-		expect(parseLoadRequest(tiles)).toMatchObject({ originals: null, upstreamVersion: null });
+		expect(parseLoadRequest(tiles)).toMatchObject({ originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 		for (const patch of [{ originals: 'originals/tiles/' }, { upstreamVersion: '0.0.13' }]) {
 			expect(thrown(() => parseLoadRequest({ ...tiles, ...patch })).publicReason).toBe('tiles takes no originals or upstreamVersion: the provenance file carries the archive’s own');
 		}
@@ -125,14 +143,14 @@ describe('a table load’s originals folder and upstream version (reference_load
 
 describe('which kinds load', () => {
 	it('the allowed kinds parse (positive control for the refusals)', () => {
-		expect(parseLoadRequest(ok)).toEqual({ ...ok, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
-		expect(parseLoadRequest({ ...rivers, minOrder: 3 })).toEqual({ ...rivers, minOrder: 3, station: null, originals: null, upstreamVersion: null });
+		expect(parseLoadRequest(ok)).toEqual({ ...ok, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
+		expect(parseLoadRequest({ ...rivers, minOrder: 3 })).toEqual({ ...rivers, minOrder: 3, station: null, originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 		const evaporation = { kind: 'evaporation', key: 'reference/evaporation/dpet-1991-2020.json.gz', sha256: 'c'.repeat(64), dataset: 'dPET-1991-2020' };
-		expect(parseLoadRequest(evaporation)).toEqual({ ...evaporation, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
+		expect(parseLoadRequest(evaporation)).toEqual({ ...evaporation, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 		const gazetteer = { kind: 'gazetteer', key: 'reference/gazetteer/za-2026-10.txt.gz', sha256: 'd'.repeat(64), dataset: 'GeoNames-ZA-2026-10' };
-		expect(parseLoadRequest(gazetteer)).toEqual({ ...gazetteer, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
+		expect(parseLoadRequest(gazetteer)).toEqual({ ...gazetteer, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 		const mapGrid = { kind: 'map-grid', key: 'reference/map-grid/waas-swcape.json.gz', sha256: 'e'.repeat(64), dataset: 'WAAS-SWCape-2007' };
-		expect(parseLoadRequest(mapGrid)).toEqual({ ...mapGrid, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
+		expect(parseLoadRequest(mapGrid)).toEqual({ ...mapGrid, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 	});
 
 	describe('MAP grids load dataset by dataset', () => {
@@ -199,7 +217,7 @@ describe('which kinds load', () => {
 		const atlas = { kind: 'evaporation', key: 'reference/evaporation/atlas-apan-2007.json.gz', sha256: 'c'.repeat(64), dataset: 'Atlas-Apan-2007' };
 
 		it('the WRC Atlas’s A-pan equivalent is allowed, its lines recorded and saying modelled', () => {
-			expect(parseLoadRequest(atlas)).toEqual({ ...atlas, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null });
+			expect(parseLoadRequest(atlas)).toEqual({ ...atlas, source: null, minOrder: 1, station: null, originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 			const spec: ReferenceKind = REFERENCE_KINDS.evaporation;
 			const named = spec.status === 'allowed' ? spec.kindDatasets?.apan?.['Atlas-Apan-2007'] : undefined;
 			expect(named).toMatchObject({ status: 'allowed', source: expect.stringMatching(/^Modelled A-pan equivalent \(WRC Atlas, Schulze and Maharaj\)/) });
@@ -237,7 +255,7 @@ describe('which kinds load', () => {
 		const dws = { kind: 'dws', key: 'reference/dws/reply-01.txt.gz', sha256: 'f'.repeat(64), dataset: 'dws-reply-01', source: 'SYNTHETIC-REPLY-0001' };
 
 		it('takes a saved HyData.aspx page or DWS’s text reply, gzipped or not, with the record’s reference as its source', () => {
-			expect(parseLoadRequest(dws)).toEqual({ ...dws, minOrder: 1, station: null, originals: null, upstreamVersion: null });
+			expect(parseLoadRequest(dws)).toEqual({ ...dws, minOrder: 1, station: null, originals: null, upstreamVersion: null, originalsManifest: null, originalsManifestSha256: null });
 			for (const key of ['reference/dws/page.html', 'reference/dws/page.htm.gz', 'reference/dws/HyData.aspx', 'reference/dws/reply.txt']) {
 				expect(parseLoadRequest({ ...dws, key }).key).toBe(key);
 			}
@@ -454,5 +472,192 @@ describe('the failure summary (printed to the public Actions log)', () => {
 	it('anything else: load_failed with no reason', () => {
 		const summary = loadFailureSummary(new Error('password authentication failed for user "water"'));
 		expect(summary).toEqual({ code: 'load_failed', reason: null, logGroup: null, logStream: null, requestId: null });
+	});
+});
+
+describe('a table load’s originals manifest (reference_load.originals as files; issue #1047’s option (b))', () => {
+	const SECRET = 'AKIAEXAMPLESECRET';
+	const KEY = 'reference/rivers/v1.0.originals.json';
+	const files = [
+		{ key: 'originals/rivers/v1.0/network.zip', sha256: 'c'.repeat(64), bytes: 1234 },
+		{ key: 'originals/rivers/v1.0/readme.txt', sha256: 'd'.repeat(64), bytes: 0 }
+	];
+	const manifestBytes = (doc: unknown = { format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: files }) => Buffer.from(JSON.stringify(doc));
+	const good = manifestBytes();
+	const named = (bytes: Uint8Array, extra: Record<string, unknown> = {}) => parseLoadRequest({ ...rivers, originalsManifest: KEY, originalsManifestSha256: sha(bytes), ...extra });
+	/** A bucket of the keys given; every read is counted. */
+	const bucket = (objects: Record<string, Uint8Array>) => {
+		const reads: string[] = [];
+		const read: ReadObject = async (key) => {
+			reads.push(key);
+			const bytes = objects[key];
+			return bytes ? { contentLength: bytes.byteLength, bytes: async () => bytes } : null;
+		};
+		return { read, reads };
+	};
+	const gates = async () => ((await import(GATES)) as { loadProblems: (env: Record<string, string>, hasText: () => boolean) => string[] }).loadProblems;
+	const env = (load: Record<string, unknown>) => ({
+		LOAD_KIND: 'rivers',
+		LOAD_KEY: rivers.key,
+		LOAD_SHA256: rivers.sha256,
+		LOAD_DATASET: rivers.dataset,
+		LOAD_SOURCE: rivers.source,
+		LOAD_MIN_ORDER: '1',
+		LOAD_ORIGINALS_MANIFEST: typeof load.originalsManifest === 'string' ? load.originalsManifest : '',
+		LOAD_ORIGINALS_MANIFEST_SHA256: typeof load.originalsManifestSha256 === 'string' ? load.originalsManifestSha256 : ''
+	});
+
+	it('the request takes the manifest’s key and SHA-256 together; the check job takes the same', async () => {
+		const loadProblems = await gates();
+		const both = { originalsManifest: KEY, originalsManifestSha256: 'e'.repeat(64) };
+		expect(parseLoadRequest({ ...rivers, ...both })).toMatchObject(both);
+		expect(loadProblems(env(both), () => true)).toEqual([]);
+		expect(parseLoadRequest({ ...rivers, originalsManifest: '', originalsManifestSha256: null })).toMatchObject({ originalsManifest: null, originalsManifestSha256: null });
+	});
+
+	it.each<[string, Record<string, unknown>, RegExp]>([
+		['the key alone', { originalsManifest: KEY }, /given together or not at all/],
+		['the hash alone', { originalsManifestSha256: 'e'.repeat(64) }, /given together or not at all/],
+		['another kind’s folder', { originalsManifest: `reference/land-cover/${SECRET}.json` }, /must be reference\/rivers\/<file>/],
+		['the originals folder', { originalsManifest: `originals/rivers/${SECRET}.json` }, /must be reference\/rivers\/<file>/],
+		['a folder down', { originalsManifest: `reference/rivers/${SECRET}/m.json` }, /must be reference\/rivers\/<file>/],
+		['a climb out', { originalsManifest: `reference/rivers/../${SECRET}.json` }, /must be reference\/rivers\/<file>/],
+		['two dots inside a name', { originalsManifest: `reference/rivers/a..${SECRET}.json` }, /must be reference\/rivers\/<file>/],
+		['a scheme and bucket', { originalsManifest: `s3://${SECRET}/reference/rivers/m.json` }, /must be reference\/rivers\/<file>/],
+		['a list', { originalsManifest: [KEY] }, /must be reference\/rivers\/<file>/],
+		['the file being loaded', { originalsManifest: rivers.key }, /another file than the one being loaded/],
+		['an uppercase hash', { originalsManifestSha256: 'E'.repeat(64) }, /must be the manifest’s SHA-256/],
+		['a short hash', { originalsManifestSha256: SECRET }, /must be the manifest’s SHA-256/]
+	])('refuses %s with fixed text, in the request and in the check job', async (name, patch, why) => {
+		const load: Record<string, unknown> = /alone$/.test(name) ? patch : { originalsManifest: KEY, originalsManifestSha256: 'e'.repeat(64), ...patch };
+		const e = thrown(() => parseLoadRequest({ ...rivers, ...load }));
+		expect(e.code).toBe('refused');
+		expect(e.publicReason).toMatch(why);
+		expect(e.message).not.toContain(SECRET);
+		const problems = (await gates())(env(load), () => true);
+		expect(problems).toHaveLength(1);
+		expect(problems[0]).not.toContain(SECRET);
+	});
+
+	it('tiles takes no manifest', () => {
+		const tiles = { kind: 'tiles', key: 'reference/tiles/terrain.provenance.json', sha256: 'a'.repeat(64), dataset: 'terrain' };
+		for (const patch of [{ originalsManifest: 'reference/tiles/terrain.originals.json', originalsManifestSha256: 'e'.repeat(64) }, { originalsManifest: 'reference/tiles/x.json' }, { originalsManifestSha256: 'e'.repeat(64) }]) {
+			expect(thrown(() => parseLoadRequest({ ...tiles, ...patch })).publicReason).toBe('tiles takes no originals manifest: the provenance file lists the archive’s own originals');
+		}
+	});
+
+	it('reads the approved manifest from reference/<kind>/ and nothing else; no manifest named reads nothing', async () => {
+		const { read, reads } = bucket({ [KEY]: good });
+		expect((await readTableOriginals(named(good), read))?.files).toEqual(files);
+		expect((await readTableOriginals(named(good, { originals: 'originals/rivers/v1.0/' }), read))?.files).toEqual(files);
+		expect(reads).toEqual([KEY, KEY]);
+		const none = bucket({});
+		expect(await readTableOriginals(parseLoadRequest({ ...rivers, originals: 'originals/rivers/v1.0/' }), none.read)).toBeNull();
+		expect(none.reads).toEqual([]);
+	});
+
+	it('refuses other bytes than the approver’s hash names, before parsing them', async () => {
+		const other = manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: [{ ...files[0]!, sha256: 'f'.repeat(64) }] });
+		const e = await thrownAsync(readTableOriginals(named(good), bucket({ [KEY]: other }).read));
+		expect(e.code).toBe('checksum_mismatch');
+		expect(e.publicReason).toBe('the originals manifest’s SHA-256 is not the one given');
+	});
+
+	it('refuses a missing manifest, and one over 64 KiB before downloading it', async () => {
+		const missing = await thrownAsync(readTableOriginals(named(good), bucket({}).read));
+		expect(missing.code).toBe('not_found');
+		expect(missing.publicReason).toBe('no originals manifest at that key in the reference bucket');
+		let downloaded = false;
+		const big: ReadObject = async () => ({
+			contentLength: MAX_ORIGINALS_MANIFEST_BYTES + 1,
+			bytes: async () => {
+				downloaded = true;
+				return new Uint8Array(0);
+			}
+		});
+		const e = await thrownAsync(readTableOriginals(named(good), big));
+		expect(e.code).toBe('too_large');
+		expect(e.publicReason).toBe('the originals manifest is over 64 KiB');
+		expect(downloaded).toBe(false);
+		// A length the bucket understated: the bytes are counted too.
+		const padded = Buffer.concat([good, Buffer.alloc(MAX_ORIGINALS_MANIFEST_BYTES, 0x20)]);
+		const lied: ReadObject = async () => ({ contentLength: 10, bytes: async () => padded });
+		expect((await thrownAsync(readTableOriginals(named(padded), lied))).code).toBe('too_large');
+		// Exactly at the cap is read (the positive control for the cap).
+		const atCap = Buffer.concat([good, Buffer.alloc(MAX_ORIGINALS_MANIFEST_BYTES - good.byteLength, 0x20)]);
+		expect((await readTableOriginals(named(atCap), bucket({ [KEY]: atCap }).read))?.files).toEqual(files);
+	});
+
+	it.each<[string, Buffer, RegExp]>([
+		['text that is not JSON', Buffer.from(`{${SECRET}`), /^the originals manifest is not JSON$/],
+		['another kind’s manifest', manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'land-cover', originals: [{ ...files[0]!, key: `originals/land-cover/${SECRET}` }] }), /kind is not the kind being loaded/],
+		['a file in another kind’s folder', manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: [{ ...files[0]!, key: `originals/land-cover/${SECRET}` }] }), /originals\/rivers\/<file>/],
+		['a climb out', manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: [{ ...files[0]!, key: `originals/rivers/../${SECRET}` }] }), /originals\/rivers\/<file>/],
+		['51 files', manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: Array.from({ length: 51 }, (_, i) => ({ ...files[0]!, key: `originals/rivers/${SECRET}${i}` })) }), /1 to 50 files/]
+	])('refuses %s, with a reason that never quotes the file', async (_name, bytes, why) => {
+		const e = await thrownAsync(readTableOriginals(named(bytes), bucket({ [KEY]: bytes }).read));
+		expect(e.code).toBe('unreadable');
+		expect(e.publicReason).toMatch(why);
+		expect(e.publicReason).not.toContain(SECRET);
+		// What the workflow prints of a failure passes its own filter for a reason.
+		expect(loadFailureSummary(e).reason).toMatch(/^[A-Za-z0-9 ,.:;()/<>§’–'"_-]+$/);
+	});
+
+	it('with an originals folder too, every file must sit under it', async () => {
+		const e = await thrownAsync(readTableOriginals(named(good, { originals: 'originals/rivers/v2.0/' }), bucket({ [KEY]: good }).read));
+		expect(e.code).toBe('refused');
+		expect(e.publicReason).toBe('the originals manifest lists a file outside the originals folder given');
+		// A folder name that is only a prefix of the files' folder is another folder.
+		const sibling = manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: [{ ...files[0]!, key: 'originals/rivers/v1.0-old/network.zip' }] });
+		expect((await thrownAsync(readTableOriginals(named(sibling, { originals: 'originals/rivers/v1.0/' }), bucket({ [KEY]: sibling }).read))).code).toBe('refused');
+	});
+
+	it('the dataset’s own read no longer reads the manifest: the caller reads it first (lambda-migrate.test.ts holds the order)', async () => {
+		const data = gzipSync('{}');
+		const { read, reads } = bucket({ [rivers.key]: data });
+		expect(await readReferenceText(named(good, { sha256: sha(data) }), read)).toBe('{}');
+		expect(reads).toEqual([rivers.key]);
+	});
+
+	/** A client that keeps what it was asked and answers every statement with no rows. */
+	const fake = () => {
+		const calls: { sql: string; params?: unknown[] }[] = [];
+		const client = { query: async (sql: string, params?: unknown[]) => (calls.push({ sql, params }), { rows: [], rowCount: 0 }) } as unknown as pg.ClientBase;
+		return { client, calls };
+	};
+
+	it('a request that names a manifest nobody read and checked loads nothing, with no query made', async () => {
+		const { read } = bucket({ [KEY]: good });
+		const checked = await readTableOriginals(named(good), read);
+		const other = manifestBytes({ format: TABLE_ORIGINALS_FORMAT, kind: 'rivers', originals: [{ ...files[0]!, sha256: 'f'.repeat(64) }] });
+		const OTHER_KEY = 'reference/rivers/v2.0.originals.json';
+		const otherKey = parseLoadRequest({ ...rivers, originalsManifest: OTHER_KEY, originalsManifestSha256: sha(good) });
+		const attempts: [string, LoadRequest, unknown][] = [
+			['nothing handed over', named(good), undefined],
+			['null handed over', named(good), null],
+			// The same fields, not made by readTableOriginals.
+			['a look-alike object', named(good), { manifestKey: KEY, manifestSha256: sha(good), files }],
+			['the bare file list', named(good), files],
+			['another manifest’s check (other bytes, same key)', named(other), checked],
+			['another manifest’s check (same bytes, other key)', otherKey, checked],
+			['files for a load that names no manifest', parseLoadRequest(rivers), checked]
+		];
+		for (const [name, req, originals] of attempts) {
+			const { client, calls } = fake();
+			const e = await thrownAsync(loadReferenceText(client, req, '{}', undefined, originals as VerifiedOriginals | null));
+			expect(e.code, name).toBe('load_failed');
+			expect(e.publicReason, name).toBe('the originals manifest was not checked; nothing was loaded');
+			expect(calls, name).toEqual([]);
+		}
+	});
+
+	it('the manifest readTableOriginals checked for this request is taken (the positive control): the load goes on to the database', async () => {
+		const { client, calls } = fake();
+		const checked = await readTableOriginals(named(good), bucket({ [KEY]: good }).read);
+		expect(checked).toMatchObject({ manifestKey: KEY, manifestSha256: sha(good), files });
+		// An empty file is refused further on, by the rivers parser: past the manifest check, with the database asked.
+		const e = await thrownAsync(loadReferenceText(client, named(good), '{}', undefined, checked));
+		expect(e.publicReason).not.toBe('the originals manifest was not checked; nothing was loaded');
+		expect(calls.length).toBeGreaterThan(0);
 	});
 });

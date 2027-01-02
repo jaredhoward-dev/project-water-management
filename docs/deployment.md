@@ -139,14 +139,15 @@ What was checked (September 2026):
 | API latency from SA | ~20–50 ms | ~150–200 ms | ~230+ ms |
 | SES API + VPC endpoint | Yes (no SMTP; not needed) | Yes | Yes |
 | Opt-in region | Yes: enable first (operator step 2) | No | No |
-| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04) | ≈ $77/month | ≈ $67/month | ≈ $63/month |
+| Idle cost, minimal tier ([deployment-tiers.md](./deployment-tiers.md); list prices 2026-10-04, CloudWatch 2026-12-26) | ≈ $82/month | Not priced: deployment-tiers.md has no line items for it | ≈ $69/month |
 | SES sending reputation | Separate per region; a new account starts in the sandbox anywhere | same | same |
 
 Tradeoffs of af-south-1 to accept: ~30% higher prices on RDS, endpoints
 and storage (the default `budget_monthly_usd = 110` allows for them), the opt-in step, and a
 somewhat smaller service catalogue (everything this stack uses is there).
-Choose eu-west-1 only if the client explicitly accepts the transfer and the
-~$10/month saving matters more than latency (and only with
+Choose eu-west-1 only if the client explicitly accepts the transfer and its
+price matters more than latency (price it first: no figure for it is
+worked out here; and only with
 `data_outside_south_africa = true` and the privacy notice's §6 rewritten:
 Terraform refuses any other region without it).
 
@@ -765,7 +766,8 @@ Applied 2026-10-04 (minimal tier), and tested plan-only with mocked providers in
   (§ Billing alarms).
   Everything else listed above is declared but not created; its metrics and
   log lines are still there, just unpaged. Set `alarm_tier = "full"` in the
-  prod tfvars to page on all of it (~$5/month in af-south-1). The RDS event
+  prod tfvars to page on all of it (≈ $3.80/month more;
+  [deployment-tiers.md § The alarms](./deployment-tiers.md#the-alarms)). The RDS event
   subscription, the KMS key EventBridge rule, the budgets and Cost Anomaly
   Detection are not CloudWatch alarms and run on every tier.
 
@@ -810,6 +812,7 @@ push run on `main` checks the merged result. Dependabot's PRs get the same run.
 | `ci.yml` `test` | `pnpm test:scripts`, `pnpm check`, `pnpm test`, `pnpm build`, the CSP meta policy, the **bundle budget** (`pnpm check:bundle`) and `infra/scripts/package-lambdas.sh` (the packaging the backend release runs) |
 | `ci.yml` `db-test` | `pnpm test:backend:db` against a Postgres 17 service container |
 | `ci.yml` `e2e-build`, `e2e`, `e2e-report` | Playwright (Chromium) in 14 shards: the site is built once and shared, each shard runs its time-balanced `--test-list` (from `e2e/shard-timings.json`) against its own Postgres, and the shards' blob reports merge into one HTML `playwright-report`, where the report job also checks every test ran on exactly one shard and uploads the `e2e-timings` artifact ([e2e/README.md § CI](../e2e/README.md#ci-14-shards)) |
+| `ci.yml` `claude-tooling` | `pnpm check:claude`'s guard, the one-interface-endpoint-price guard (`scripts/guards/endpoint_price.mjs`) and the tier totals guard (`scripts/guards/tier_totals.mjs`: each tier's total in [deployment-tiers.md](./deployment-tiers.md) is the sum of its line items, and every total stated in `docs/` or `infra/` is one of them); no `changes` gate, so it runs on docs-only PRs too |
 | `ci.yml` `workflow-lint` | actionlint (the release pinned in `scripts/ci/actionlint.pin`, [§ The actionlint pin](#the-actionlint-pin)), the workflow guard, the pin guards and the unit tests of every guard (`pnpm test:guards`) |
 | `ci.yml` `renderer-image` | `bin/check-renderer-image.sh`: the release's own `docker buildx build` of the renderer image (one `linux/amd64` manifest, no attestations, which Lambda requires; on the prebuilt deps image when `backend/renderer-deps/image.json` pins one for the current inputs, § Reports), then the Lambda smoke test, so a broken Dockerfile fails here and not at release |
 | `ci.yml` `env-isolation` | committed env files point only at the local stack (`pnpm check:env`) |
@@ -1093,6 +1096,80 @@ only where the package is installed. A static import would crash the Lambda
 at load (issue #126: the first version checked only the inputs, so it could
 never fire). Each guard first checks the metafile names the bundle's entry
 point and an output, so a missing or reshaped metafile fails the build.
+
+### The Lambdas' Node version
+
+The six zip Lambdas run AWS's managed `nodejs24.x` runtime, and AWS chooses
+its patch release: it moves a managed runtime to new patches by itself, and
+Terraform's `runtime` names only the major. That matters since issue #973:
+the V8 fault behind engine-audit.md V2 is fixed in Node 24.23.0
+([upstream/v8-maglev-deopt-heapnumber.md](./upstream/v8-maglev-deopt-heapnumber.md)),
+and where the repo picks its own Node it holds that floor (`engines`,
+`.tool-versions`, `scripts/guards/check_node_floor.mjs`). Here it can only
+be observed. That guard does not read the renderer image's Node (the
+Playwright base image's, `backend/renderer.Dockerfile`): the renderer runs no
+model code on it, which the test below holds, and `ingest/Dockerfile` is
+Python.
+
+The API, worker and assistant Lambdas (the ones that run the model) log one
+line at every cold start (`backend/src/config/nodeVersion.ts`):
+
+```
+{ "event": "node_version", "role": "api", "node": "24.24.0", "v8": "13.6.233.17-node.66", "arch": "arm64", "floor": "24.23.0", "hasFix": true }
+```
+
+at INFO when the release carries the fix and at WARN when it does not. It
+never refuses to start: the engine's workarounds and the `checkUnitEwr`
+self-check hold on any Node. Two things do stop below the floor, both
+verdicts on stored figures from a re-run. The first is the
+server's re-run of an issued evidence pack. On a Node without the fix the
+`pack_reproduce` and `pack_reproduce_part` jobs read no bundle, check
+nothing and record nothing; each is dead at once, not retried, and logs
+`pack_reproduce_node_below_floor` at WARN with the Node and the floor,
+because an outcome stands once per pack and engine and a false "not
+reproduced" would stay on the pack's page. The pack's bar says the re-run
+couldn't be done and why, and an editor runs it again once the runtime has
+moved ([evidence-pack.md § Reproduction](./evidence-pack.md#reproduction),
+The Node floor). The second is **Check reproduction** of a saved run on the
+API Lambda (`backend/src/runs/reproduce.ts`): the run isn't re-run, the
+answer is `503 reproduce_node_below_floor` with no verdict (nothing is ever
+stored by this check), the panel says *Not checked*, and
+`run_reproduce_node_below_floor` is logged at WARN with the Node and the
+floor. Those 503s count towards the CloudFront 5xx alarm. To read the cold-start line (a Logs Insights query over the
+function's log group, for example
+`filter message.event = "node_version" | stats count() by message.node`),
+name the profile: `AWS_PROFILE=water-management aws logs …`.
+
+The line first exists in the backend release after 2026-12-26. Before it,
+nothing recorded the patch, and it was not read on that day. A `hasFix:
+false` line needs no setting changed and has none to change: note it on
+issue #973, and expect AWS's next runtime update to clear it. Lambda's own
+`INIT_START Runtime Version: nodejs:24.vNN` platform line names AWS's
+runtime build, not the Node release, so it does not answer the question.
+
+The other three log no such line, because none of them runs the model. That
+was read from their imports on 2026-12-26, every module each entry point
+reaches, and `backend/src/config/nodeVersion.test.ts` reads them again on
+every run: it fails when one of the three comes to import anything from the
+engine that is not listed here, and the fix is then the same cold-start line
+in that entry point.
+
+| Lambda | What it takes from the engine | Why that is harmless |
+|---|---|---|
+| fetcher (`lambda-fetcher.ts`) | the subpaths `calendar`, `dws`, `provenance`, `station-format`, `sentinel-credit` | dates as day numbers, the DWS table and station answer parsers, two source labels and a credit line: one file each, importing at most the calendar |
+| renderer (`lambda-renderer.ts`) | the same five (through the job transport, which imports the feeds' fetch module) and `retention` | as above, and one constant, the days a report PDF is kept |
+| migrate (`lambda-migrate.ts`) | `languages`, `plans`, `calendar`, `provenance`, `station-format`, `dws`; from the root, `oneLineName`, `donorSetCanonical` and `GR4J_PARAMS` | the reference loads clean a name, write the GR4J donor set as canonical JSON for its hash and check its parameters against the table of bounds; the owner actions and read-only checks are SQL. The root import puts the model in the bundle's reach, but nothing here calls `runModel`, a forecast, a summary or a fit |
+
+The fault needs a day loop or summary hot enough for V8 to optimise, so
+model code that is never called cannot show it.
+
+The renderer is a container image, so its Node is ours, not AWS's: the
+Playwright image's, which `backend/renderer.Dockerfile` names by tag and
+digest in both `FROM` lines (`pnpm check:pins` refuses an unpinned one;
+26.15.1 with Playwright 1.66.1, past the Node 26 fix in 26.12.0). Its
+Chromium, which runs the engine in the report page, passes V8's regression test for the fault (161.0.8219.4, checked 2026-12-26).
+Neither is checked by a guard: on a Playwright bump, the upstream page's
+`check.js` is the check.
 
 ### Response streaming
 
@@ -1499,7 +1576,8 @@ runs in production as `JOB_TRANSPORT=sqs` (infra/jobs.tf):
   ([infra/README.md § Operator steps](../infra/README.md#operator-steps),
   step 10).
 - **Cost:** a few cents of Lambda and SQS at this volume (the tick is ~8 600
-  short invocations a month), plus the SQS endpoint's ~$7.30/month per AZ.
+  short invocations a month), plus the SQS endpoint's ~$9.56/month per AZ
+  in af-south-1 (~$7.30 in us-east-1).
 
 ## Data feeds
 
@@ -1888,8 +1966,8 @@ below, production keeps `CHIRPS_SOURCE=chc` and behaves as before.
 - **Cost:** under $1/month in steady state. ~6 GB of Zarr in S3 Standard
   (~$0.20) plus a month of old versions, a few seconds of Lambda a day and a
   couple of minutes once a month, a few images in ECR (cents), two custom
-  metrics and the two essential alarms (about $0.30 each past the free
-  tier, in af-south-1). The one-off backfill is about $3.
+  metrics that report once a day (about a cent each) and the two essential
+  alarms ($0.10 each). The one-off backfill is about $3.
 
 ### The daily ingest (preliminary days)
 
@@ -2109,8 +2187,8 @@ fails with `billing_provider_error`.
   and a transit gateway costs about as much as a NAT gateway before any
   traffic. A Lambda outside the VPC that makes only the Stripe calls,
   invoked through a Lambda interface endpoint, would keep the private VPC
-  without any route out and cost less (one endpoint, about $7.30 a month an
-  AZ), but it needs the backend's Stripe client to call that function
+  without any route out and cost less (one endpoint, about $9.56 a month an
+  AZ in af-south-1), but it needs the backend's Stripe client to call that function
   instead of `fetch`, a second deploy artifact and its own IAM; it remains
   the upgrade if the network allowance below ever matters
   ([followups.md § Billing](./followups.md)).
@@ -2148,13 +2226,14 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
 
 - **What a run does.** The rule `water-management-mirror-ingest-ecmwf`
   (`infra/ecmwf.tf`) invokes the job with `{"product":"ecmwf","mode":"daily"}`
-  every 20 minutes from 10:00 to 13:40 UTC. ECMWF publishes the 00 UTC run's
-  0.1° files about 09:40 UTC (two hours after the 0.25° ones). A run tries
+  every 20 minutes from 14:10 to 17:50 UTC. ECMWF publishes the 00 UTC run's
+  0.1° files on AWS from about 09:40 UTC; Google Cloud's copy, which the job
+  reads first, holds the whole run some hours later (13:42 on 2026-12-02). A run tries
   today's issue, else yesterday's: it reads each step's `.index` and then
   one range request per member for that member's `tp` field (765 requests
   an issue, one a second, ~1.1 GB), never a whole 4 GB step file. It saves
   each finished step under `ingest-state/ecmwf/work/<issue>/`, stops
-  starting steps with under 2 minutes of the Lambda's time left, and the
+  starting steps with under 5.5 minutes of the Lambda's time left, and the
   next run picks up from there; with all 15 steps in (and 5 minutes left)
   it writes `ecmwf/<issue>/` (the ensemble mean and p10/p50/p90, 0.1°), its
   manifest and `ecmwf/index.json`, keeps 7 issues whole and archives older
@@ -2206,9 +2285,9 @@ limits we keep to are in [data-sources.md § ecmwf-ens](./data-sources.md#ecmwf-
   and AWS's when Google's lacks a file or keeps throttling
   (`ingest/ecmwf_forecast.py` § Which copy). A log line `ecmwf: … asking
   https://ecmwf-forecasts… for the rest of this run` is that switch. Seen 2026-11-01: enabled 21:07 UTC,
-  ALARM at 22:05 UTC, no run until 10:00 UTC the next day. Apply after
-  13:40 UTC only if you accept that night's alarm; applying before 10:00 UTC
-  avoids it.
+  ALARM at 22:05 UTC, no run until the next day's window. Apply after
+  17:50 UTC only if you accept an alarm until the next afternoon; applying
+  shortly before 14:10 UTC keeps it short.
 - **Quantile mapping** (D17, "quantile-mapped to our corrected rain"). Once
   the copy has archived a few months of issues, the operator fits the
   mapping offline and writes `ecmwf/qm.json` into the mirror; feeds apply it
@@ -4064,7 +4143,14 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
   `renderer-apt-snapshot` issue: it reads the snapshot's age every Monday,
   opens one issue (updated, never duplicated) once it is over 90 days old,
   with this procedure in the body, and closes it once a newer snapshot lands
-  on `main`. `pnpm check:apt-snapshot` prints the age locally.
+  on `main`. `pnpm check:apt-snapshot` prints the age locally. The issue is
+  written by `scripts/ci/renderer_apt_snapshot_issue.mjs` through the
+  helper the deps image's pin issue uses (`scripts/ci/tracking_issue.mjs`,
+  below): found by its label, opened when there is none, else its title
+  (which carries the age) and text replaced and a comment added, closed
+  with a comment. A Dockerfile whose snapshot can't be read fails the job
+  and is written to that issue; it is never read as fresh. The job holds
+  `issues: write` and nothing else.
 - **The prebuilt deps image (issue #987).** The Dockerfile's `deps` stage
   exists to produce three packages (the runtime client with the addon it
   compiles, its invoke store and playwright-core). Building it needs
@@ -4147,8 +4233,20 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
     publish job's `packages: write` token never writes issues (the workflow
     guard's `packages` rule refuses any other write scope beside it). The
     workflow creates the label on first use. The issue helper
-    (`scripts/ci/tracking_issue.mjs`) is shared with the disposable-domain
-    refresh.
+    (`scripts/ci/tracking_issue.mjs`) is shared with the apt snapshot's
+    weekly age check (above) and the disposable-domain refresh.
+  - **When the pin command is shown: only once the image has been read
+    without a login.** One function decides it (`pinCommand` in
+    `scripts/ci/renderer_deps_pin_issue.mjs`), for the issue and for the
+    publish job's run summary alike. The publish job's last step
+    (`renderer_deps_pin_issue.mjs summary`) reads the digest it just pushed
+    back with no login and then writes the summary: the digest and the
+    command when the read worked; the digest, the owner's visibility step
+    and no command when it didn't, and the job is red. Pushed is not
+    enough: a pin on a digest builds can't read fails every build that
+    uses it. (Until 2026-12-26 the summary printed the command straight
+    after the push, so the first run, with the package still private,
+    offered in its summary the command its issue withheld.)
   - **The first time (the pin is unset).** The issue is titled *Pin the
     renderer deps image (first time)* and carries three steps, ticked as
     the runs find them done: (1) the workflow's first run on `main`
@@ -4158,7 +4256,8 @@ run on the job queue, with the rendering done outside the VPC (infra/reports.tf)
     runs the workflow again from `main`; (3) a PR pins the digest, with the
     command shown once step 2 is done. The first run's publish job is red
     until step 2 (its last step reads the image without a login); the
-    issue, not that failure, says what to do.
+    issue and the run summary both say what to do, and neither shows the
+    command before then.
   - **Who can write it.** Only `renderer-deps.yml`, only from `main`: the
     workflow guard's `packages` rule refuses `packages: write` in any other
     workflow, any trigger there but `push` and `workflow_dispatch`, and a
@@ -4328,7 +4427,7 @@ queues, and kept in a bucket of its own (infra/packs.tf):
   failed with why, nothing recorded), so a buggy or compromised renderer
   can't fix a wrong hash on a pack. The worker reaches S3 through an **S3
   interface endpoint** (`s3_endpoint_az_count`, one AZ by default,
-  ~$7.30/month; for the worker its policy allows only `s3:GetObject` on
+  ~$9.56/month in af-south-1; for the worker its policy allows only `s3:GetObject` on
   `packs/*`, and otherwise only the API's put of a pack bundle, the DEM and
   water reads and the migrate Lambda's reference reads) and holds that one
   grant. The renderer
@@ -4392,7 +4491,8 @@ queues, and kept in a bucket of its own (infra/packs.tf):
   The pack keeps its recorded `pdfSha256`, and verify keeps answering it:
   say on the pack why its PDF is gone (withdraw it with that reason).
 - **Cost:** a PDF is ~1 MB kept for 10 years, ≈ $0.0003/month each at S3
-  Standard (orphans included); the S3 interface endpoint ~$7.30/month idle.
+  Standard (orphans included); the S3 interface endpoint ~$9.56/month idle
+  in af-south-1 (~$7.30 in us-east-1).
 
 ## The Map tab
 
@@ -5023,8 +5123,9 @@ rule](./data-sources.md#the-rule)). Each refresh keeps the original
 download in the reference bucket under `originals/<dataset>/`, named by
 version, so the dataset can be rebuilt without the upstream. A tile
 archive's originals go up with `tiles-upload.ts`; a table dataset's with
-`aws s3 cp <file> s3://<reference_bucket>/originals/<kind>/<version>/<file>
---profile water-management` before its load. The last recorded
+`bin/upload-originals.sh <kind> <version> <file>...` before its load, which
+puts each at `originals/<kind>/<version>/<file>` and writes the manifest the
+load records (below). The last recorded
 ETag and Last-Modified: the `reference-provenance` check ([§ Read-only
 production checks](#read-only-production-checks)), or the archive's
 `<file>.provenance.json` beside your cached copy.
@@ -5058,11 +5159,95 @@ and the load does not check that anything is under it: the migrate role
 reads `reference/*` only (`infra/map_data.tf` `migrate_reference`), so
 upload the originals first and check the name yourself
 (`aws s3 ls s3://<reference_bucket>/originals/rivers/v1.0/ --profile water-management`).
+To record the files themselves, give the load its originals manifest
+(below).
 The WRC Atlas zip under `originals/atlas/` serves two kinds, so the input
 can't name it: record those loads' `upstream_version` only, or keep a copy
 under each kind's own folder. The `reference-provenance` check then shows
-the version and `originals: 1` for the row (one folder; a tile archive's
-count is its files).
+the version and `originals: 1` for the row (one folder; with a manifest,
+and for a tile archive, the count is its files).
+
+**Recording each original file and its hash (the originals manifest).**
+The folder input records a name only. To put each original's key, SHA-256
+and size on the dataset's row, as a tile archive's record has them, upload
+the originals with `bin/upload-originals.sh` and give the load the manifest
+it writes:
+
+```bash
+bin/upload-originals.sh --dry-run rivers v1.0 HydroRIVERS_v10_af_shp.zip
+```
+
+```bash
+bin/upload-originals.sh rivers v1.0 HydroRIVERS_v10_af_shp.zip
+```
+
+- Each file goes to `originals/<kind>/<version>/<file>` (a space in its
+  name becomes `-`), with its SHA-256 as the object's `sha256` metadata. A
+  file already up with the same hash is skipped; one with another hash, or
+  none recorded, is refused: a new delivery takes a new version. Every key,
+  the manifest's included, is checked before any file goes up, so a refusal
+  uploads nothing. Only
+  S3's 404 for the key counts as "not up yet": a check that fails any other
+  way (an expired sign-in, a 403, a throttle) stops the script with nothing
+  uploaded and prints the CLI's exit code and error code, not its text; sign
+  in again (`awsp water-management`) and re-run. At most 50 files, each at
+  most 5 GiB (one PutObject's limit: split or re-pack a larger one);
+  `<kind>` is the load's own kind, never `tiles`
+  (`scripts/release/upload-originals.test.mjs` runs it against a fake `aws`).
+- Each upload is conditional (`aws s3api put-object --if-none-match '*'`;
+  the AWS CLI 2.36 on the operator's workstation has the option), so S3 itself
+  refuses to write over a key that appeared between the check and the
+  upload. On that answer (412 PreconditionFailed) the script stops: it says
+  someone else uploaded that key just now, uploads nothing further and
+  writes no manifest. Files it uploaded before that point stay up; find out
+  who else is uploading that version, then run it again, which compares
+  hashes as above. Any other upload failure (S3's 409 for a concurrent
+  write, a 403, an older CLI that doesn't know the option) stops it the
+  same way, with the exit code and error code only.
+- It then writes `reference/<kind>/<version>.originals.json`, one line of
+  JSON in the format `wm-table-originals/1`
+  (`{"format": …, "kind": "<kind>", "originals": [{"key", "sha256", "bytes"}, …]}`,
+  the files in key order, so the same files always give the same bytes),
+  and prints the manifest's SHA-256 and the three inputs to add to the
+  load: `-f originals=originals/<kind>/<version>/`,
+  `-f originals_manifest=reference/<kind>/<version>.originals.json` and
+  `-f originals_manifest_sha256=<hex>`.
+- A manifest already at that key is never replaced. With the same bytes
+  (a re-run with the same files) the script says `already up, unchanged`
+  and prints the same inputs. With other bytes, or with no SHA-256
+  recorded, it refuses before any file goes up, because a load may already
+  have been approved against the old manifest's hash: upload the files
+  under a new version label. The manifest's own upload is conditional too,
+  so one that appears between the check and the upload stops the script.
+- `--dry-run` uploads nothing and prints the keys, the hashes and the
+  manifest; with `REFERENCE_BUCKET` set it needs no AWS login.
+
+`originals_manifest` and `originals_manifest_sha256` are given together or
+not at all, and `kind=tiles` takes neither. The check job tests their
+shapes before the approval; the migrate Lambda tests them again, reads the
+manifest before it replaces anything (under the grant it already has,
+`reference/*`; at most 64 KiB), refuses it unless it hashes to the approved
+SHA-256, and refuses a manifest that is for another kind, lists no file or
+more than 50, lists one twice, or names a key outside `originals/<kind>/`
+(`geo/referenceOrigin.ts` `parseTableOriginals`; fixed reasons, never the
+file's text). With `originals` given too, every file must sit under that
+folder. The row then holds `[{"key", "sha256", "bytes"}, …]` in place of the
+folder entry, the run's summary prints only "Originals recorded: N
+file(s)", never a key, the migrate Lambda's own log (CloudWatch) names the
+manifest's key, its SHA-256 and that count, and the `reference-provenance`
+check shows `originals: N`. A later load without a manifest clears it, as with the
+other two inputs.
+
+**What that record proves.** It proves what the operator's machine hashed
+at upload, and that the approver approved those hashes. It does not prove
+what is in the bucket now: the Lambda never reads `originals/` (its role
+can't; [security.md § The map's data in production](./security.md#the-maps-data-in-production) says why), so nothing
+re-hashes the files at load time or later. To check a file against its row
+with the operator's session:
+`aws s3 cp s3://<reference_bucket>/<key> - --profile water-management | sha256sum`.
+The bucket keeps old versions for a year. A dataset loaded before the
+manifest existed gets one at its next refresh; nothing is re-recorded in
+between.
 
 | Dataset | Where it comes from | Is there a new version? | Rebuild and upload | Verify |
 | --- | --- | --- | --- | --- |
@@ -5390,8 +5575,9 @@ water-management`; the answer is written to the named file, then printed:
   `kind`, `dataset`, `source_sha256` (our hash of the file loaded or the
   archive served), `upstream_version`, `upstream_etag`,
   `upstream_last_modified`, `originals` (how many original downloads are
-  kept for a tile archive; 1 for a table dataset loaded with its
-  `originals` folder, 0 when none is recorded) and `loaded_at`; never a
+  kept for a tile archive, or for a table dataset loaded with its originals
+  manifest; 1 for a table dataset loaded with its `originals` folder alone,
+  0 when none is recorded) and `loaded_at`; never a
   bucket key.
 
   ```bash
@@ -6168,7 +6354,7 @@ Every step is an ordinary app action by an owner unless it says "operator".
       (`accountId`), never an address, into runbook 21's workflow. Never paste it outside the operator log beyond the counts.
     - **Fallback, from inside the VPC** (a temporary instance, like runbook
       21's fallback): from a checkout of the released tag on that instance
-      (Node 24, `pnpm install`), with `MIGRATION_DATABASE_URL` set in the
+      (Node 24.23.0 or later, `pnpm install`), with `MIGRATION_DATABASE_URL` set in the
       shell to the owner's connection, `pnpm dev:billing:report --month
       YYYY-MM`. The script loads the dev env files but never overrides a
       variable already set, and only rewrites a localhost URL, so it reads
@@ -6450,11 +6636,12 @@ Rehearsed: not yet.
 
 ## Costs (rough, idle to light use)
 
-CloudFront, S3, Lambda and SES sending are cents. WAF is $10/month (the ACL
-and its five rules). The DB is the main cost: RDS t4g.micro and its 20 GiB
+CloudFront, S3, Lambda and SES sending are cents. WAF is $11/month (the ACL
+and its six rules). The DB is the main cost: RDS t4g.micro and its 20 GiB
 at ~$14/month in us-east-1, ~$18 in af-south-1. The VPC Lambdas' four
 interface endpoints (Secrets Manager, SES API, SQS, S3) cost $7.30/month each
-per AZ in us-east-1 ($9.56 in af-south-1), which is still cheaper than a NAT
+per AZ in us-east-1 ($9.56 in af-south-1;
+[deployment-tiers.md § Interface endpoint price](./deployment-tiers.md#interface-endpoint-price)), which is still cheaper than a NAT
 (~$33/month plus data); the data feeds' fetcher and the report renderer run
 outside the VPC for the same reason. In production the fetcher and the
 mirror-ingest job leave through the fixed egress instead (about $13/month,
@@ -6464,8 +6651,8 @@ those two. The shared CHIRPS cell cache
 cell-year: a 100-cell project over 1981–2026 is about 7 MB, and the 20 GiB
 volume holds thousands of such projects; a project over cells another
 already read adds nothing and downloads nothing. The database's customer-managed KMS key
-(§ Decide before the first apply) adds $1–3. Total ≈ $77/month in
-af-south-1, ≈ $63 in us-east-1; the breakdown is in
+(§ Decide before the first apply) adds $1–3. Total ≈ $82/month in
+af-south-1, ≈ $69 in us-east-1; the breakdown is in
 [deployment-tiers.md](./deployment-tiers.md) and
 [infra/README.md § Cost](../infra/README.md#cost). CloudFront and WAF
 request charges have no ceiling, and nor does egress (the map's tiles are
@@ -6482,8 +6669,8 @@ Detection monitor (`alarms.tf`, all free), mailed through the **us-east-1**
 alerts topic to `budget_alert_email`:
 
 - **Daily budget, ACTUAL 100%** (`budget_daily_usd`, default
-  `ceil(budget_monthly_usd × 2.25 / 30)` = $9/day on $110, about 3.5× the
-  ~$2.55/day af-south-1 idle): a single day cost more than that. This is the
+  `ceil(budget_monthly_usd × 2.25 / 30)` = $9/day on $110, about 3.3× the
+  ~$2.70/day af-south-1 idle): a single day cost more than that. This is the
   one that works in the **first month**, when the monthly forecast has no
   history. Daily budgets support ACTUAL notifications only.
 - **Monthly, ACTUAL 80%** ($88 on the default $110, above the

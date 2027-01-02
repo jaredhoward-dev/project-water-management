@@ -156,6 +156,11 @@ export const ERROR_CODES = [
  *     the baseline the EWR is assessed and reported, never applied, so they
  *     run only in a scenario (issue #523 B4; projects/ewrRules.ts).
  *     `details` is one line per rule. The forms are English workspace pages.
+ *   invalid_settings (400): PATCH /projects/:id whose `settings` the schema
+ *     refuses (projects/routes.ts parsePatchBody): `error` is the generic
+ *     "invalid request" and `details` the zod issues, each with its path
+ *     (`settings`, then the field) and reason. The settings forms are English
+ *     workspace pages.
  *   allocation_series_withheld (403): such a viewer asked for a run's daily
  *     series worked out from a registered volume: an allocation series (a
  *     cap's room or what is left, a full allocation's factor), or any series,
@@ -237,6 +242,8 @@ export const ERROR_CODES = [
  *     BILLING_ENFORCED on, asking for fewer seats than the team's editors in
  *     use (app_team_seats_in_use); params { seats, editors }. The English
  *     team Plan and usage page shows the message.
+ *   reproduce_node_below_floor (503): GET …/runs/:runId/reproduce on a server whose Node is below the floor (issue #973,
+ *     runs/reproduce.ts): the run was not re-run, so there is no verdict. The run's Reproduction panel (English) says so.
  */
 export const MACHINE_ERROR_CODES = [
 	'render_token_refused',
@@ -247,6 +254,7 @@ export const MACHINE_ERROR_CODES = [
 	'job_collision',
 	'pack_volumes_withheld',
 	'ewr_rule_scenario_only',
+	'invalid_settings',
 	'allocation_series_withheld',
 	'yield_pattern_unit',
 	'yield_no_dam',
@@ -279,7 +287,8 @@ export const MACHINE_ERROR_CODES = [
 	'email_disposable',
 	'team_move_admin',
 	'paired_baseline_mismatch',
-	'seats_below_editors'
+	'seats_below_editors',
+	'reproduce_node_below_floor'
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | (typeof MACHINE_ERROR_CODES)[number];
 

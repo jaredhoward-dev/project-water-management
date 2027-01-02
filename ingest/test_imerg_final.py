@@ -221,7 +221,7 @@ class Backfill(Base):
         # 230 s left: enough to start a request (the 210 s reserve), not to sleep polite's 30 s backoff, ask again and still write.
         class Context:
             def get_remaining_time_in_millis(self):
-                return 230_000
+                return int((imerg_final.REQUEST_RESERVE_S + 20) * 1000)  # a request may start; a wait and one more may not
 
         class Busy(imerg_fixture.FakeEarthdata):
             def _subset(self, url):
@@ -261,7 +261,7 @@ class Backfill(Base):
         # 230 s left: a request may start (the 210 s reserve), the 30 s backoff and another request may not, so the run ends at the first reset.
         class Context:
             def get_remaining_time_in_millis(self):
-                return 230_000
+                return int((imerg_final.REQUEST_RESERVE_S + 20) * 1000)  # a request may start; a wait and one more may not
 
         class Down(imerg_fixture.FakeEarthdata):
             def _subset(self, url):

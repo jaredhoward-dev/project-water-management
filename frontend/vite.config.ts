@@ -329,7 +329,11 @@ export default defineConfig({
 	// treeshake rule: without it the import worker kept engine code it never
 	// calls (scenario ops, fit provenance) because it reaches those modules
 	// through the barrel: 26.6 → 25.9 KB gzip (issue #9).
+	// ES modules, not Vite's default IIFE, which can't be split: the export worker loads the audit workbook's code
+	// as a chunk of its own, only for an audit download (lib/spreadsheet/export/job.ts). Both spreadsheet workers
+	// are started as module workers already.
 	worker: {
+		format: 'es',
 		rolldownOptions: { treeshake: { moduleSideEffects: engineIsPure } }
 	},
 	build: {

@@ -1,0 +1,4 @@
+{
+	"addKb": 1,
+	"why": "The audit workbook carries demand objects under a full allocation and river abstractions beside the dam (packages/engine/src/verify/audit.ts: formula text, labels and the About rows; no new engine module in the export worker). A local build measured the total at 2624 KB against 2623 KB before it; the export worker is 41 KB."
+}

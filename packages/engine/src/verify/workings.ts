@@ -140,3 +140,30 @@ export function onRiverDamForRun(n: NetworkNode, engineVersion?: string): boolea
 	if (!engineVersion || !/^\d+\.\d+\.\d+$/.test(engineVersion)) return true;
 	return compareEngineVersions(engineVersion, ON_RIVER_DAM_SINCE) >= 0;
 }
+
+/** The engine from which a full allocation's factor scales a demand object before its own demand factor and floor (docs/model.md §2.12a). */
+export const OBJECTS_SCALED_FIRST_SINCE = '1.70.0';
+
+/**
+ * Whether the run that saved `engineVersion` scaled its demand objects by a
+ * full allocation's factor before their own demand factor and basic-needs
+ * floor (engine ≥ 1.70.0; before, after both). A run with no recorded
+ * version is taken as the current engine's.
+ */
+export function objectsScaledFirstForRun(engineVersion?: string): boolean {
+	if (!engineVersion || !/^\d+\.\d+\.\d+$/.test(engineVersion)) return true;
+	return compareEngineVersions(engineVersion, OBJECTS_SCALED_FIRST_SINCE) >= 0;
+}
+
+/** The engine from which a river abstraction's pool is storage only, with no evaporation off it (issue #523 B2, docs/model.md §2.7j). */
+export const POOLS_STORAGE_ONLY_SINCE = '1.86.0';
+
+/**
+ * Whether the run that saved `engineVersion` kept its river abstractions'
+ * pools as storage only (engine ≥ 1.86.0; 1.65.0–1.85.x took evaporation off
+ * them). A run with no recorded version is taken as the current engine's.
+ */
+export function poolsStorageOnlyForRun(engineVersion?: string): boolean {
+	if (!engineVersion || !/^\d+\.\d+\.\d+$/.test(engineVersion)) return true;
+	return compareEngineVersions(engineVersion, POOLS_STORAGE_ONLY_SINCE) >= 0;
+}

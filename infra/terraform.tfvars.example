@@ -47,11 +47,11 @@ bootstrap_slug = "water-management"
 # Budget + alarm notifications. Budgets need IAM billing access enabled on the
 # member account (one-time root toggle) — set budget_monthly_usd to 0 until
 # then.
-# 110 (the default) for af-south-1 (idle ≈ $77; ACTUAL 80% = $88); ~85 in
+# 110 (the default) for af-south-1 (idle ≈ $82; ACTUAL 80% = $88); ~85 in
 # us-east-1. Full tier: ~220 (~180 in us-east-1; docs/deployment-tiers.md).
 budget_monthly_usd = 110
 # Daily ACTUAL budget, the first-month guard (the monthly forecast needs ~5
-# weeks of history). Unset = ceil(monthly × 2.25 / 30) = $9 on $110, ~3.5× idle;
+# weeks of history). Unset = ceil(monthly × 2.25 / 30) = $9 on $110, ~3.3× idle;
 # 0 skips it. Must be below budget_monthly_usd.
 # budget_daily_usd = 6
 # Cost Anomaly Detection: page on an anomaly of at least this many USD. 0 (the
@@ -62,7 +62,7 @@ budget_monthly_usd = 110
 # cost_anomaly_threshold_usd = 10
 # Which CloudWatch alarms to create (variables.tf alarm_tier, alarms.tf § Alarm
 # tier). "essential" (18 alarm metrics) keeps the outage and account-risk
-# alarms, ~$0.30/month past the organization's shared 10-free CloudWatch tier;
+# alarms, $1.80/month at $0.10 each, less any of the organization's shared 10 free;
 # "full" (the default, ~50) adds the latency, RDS CPU/memory, request-flood,
 # login and per-feature failure alarms at ~$5/month in af-south-1.
 alarm_tier = "essential"
@@ -204,9 +204,10 @@ report_download_signing_key = "2026-09"
 # assistant_budget_monthly_usd. The model call goes from a proxy Lambda
 # outside the VPC to the Anthropic API (global inference routing by default;
 # docs/security.md records the transfer). The model spend is billed by
-# Anthropic, not AWS: with it on, raise budget_monthly_usd by ~$10 for the
-# assistant's fixed AWS cost (the Lambda endpoint and two runtime secrets),
-# so the idle stays off its ACTUAL 80% line (infra/README.md § Cost).
+# Anthropic, not AWS: with it on, raise budget_monthly_usd for the
+# assistant's fixed AWS cost (the Lambda endpoint, two runtime secrets and
+# ten alarms), so the idle stays off its ACTUAL 80% line; 125 below is the
+# suggestion worked out in docs/deployment-tiers.md § The assistant.
 # Token caps are weighted (input + 5 x output: dollars at the input price);
 # the deployment-wide one, left unset, is assistant_budget_monthly_usd /
 # assistant_input_usd_per_million (50 M at $100 and $2/M). The planned spend
@@ -216,7 +217,7 @@ report_download_signing_key = "2026-09"
 # inside assistant_budget_monthly_usd and the deployment-wide cap (the plan
 # refuses it otherwise).
 # assistant_enabled                = false
-# budget_monthly_usd               = 120
+# budget_monthly_usd               = 125
 # assistant_model_id               = "claude-sonnet-5-5"
 # assistant_reserved_concurrency   = 2
 # assistant_timeout_seconds        = 120

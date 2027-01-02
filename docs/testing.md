@@ -17,7 +17,7 @@ and never run the suites one after another. Measured on the 20-core dev laptop
 | `pnpm test:backend:db` | API + RLS against Postgres (serial) | ~1.5 min |
 | `pnpm test:e2e <spec…>` | Playwright, one or a few specs | 15–60 s + build |
 | `pnpm test:engine:perf` / `pnpm test:backend:perf` | wall-clock budgets, no database; the backend's also the V8 deopt stress run of the assurance of supply (`model/assurance-jit.perf.test.ts`, issue #192: 8 child processes under `node --deopt-every-n-times`, timing-dependent, so alone) and the compaction stress run of the unit EWR sums (`model/unit-ewr-jit.perf.test.ts`, issue #973: two catchments, each in 4 child processes under `node --stress-compaction`, alone too) and the check that the server's time estimate still bounds a fit evaluation and a model run on this machine (`calibration/estimate.perf.test.ts`; its envelope was measured on a Ryzen 9 5900HX) | seconds; the stress run ~1–5 min |
-| `pnpm test:verify` | the independent cross-check of the engine (verify/README.md): a Python model written from the docs against `runModel` on the example catchments, the probes, 12 random and 12 dense networks (every phase-2a feature in most), and its 316-mutant self-test, per-unit rain (§2.4h) included; Python 3.14, no DB. Runs on `VERIFY_WORKERS` processes (default the cores, at most 4; the results never depend on it) with a progress line per batch; the mutants are most of the time (verify/README.md § Running it). CI's `verify` job runs 200 of each (`VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200`) in 5 shards (`VERIFY_SHARD=k/5`: shard 1 the agreement sweep, each a fifth of the mutants), 8 to 18 min each by the runner; serial on one core it took about an hour. Run it when you change `packages/engine` or `verify/`, or the model's docs | ~11 min (4 workers; ~35 min on one) |
+| `pnpm test:verify` | the independent cross-check of the engine (verify/README.md): a Python model written from the docs against `runModel` on the example catchments, the probes, 12 random and 12 dense networks (every phase-2a feature in most), and its 407-mutant self-test, per-unit rain (§2.4h) included; Python 3.14, no DB. Runs on `VERIFY_WORKERS` processes (default the cores, at most 4; the results never depend on it) with a progress line per batch; the mutants are most of the time (verify/README.md § Running it). CI's `verify` job runs 200 of each (`VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200`) in 5 shards (`VERIFY_SHARD=k/5`: shard 1 the agreement sweep, each a fifth of the mutants), 8 to 18 min each by the runner; serial on one core it took about an hour. Run it when you change `packages/engine` or `verify/`, or the model's docs | ~11 min (4 workers; ~35 min on one) |
 | `pnpm test:backend:perf:db` | wall-clock budgets against Postgres (`*.db.perf.test.ts`, the `perf-db` project): the team portfolio for 10 catchments × 60 farms under 500 ms, median of 7 (measured 41 ms); the RLS role check in a session with no user costs under 20 bare function calls (094_role_check_no_user; measured ~4); the Step 2 load checks (`runs/load.db.perf.test.ts`, WP-2.16): a 60-farm ten-year manual run and auto re-run under 10 s, measured and scaled to the Lambda's 0.58 vCPU, and 30 simulated feed days keeping `run_series` flat; the Map's search over 150 000 invented gazetteer places (`geo/search.db.perf.test.ts`): each search's plan, explained in the search's own transaction (so with its sequential scans off, maps.md § Gazetteer), goes through both trigram indexes, never a scan of the table, and answers under 40 ms, median of 7 (measured 5–11 ms; about 150 ms before the index); reading 5,000 allocations and their holders as an editor, a viewer with the switch on and the authority's member under 250 ms each, median of 7 (`allocations/allocations.db.perf.test.ts`, 235: measured ~100 ms; 231's per-row policy ~560 ms); the V1 demo budget (`runs/load.db.perf.test.ts`, plan.md Phase 1 acceptance): a run of an invented catchment about the client's size (a dozen or so nodes, several crops on a couple of dozen planted areas, one transfer, four daily records of 16 000 days, about four and a half decades) answers, stored, in under 2 s, median of 5 (measured 1.5 s, 2026-11-01, ~0.85 s of it the engine; 11.1 s before 304 and the one-pass series spans; 400-odd series, ~22 MB a run; followups.md § V1 run budget); the alert claim's mode re-check with a digest backlog of 10 000 daily lines (`alerts/send.db.perf.test.ts`, 386, issue #890): `app_alert_claim` under 150 ms, median of 5, and under 370's audience read of the same backlog on the same connection, with a positive control that a person who switched back to right away is still moved | ~4 min, most of it the 30 simulated days |
 | `pnpm check:infra` | Terraform fmt, validate and every `infra/tests/*.tftest.hcl` file against mocked providers, the files in parallel (infra/README.md § Validating locally). About 33 CPU-minutes, every run block a full plan, so CI splits the files across 4 runners (`terraform.yml`, `CHECK_INFRA_SHARD=k/4`, packed by `infra/tests/shard-weights.json`, about 8 CPU-minutes each) and fans them in as `fmt, validate, test (mocked providers)`. `CHECK_INFRA_SHARD=k/4 pnpm check:infra` runs one shard; `-filter=tests/<file>` one file | ~3.5 min on the 20-core laptop; ~8 min pinned to 4 CPUs |
 
@@ -170,7 +170,8 @@ memory cap and was OOM-killed (20 workers; it passed with 4). The backend
 `unit` project, the engine's `unit` project and fuzz shards and the
 frontend's two projects therefore cap themselves at `min(4, cores − 1)`
 workers (`backend/vitest.config.ts`, `packages/engine/vitest.config.ts`,
-`frontend/vitest.config.ts`). A run killed with exit 137 or 143 and no
+`frontend/vitest.config.ts`, all three through one function, `workerCap()` in
+`scripts/worker-cap.mjs`). A run killed with exit 137 or 143 and no
 failing test printed is a memory limit, not the code; pass `--maxWorkers=2`
 to go lower.
 
@@ -205,11 +206,41 @@ and for a public repository GitHub documents that label as 4 cores and 16 GB
 a private repository's get 2). On 4 cores the formula gives 3, and vitest's
 own default is also 3 (cores − 1), so the engine, the backend and the
 frontend run with the workers they had before the caps, and no job is
-slower. That rests on the runner label, GitHub's table and vitest's source:
-no step prints the core count or the worker count, so a run's log neither
-confirms nor contradicts it (main's run 51738553359, 2026-12-25: engine
-542 s, backend 313 s, frontend 195 s in the `test-west` job, 16 GB of
-memory for at most 3 + 3 workers at once). Were a job ever moved to a
+slower (main's run 51738553359, 2026-12-25: engine 542 s, backend 313 s,
+frontend 195 s in the `test-west` job).
+
+That paragraph rests on the runner label, GitHub's table and vitest's source.
+Since 2026-12-26 each job that runs a suite also prints what it got: the
+step **Runner cores and memory** (`node scripts/ci/runner_report.mjs`, right
+after the install in `test`, `test-west`, `db-test`, every `e2e` shard and
+every `verify` shard, and in both jobs of the weekly Coverage workflow,
+`coverage.yml`) writes one log line,
+
+```
+runner-report: cores=<n> nproc=<n> cpus=<n> mem_total_mib=<n> mem_free_mib=<n> vitest_worker_cap=<n> node=<version> arch=<arch> cpu="<model>"
+```
+
+and the `test` job puts the same numbers in its step summary. `cores` is
+`os.availableParallelism()`, which vitest's default and the cap both start
+from; `vitest_worker_cap` is `workerCap(cores)`, the function the configs
+call, so it is the worker count the engine, backend `unit` and frontend
+suites ran with in that job (the backend's DB project stays at one worker,
+Playwright at 2 a shard, and the cross-check takes `min(4, cores)` by its own
+rule, `verify/diff.py`). `nproc` and `cpus` are printed beside it so a
+container CPU limit would show as a difference. Find it with
+`gh run view <run> --log | grep runner-report:`.
+
+**What it showed** (run 51977822870, 2026-12-26; seven jobs read: `test`,
+`test-west`, `db-test`, two e2e shards, two cross-check shards): every one
+printed `cores=4 nproc=4 cpus=4 vitest_worker_cap=3 node=v24.24.0
+arch=x64`, with `mem_total_mib` between 15701 and 15983 and about 14 000
+free at the step. So the 4 cores and 16 GB of GitHub's table hold, the cap
+gives vitest's own default of 3 workers there, and no container limit
+shows (`nproc` equals `cpus`). The processor model differed from job to
+job (AMD EPYC and Intel Xeon), so timings between jobs are not like for
+like.
+
+Were a job ever moved to a
 runner with more cores, the cap would hold it to 4 workers where the default
 would give more: pass `--maxWorkers` there, or have the configs read an
 environment variable, before changing the formula.
@@ -266,6 +297,14 @@ after it: the first with a drought restriction on both farms, two Priority
 users with a fixed restriction %, land cover and a Reserve rule table, so
 the other summaries built from day loops are stressed too
 ([engine-audit.md § Day loops and kept objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973)).
+A third runs last: the first with an observed flow record, a WR2012
+reference and 400 days of forecast rain, as a forecast run, for the
+calibration statistics, the WR2012 report and the forecast summary.
+Since 2026-12-26 the repo's Node is held at 24.23.0 or later, which has the
+V8 fix, so on it this stress passes with the old form too (0 wrong runs of
+480): it can no longer show that a reshaped builder was needed, only that
+nothing differs. To see the fault itself, run the old engine on Node
+24.22.3 ([upstream/v8-maglev-deopt-heapnumber.md § Reproductions](./upstream/v8-maglev-deopt-heapnumber.md#reproductions)).
 The whole output is compared, and a failure names the parts of the summary
 that differ. Run it when you touch `network/unitEwr.ts` or any summary
 builder with a day loop, and on every Node version bump. Its unstressed half
@@ -582,6 +621,56 @@ value fails 9 of its 11 tests. To check x64 from a Mac:
 after a `pnpm install` inside that container. Don't hash model output with
 `sha256(JSON.stringify(...))` in a test.
 
+## A run's output, pinned to the bit
+
+`packages/engine/src/outputBits.test.ts` (in `pnpm test`, about 2 s) hashes
+the float64 bits of every number `runModel` returns on twenty runs (the
+invented catchment in each allocation mode and resumed from a snapshot, a
+capped fixture network, ten seeded random networks, and three runs of one
+catchment built to enter the allocation paths the others miss: a full
+allocation with demand objects and no demand factor, a water year with no
+licence in force, a take at a river intake, a forecast tail, and that run
+resumed without a cap, plainly and as an outlook reads the snapshot; each of
+the three first asserts on its output that the path ran) and compares the hashes
+with `packages/engine/fixtures/output-bits.pins.json`, the series together
+and each summary field apart, so a failure names the field
+(`summary.allocations`). It is there for changes that must move no figure
+(moving a day loop into a function of its own, engine-audit.md § Day loops
+and kept objects, or any refactor of a summary builder): a changed order of
+additions fails it where a tolerance would let it through. When it fails,
+the change moved a figure. Regenerate the pins only together with an
+`ENGINE_VERSION` bump, for a change that is meant to move figures:
+`OUTPUT_BITS=write pnpm -C packages/engine exec vitest run --project unit src/outputBits.test.ts`,
+and say in the commit which fields moved and why. It runs on linux/x64 only
+(CI's platform): the last bits differ on macOS arm64 (issue #553).
+
+The same file pins seventeen results of the builders a run does not call (the
+rain record's zero runs and check periods, the CHIRPS fit's keep-dry guard,
+the accumulation windows, the flow gap filling, the fit scores, the
+recession analysis and its hold-out, an ensemble member's measures, an
+outlook member's season, the farm projection, the forecast summary, the
+limit-bound replay the cap tests read on two inputs, the water-year classes,
+the run comparison's shared days and the heavy-day share), on invented
+records of twelve years (28 for the classes) and the invented catchment,
+each field of a result hashed apart and compared with
+`packages/engine/fixtures/output-bits.builders.pins.json`. Each case
+first asserts on its result that the loop it is there for ran. The same rule
+holds: a failure means the change moved a figure, and
+`OUTPUT_BITS=write-builders` in place of `write` in the command above
+rewrites only this second file (`write` rewrites both). Run the whole file
+when writing: a `-t` filter in write mode drops the cases it skips from the
+pins.
+
+A pin sees a changed order of additions only where the case's values make the
+rounding depend on it: whole numbers, a sum with one value in it, or a result
+rounded afterwards hide it. When you add a case, reverse its loop in a scratch
+copy and see the pin fail; if it doesn't, give the case other values. The
+file's "hold sums that show a changed order" tests do this for the builders
+that only add up the days they are given (the same days, backwards, must
+change the sum's last bits); the rest were probed once, with the result per
+builder in [engine-audit.md § Day loops and kept
+objects](./engine-audit.md#day-loops-and-kept-objects-v2-issue-973).
+
 ## When two runs of one input differ
 
 Three tests compare a run with another run of the same input, and each has
@@ -663,7 +752,7 @@ now take their sums from `restrictedCutOver`.
 | `runoff/simulate.ts:343` (`units.forEach`: `tr.qMm[t]`, `tr.aetMm[t]`, `u.rainMm[t]`) | each unit's runoff and the catchment's natural flow, so every figure downstream; the closest to V1's shape |
 | `runoff/simulate.ts:167` (`simulateRunoff`: `forcing.rainMm[t]`, `forcing.petMm[t]`, once per land unit) | each unit's GR4J trace; a capture day takes a branch (`t === opts.captureAt`) no earlier run took |
 | `run.ts` `restrictedCutOver` (its own function since 2026-12-25, engine-audit.md V2) | the drought restriction summary's cut and days by level, per unit |
-| `run.ts:2391` | the land-cover reduction volumes per unit and class |
+| `run.ts` `coverVolumeOver` (its own function, engine-audit.md § Day loops and kept objects) | the land-cover reduction volumes per unit and class |
 | `run.ts:3616`, `run.ts:3635` | each farm's gross demand on a daily A-pan, and its demand factors |
 | `network/ewrSplit.ts:144` | each unit's runoff volume for the EWR split |
 | `network/curtailment.ts:116`, `network/curtailment.ts:199` | a farm's consumptive share; the days an EWR site was not met |
@@ -672,7 +761,7 @@ now take their sums from `restrictedCutOver`.
 | `network/ewr.ts:65` | the EWR compliance grid per site |
 | `network/boreholes.ts:289` | a unit's running groundwater total and annual use |
 | `allocations/intake.ts:109` | a unit's river intake series |
-| `allocations/mode.ts:570` | a unit's demand under a full allocation |
+| `allocations/mode.ts` `abstractionDemandOver` (its own function since 2026-12-26, engine-audit.md § Day loops and kept objects) | a unit's demand under a full allocation |
 | `calibrate/priorTarget.ts:91` | the area-weighted mean rain of a calibration location's units |
 | `network/yield.ts:172`, `network/yield.ts:353`, `network/yield.ts:379` | a dam's demand by month, failure days and inflow in the yield search |
 

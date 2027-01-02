@@ -456,6 +456,35 @@ export function chirpsFactorOn(corr: ChirpsCorrection | null, day: number): numb
 }
 
 /**
+ * The CHIRPS (× the strict factors in mode 'monthly') on a flagged run's
+ * kept-dry days, with their count and water years: the keep-dry guard's day
+ * loop, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects).
+ */
+function keptDryChirpsOver(
+	from: number,
+	to: number,
+	status: (day: number) => SuspectRainDay | null,
+	chirps: DailySeries['values'],
+	b0: number,
+	mode: ChirpsBiasMode,
+	strict: readonly { factor: number | null }[]
+) {
+	let days = 0;
+	let mm = 0;
+	const years = new Set<number>();
+	for (let day = from; day <= to; day++) {
+		if (status(day) !== 'keptDry') continue;
+		const h = chirps[day - b0];
+		if (!isReading(h)) continue;
+		const f = mode === 'monthly' ? (strict[monthOfEpochDay(day) - 1]!.factor ?? 1) : 1;
+		days++;
+		mm += h * f;
+		years.add(waterYearOf(day));
+	}
+	return { days, mm, years };
+}
+
+/**
  * The per-month factors from the whole stored record (not only the run
  * window, so a shorter simulation period doesn't change them). null when the
  * project has no CHIRPS series. The run counts (fallbackDays, …) are 0 here;
@@ -523,18 +552,7 @@ export function chirpsBiasFactors(
 		const usual = usualAnnualRainMm(sa);
 		const limitMm = Math.max(KEEP_DRY_DOUBT_MIN_MM, usual === null ? 0 : KEEP_DRY_DOUBT_ANNUAL_SHARE * usual);
 		for (const r of suspect.runs) {
-			let days = 0;
-			let mm = 0;
-			const years = new Set<number>();
-			for (let day = r.from; day <= r.to; day++) {
-				if (suspect.status(day) !== 'keptDry') continue;
-				const h = sb.values[day - b0];
-				if (!isReading(h)) continue;
-				const f = mode === 'monthly' ? (strict[monthOfEpochDay(day) - 1]!.factor ?? 1) : 1;
-				days++;
-				mm += h * f;
-				years.add(waterYearOf(day));
-			}
+			const { days, mm, years } = keptDryChirpsOver(r.from, r.to, suspect.status, sb.values, b0, mode, strict);
 			if (days > 0 && mm > limitMm) {
 				doubtful.push({ start: r.start, end: r.end, days, chirpsMm: mm, limitMm, waterYears: [...years].sort((a, b) => a - b) });
 			}

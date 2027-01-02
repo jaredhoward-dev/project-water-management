@@ -257,7 +257,7 @@ class TimedInvocation:
         self.context = Context()
         live = cdsjob.LiveCds.__new__(cdsjob.LiveCds)
         live.client, live.http = Api(), Http()
-        live.budget = polite.Budget(self.context, reserve)
+        live.budget = polite.Budget(self.context, reserve, cdsjob.CALLS_AFTER_REQUEST)
         live.sleep, live.clock, live._last, live.request_month = self._sleep, (lambda: inv.now), None, (lambda request: None)
         self.cds = live
 

@@ -5,7 +5,7 @@ invocation can outlast it and still end cleanly.
   caused it (a 429 with a long Retry-After and a short body here; a
   connection that can't be opened in test_polite.py);
 - a client refuses a budget whose reserve is under one timeout plus
-  polite.MIN_FINISH_S;
+  its polite.finish_s (what that must hold is test_fetch_floor.py's);
 - every product's configured numbers keep that, against the Lambda's own
   timeout (infra/ingest.tf), and no job hands a client a bare `may_retry`;
 - IMERG Late and Final, end to end on a fake clock: a 429 with a long
@@ -41,6 +41,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "fixtures"))
 
 import agera5  # noqa: E402
+import awsclient  # noqa: E402
 import c3s_seasonal  # noqa: E402
 import chirps_final  # noqa: E402
 import cloudwatch  # noqa: E402
@@ -111,6 +112,25 @@ class EveryProductsNumbers(unittest.TestCase):
                 # And a run can start: the reserve is well inside the Lambda's own timeout.
                 self.assertLessEqual(reserve, lambda_timeout_s() / 2)
                 polite.PoliteClient(budget=polite.Budget(None, reserve))  # the client accepts it
+
+    def test_every_reserve_covers_the_gate_and_the_work_after_the_last_download(self):
+        # A download that starts at the reserve may end one timeout later (polite.py, an attempt's deadline: the
+        # invocation is then down to reserve - timeout). What the job still has to do, its AFTER_DOWNLOAD_S of
+        # decoding and writes, must be able to START every AWS call with awsclient.GATE_S left, or a run that
+        # fetched everything ends as NotCalled. From each module's own constants and its client's own timeout,
+        # so a new job, a longer timeout or a lower reserve fails here instead of thinning the margin unseen.
+        margins = {}
+        for product, (module, name) in REQUEST_RESERVES.items():
+            with self.subTest(product=product):
+                after = getattr(module, "AFTER_DOWNLOAD_S", None)
+                self.assertIsInstance(after, float, f"{module.__name__} names no AFTER_DOWNLOAD_S: what must still start after its last download ends")
+                self.assertGreater(after, 0.0)
+                reserve = getattr(module, name)
+                margins[product] = reserve - TIMEOUT - awsclient.GATE_S - after
+                self.assertGreaterEqual(reserve - TIMEOUT, awsclient.GATE_S + after, f"{module.__name__}.{name}: {reserve:.0f} - {TIMEOUT:.0f} s leaves under the gate's {awsclient.GATE_S:.0f} s plus the {after:.0f} s of work after the last download")
+        # The numbers the modules' comments and the README give.
+        self.assertEqual({p: getattr(m, n) for p, (m, n) in REQUEST_RESERVES.items()}, {"rnl, sat (CHIRPS)": 360.0, "imerg_late": 180.0, "imerg_final": 240.0, "power_et0": 210.0, "era5l": 270.0, "agera5_et0": 270.0, "c3s": 420.0, "ecmwf": 326.0})
+        self.assertEqual(margins, {"rnl, sat (CHIRPS)": 2.0, "imerg_late": 2.0, "imerg_final": 2.0, "power_et0": 2.0, "era5l": 2.0, "agera5_et0": 2.0, "c3s": 32.0, "ecmwf": 118.0})
 
     def test_every_reserve_constant_is_listed(self):
         listed = {(m.__name__, n) for m, n in REQUEST_RESERVES.values()} | NOT_A_REQUEST_RESERVE
@@ -262,7 +282,7 @@ class ImergNearTheDeadline(unittest.TestCase):
     slept 200 s and hung to 20 s past the deadline; the short body's retry
     hung to 150 s left and the Final run asked yet again."""
 
-    #: What either job needs to write what it fetched and its manifest (their reserves less one timeout: 60 and 90 s).
+    #: What either job needs to write what it fetched and its manifest (the larger of their AFTER_DOWNLOAD_S).
     WRITE_S = 90.0
 
     def setUp(self):
@@ -331,6 +351,8 @@ class EcmwfNearTheDeadline(unittest.TestCase):
     time left, and a step's requests were gated once, at its start."""
 
     ISSUE_DAY = dt.date(2026, 10, 27)
+    #: What a request needs left to start: its timeout and the step's save.
+    FLOOR = polite.least_reserve(TIMEOUT, ecmwf_forecast.CALLS_AFTER_REQUEST)
 
     def setUp(self):
         import zarrstore
@@ -346,24 +368,26 @@ class EcmwfNearTheDeadline(unittest.TestCase):
     def ended_cleanly(self, ctx: Deadline, started_with: list[float]):
         import lease
 
-        self.assertGreaterEqual(ctx.left(), polite.MIN_FINISH_S)  # before the deadline, with the time to end
-        self.assertGreaterEqual(min(started_with), polite.least_reserve(TIMEOUT))  # no request started without room to hang
+        self.assertGreaterEqual(ctx.left(), polite.finish_s(ecmwf_forecast.CALLS_AFTER_REQUEST))  # before the deadline, with the time to end
+        self.assertGreaterEqual(min(started_with), self.FLOOR)  # no request started without room to hang
         with lease.hold(self.mirror, ecmwf_forecast.PRODUCT):  # the lease was released
             pass
 
-    def test_both_copies_hanging_from_exactly_the_step_reserve(self):
-        t = FakeTime()
-        ctx = Deadline(t, ecmwf_forecast.STEP_RESERVE_S)
-        started: list[float] = []
+    def test_both_copies_hanging_from_the_step_reserve_and_from_just_under_a_second_request(self):
+        for total, asked in ((ecmwf_forecast.STEP_RESERVE_S, 2), (self.FLOOR + TIMEOUT, 2), (self.FLOOR + TIMEOUT - 1, 1)):  # the last: the other copy's request could not fit
+            with self.subTest(total=total):
+                t = FakeTime()
+                ctx = Deadline(t, total)
+                started: list[float] = []
 
-        def hangs(req, timeout=None):
-            started.append(ctx.left())
-            t.now += timeout
-            raise urllib.error.URLError(TimeoutError("timed out"))
+                def hangs(req, timeout=None):
+                    started.append(ctx.left())
+                    t.now += timeout
+                    raise urllib.error.URLError(TimeoutError("timed out"))
 
-        self.go(t, ctx, hangs)
-        self.assertEqual(len(started), 1)  # the other copy was not asked: its request could not fit
-        self.ended_cleanly(ctx, started)
+                self.go(t, ctx, hangs)
+                self.assertEqual(len(started), asked)
+                self.ended_cleanly(ctx, started)
 
     def test_a_request_that_hangs_mid_step(self):
         import ecmwf_fixturehttp
@@ -426,7 +450,7 @@ class CdsNearTheDeadline(unittest.TestCase):
 
         t = FakeTime()
         ctx = Deadline(t, total)
-        budget = polite.Budget(ctx, reserve)
+        budget = polite.Budget(ctx, reserve, cdsjob.CALLS_AFTER_REQUEST)
         started: list[float] = []
 
         def hangs(req, timeout=None):
@@ -449,18 +473,45 @@ class CdsNearTheDeadline(unittest.TestCase):
             "submit": lambda live: live.submit("d", {}),
             "download": lambda live: live.download("r1", os.devnull),
         }
+        floor = polite.least_reserve(cdsjob.CDS_TIMEOUT_S, cdsjob.CALLS_AFTER_REQUEST)
         for name, call in calls.items():
             with self.subTest(call=name):
-                live, t, ctx, _ = self.live(cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S - 1)
+                live, t, ctx, _ = self.live(floor - 1)
                 with self.assertRaises(polite.RetryLater):
                     call(live)
                 self.assertEqual(live.client.calls, [])
-                # Control: with a few seconds more (find paces its three calls a second apart), the call is made.
-                live, t, ctx, _ = self.live(cdsjob.CDS_TIMEOUT_S + polite.MIN_FINISH_S + 5)
+                # Control: with a few seconds more (find paces its three calls a second apart), the call is made;
+                # a submit needs its own floor (test_ending.py: the save of its request id).
+                live, t, ctx, _ = self.live(cdsjob.SUBMIT_FLOOR_S if name == "submit" else floor + 5)
                 live.http = unittest.mock.Mock(get=lambda url, dest=None: type("R", (), {"size": None})())
                 live.request_month = lambda request: (2024, 3)  # find's job is ours: it ends at the first one
-                call(live)
+                if name == "download":
+                    # Its get_results call is made; the download after it needs the job's whole reserve (below).
+                    with self.assertRaises(cdsjob.OutOfTime):
+                        call(live)
+                else:
+                    call(live)
                 self.assertGreater(len(live.client.calls), 0)
+
+    def test_the_download_starts_only_with_the_jobs_reserve_left(self):
+        # get_results took its whole 60 s since the run last looked at its reserve. A download started then,
+        # under the reserve, could end (one timeout later) with too little left for the gate and the write.
+        import cdsjob
+
+        for reserve in (era5land.COLLECT_RESERVE_S, c3s_seasonal.COLLECT_RESERVE_S):
+            for spare, starts in ((-1.0, False), (0.0, True)):
+                with self.subTest(reserve=reserve, spare=spare):
+                    live, t, ctx, _ = self.live(reserve + cdsjob.CDS_TIMEOUT_S + spare, takes=cdsjob.CDS_TIMEOUT_S, reserve=reserve)
+                    asked = []
+                    live.http = unittest.mock.Mock(get=lambda url, dest=None: asked.append(ctx.left()) or type("R", (), {"size": None})())
+                    if starts:
+                        live.download("r1", os.devnull)
+                        self.assertEqual(asked, [reserve])
+                    else:
+                        with self.assertRaisesRegex(cdsjob.OutOfTime, "was not asked"):
+                            live.download("r1", os.devnull)
+                        self.assertEqual(asked, [])
+                    self.assertEqual(live.client.calls, ["get_results"])
 
     def test_find_stops_between_its_calls(self):
         # Each call takes its whole 60 s: the list, then one job, and the next no longer fits.
@@ -489,8 +540,8 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
     CDS client outside LiveCds._call, either gate being removed, a body read
     without the attempt's deadline, a download written straight to `dest`, and
     an Earthdata Login call (or a caller of it) without the budget. It does
-    not catch: boto3's calls (S3, Secrets Manager, CloudWatch: botocore's own
-    timeouts), a library that makes requests behind an attribute read, or an
+    not catch: boto3's calls (S3, Secrets Manager, CloudWatch: their clients'
+    timeouts and attempts are awsclient.py's, test_awsclient.py), a library that makes requests behind an attribute read, or an
     HTTP library this list of names doesn't know."""
 
     #: Who may name an HTTP opener, and why that is inside the rule (or where the README says it is not).
@@ -499,6 +550,7 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         "imerg": "wraps urlopen as the PoliteClient's opener (the Earthdata token header); every call goes through the client",
         "cdsjob": "the CDS client's requests session; every call goes through LiveCds._call",
         "earthdata": "Earthdata Login's token API, its own 30 s timeout; every call goes through EdlClient.call, gated on the budget the IMERG handlers give it",
+        "awsclient": "sends boto3's requests through botocore's own session (_Sender), each body cut at its call's deadline; its docstring cites the urllib3 lines behind boto3's timeouts; the clients it builds are bounded per call by those timeouts and two attempts (test_awsclient.py), and inside lambda_handler.handler no call starts with under one call's worst case of the invocation left (awsclient.invocation, test_aws_gate.py)",
     }
     #: Command line tools: no Lambda context, so no budget (max_retries alone bounds them).
     COMMAND_LINE = {"apan_grid", "verify_copy"}
@@ -526,7 +578,8 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         import inspect
 
         src = inspect.getsource(polite.PoliteClient.get)
-        self.assertLess(src.index("self.budget.fits(self.timeout)"), src.index("while True"))
+        self.assertLess(src.index("self.budget.fits(self.timeout + self._pace_wait())"), src.index("while True"))  # the pacing pause counted: nothing else lies between the look and the request
+        self.assertEqual(src.count("self.budget.fits("), 1)
 
     def test_the_client_reads_every_body_against_the_attempts_deadline(self):
         import inspect
@@ -539,6 +592,14 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         self.assertLess(get.index("self._attempt_deadline()"), get.index("self.opener("))  # counted from the attempt's start
         self.assertEqual(get.count("read_chunks(res, deadline,") + stream.count("read_chunks(res, deadline,"), 2)  # in memory and to a file
         self.assertIn("except AttemptDeadline", get)
+        # The same deadline is over the status line and headers: the opener is called inside `within`, and the
+        # default opener and the two modules that open on their own behalf read through the deadline's reader.
+        self.assertIn("with within(deadline, self.clock), self.opener(req, timeout=self.timeout) as res:", get)
+        self.assertIs(polite.PoliteClient().opener, polite.urlopen)
+        self.assertIn("with polite.within(deadline, self.clock), self.opener(", inspect.getsource(__import__("earthdata").EdlClient.call))
+        for module in ("earthdata", "imerg"):
+            self.assertNotIn("urllib.request.urlopen\n", inspect.getsource(__import__(module)).replace("urllib.request.urlopen's shape", ""))
+            self.assertIn("or polite.urlopen", inspect.getsource(__import__(module)))
         chunks = inspect.getsource(polite.read_chunks)
         self.assertLess(chunks.index("raise AttemptDeadline"), chunks.index("chunk = read(size)"))  # looked at before every read
         self.assertIn("sock.settimeout(min(timeout, left))", chunks)  # and the read in flight ends there too
@@ -623,7 +684,7 @@ class EveryHttpCallIsBehindAGate(unittest.TestCase):
         # The handlers build that budget from their context before the token is got.
         for module in (imerg, imerg_final):
             src = inspect.getsource(module.handle)
-            self.assertLess(src.index("budget = chirps_final.Budget(context, REQUEST_RESERVE_S)"), src.index("_live_token("))
+            self.assertLess(src.index("budget = chirps_final.Budget(context, REQUEST_RESERVE_S, CALLS_AFTER_REQUEST)"), src.index("_live_token("))
 
     def test_every_call_to_the_cds_client_goes_through_the_gated_call(self):
         import ast

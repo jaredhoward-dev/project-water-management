@@ -63,7 +63,7 @@ import { ATLAS_APAN } from './evaporationGrid.js';
 import { GEONAMES_SOURCE } from './gazetteer.js';
 import { asOwner } from '../__tests__/helpers.js';
 import { replaceCroplandDataset } from './croplandGrid.js';
-import { LoadError, loadReferenceText, parseLoadRequest, readReferenceText, REFERENCE_KINDS, type ReadObject } from './referenceLoad.js';
+import { LoadError, loadReferenceText, parseLoadRequest, readReferenceText, readTableOriginals, REFERENCE_KINDS, type ReadObject } from './referenceLoad.js';
 
 const LC = 'test-reference-load-lc';
 const RV = 'test-reference-load-rv';
@@ -356,6 +356,40 @@ describe('rivers', () => {
 		expect(await provenance()).toEqual([{ source_key: 'reference/rivers/net.geojson', upstream_version: null, originals: null, ...none }]);
 		// Refused before anything is written: the last record stands.
 		expect(() => parseLoadRequest({ ...rivers, sha256: sha(network), originals: 'originals/land-cover/' })).toThrow(/originals must be originals\/rivers\//);
+	});
+
+	it('a load with an approved originals manifest records its files as {key, sha256, bytes}; a manifest with other bytes leaves the dataset and its record as they were', async () => {
+		const provenance = () => asOwner('SELECT source_key, originals FROM reference_load WHERE kind = $1 AND dataset = $2', ['rivers', RV]);
+		const rivers = { kind: 'rivers', key: 'reference/rivers/net.geojson', dataset: RV, source: 'Test source line' };
+		const MANIFEST = 'reference/rivers/v1.0.originals.json';
+		const files = [
+			{ key: 'originals/rivers/v1.0/network.zip', sha256: 'c'.repeat(64), bytes: 1234 },
+			{ key: 'originals/rivers/v1.0/readme.txt', sha256: 'd'.repeat(64), bytes: 0 }
+		];
+		const manifest = Buffer.from(JSON.stringify({ format: 'wm-table-originals/1', kind: 'rivers', originals: files }));
+		const read: ReadObject = async (key) => {
+			const bytes = key === MANIFEST ? manifest : key === rivers.key ? network : null;
+			return bytes ? { contentLength: bytes.byteLength, bytes: async () => bytes } : null;
+		};
+		const run = async (extra: Record<string, unknown>) => {
+			const req = parseLoadRequest({ ...rivers, sha256: sha(network), originalsManifest: MANIFEST, ...extra });
+			// The manifest first, as lambda-migrate.ts loadReference does.
+			const originals = await readTableOriginals(req, read);
+			return loadReferenceText(client, req, await readReferenceText(req, read), undefined, originals);
+		};
+		// With the folder too: the files are what is stored, not the folder.
+		const result = await run({ originalsManifestSha256: sha(manifest), originals: 'originals/rivers/v1.0/' });
+		expect(result.originalFiles).toBe(2);
+		expect(await provenance()).toEqual([{ source_key: rivers.key, originals: files }]);
+		const reaches = await asOwner('SELECT count(*)::int AS n FROM river_reference WHERE dataset = $1', [RV]);
+		// Other bytes than the approved hash: refused before the replace.
+		const err = await run({ originalsManifestSha256: 'e'.repeat(64) }).catch((e: unknown) => e);
+		expect((err as LoadError).code).toBe('checksum_mismatch');
+		expect(await provenance()).toEqual([{ source_key: rivers.key, originals: files }]);
+		expect(await asOwner('SELECT count(*)::int AS n FROM river_reference WHERE dataset = $1', [RV])).toEqual(reaches);
+		// The next load without a manifest carries nothing over.
+		expect((await load(rivers, network)).originalFiles).toBeUndefined();
+		expect(await provenance()).toEqual([{ source_key: rivers.key, originals: null }]);
 	});
 });
 

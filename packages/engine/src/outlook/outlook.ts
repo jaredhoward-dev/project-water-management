@@ -470,6 +470,26 @@ export interface OutlookMonth {
 const fin = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /**
+ * A node's demand and supply over the season's days (i0 … i1), each day also
+ * added to its month in `mD` and `mG`: outlookMember's day loop, in its own
+ * function (the day-loop rule, engine-audit.md § Day loops and kept objects).
+ */
+function nodeSeasonOver(d: readonly number[] | undefined, g: readonly number[] | undefined, i0: number, i1: number, monthAt: Uint8Array, mD: Float64Array, mG: Float64Array) {
+	let dn = 0;
+	let gn = 0;
+	for (let t = i0; t <= i1; t++) {
+		const dv = fin(d?.[t]);
+		const gv = fin(g?.[t]);
+		dn += dv;
+		gn += gv;
+		const k = monthAt[t - i0]!;
+		mD[k] = mD[k]! + dv;
+		mG[k] = mG[k]! + gv;
+	}
+	return { dn, gn };
+}
+
+/**
  * Measure a member run's season. `output` is the run of
  * outlookMemberInput(…).input (`model` its model); `siteNodeId` the Reserve
  * site (null = the outlet).
@@ -508,17 +528,7 @@ export function outlookMember(
 		const g = seriesOf(output, n.id, 'supplied');
 		const mD = farm ? acc.fd : acc.ud;
 		const mG = farm ? acc.fs : acc.us;
-		let dn = 0;
-		let gn = 0;
-		for (let t = i0; t <= i1; t++) {
-			const dv = fin(d?.[t]);
-			const gv = fin(g?.[t]);
-			dn += dv;
-			gn += gv;
-			const k = monthAt[t - i0]!;
-			mD[k] = mD[k]! + dv;
-			mG[k] = mG[k]! + gv;
-		}
+		const { dn, gn } = nodeSeasonOver(d, g, i0, i1, monthAt, mD, mG);
 		if (farm) {
 			demand += dn;
 			supplied += gn;

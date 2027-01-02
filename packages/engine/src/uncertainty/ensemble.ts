@@ -672,6 +672,17 @@ function durationAt(x: Float64Array, p: number): number {
 	return x[i - 1]! + (h - i) * (x[i]! - x[i - 1]!);
 }
 
+/** A member's natural flow and outflow summed over the run's days: memberMetrics' day loop, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function flowSumsOver(natural: readonly number[], outflow: readonly number[], days: number) {
+	let sn = 0;
+	let so = 0;
+	for (let t = 0; t < days; t++) {
+		sn += natural[t] ?? 0;
+		so += outflow[t] ?? 0;
+	}
+	return { sn, so };
+}
+
 /** A member's outputs, from its run. */
 export function memberMetrics(ctx: EnsembleContext, out: ModelOutput): MemberMetrics {
 	const s = out.summary;
@@ -681,12 +692,7 @@ export function memberMetrics(ctx: EnsembleContext, out: ModelOutput): MemberMet
 	let shortfall = 0;
 	for (const row of s.ewrCompliance?.outlet.daysNotMet ?? []) row.forEach((v, m) => (byMonth[m]! += v));
 	for (const row of s.ewrCompliance?.outlet.shortfallM3 ?? []) for (const v of row) shortfall += v;
-	let sn = 0;
-	let so = 0;
-	for (let t = 0; t < ctx.days; t++) {
-		sn += natural[t] ?? 0;
-		so += outflow[t] ?? 0;
-	}
+	const { sn, so } = flowSumsOver(natural, outflow, ctx.days);
 	const annual = (x: number[]) =>
 		ctx.waterYears.map((y) => {
 			let v = 0;

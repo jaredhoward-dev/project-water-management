@@ -164,8 +164,12 @@ MAX_IN_FLIGHT = 4
 BACKOFF_BASE_DAYS = 1
 BACKOFF_MAX_DAYS = 16
 MAX_ATTEMPTS = 5
-#: Don't start a download with less than this left (a hindcast is a few hundred MB and its write a few minutes).
+#: Don't start a download with less than this left (a hindcast is a few hundred MB and its write a few minutes):
+#: one request that hangs for the client's whole timeout (120 s), then the decoding and the write (AFTER_DOWNLOAD_S,
+#: four minutes), every AWS call of which must start with awsclient.GATE_S (28 s) left: 420 - 120 = 300 >= 28 + 240.
+#: Unchanged by the gate.
 COLLECT_RESERVE_S = 420.0
+AFTER_DOWNLOAD_S = 240.0
 #: A de-accumulated day below zero is packing noise down to this (mm), clamped to 0; further below fails the run.
 NEGATIVE_FAIL_MM = 5.0
 MAX_DAILY_MM = 2000.0
@@ -737,6 +741,11 @@ def _run(mirror, mode: str, ev: dict, r: Run) -> dict:
             if rid:
                 log.info("c3s: adopting the CDS request %s already queued for %s", rid, ks)
         if rid is None:
+            if not cdsjob.submit_fits(r.budget):
+                # Looked at before the intent is written: an intent no submit follows is two writes more
+                # (it, and taking it back) than the time after a search holds (cdsjob.CALLS_AFTER_REQUEST).
+                stopped = out_of_time(cdsjob.OutOfTime(f"under the {cdsjob.SUBMIT_FLOOR_S:.0f} s a submit needs"), f"submitting {ks}")
+                break
             before = (e["submittedAt"], e["purpose"])
             e.update(submittedAt=cdsjob._iso(now), purpose=purpose)
             write_state(mirror, st)  # the intent, before the submit
@@ -824,16 +833,12 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
     if metrics is None:
         metrics = cloudwatch.CloudWatchSink() if live else cloudwatch.LocalSink()
 
-    def publish():
-        lag = lag_days(read_index(mirror), today_d)
-        if lag is None:
-            log.info("c3s: the copy holds no complete init yet; no %s to publish (the alarm treats that as breaching)", cloudwatch.METRIC)
-        else:
-            metrics.publish(PRODUCT, lag)
-        return lag
+    def publish() -> int | None:
+        # None while the copy holds no complete init: nothing is sent, and the alarm treats that as breaching.
+        return cloudwatch.publish_lag(PRODUCT, metrics, lambda: lag_days(read_index(mirror), today_d))
 
     try:
-        budget = chirps_final.Budget(context, COLLECT_RESERVE_S)
+        budget = chirps_final.Budget(context, COLLECT_RESERVE_S, cdsjob.CALLS_AFTER_REQUEST)
         if cds is None:
             if live:
                 cds = cdsjob.LazyLiveCds(
@@ -864,5 +869,5 @@ def handler(event, context=None, s3_client=None, metrics=None, cds=None, clock=N
 
 
 def _result(ev, source, mirror, out, lag) -> dict:
-    idx = read_index(mirror)
-    return {"product": PRODUCT, "mode": ev["mode"], "source": source, "newestInit": max(idx["inits"]) if idx["inits"] else None, "lagDays": lag, **out}
+    idx = cloudwatch.answer(PRODUCT, lambda: read_index(mirror))
+    return {"product": PRODUCT, "mode": ev["mode"], "source": source, "newestInit": max(idx["inits"]) if idx and idx["inits"] else None, "lagDays": lag, **out}

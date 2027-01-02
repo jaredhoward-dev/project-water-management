@@ -8,7 +8,10 @@
 // (infra/map_data.tf) and runs .github/workflows/load-reference.yml (the
 // `production` environment, OIDC), which invokes the Lambda with
 // `{ load: { kind, key, sha256, dataset, source?, minOrder?, station?,
-// originals?, upstreamVersion? } }`.
+// originals?, upstreamVersion?, originalsManifest?, originalsManifestSha256? } }`.
+// The last two name a second file under reference/<kind>/, the originals
+// manifest (readTableOriginals): read and checked against its approved hash
+// before the replace, its files recorded with the dataset.
 //
 // Only kinds whose licence docs/maps.md § Sources marks allowed load
 // (decision D-B in #326); the rest are refused here, by name, with the
@@ -46,6 +49,8 @@ import { GEONAMES_SOURCE } from './gazetteer.js';
 import { placeRecords, placesSummary, replacePlaces } from './loadGazetteer.js';
 import { LYNCH_MAP, rainMapFromJson, replaceRainMapDataset, WAAS_MAP } from './rainMap.js';
 import {
+	MAX_ORIGINALS_MANIFEST_BYTES,
+	parseTableOriginals,
 	parseTileProvenance,
 	recordReferenceOrigin,
 	recordTileProvenance,
@@ -53,6 +58,7 @@ import {
 	tableOriginalsProblem,
 	TILE_ARCHIVES,
 	upstreamVersionProblem,
+	type OriginalFile,
 	type ReferenceLoadRecord,
 	type ReferenceOrigin
 } from './referenceOrigin.js';
@@ -310,6 +316,15 @@ export interface LoadRequest {
 	originals: string | null;
 	/** A table load: the upstream's version of the data, as the operator read it (reference_load.upstream_version). Null: none recorded. Tiles: always null. */
 	upstreamVersion: string | null;
+	/**
+	 * A table load: the originals manifest bin/upload-originals.sh wrote,
+	 * reference/<kind>/<file> (read under the same grant as the file, capped at
+	 * 64 KiB, its files recorded in reference_load.originals). Given with its
+	 * SHA-256 or not at all. Null: none. Tiles: always null.
+	 */
+	originalsManifest: string | null;
+	/** SHA-256 (hex) of the originals manifest as uploaded; the load refuses any other bytes. Null exactly when originalsManifest is. */
+	originalsManifestSha256: string | null;
 }
 
 export type LoadErrorCode = 'refused' | 'not_found' | 'too_large' | 'checksum_mismatch' | 'unreadable' | 'empty' | 'load_failed';
@@ -393,7 +408,38 @@ export function parseLoadRequest(raw: unknown): LoadRequest {
 		const problem = upstreamVersionProblem(upstreamVersion);
 		if (problem) throw refused(problem);
 	}
-	return { kind: kind as AllowedKind, key, sha256, dataset, source, minOrder: minOrder as number, station, originals: originals as string | null, upstreamVersion: upstreamVersion as string | null };
+	// The originals manifest (referenceOrigin.ts parseTableOriginals): a second approved read of reference/<kind>/, named with its hash or not at all.
+	const blank = (v: unknown) => v === undefined || v === null || v === '';
+	const originalsManifest = blank(r.originalsManifest) ? null : r.originalsManifest;
+	const originalsManifestSha256 = blank(r.originalsManifestSha256) ? null : r.originalsManifestSha256;
+	if (kind === 'tiles' && (originalsManifest !== null || originalsManifestSha256 !== null)) {
+		throw refused('tiles takes no originals manifest: the provenance file lists the archive’s own originals');
+	}
+	if ((originalsManifest === null) !== (originalsManifestSha256 === null)) {
+		throw refused('originalsManifest and originalsManifestSha256 are given together or not at all');
+	}
+	if (originalsManifest !== null) {
+		if (typeof originalsManifest !== 'string' || !keyShape.test(originalsManifest) || originalsManifest.includes('..')) {
+			throw refused(`originalsManifest must be reference/${kind}/<file>, the manifest bin/upload-originals.sh wrote`);
+		}
+		if (originalsManifest === key) throw refused('originalsManifest must be another file than the one being loaded');
+		if (typeof originalsManifestSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(originalsManifestSha256)) {
+			throw refused('originalsManifestSha256 must be the manifest’s SHA-256, 64 lowercase hex digits');
+		}
+	}
+	return {
+		kind: kind as AllowedKind,
+		key,
+		sha256,
+		dataset,
+		source,
+		minOrder: minOrder as number,
+		station,
+		originals: originals as string | null,
+		upstreamVersion: upstreamVersion as string | null,
+		originalsManifest: originalsManifest as string | null,
+		originalsManifestSha256: originalsManifestSha256 as string | null
+	};
 }
 
 /** The A-pan grid kind a label is listed under (evaporation's kindDatasets), with its entry; null for any other label. */
@@ -415,7 +461,70 @@ export function limitsFor(kind: AllowedKind): { object: number; text: number } {
 	return (spec.status === 'allowed' && spec.limits) || { object: MAX_OBJECT_BYTES, text: MAX_TEXT_BYTES };
 }
 
-/** The object's text: present, under the caps, the bytes the operator hashed, gunzipped when it is .gz. */
+/**
+ * An originals manifest that readTableOriginals read and checked: its key,
+ * the approved SHA-256 its bytes matched, and the files it lists. Only
+ * readTableOriginals makes one (the class is not exported, its type is), and
+ * loadReferenceText takes it as an argument, so the files a load records
+ * are the ones checked for that very request.
+ */
+class CheckedOriginals {
+	constructor(
+		readonly manifestKey: string,
+		readonly manifestSha256: string,
+		readonly files: readonly OriginalFile[]
+	) {}
+}
+export type VerifiedOriginals = CheckedOriginals;
+
+/**
+ * The files `req`'s originals manifest lists, or null when it names none:
+ * the manifest present, at most 64 KiB, the bytes the approver's hash names,
+ * and well-formed for the load's own kind (parseTableOriginals); with an
+ * originals folder too, every file under that folder. Reads reference/<kind>/
+ * only: the originals themselves are never read (the migrate role can't), so
+ * the hashes are what the operator recorded at upload. Public reasons are
+ * fixed text.
+ */
+export async function readTableOriginals(req: LoadRequest, read: ReadObject): Promise<VerifiedOriginals | null> {
+	const key = req.originalsManifest;
+	if (!key) return null;
+	// parseLoadRequest refuses these; a request built any other way meets the same refusal here.
+	if (req.kind === 'tiles') throw refused('tiles takes no originals manifest: the provenance file lists the archive’s own originals');
+	if (!req.originalsManifestSha256) throw refused('originalsManifest and originalsManifestSha256 are given together or not at all');
+	const tooBig = (n: number) => new LoadError(`${key}: the originals manifest is ${n} bytes`, 'too_large', 'the originals manifest is over 64 KiB');
+	const obj = await read(key);
+	if (!obj) throw new LoadError(`no object at ${key}`, 'not_found', 'no originals manifest at that key in the reference bucket');
+	if (obj.contentLength > MAX_ORIGINALS_MANIFEST_BYTES) throw tooBig(obj.contentLength);
+	const bytes = await obj.bytes();
+	if (bytes.byteLength > MAX_ORIGINALS_MANIFEST_BYTES) throw tooBig(bytes.byteLength);
+	const hash = createHash('sha256').update(bytes).digest('hex');
+	if (hash !== req.originalsManifestSha256) {
+		throw new LoadError(`${key} hashes to ${hash}, not ${req.originalsManifestSha256}`, 'checksum_mismatch', 'the originals manifest’s SHA-256 is not the one given');
+	}
+	let doc: unknown;
+	try {
+		doc = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8'));
+	} catch {
+		throw new LoadError(`${key} is not JSON`, 'unreadable', 'the originals manifest is not JSON');
+	}
+	// parseTableOriginals' problems are fixed text, never the file's.
+	const got = parseTableOriginals(req.kind, doc);
+	if (typeof got === 'string') throw new LoadError(`${key}: ${got}`, 'unreadable', `the file is not an originals manifest: ${got}`);
+	const folder = req.originals;
+	if (folder && got.some((f) => !f.key.startsWith(folder))) {
+		throw new LoadError(`${key}: a file outside ${folder}`, 'refused', 'the originals manifest lists a file outside the originals folder given');
+	}
+	return new CheckedOriginals(key, req.originalsManifestSha256, got);
+}
+
+/**
+ * The object's text: present, under the caps, the bytes the operator hashed,
+ * gunzipped when it is .gz. It does not read the originals manifest: a load
+ * that names one calls readTableOriginals first (lambda-migrate.ts
+ * loadReference), so a bad manifest stops the load before this file is
+ * downloaded, and hands what that returned to loadReferenceText.
+ */
 export async function readReferenceText(req: LoadRequest, read: ReadObject, limits = limitsFor(req.kind)): Promise<string> {
 	const mib = (n: number) => `${Math.round(n / 1024 / 1024)} MiB`;
 	const tooBig = (what: string, n: number) => new LoadError(`${req.key}: ${what} is ${n} bytes`, 'too_large', `the file is over ${mib(what === 'text' ? limits.text : limits.object)}${what === 'text' ? ' unzipped' : ''}`);
@@ -455,17 +564,42 @@ export interface LoadResult {
 	 * restore to undo the load (deployment.md § Reference datasets).
 	 */
 	replaced: ReferenceLoadRecord | null;
+	/** How many original files the load's approved manifest listed and the dataset's record now holds; absent when the load named no manifest. A count only: never a key. */
+	originalFiles?: number;
 }
 
 /**
  * Parse `text` as `req.kind`'s file and replace `req.dataset` with it, as the
  * schema owner on `client` (each replace is one transaction). `log` gets the
- * skipped features' reasons (CloudWatch).
+ * skipped features' reasons (CloudWatch). `originals` is what
+ * readTableOriginals returned for this request: a request that names an
+ * originals manifest is refused, with no query made, unless it is that
+ * manifest, checked against that hash; so is one handed files it never named.
  */
-export async function loadReferenceText(client: pg.ClientBase, req: LoadRequest, text: string, log: (line: string) => void = () => {}): Promise<LoadResult> {
+export async function loadReferenceText(
+	client: pg.ClientBase,
+	req: LoadRequest,
+	text: string,
+	log: (line: string) => void = () => {},
+	originals: VerifiedOriginals | null = null
+): Promise<LoadResult> {
+	const unchecked = (detail: string) => new LoadError(detail, 'load_failed', 'the originals manifest was not checked; nothing was loaded');
+	if (req.originalsManifest) {
+		if (!(originals instanceof CheckedOriginals)) throw unchecked(`${req.originalsManifest} was not read and checked before the load`);
+		if (originals.manifestKey !== req.originalsManifest || originals.manifestSha256 !== req.originalsManifestSha256) {
+			throw unchecked(`${req.originalsManifest} was not the manifest read and checked (${originals.manifestKey})`);
+		}
+	} else if (originals) throw unchecked(`original files from ${originals.manifestKey} for a load that names no manifest`);
+	const originalFiles = originals ? [...originals.files] : null;
+	const result = await replaceFromText(client, req, text, originalFiles, log);
+	// The caller logs the manifest's key, hash and this count (lambda-migrate.ts loadLogLines).
+	return originalFiles ? { ...result, originalFiles: originalFiles.length } : result;
+}
+
+async function replaceFromText(client: pg.ClientBase, req: LoadRequest, text: string, originalFiles: OriginalFile[] | null, log: (line: string) => void): Promise<LoadResult> {
 	const name = req.key.split('/').pop()!;
 	// Recorded with the data, in the replace's transaction (referenceOrigin.ts).
-	const origin: ReferenceOrigin = { key: req.key, sha256: req.sha256, upstreamVersion: req.upstreamVersion, originalsPrefix: req.originals };
+	const origin: ReferenceOrigin = { key: req.key, sha256: req.sha256, upstreamVersion: req.upstreamVersion, originalsPrefix: req.originals, originalFiles };
 	// Read before the replace: load-reference.yml's concurrency group runs one load at a time.
 	const replaced = await referenceLoadOf(client, req.kind, req.dataset);
 	let doc: unknown;

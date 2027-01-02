@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Reproduction } from '#lib/api/index.js';
-import { differenceText, reproductionHeadline } from './reproduce';
+import { ApiError } from '#lib/api/client.js';
+import { differenceText, notCheckedHeadline, reproductionHeadline } from './reproduce';
 
 const names = (id: string) => (id === 'n1' ? 'Upper farm' : undefined);
 const base: Reproduction = { status: 'identical', identical: true, engineVersionThen: '0.31.1', engineVersionNow: '0.31.1', differences: [], truncated: 0 };
@@ -40,5 +41,19 @@ describe('reproductionHeadline', () => {
 		expect(reproductionHeadline({ ...base, status: 'not_reproducible', identical: false, message: 'made before 021' }).text).toBe('Not reproducible: made before 021');
 		expect(reproductionHeadline({ ...base, status: 'inconsistent', identical: false, message: 'fails its SHA-256 check' })).toMatchObject({ tone: 'error' });
 		expect(reproductionHeadline({ ...base, status: 'failed', identical: false, message: 'refuses' }).text).toBe('refuses');
+	});
+});
+
+describe('notCheckedHeadline', () => {
+	it('says the run was not checked, as a warning with no verdict, when the server’s Node is below the floor', () => {
+		const h = notCheckedHeadline(new ApiError(503, 'this server can’t check a run right now', undefined, 'reproduce_node_below_floor'));
+		expect(h).toEqual({ text: 'Not checked: this server can’t check a run right now.', tone: 'warn' });
+		expect(h!.text).not.toMatch(/identical|differs/i);
+	});
+
+	it('leaves every other failure to the panel’s error line', () => {
+		expect(notCheckedHeadline(new ApiError(503, 'The server had a problem'))).toBeNull();
+		expect(notCheckedHeadline(new ApiError(404, 'not found'))).toBeNull();
+		expect(notCheckedHeadline(new Error('Could not reach the API'))).toBeNull();
 	});
 });

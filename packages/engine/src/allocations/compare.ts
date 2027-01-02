@@ -280,6 +280,80 @@ export function mostInForce(rows: readonly { value: number; validFrom?: string |
 /** First epoch day of a water year (1 October). */
 const waterYearStart = (wy: number) => toEpochDay(`${wy}-10-01`);
 
+type Daily = ArrayLike<number | null>;
+
+/** Σ of `xs` on run day `t`, a missing value as 0. */
+function sumAt(xs: readonly Daily[], t: number): number {
+	let v = 0;
+	for (const x of xs) v += finite(x[t]);
+	return v;
+}
+
+/** What a unit took from the river on run day `t`: its abstraction (`ra`) and its off-takes (`rivers`). */
+function riverAt(ra: Daily | null, rivers: readonly Daily[], t: number): number {
+	let v = ra ? finite(ra[t]) : 0;
+	for (const x of rivers) v += finite(x[t]);
+	return v;
+}
+
+/** A unit's daily series, as compareAllocations reads them (AllocationComparisonInput's node, the missing ones null). */
+interface UseSeries {
+	supplied: Daily;
+	gw: Daily | null;
+	gd: Daily | null;
+	ra: Daily | null;
+	rivers: readonly Daily[];
+	exts: readonly Daily[];
+	take: Daily | null;
+	rcv: Daily | null;
+	evap: Daily | null;
+	seepLost: Daily | null;
+}
+
+/**
+ * One source's sums over the days `from` … `to` (epoch days) of a water year:
+ * the use before the dam draw is netted (`modelled`), what went into the dam
+ * and was counted elsewhere (`toDam`), the dam draw and the dam's losses.
+ * compareAllocations' loop over a year's days, in its own function (the
+ * day-loop rule, docs/engine-audit.md § Day loops and kept objects): the
+ * year's row is built by the caller, which has no day loop. The additions are
+ * in the order they were in before the loop moved.
+ */
+function yearUseOver(source: AllocationWaterSource, x: UseSeries, start: number, from: number, to: number): { modelled: number; toDam: number; damDraw: number; losses: number } {
+	const { supplied, gw, gd, ra, rivers, exts, take, rcv, evap, seepLost } = x;
+	let modelled = 0;
+	let toDam = 0;
+	let damDraw = 0;
+	let losses = 0;
+	const atIntake = source === 'surface' && !!take;
+	// A dam on the river (#507 item 7): its losses are shown beside the use, never counted in it.
+	const onRiverDam = source === 'surface' && !take && !!evap;
+	for (let d = from; d <= to; d++) {
+		const t = d - start;
+		const g = gw ? finite(gw[t]) : 0;
+		const pumped = gd ? finite(gd[t]) : 0;
+		if (onRiverDam) losses += finite(evap![t]) + (seepLost ? finite(seepLost[t]) : 0);
+		if (source === 'groundwater') modelled += g + pumped;
+		else if (atIntake) {
+			// Measured at the intake (engine ≥ 1.82.0): the take is the use; the dam draw is reported only.
+			modelled += finite(take![t]);
+			// Water sent out of the catchment left the dam too: a draw, already counted at the intake (X1).
+			damDraw += Math.max(finite(supplied[t]) - g - riverAt(ra, rivers, t), 0);
+			if (exts.length) damDraw += sumAt(exts, t);
+		} else {
+			const surface = finite(supplied[t]) - g;
+			// Water its dam rules sent out of the catchment is surface use, as a dam draw (X1).
+			const out = exts.length ? sumAt(exts, t) : 0;
+			modelled += exts.length ? surface + out : surface;
+			if (gd || rcv) {
+				toDam += pumped + (rcv ? finite(rcv[t]) : 0);
+				damDraw += exts.length ? Math.max(surface - riverAt(ra, rivers, t), 0) + out : Math.max(surface - riverAt(ra, rivers, t), 0);
+			}
+		}
+	}
+	return { modelled, toDam, damDraw, losses };
+}
+
 /**
  * Compare each farm's and water user's modelled abstraction per water year
  * with the volumes registered for it, for surface water and groundwater
@@ -352,54 +426,21 @@ export function compareAllocations(input: AllocationComparisonInput): Allocation
 		const ra = n.riverAbstraction ?? null;
 		const rivers = (n.riverTakes ?? []).filter((x): x is ArrayLike<number | null> => !!x);
 		const exts = (n.externalTransfers ?? []).filter((x): x is ArrayLike<number | null> => !!x);
-		const extAt = (t: number) => {
-			let v = 0;
-			for (const x of exts) v += finite(x[t]);
-			return v;
-		};
 		const take = n.intakeTake ?? null;
 		const rcv = n.receivedAtIntake ?? null;
 		const evap = n.damEvaporation ?? null;
 		const seepLost = n.damSeepageLost ?? null;
-		const riverAt = (t: number) => {
-			let v = ra ? finite(ra[t]) : 0;
-			for (const x of rivers) v += finite(x[t]);
-			return v;
-		};
+		const series: UseSeries = { supplied: n.supplied, gw, gd, ra, rivers, exts, take, rcv, evap, seepLost };
 		const side = (source: AllocationWaterSource): AllocationSourceComparison => {
 			// A storage-only (s21b) row is not a take: it counts for storage below, never here.
 			const own = allocs.filter((a) => a.waterSource === source && !isStorageOnly(a));
 			const years = spans.map((s): AllocationYear => {
-				let modelled = 0;
-				let toDam = 0;
-				let damDraw = 0;
-				let losses = 0;
 				const atIntake = source === 'surface' && !!take;
 				// A dam on the river (#507 item 7): its losses are shown beside the use, never counted in it.
 				const onRiverDam = source === 'surface' && !take && !!evap;
-				for (let d = s.from; d <= s.to; d++) {
-					const t = d - start;
-					const g = gw ? finite(gw[t]) : 0;
-					const pumped = gd ? finite(gd[t]) : 0;
-					if (onRiverDam) losses += finite(evap![t]) + (seepLost ? finite(seepLost[t]) : 0);
-					if (source === 'groundwater') modelled += g + pumped;
-					else if (atIntake) {
-						// Measured at the intake (engine ≥ 1.82.0): the take is the use; the dam draw is reported only.
-						modelled += finite(take![t]);
-						// Water sent out of the catchment left the dam too: a draw, already counted at the intake (X1).
-						damDraw += Math.max(finite(n.supplied[t]) - g - riverAt(t), 0);
-						if (exts.length) damDraw += extAt(t);
-					} else {
-						const surface = finite(n.supplied[t]) - g;
-						// Water its dam rules sent out of the catchment is surface use, as a dam draw (X1).
-						const out = exts.length ? extAt(t) : 0;
-						modelled += exts.length ? surface + out : surface;
-						if (gd || rcv) {
-							toDam += pumped + (rcv ? finite(rcv[t]) : 0);
-							damDraw += exts.length ? Math.max(surface - riverAt(t), 0) + out : Math.max(surface - riverAt(t), 0);
-						}
-					}
-				}
+				// The year's sums come from a function of their own, so this row is built in a frame with no day loop.
+				const { modelled: use, toDam, damDraw, losses } = yearUseOver(source, series, start, s.from, s.to);
+				let modelled = use;
 				// Groundwater pumped into the dam, and water counted at another dam's intake, drawn that water year (§2.12).
 				if (source === 'surface' && !atIntake) modelled -= Math.min(toDam, damDraw);
 				const reg = registered(own, s.from, s.to, s.yearDays);

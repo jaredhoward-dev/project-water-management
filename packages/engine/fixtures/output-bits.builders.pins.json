@@ -1,0 +1,137 @@
+{
+	"engineVersion": "1.126.3",
+	"platform": "linux/x64",
+	"cases": {
+		"zeroRainRuns: a zero run through a winter (quality.ts zeroRunOver)": {
+			"limits": "61d0a4f1f70b6830",
+			"runs": "2b933f5614dfb38b",
+			"wetMonths": "8b24294ff695099e"
+		},
+		"checkPeriods: negative and impossible rain (checkPeriods.ts minOver, maxOver)": {
+			"kinds": "7ae38d1cbb325f8b",
+			"periods": "56be97dd81cc506e"
+		},
+		"chirpsBiasFactors: a kept-dry winter that CHIRPS contradicts (rain.ts keptDryChirpsOver)": {
+			"accumulationDaysLeftOut": "4b95f51586dcb624",
+			"clampMax": "3b311be576755c54",
+			"clampMin": "fb4b7a25b6913094",
+			"correctedDays": "4b95f51586dcb624",
+			"doubtfulKeepDry": "0d0d6435431fab7e",
+			"doubtfulKeepDry.raw": "50fa334987ed009a",
+			"excludedWaterYears": "a6decdf8d4d209cf",
+			"fallbackCorrectedMm": "4b95f51586dcb624",
+			"fallbackDays": "4b95f51586dcb624",
+			"fallbackRawMm": "4b95f51586dcb624",
+			"fitPeriod": "a44e01bc1440bd95",
+			"fitWindow": "60e7fbc2790f6857",
+			"flaggedDaysLeftOut": "4b95f51586dcb624",
+			"keptDryDaysInFit": "4b95f51586dcb624",
+			"lowVsChirpsYears": "4b95f51586dcb624",
+			"minDays": "37fcf733e75071da",
+			"minMm": "9231a4da4f751d69",
+			"missingDaysLeftOut": "4b95f51586dcb624",
+			"months": "2ad4d704f17f4829",
+			"pooled": "cd8cd8e08ce551bd"
+		},
+		"detectAccumulations: blanks ended by a large reading, and an outage (accumulation.ts chirpsSumOver)": {
+			"candidates": "5408d11a918100d9"
+		},
+		"rainAccumulations: detected windows and a listed one (accumulation.ts listedReadingsOver, detectedReadingsOver)": {
+			"skipped": "4b95f51586dcb624",
+			"values": "4b95f51586dcb624",
+			"windows": "79217bded1e350ad"
+		},
+		"fitDonor and fillFlowGaps: a short gap, a long gap filled from a neighbour (flowGapFill.ts donorSumsOver, clampOver)": {
+			"code": "a0db17624bc60251",
+			"fit": "00e13f1ab6f32eed",
+			"summary": "a677d71622b96281",
+			"values": "434433399f62cdee"
+		},
+		"fitScores and fdcSignatures: twelve years of flow against a model (calibrate/objective.ts pairSumsOver, fdcLowOver)": {
+			"days": "7503f7720e1df5d1",
+			"fdcAlone": "4fafb6ed0dfc8130",
+			"fdcHighPct": "1704c9390b2ca9d8",
+			"fdcLowPct": "8cdd8b4f7e2a7782",
+			"fdcMidSlopePct": "2287ffc76d4cd6d6",
+			"kgeLowHigh": "64f3198845a0dce3",
+			"kgeNp": "c8fb3883fb584172",
+			"kgePrime": "608103003d65b32d",
+			"kgeYearly": "4b128127884da660",
+			"nse": "eb6e396811ca39e5",
+			"nseLog": "84092cc38ee6716c",
+			"nseSqrt": "59b01b5bef71b4e8",
+			"volumeErrorPct": "4a91e13d658e05a4"
+		},
+		"recessionPoints and fitRecession by each method, and the hold-out (recession/analysis.ts, plausibility/signatures.ts holdoutErrorsOver)": {
+			"holdout": "6c972946af17bffd",
+			"holdout.scattered": "7a67f227ae50e380",
+			"law.BN": "747b3af7596738c6",
+			"law.ETS": "c3b458f5afa59bba",
+			"law.backwards": "e5d492fcb3fd0d35",
+			"points.BN": "c011cc9695c849c1",
+			"points.ETS": "ceb37c4934db89d4",
+			"points.backwards": "0ac9e9a4f3423355",
+			"points.scattered": "db8dff04195e2277",
+			"segments": "10e519007c8549b7"
+		},
+		"memberMetrics: a run of the invented catchment as an ensemble member (uncertainty/ensemble.ts flowSumsOver)": {
+			"annualNaturalMm3": "21c3d6fc6b1dd92d",
+			"annualOutflowMm3": "b8c01fc902c9bd2e",
+			"curtailmentM3Day": "08f3446e35c96039",
+			"ewrDaysNotMet": "79acc6dcc344e97b",
+			"ewrDaysNotMetByMonth": "2b067f20b5602ff7",
+			"ewrSiteDaysNotMet": "f8414af9d0bf52d6",
+			"fdcM3Day": "a5dce4762bfc005b",
+			"marNaturalMm3": "852fe4075ca947a0",
+			"marOutflowMm3": "58aae600ba1dfc8d",
+			"noFlowDays": "7749fe038407380a",
+			"reserveFdc": "5a2bacc39abd4ca6",
+			"reserveRate": "9a1c4a675ac43686",
+			"shortfallMm3": "4aefcca71c9726c2",
+			"unitDemandM3Day": "69f6b913ac792398",
+			"unitSuppliedM3Day": "4f58786b763c464c"
+		},
+		"outlookMember: three analogue seasons of the invented catchment (outlook/outlook.ts nodeSeasonOver)": {
+			"member.2000": "d7d0864a9b5a1c07",
+			"member.2001": "d512de6148e9f1ae",
+			"member.2002": "abba4a29c069ccb6"
+		},
+		"farmProjection: each farm of the invented catchment (views/farmProjection.ts monthSumsOver, valSumOver)": {
+			"farm.a": "2cf8726b71c5230e",
+			"farm.b": "b55ce3e0e63d613d"
+		},
+		"runForecastChecked: the forecast summary of the catchment with a forecast tail (forecast.ts farmForecastOver, forecastRainOver)": {
+			"days": "8fb9f4d34b310e3a",
+			"fractions": "f960f212c776fe75",
+			"outletEwrDaysAtRisk": "2230f48a5f753739",
+			"perFarm": "bb1bd05c4b0f4af9",
+			"rainMm": "7194369a69b29329"
+		},
+		"classifyWaterYears: 27 complete years and 11, by each method (views/yearClasses.ts yearOver)": {
+			"long.auto": "a14e7834be87175d",
+			"long.quintiles": "a14e7834be87175d",
+			"long.terciles": "75619dc30fa45b6e",
+			"short.auto": "3498e9170a005e1c",
+			"short.quintiles": "ddec44d1cde5e32e"
+		},
+		"sharedDaysChange: two versions of a rain record (compare.ts sharedDaysOver)": {
+			"changed": "06ada4d3ce435e3a",
+			"shared": "52084ec8d52dd04f",
+			"totalA": "3f380fa9b41039b6",
+			"totalB": "7e25b96efa2781f7"
+		},
+		"heavyDayShare: twelve years of rain at two thresholds (quantileMap.ts heavyDaysOver)": {
+			"from10mm": "b4a47b8ff5f45972",
+			"from25mm": "c1526edc09dbacdd"
+		},
+		"replayLimitBound: the capped invented catchment (allocations/limitBoundReplay.ts)": {
+			"a.groundwater": "b8e5189c711c1fbb",
+			"a.surface": "7d740e39d3494860"
+		},
+		"replayLimitBound: the capped network of limit-bound-summing-noise (allocations/limitBoundReplay.ts)": {
+			"2f595201-155b-4b1e-ac14-45818ea2ca3f.surface": "a201cf2d7765e1b8",
+			"7ce73150-0f3a-44c9-a72d-72c3d2440c8f.groundwater": "1132518366a41d22",
+			"7ce73150-0f3a-44c9-a72d-72c3d2440c8f.surface": "9ac245855cff0138"
+		}
+	}
+}

@@ -6,7 +6,11 @@
 # asdf shims the binary itself.
 
 # Frontend, backend and engine (pnpm via Corepack).
-nodejs 24
+# One exact release, at or past 24.23.0: the first Node 24 with the V8 fix
+# behind issue #973 (docs/upstream/v8-maglev-deopt-heapnumber.md). A bare
+# `24` let an installed 24.15.0 stand. scripts/guards/check_node_floor.mjs
+# holds it; bump it to the current 24 patch whenever you like.
+nodejs 24.24.0
 
 # scripts/wbt-import — the Excel extractor (openpyxl).
 python 3.14

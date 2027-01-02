@@ -8,11 +8,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildPackBundle } from '../../packages/engine/src/evidence/bundle';
+import { buildPackBundle, REPRODUCE_NODE_FLOOR } from '../../packages/engine/src/evidence/bundle';
 import { packManifestText } from '../../packages/engine/src/evidence/pack';
 import { alternativesPackFixture, assessmentPackFixture, fixtureObservations, fixtureObservationsV1, headlinePackFixture, packBundleFixture } from '../../packages/engine/src/testing/packBundle';
 import { canonicalJson } from '../../packages/engine/src/manifest';
 import { zip, ZipArchive } from '../../packages/engine/src/zip';
+// @ts-ignore a dependency-free .mjs guard with no types
+import { hasFix, NODE_FLOOR } from '../guards/check_node_floor.mjs';
 import { main, parseArgs } from './reproduce-pack';
 
 const hash = (d: string | Uint8Array) => createHash('sha256').update(d).digest('hex');
@@ -23,9 +25,9 @@ let tampered: string;
 let manifestSha256: string;
 
 /** Run the command, collecting what it writes. */
-async function run(argv: string[], env: NodeJS.ProcessEnv = { INIT_CWD: dir }) {
+async function run(argv: string[], env: NodeJS.ProcessEnv = { INIT_CWD: dir }, nodeVersion?: string) {
 	let out = '';
-	const code = await main(argv, env, (s) => (out += s));
+	const code = await main(argv, env, (s) => (out += s), nodeVersion);
 	return { code, out };
 }
 
@@ -385,6 +387,54 @@ describe('reproduce:pack', () => {
 		const parsed = JSON.parse(json.out);
 		expect(parsed).toMatchObject({ ok: true, file: good, pack: { manifestSha256, version: 1 } });
 		expect(parsed.bundleSha256).toMatch(/^[0-9a-f]{64}$/);
+	});
+
+	describe('the Node floor (issue #973)', () => {
+		it('refuses to re-run on a Node below the floor: exit 2, nothing checked, no verdict on the pack', async () => {
+			for (const old of ['24.22.3', '24.15.0', '22.30.0', '25.9.0', 'not-a-version']) {
+				// The tampered bundle too: its real mismatch isn't reported from a Node that could invent one.
+				for (const file of [good, tampered]) {
+					const { code, out } = await run([file], undefined, old);
+					expect(code, old).toBe(2);
+					expect(out).toContain(`This is Node ${old}. Re-running an evidence pack needs Node ${NODE_FLOOR} or a later Node 24`);
+					expect(out).toContain('Nothing was checked.');
+					expect(out).toContain('--no-run');
+					expect(out).not.toMatch(/Reproduced|NOT reproduced|FAIL|Evidence pack|Bundle SHA-256/);
+				}
+			}
+			// --json is refused the same way: no JSON a script could read a verdict from.
+			const json = await run([good, '--json'], undefined, '24.22.3');
+			expect(json.code).toBe(2);
+			expect(() => JSON.parse(json.out)).toThrow();
+		});
+
+		it('re-runs at the floor and past it (positive control)', async () => {
+			for (const ok of [NODE_FLOOR, '24.24.0', '26.12.0']) {
+				const { code, out } = await run([good], undefined, ok);
+				expect(code, ok).toBe(0);
+				expect(out).toMatch(/ok\s+reproduce:baseline /);
+				expect(out).not.toContain('Note: this is Node');
+			}
+			// And still reports a real mismatch there.
+			expect((await run([tampered], undefined, NODE_FLOOR)).code).toBe(1);
+		});
+
+		it('with --no-run, which runs no model, checks the files on an older Node and says nothing was re-run', async () => {
+			const text = await run([good, '--no-run'], undefined, '24.22.3');
+			expect(text.code).toBe(0);
+			expect(text.out).toContain('Checked: every file matches its hash and the manifest (not re-run: --no-run).');
+			expect(text.out).toContain(`Note: this is Node 24.22.3, without the V8 fix a re-run needs (Node ${NODE_FLOOR} or a later Node 24, issue #973); the files were checked, and nothing was re-run.`);
+			const json = JSON.parse((await run([good, '--no-run', '--json'], undefined, '24.22.3')).out);
+			expect(json).toMatchObject({ ok: true, node: { version: '24.22.3', floor: NODE_FLOOR, canRerun: false } });
+			expect(JSON.parse((await run([good, '--no-run', '--json'], undefined, NODE_FLOOR)).out).node).toEqual({ version: NODE_FLOOR, floor: NODE_FLOOR, canRerun: true });
+		});
+
+		it('is the floor the bundle’s README names, and the Node running this carries the fix', async () => {
+			expect(REPRODUCE_NODE_FLOOR).toBe(NODE_FLOOR);
+			expect(new TextDecoder().decode(await (await ZipArchive.open(new Uint8Array(await readFile(good)))).read('README.md'))).toContain(`with Node ${NODE_FLOOR} or a later Node 24`);
+			// The default is the running Node: the good bundle reproduces on it (the first test), so it is at the floor.
+			expect(hasFix(process.versions.node)).toBe(true);
+		});
 	});
 
 	it('exits 2 on a usage error or a file it can’t read', async () => {

@@ -176,6 +176,29 @@ function fdc(a: ArrayLike<number>): Float64Array {
 }
 const at = (sorted: Float64Array, p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))]!;
 
+/** Σ o and Σ s over the first `n` days: fitScores' and fdcSignatures' loops, in their own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function pairSumsOver(o: ArrayLike<number>, s: ArrayLike<number>, n: number) {
+	let so = 0;
+	let ss = 0;
+	for (let i = 0; i < n; i++) {
+		so += o[i]!;
+		ss += s[i]!;
+	}
+	return { so, ss };
+}
+
+/** The low end of two duration curves (rows l0 on), log flows above each curve's minimum, summed: fdcSignatures' loop, in its own function (the same rule). */
+function fdcLowOver(fo: ArrayLike<number>, fs: ArrayLike<number>, l0: number, eps: number, minO: number, minS: number) {
+	const lg = (q: number) => Math.log(q + eps);
+	let lo = 0;
+	let ls = 0;
+	for (let i = l0; i < fo.length; i++) {
+		lo += lg(fo[i]!) - minO;
+		ls += lg(fs[i]!) - minS;
+	}
+	return { lo, ls };
+}
+
 /** Yilmaz et al. (2008) signatures, in %. ε keeps zero flows finite in log space. */
 export function fdcSignatures(o: ArrayLike<number>, s: ArrayLike<number>): Pick<FitScores, 'fdcHighPct' | 'fdcMidSlopePct' | 'fdcLowPct'> {
 	const n = o.length;
@@ -187,12 +210,7 @@ export function fdcSignatures(o: ArrayLike<number>, s: ArrayLike<number>): Pick<
 
 	// High: the top 2 % of days (at least one).
 	const h = Math.max(1, Math.floor(0.02 * n));
-	let ho = 0;
-	let hs = 0;
-	for (let i = 0; i < h; i++) {
-		ho += fo[i]!;
-		hs += fs[i]!;
-	}
+	const { so: ho, ss: hs } = pairSumsOver(fo, fs, h);
 	const fdcHighPct = ho > 0 ? (100 * (hs - ho)) / ho : null;
 
 	// Mid-segment slope between 20 % and 70 % exceedance, log flows.
@@ -204,12 +222,7 @@ export function fdcSignatures(o: ArrayLike<number>, s: ArrayLike<number>): Pick<
 	const l0 = Math.floor(0.7 * (n - 1));
 	const minO = lg(fo[n - 1]!);
 	const minS = lg(fs[n - 1]!);
-	let lo = 0;
-	let ls = 0;
-	for (let i = l0; i < n; i++) {
-		lo += lg(fo[i]!) - minO;
-		ls += lg(fs[i]!) - minS;
-	}
+	const { lo, ls } = fdcLowOver(fo, fs, l0, eps, minO, minS);
 	const fdcLowPct = lo !== 0 ? (-100 * (ls - lo)) / lo : null;
 	return { fdcHighPct, fdcMidSlopePct, fdcLowPct };
 }
@@ -244,12 +257,7 @@ export function kgeYearly(o: ArrayLike<number>, s: ArrayLike<number>, groups: Ar
 /** Every score for paired flows (any consistent unit); `groups` labels each day's water year. */
 export function fitScores(o: ArrayLike<number>, s: ArrayLike<number>, groups?: ArrayLike<number>): FitScores {
 	const eps = logEpsilon(o);
-	let so = 0;
-	let ss = 0;
-	for (let i = 0; i < o.length; i++) {
-		so += o[i]!;
-		ss += s[i]!;
-	}
+	const { so, ss } = pairSumsOver(o, s, o.length);
 	return {
 		days: o.length,
 		kgePrime: kgePrime(o, s),

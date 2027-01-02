@@ -1,0 +1,4 @@
+{
+	"addKb": 4,
+	"why": "The audit workbook carries river off-takes: the plan's off-take columns and formulas (packages/engine/src/verify/audit.ts) and the engine's own list of the off-take rules a run ran (network/transferSeries.ts farmRules, which brings the off-take planning into the export worker), plus the workbook's About row. CI run 51977822870 and a local build both measured the total at 2619 KB, against 2615 KB on main (CI run 51891043297); the export worker is 36 KB."
+}

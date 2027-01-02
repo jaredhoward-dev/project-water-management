@@ -110,7 +110,11 @@ MAX_IN_FLIGHT = 4
 BACKOFF_BASE_DAYS = 1
 BACKOFF_MAX_DAYS = 16
 MAX_ATTEMPTS = 5
-COLLECT_RESERVE_S = 180.0
+#: Don't start a download with less than this left: one request that hangs for the client's whole timeout (120 s), then
+#: the month's write, its manifest and the state (AFTER_DOWNLOAD_S, two minutes, as era5land.py's), every AWS call of
+#: which must start with awsclient.GATE_S (28 s) left: 270 - 120 = 150 >= 28 + 120. Was 180 (32 s for that write under the gate).
+COLLECT_RESERVE_S = 270.0
+AFTER_DOWNLOAD_S = 120.0
 #: Packing noise below 0 down to this (mm) is 0; below it the check fails.
 NEGATIVE_NOISE_MM = 0.001
 

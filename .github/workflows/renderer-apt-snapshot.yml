@@ -9,9 +9,13 @@ name: Renderer apt snapshot age
 # issue (never a second one) while it stays stale, and closes it once the
 # snapshot has moved. Issue #126.
 #
-# The date logic and the issue text: scripts/guards/renderer_apt_snapshot.mjs
-# (tests: renderer_apt_snapshot.test.mjs, run by `pnpm test:guards` and CI's
-# workflow-lint job). Moving the snapshot: `pnpm gen:renderer-apt`
+# The date logic and the issue text: scripts/guards/renderer_apt_snapshot.mjs.
+# The issue itself (found by its label, opened, rewritten, closed) goes through
+# scripts/ci/tracking_issue.mjs, the helper renderer-deps.yml's pin issue and
+# the disposable-domain refresh use, from scripts/ci/renderer_apt_snapshot_issue.mjs.
+# Tests beside each (`pnpm test:guards`, and CI's workflow-lint job). A
+# Dockerfile with no readable snapshot fails the job and is written to the
+# issue too. Moving the snapshot: `pnpm gen:renderer-apt`
 # (docs/deployment.md § Reports).
 
 on:
@@ -44,50 +48,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
 
-      - name: Read the snapshot's age
-        id: age
-        run: node scripts/guards/renderer_apt_snapshot.mjs age --max-days 90 --body-file "$RUNNER_TEMP/body.md"
-
-      - name: Open or update the tracking issue
-        if: steps.age.outputs.stale == 'true'
+      - name: Open, update or close the tracking issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          AGE_DAYS: ${{ steps.age.outputs.age_days }}
-          SNAPSHOT: ${{ steps.age.outputs.snapshot }}
-        run: |
-          set -euo pipefail
-          gh label create renderer-apt-snapshot --repo "$REPO" \
-            --color FBCA04 \
-            --description "The renderer image's apt snapshot is over 90 days old" \
-            2>/dev/null || true
-
-          existing=$(gh issue list --repo "$REPO" --state open \
-            --label renderer-apt-snapshot --json number --jq '.[0].number // empty')
-          if [ -n "$existing" ]; then
-            gh issue edit "$existing" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"
-            gh issue comment "$existing" --repo "$REPO" \
-              --body "Still stale as of $(date -u +%Y-%m-%d): APT_SNAPSHOT=$SNAPSHOT is $AGE_DAYS days old."
-          else
-            gh issue create --repo "$REPO" \
-              --title "Move the renderer image's apt snapshot ($AGE_DAYS days old)" \
-              --body-file "$RUNNER_TEMP/body.md" \
-              --label renderer-apt-snapshot
-          fi
-
-      - name: Close the tracking issue once the snapshot is fresh
-        if: steps.age.outputs.stale == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          AGE_DAYS: ${{ steps.age.outputs.age_days }}
-          SNAPSHOT: ${{ steps.age.outputs.snapshot }}
-        run: |
-          set -euo pipefail
-          existing=$(gh issue list --repo "$REPO" --state open \
-            --label renderer-apt-snapshot --json number --jq '.[0].number // empty')
-          if [ -n "$existing" ]; then
-            gh issue close "$existing" --repo "$REPO" \
-              --comment "APT_SNAPSHOT=$SNAPSHOT is $AGE_DAYS days old as of $(date -u +%Y-%m-%d); closing automatically."
-          fi
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/ci/renderer_apt_snapshot_issue.mjs

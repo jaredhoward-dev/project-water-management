@@ -32,6 +32,17 @@ error is re-raised). An invalid event, or a missing MIRROR_URL, can't name a
 product or read its manifest, so it publishes nothing: the errors alarm and
 the lag alarm's missing-data rule both see that run.
 
+**Every AWS call inside the Lambda's time** (awsclient.py, the gate): the
+handler runs each event inside `awsclient.invocation(context)`, so no S3,
+CloudWatch or Secrets Manager call starts with under one call's worst case
+(awsclient.GATE_S) left. In a run's ending that means, in order: a state or
+manifest write that no longer fits fails the invocation as RetryLater (the
+next run redoes the file); a lease that can't be released is left to expire;
+the lag metric, and the manifest reads for it and for the answer, are
+skipped with a warning (`lagDays`, `revision` and `finalThrough` are then
+null in the answer), in this handler and in every other job's, through
+cloudwatch.publish_lag and cloudwatch.answer.
+
 **A 403 (polite.StopRun), an implausible value, a listing that doesn't match
 its files**: the error propagates, so the Lambda errors and the event lands
 in the DLQ. infra/ingest.tf sets no retries. A backfill whose product is
@@ -73,6 +84,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import awsclient  # noqa: E402
 import chirps_final  # noqa: E402
 import cloudwatch  # noqa: E402
 import imerg  # noqa: E402  (R4-D: IMERG Late, its own event)
@@ -106,13 +118,13 @@ PRODUCTS = ("rnl", "sat")
 
 #: A daily run's first request after it waited for CHC's slot is the listing,
 #: which can hang for the client's whole timeout: the client starts it only
-#: with that plus polite.MIN_FINISH_S left (120 + 30 = 150 s; polite.py, "The
-#: time bound").
+#: with that plus the ending's time left (polite.finish_s for
+#: chirps_final.CALLS_AFTER_REQUEST: 120 + 30 = 150 s; polite.py, "The time bound").
 LISTING_TIMEOUT_S = 120.0
-LISTING_FLOOR_S = polite.least_reserve(LISTING_TIMEOUT_S)
+LISTING_FLOOR_S = polite.least_reserve(LISTING_TIMEOUT_S, chirps_final.CALLS_AFTER_REQUEST)
 #: What runs between the wait's last look and that request: taking the slot
-#: (three or four S3 round trips), the product's lease (two), the state read
-#: (one). Tens of milliseconds each in the bucket's own region; 10 s is that
+#: (three or four S3 round trips), the product's lease (two), the state and
+#: the manifest read (one each). Tens of milliseconds each in the bucket's own region; 10 s is that
 #: many times over. Nothing else needs covering: the wait's last look is timed
 #: to land at DAILY_RUN_WORK_S left (lease.hold_host_waiting cuts its last
 #: pause short), so the 15 s between looks costs nothing here.
@@ -136,7 +148,10 @@ SLOT_TAKE_S = 10.0
 #: (up to ~885 s) can still outlast the wait: that day's run is then busy and
 #: the next one catches up. Should taking the slot run over SLOT_TAKE_S, the
 #: run doesn't ask for the listing only to be refused by the client as an
-#: error: it ends as it does when it gives up the wait (`busy`).
+#: error: it ends as it does when it gives up the wait (`busy`), whether the
+#: time ran out before the handler's look at it or between that look and the
+#: request (the client's floor at the request, polite.NotAsked, which
+#: chirps_final.run_monthly turns into the same ending).
 DAILY_RUN_WORK_S = LISTING_FLOOR_S + SLOT_TAKE_S
 MODES = ("monthly", "backfill")
 _MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
@@ -214,16 +229,50 @@ def _release_hold(event, s3_client=None) -> dict:
     return {"mode": "release_hold", "holder": lease.backfill_holder(hold["execution"]), "released": released}
 
 
-def _publish_lag(mirror, product: str, metrics, today: dt.date) -> int:
-    m = manifest.read(mirror, product)
-    value = cloudwatch.lag_days(product, m["finalThrough"] if m else None, today)
-    metrics.publish(product, value)
-    return value
+def _publish_lag(mirror, product: str, metrics, today: dt.date) -> int | None:
+    """Publish the product's lag; best effort once the invocation has under
+    awsclient.GATE_S left (cloudwatch.publish_lag): the manifest read is then
+    not made (None), and the sink skips its own call the same way."""
+
+    def lag() -> int:
+        m = manifest.read(mirror, product)
+        return cloudwatch.lag_days(product, m["finalThrough"] if m else None, today)
+
+    return cloudwatch.publish_lag(product, metrics, lag)
+
+
+#: The RetryLater classes that leave the Lambda under their own name, because
+#: something outside matches that exact name: the backfill state machine's
+#: retry rules (infra/ingest_backfill.tf; backfill_plan.INGEST_RETRIES has
+#: the same names). Step Functions matches the Lambda's errorType, the
+#: exception's class name, never a Python base class.
+NAMED_RETRIES = (polite.RetryLater, polite.TruncatedDownload)
 
 
 def handler(event, context=None, s3_client=None, opener=None, metrics=None, clock=None, sleep=None, today=None):
     """Run one event. `s3_client`, `opener` (polite's), `metrics` (a cloudwatch
-    sink), `clock`/`sleep` (pacing) and `today` (the lag's date) are for tests."""
+    sink), `clock`/`sleep` (pacing) and `today` (the lag's date) are for tests.
+
+    The one way out of the Lambda, so the one place its error names are
+    kept to what is matched outside: any other RetryLater subclass (the
+    client's NotAsked, cdsjob.OutOfTime, one a later change adds) leaves as
+    a plain RetryLater with its message, the original as its cause. A
+    backfill month the client's floor refused (NotAsked, nothing asked of
+    CHC) is so retried by the state machine's RetryLater rule, as it was
+    when the client raised RetryLater itself; without this it matched no
+    rule and failed the whole execution."""
+    try:
+        # Every AWS call under the invocation's gate (awsclient.py): none starts
+        # with under awsclient.GATE_S of the Lambda's time left.
+        with awsclient.invocation(context):
+            return _run(event, context, s3_client, opener, metrics, clock, sleep, today)
+    except polite.RetryLater as e:
+        if type(e) in NAMED_RETRIES:
+            raise
+        raise polite.RetryLater(str(e)) from e
+
+
+def _run(event, context, s3_client, opener, metrics, clock, sleep, today):
     # The backfill's last step: release its execution's hold on CHC's slot.
     if isinstance(event, dict) and event.get("mode") == "release_hold":
         return _release_hold(event, s3_client)
@@ -320,7 +369,11 @@ def handler(event, context=None, s3_client=None, opener=None, metrics=None, cloc
             if ev["mode"] == "monthly" and not run.budget.fits(run.client.timeout):
                 # The turn came (or the invocation started) too late for even
                 # the listing request: nothing was asked, as when the wait is given up.
-                raise lease.HostBusy(f"the chc request slot came with {run.budget.remaining_s():.0f} s left, under the {polite.least_reserve(run.client.timeout):.0f} s the listing request needs")
+                # An early way out only, before the product's lease is taken: time
+                # passes between here and the request (that lease, the state read),
+                # so the client looks again at the request itself and run_monthly
+                # ends the run the same way (`busy`) if the floor refuses it there.
+                raise lease.HostBusy(f"the chc request slot came with {run.budget.remaining_s():.0f} s left, under the {polite.least_reserve(run.client.timeout, run.budget.calls):.0f} s the listing request needs")
             if ev["mode"] == "monthly":
                 out = chirps_final.run_monthly(mirror, product, run)
             else:
@@ -379,7 +432,8 @@ def _handle_ecmwf(event, context, s3_client, opener, metrics, clock, sleep, toda
 
 
 def _result(ev, source, mirror, out, lag) -> dict:
-    m = manifest.read(mirror, ev["product"])
+    # The run's work is done and saved; only the answer's summary can be lost.
+    m = cloudwatch.answer(ev["product"], lambda: manifest.read(mirror, ev["product"]))
     return {
         "product": ev["product"],
         "mode": ev["mode"],

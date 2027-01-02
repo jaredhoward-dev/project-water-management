@@ -45,7 +45,7 @@ They are paced at one a second and send the ingest User-Agent.
 
 **Inside the time bound** (polite.py, "The time bound"): a Lambda run gives
 the client its `budget`, and no call starts with under one `timeout` (30 s)
-plus polite.MIN_FINISH_S of the invocation left; it raises polite.RetryLater
+plus the job's finish_s (polite.py) of the invocation left; it raises polite.RetryLater
 without asking (the run ends as it does when the data host can't be asked:
 an errored invocation, the next one continues). The answer's body is read
 against a deadline one `timeout` from the call's start (polite.read_chunks),
@@ -211,7 +211,7 @@ class EdlClient:
         self.budget = budget
         self._auth = "Basic " + base64.b64encode(f"{login.username}:{login.password}".encode()).decode("ascii")
         self.user_agent = polite.user_agent(contact)
-        self.opener = opener or urllib.request.urlopen
+        self.opener = opener or polite.urlopen  # urllib's, with the call's deadline over the status line and headers too
         self.timeout = timeout
         self.min_interval = min_interval
         self.clock = clock
@@ -241,12 +241,12 @@ class EdlClient:
         self._pace()
         if self.budget is not None and not self.budget.fits(self.timeout):
             raise polite.RetryLater(
-                f"Earthdata Login {method} {path} was not asked: under {self.timeout + polite.MIN_FINISH_S:.0f} s of this invocation is left, and the call can hang for {self.timeout:.0f} s"
+                f"Earthdata Login {method} {path} was not asked: under {self.timeout + self.budget.finish_s:.0f} s of this invocation is left, and the call can hang for {self.timeout:.0f} s"
             )
         self.requests += 1
         deadline = self.clock() + self.timeout
         try:
-            with self.opener(req, timeout=self.timeout) as res:
+            with polite.within(deadline, self.clock), self.opener(req, timeout=self.timeout) as res:
                 landed = res.geturl() if hasattr(res, "geturl") else url
                 if urllib.parse.urlparse(landed).hostname != EDL_HOST:
                     raise EdlError(f"Earthdata Login {method} {path} redirected off {EDL_HOST}")

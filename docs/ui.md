@@ -2448,7 +2448,8 @@ width.
   whole tile is the click target (the label's link is stretched over it), and
   a focused tile gets an outline.
 - **Import record** (`project/ImportReportPanel.svelte`, 017_project_import),
-  under Project details, only for a project imported through the import dialog
+  under Project details, only for a project imported through the import dialog,
+  or whose import left something out ([api.md § Import report](./api.md#import-report))
   (it fetches `GET /projects/:id/import-report`; `{ report: null }` shows
   nothing, and no request fails for a project that wasn't imported). "Imported from the b023 workbook *file* on *date time* by
   *name*.", the importer and web build, then the review's two lists, shared
@@ -7602,8 +7603,36 @@ annual cap from 1 October (a column beside it counts the water year so far);
 what they pump to the crop [GW] and into the dam [GWd], the stream depletion's
 lag store [Sd], what the river gives up [Dep] and what it still owes [Dd] are
 formula columns compared with the model's, and each borehole's capacity, cap,
-emergency level and depletion share is a parameter. A unit
-whose rules the formulas don't carry yet (off-takes, demand objects, priority users below, an allocation cap, a
+emergency level and depletion share is a parameter. So are river off-takes
+(2026-12-26): what they deliver into the unit, take from the flow leaving it
+and seep back below it are input columns (those volumes are settled between
+the units), and formula columns show what the unit does with the water that
+arrives: what meets its demand first, what tops up its dam, what flows on and
+the demand left for its own sources; the outflow is less what the off-takes
+took, plus the seepage back. So are demand objects (2026-12-26): each
+object's month's demand, demand factor and schedule are input columns, and
+formula columns show its demand (with its basic-needs floor), the unit's
+demand with the objects in it, the supply shared level by level between the
+crops and the objects (two working columns per supply level: what it asks and
+what is left for it), what each object was supplied, and the return flow from
+each part's own return share. On a full-allocation run the allocation's
+factor is one more input column, and an object's demand is its month's
+demand × its schedule × that factor, then × its own demand factor, its floor
+holding the scaled demand (the About sheet says so in place of the plain
+sentence). So are river abstractions beside the dam (2026-12-26): working columns show the demand asked of the dam side and what it
+supplied (the demands with a river abstraction left out), the flow past the
+dam and what the abstractions may take of it, and per supply level what its
+abstractions want (each its demand, within its pump: a parameter when it has
+a capacity), what they take and the flow left; each abstraction's take and
+unmet demand, and what a pump with a capacity left unmet although the water
+was there, are formula columns compared with the model's, and the About
+sheet has a River abstractions paragraph. An abstraction's pool is carried
+too: its storage is a formula column compared with the model's, starting
+full and carried from the row above, with working columns for what is drawn
+from it, what it still holds and what it refills. The code for this workbook
+downloads when one is asked for; if it can't, the menu says so and offers a
+reload, as for the workbook writer itself. A unit
+whose rules the formulas don't carry yet (off-takes into it of which only some top up its dam, demand objects under a full allocation's demand factor in a run saved before engine 1.70.0, a pool at a river abstraction in a run saved before engine 1.86.0, priority users below, an allocation cap, a
 storage reset, a survey curve, a daily A-pan series on a dam, a dam capacity
 that changes over the run) gets "Workbook
 failed: The audit workbook can't recompute *unit* yet: …" naming each, never a
@@ -12410,7 +12439,10 @@ read it before.
   node's series with its differing days, first date (day first) and largest
   difference, "by less than 0.0001" for float noise rather than an exponent;
   an error when the engine is the same version, a warning when it changed),
-  **Not reproducible**, or why a stored input can't be used. The button keeps
+  **Not reproducible**, or why a stored input can't be used. When the server's
+  Node is below the floor (issue #973; `503 reproduce_node_below_floor`) it
+  says **Not checked**, with the server's reason, as a warning and with no
+  verdict either way (`notCheckedHeadline`). The button keeps
   the focus while it checks (`aria-disabled`), and a failed check replaces an
   earlier answer rather than sitting under it. *Changes since this run* dates
   its recorded changes and the restore dialog's run day first ("26 Oct 2026

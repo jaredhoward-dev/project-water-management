@@ -44,7 +44,7 @@ returns. It imports the engine by path and the example catchments from
 ## Running it
 
 ```bash
-pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 331 mutants)
+pnpm test:verify                                   # the guard: ~11 min locally on 4 workers (examples, probes, 12 random + 12 dense networks, 407 mutants)
 VERIFY_TEST_RANDOM=200 VERIFY_TEST_DENSE=200 pnpm test:verify   # what CI runs: agreement on 200 of each
 VERIFY_SHARD=2/5 pnpm test:verify                  # one of CI's 5 shards: every 5th mutant from the 2nd (shard 1 also runs the agreement sweep)
 python3 verify/diff.py --random 100 --dense 100 --seed 1000     # the report; --keep DIR keeps the inputs and outputs, --verbose lists engine-only series
@@ -62,14 +62,24 @@ job (`--probes ''` keeps no probe).
 sweep (seeds 1–200 of each kind) is kept as a named case in `diff.py`'s
 `REGRESSIONS` (`regress-<kind>-<seed>`, e.g. `regress-dense-3021`), so the
 agreement test reaches it on every run without widening the sweep: one case
-each, about a second, in shard 1 only. The mutation self-test leaves them
+each, about a second, in shard 1 only. Its input is kept as a file
+(`regressions/<kind>-<seed>.json`, the network the seed drew when it was
+found, synthetic like every generated one), since a new generator feature
+moves what a seed draws: write it with the entry. The mutation self-test leaves them
 out (a rule gets its own probe and mutant instead), so they add nothing to
 the mutants' time. `--probes` filters them by name like the probes.
 
 **The structure tests** (`test_verify.Structure`) need no engine run, so
 they can be run alone: every named regression is one of the cases
 `build_cases` makes (`diff.regression_inputs`), under its name, in scope
-and left out of the mutants' cases (`diff.is_mutant_case`); every mutant
+and left out of the mutants' cases (`diff.is_mutant_case`); every kept
+input still has the shape it was kept for, read from the file and from
+`model.py`'s run of it (`REGRESSION_SHAPES`: dense 3021's farm uses its
+surface volume up exactly and is held back on 179 volume days; dense 144's
+gauge ends inside its second, given-factor period two days past the
+forecast, and the run ends with the forecast), and its content hash, so a
+regenerated file fails with what to check (a new entry in `REGRESSIONS`
+needs a shape and a hash there); every mutant
 has a description of its own and edits that each match `model.py` exactly
 once; every coverage count the sweep asserts (`COVERAGE_KEYS`) is one
 `model.py` writes; and every probe is in scope. Until 2026-12-25 the first
@@ -84,7 +94,7 @@ no network. CI runs it as the `verify` job (`.github/workflows/ci.yml`), in
 case is `model.py`'s run plus `diff.compare` over every column and day
 (about half each; 0.1–2 s a case), while the engine runs all ~90 default
 cases in one tsx process in about 5 s. The mutation self-test is the bulk:
-331 mutants, each running the cases in order until its first disagreement
+407 mutants, each running the cases in order until its first disagreement
 (about a third of them on average), about 35 min on one core, against about
 3 min for the agreement sweep of 200 + 200 networks. So the engine runs,
 the agreement sweep and the mutants run on `VERIFY_WORKERS` processes
@@ -654,8 +664,9 @@ of a seed is unchanged), with probes and mutants:
 - **Rain-source periods with fixed factors** (§2.4e, engine ≥ 0.30.0;
   `generate.py` `add_rain_source_periods`, a quarter of the random networks
   with a catchment gauge and 60 % of the dense ones, less those with the
-  catchment's station, a station that is the catchment gauge, a gauge MAP
-  or a reference gauge: 22 and 28 of seeds 1–100; `model.py`
+  catchment's station or a station that is the catchment gauge: 26 and 44
+  of seeds 1–100, some of their periods fitted and some beside a gauge MAP
+  or a reference gauge, as the two entries below say; `model.py`
   `rain_source_periods`, `rain_source_unsupported` and `prepare_rain`):
   over each period (inclusive) a day's catchment rain is
   `rain_catchment_alt_mm` × the period's factor for the day's calendar
@@ -669,24 +680,219 @@ of a seed is unchanged), with probes and mutants:
   own gauge and a rainfall station are checked without the periods. Probes `rain-source-periods` and
   `rain-source-periods-ends-before`; 15 mutants; coverage counts
   `rain_source_periods`, `rain_source_series_days` and
-  `rain_source_gap_days`. **Still refused, by name**
-  (`rain_source_unsupported`): a fitted period (`'fit'`), a named
+  `rain_source_gap_days`. The run window
+  under a period has probes of its own, `rain-source-window-alt-past-period`
+  and `rain-source-window-gauge-past-alt`, and three of those mutants (§
+  Findings).
+
+- **Rain-source periods beside a gauge MAP or a reference gauge** (§2.4e
+  with §2.4h; 2026-12-26; `model.py` `unit_rain_forcing` and
+  `reference_factors`): rule 2's gauge rain, and the checked catchment
+  rain the reference fit reads, are the prepared catchment rain on the
+  days it has a value, after the periods and before the CHIRPS infill. So
+  a period day its series reads is gauge rain (the series × the period's
+  factor, then × the unit's MAP ratio, or summed against the cell), and a
+  period day the series lacks, which only the CHIRPS fallback fills, is
+  not: a rule 2 unit goes on to its own CHIRPS there, and the reference
+  fit leaves the day out. Probes `rain-source-gauge-map` (a unit with its
+  own CHIRPS, at a level the catchment's never is, which is what tells the
+  series from the fallback; a rule 1 unit whose third link reads the
+  period's series) and `rain-source-reference` (the bias correction off,
+  so the fallback is at no gauge's level); 6 mutants. The random networks
+  draw periods beside both since 2026-12-26 (`add_rain_source_periods` no
+  longer leaves out a network with a gauge MAP or a reference gauge):
+  beside a gauge MAP in 2 random and 12 dense networks of seeds 1–100,
+  beside a reference gauge in 4 and 8.
+
+- **Rain-source periods with fitted factors** (§2.4e `'fit'`; 2026-12-26;
+  `model.py` `fit_rain_source_factors`, `rain_source_fit_reference_ok`):
+  factor(m) = (Σ catchment ÷ Σ reference over month m of the reference
+  era's water years) ÷ (Σ alternative ÷ Σ reference over month m of the
+  period), each ratio a month's own with 90 shared days and 50 mm of
+  reference rain, else the pooled ratio over all months with the same
+  minimums, else none; the result clamped to 0.25–4; the catchment side
+  on the days the §2.4b fit trusts (outside every period, off the listed
+  missing days, the flagged zero runs not kept dry and the accumulation
+  windows, outside the low-vs-CHIRPS years); the reference
+  `rain_chirps_mm` or `rain_reanalysis_mm`; a month without a factor
+  falls through to the CHIRPS fallback. Probes `rain-source-fit`,
+  `rain-source-fit-reanalysis` and `rain-source-fit-thin`; 11 mutants;
+  coverage counts `rain_source_fitted_months` and
+  `rain_source_unfitted_months`. The random networks draw fitted periods
+  since 2026-12-26 (`generate.py` `fit_period`, from a stream of its own:
+  30 % of the periods, 45 % in the dense networks; 16 of 39 periods in the
+  random seeds 1–100 and 29 of 63 in the dense): `'fit'` with a
+  `fitReference` and no provenance, the reference the catchment's CHIRPS
+  or a `rain_reanalysis_mm` drawn for it (in 8 and 13 networks), its era
+  one to four water years on the record or, now and then, off it (no
+  factor in any month), and half of them stretched to 2–4 years so a
+  month's own ratio can reach its 90 shared days. The generator draws
+  nothing of the list below (`test_rain_source_cases_drawn`).
+
+  **This moved some seeds' networks** (2026-12-26): a network that gained
+  a period beside a gauge MAP or a reference gauge, or whose period became
+  a fitted one, is a different input from the one its seed made before:
+  28 of the random seeds 1–200 (22, 36, 38, 39, 44, 46, 62, 67, 71, 72,
+  76, 84, 86, 90, 92, 95, 97 and eleven past 100) and 65 of the dense
+  (2, 7, 8, 9 among the mutants' first twelve; none of the random first
+  twelve). Every other seed's network is byte for byte the one it was:
+  the fitted periods draw from their own stream, so the first stream's
+  draws don't move.
+  Both named regression seeds moved (dense 3021 gained a fitted period
+  over its whole record, and its farm's 179 volume days became 171; dense
+  144's second period became a fitted one), so the named regressions now
+  run kept inputs (§ Running it), the networks as they were found.
+  The fitted periods also reach the window rule outside its probe: on
+  random seeds 95 and 196 and dense seeds 9, 78, 95 and 196 the run's
+  window turns on whether the alternative series' days in a month without
+  a factor hold it. The engine agrees with `model.py` on all six (they
+  don't: dense 9 is refused by both for want of evaporation inside the
+  window, the others end 12 to 42 days earlier or start 17 days later
+  than they would). No generated network reaches the ratio of 0; its
+  probe does.
+
+  The five points §2.4e had left open, written into it the same
+  day and each with its probe (`rain_source_fit_gaps`) and 7 more mutants:
+  a pooled sample of exactly 90 shared days is fitted
+  (`rain-source-fit-pool-90`); a period ratio of 0 gives the month no
+  factor and a reference-era ratio of 0 the clamp's 0.25, neither taking
+  the pooled ratio (`rain-source-fit-zero-ratio`); with accumulations as
+  recorded a window's days still stay out of the catchment side
+  (`rain-source-fit-as-recorded`); a fitted period with a `provenance` is
+  dropped and its days run as unlisted (`rain-source-fit-provenance`,
+  `model.py` `rain_source_kept`); and the run window doesn't follow the
+  alternative series' days in a month without a factor
+  (`rain-source-fit-window-no-factor`).
+
+  Three corrections from the engine review of those five (same day). The
+  reference-era ratio of 0 is pinned **as the engine does today and is
+  provisional**: nobody has given a hydrological reason why 0 mm on the
+  primary gauge over a wet reference is a ratio (0.25 after the clamp)
+  while the same reading on the alternative gauge is "not reading" (no
+  factor), so §2.4e marks it for the client's hydrologist and
+  `rain-source-fit-zero-ratio` only says what the engine does. The pooled
+  ratio's 50 mm is now pinned apart from its 90 days: at 101 shared days
+  the reference totals 49.49 mm (`rain-source-fit-pool-mm-under`: no
+  factor) or 50.5 mm (`rain-source-fit-pool-mm-over`: fitted), with one
+  more mutant that drops the millimetres alone, which the first of the two
+  catches and no other case does (it was missed by the examples, every
+  other probe and 12 + 12 networks, 173 cases; the older "no minimum
+  sample" mutant drops both limits at once). And the windows that stay out
+  of the catchment side are every window but a reading confirmed under
+  `keepReadings`, which enters the fit as one day's rain; §2.4e said "in
+  either mode" without the exception. `model.py` refused `keepReadings`
+  by name then, so that case had an engine test
+  (`rainSourcePeriods.fitGaps.test.ts`) and no probe; it has both now
+  (*Kept readings* below).
+
+  **A period listed over a dropped one** (2026-12-26). A fitted period
+  with a `provenance` is dropped and its days run as if it weren't
+  listed, so its span is no period's. `rain_source_unsupported` still
+  counted it, and refused a later period lying over it as an overlap
+  rather than comparing it. It now counts the kept periods' spans only (a
+  dropped period is still read for its shape, and two kept periods still
+  may not overlap). Probe `rain-source-over-dropped`
+  (`rain-source-fit-provenance` with a third period, on fixed factors,
+  inside the dropped one's span): the engine keeps the third period, as
+  `model.py` does, and every column agrees. One more mutant drops the
+  third period with the one it lies over; that probe alone catches it.
+
+- **Kept readings** (§2.4d `keepReadings`, 2026-12-26; `model.py`
+  `prepare_rain`, `dated_periods_ok`): a detection whose reading day is
+  inside a kept period, a window's reading or a reading set aside after
+  an outage, is one day's rain. In either accumulation mode it stays on
+  its day, no window is spread for it and no day set aside; it counts in
+  the §2.4b fit and in a §2.4e fitted period's catchment side; and the
+  blank days before it are filled as any blank day is (CHIRPS × the
+  factor, then the forecast). Written from §2.4d's *Interplay* and its
+  settings table and §2.4e's *Accumulations run as recorded*. §2.4d
+  doesn't say in so many words what the blank days before a kept
+  window's reading run as; "stays as recorded" was read as "the
+  detection is gone", and the engine agrees on every probe. Probes
+  (`keep_readings`), each with a second detection that isn't confirmed
+  as its control, the kept period the reading day alone:
+  `keep-readings-chirps-fit` (the kept 70 mm enters October's §2.4b
+  factor, 1.686 against 1.5 without it), `keep-readings-outage` (a
+  reading after a 150-day outage runs as recorded, the one after a
+  160-day outage is set aside), and `keep-readings-fit` and
+  `keep-readings-fit-as-recorded` (the kept reading enters the catchment
+  side of a fitted period's October ratio with accumulations spread and
+  as recorded). The engine agrees on all four. 9 mutants: the kept
+  periods ignored; a kept reading still left out of the §2.4b fit, or
+  of the fitted period's catchment side; the kept periods ignored when
+  accumulations run as recorded (only `keep-readings-fit-as-recorded`
+  can catch it); a window's reading kept but not an outage's (only
+  `keep-readings-outage`), and the reverse; a kept period that must hold
+  the whole window; one kept reading keeping every detection; and the
+  blank days before a kept reading run dry. None is caught by the
+  accumulation, outage, rain-source, station-catchment and unit-gauge
+  probes that were there before (30 probes and 6 + 6 networks drawn
+  before the generator planted any, 42 cases: 0 of 9). Coverage count
+  `accumulation_readings_kept`.
+
+  The generator draws them too (`generate.py` `add_keep_readings`, its
+  own stream, after every other): in 8 % of the networks with a
+  catchment gauge and CHIRPS (20 % of the dense ones) it plants an
+  accumulation the check can detect (3 to 7 blank days, then 25–90 mm,
+  CHIRPS dry round the reading and wet before it) and keeps its reading
+  in most of them. The first stream's accumulation writes zeros before
+  its total, which since engine 1.84.0 make no run, so until now no
+  generated network held a detected window on the catchment gauge: the
+  probes alone reached §2.4d there. **This moves seeds**: 14 of the
+  random seeds 1–200 (6, 7, 25, 43, 45, 50, 67, 71, 100, 102, 113, 135,
+  189, 196) and 31 of the dense (5, 6, 7, 8 among the mutants' first
+  twelve) have a different catchment gauge and CHIRPS round the planted
+  days, and most of them a kept period; every other seed's network is
+  byte for byte the one it was. A reading is kept, as one day's rain,
+  on 9 of those random seeds and 18 of the dense (16 a window's, dense
+  28 and 31 a reading after an outage), and a window is spread or run as
+  recorded on random 43 and dense 8, 43, 101, 151 and 172. The named
+  regressions run kept inputs (§ Running it), which this doesn't touch.
+
+- **Keep-dry periods, the keep-dry guard and listed accumulations**
+  (§2.4b *Keep-dry guard*, §2.4c `keepDry`, §2.4d *Precedence* and
+  `addAccumulations`, 2026-12-26; `model.py` `prepare_rain`,
+  `doubted_keep_dry_years`, `listed_accumulations`). A flagged zero run's
+  days inside a keep-dry period stay 0 and count in the §2.4b fit (mode
+  `'missing'` only); a period drops any detection it touches. The guard is
+  more than a warning: a run whose kept days CHIRPS contradicts takes its
+  water years out of the fit whole, which moves the factors. A listed
+  window's total is every reading in it, spread over its days, and its days
+  stay out of the fit. Between the lists: a missing day beats a keep-dry
+  and skips a listed window, as a rain-source period does; a listed window
+  beats a detection, a keep-dry and a kept reading (`keepReadings` names
+  detections); an earlier listed window beats a later one, and a skipped
+  window bars nothing. The probes are `dated_lists`' variants, named
+  `dated-*` and each described in its docstring. 40 mutants (`keep-dry:`,
+  `keep-dry guard:`, `listed accumulations:`), all caught by those probes
+  alone. Coverage counts `keep_dry_days`, `keep_dry_doubted_years`,
+  `accumulations_listed`, `accumulations_listed_skipped`. The random
+  networks don't draw either list, so no seed moved. What §2.4b–d leave
+  open, and one disagreement, are under § Findings.
+
+  **Still refused, by name**: any of the four dated lists that isn't a
+  list of periods as §2.4c–d describe them (a water year, or a start and
+  an end, each with a reason: model.md doesn't say what a run does with
+  any other entry), and a listed accumulation with no catchment reading in
+  it (*listed accumulations with no catchment reading in them*: §2.4d
+  doesn't say what becomes of it).
+
+  **Still refused, by name** (`rain_source_unsupported`): a named
   reanalysis fallback, the quantile map, a gauge that reports to CHIRPS
   (it needs a named fallback), a list the API would refuse (api.md
   `rainSource`: more than 100 periods, a key it doesn't list, a provenance
   that isn't exactly its four valid fields, a `gaugeInChirps` that isn't a
-  boolean, and a `fitReference`, `fallback` or `quantileMap` key that is
-  there at all, `null` included, since the API documents each as absent or
-  an object; what a run does with such a list isn't settled here, so none
-  is compared), and periods beside the catchment's
-  rainfall station, a station that is the catchment gauge, §2.4h's gauge
-  MAP (rule 2) or reference gauge (both read a period's series days as
-  gauge rain: written, but the cases could not tell it from the fallback,
-  so it is out until a probe with a unit's own CHIRPS shows it), a scenario
-  op or unreliable periods on the alternative gauge. The run window
-  under a period has probes of its own, `rain-source-window-alt-past-period`
-  and `rain-source-window-gauge-past-alt`, and three more mutants (§
-  Findings).
+  boolean, a `fitReference` that isn't exactly the three fields api.md
+  gives or that sits on fixed factors, and a `fallback` or `quantileMap`
+  key that is there at all, `null` included, since the API documents each
+  as absent or an object; what a run does with such a list isn't settled
+  here, so none is compared), and periods beside the catchment's
+  rainfall station, a station that is the catchment gauge, a scenario
+  op or unreliable periods on the alternative gauge. Beside these,
+  `unsupported()` refuses **a gauge MAP given without its source**
+  (`unitRain.gaugeMapMm` with no `gaugeMapSource` of 1–600 characters):
+  the API refuses it and `runModel` drops the per-unit rain setting with
+  a warning, which `model.py` doesn't model (§ Findings).
 
 ## Phase 2b (not covered yet)
 
@@ -709,13 +915,13 @@ docs/followups.md § Verification ("`verify/` phase 2b").
   § What phase 2b covers so far);
 - gap-filling rain products (`settings.gapRain`: ERA5-Land and IMERG Late
   in CHIRPS' place, §2.4b *Gap-filling product*, engine ≥ 1.101.0);
-- the rest of rain-source periods (§2.4e: fitted factors, the named
+- the rest of rain-source periods (§2.4e: the named
   reanalysis fallback, the quantile map, a gauge in CHIRPS, and periods
-  beside a catchment station, a gauge MAP, a reference gauge or a scenario op; fixed factors are covered,
+  beside a catchment station or a scenario op; fixed and fitted factors, and periods beside a gauge MAP or a
+  reference gauge, are covered,
   § What phase 2b covers so far), the areal rainfall correction (§2.4g),
   the CHIRPS quantile
-  map (CR-23), keep-dry periods and the keep-dry guard, listed and kept
-  accumulations, non-default data-quality limits (§2.10a) and the
+  map (CR-23), non-default data-quality limits (§2.10a) and the
   outlook-only settings.
 
 ## Tolerance
@@ -760,15 +966,17 @@ empty, and no other disagreement is allowed.
 ## The mutation self-test
 
 Agreement only means something if the cases exercise the rules. So
-`test_verify.py` breaks `model.py` one documented rule at a time (331
-mutants; phase 2b's 106 are listed under its features in `mutants.py`:
+`test_verify.py` breaks `model.py` one documented rule at a time (407
+mutants; phase 2b's 173 are listed under its features in `mutants.py`:
 the daily A-pan record's 7, the demand factors by part and dated windows' 8,
 land cover's 9, development during a run's 19, drought restrictions' 27,
-CHIRPS fit ranges' 21 and rain-source periods' 15). Phase 1's 23 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
+CHIRPS fit ranges' 21, rain-source periods' 33, kept readings' 9, and
+keep-dry periods', their guard's and listed accumulations' 40). Phase 1's 24 (the band-and-room order mutant went in engine 1.70.0, whose order is the one it tested): the receiver's room ignored; one
 reserve pool for all rules (N6); the room without the dam's losses, or
 counting what the receiver sent; no soil-water store; zero runs as recorded;
 accumulations not spread, or tested over the whole run; raw CHIRPS; the
-low-vs-CHIRPS median; a negative reading letting CHIRPS in; the binding-site
+low-vs-CHIRPS median; a negative reading letting CHIRPS in; a negative
+CHIRPS value read; the binding-site
 tie; the seepage return; dead storage; J_int; the demand threshold; the
 forecast warm-up; planting efficiencies; the PE and evaporation month lengths;
 the return share; the exchange; no catchment area. Phase 2a's and later 64: a
@@ -1252,6 +1460,89 @@ regressions (126 cases) agree on every column.
 product*), which `model.py` doesn't model, so an input with it would have
 been compared without it. It is refused now; the generator never draws it.
 
+The rest of §2.4e within reach, 2026-12-26 (engine 1.126.x; § What phase 2b
+covers so far). No engine behaviour departs from the docs: each of the five
+new probes agreed on every compared column at its first run.
+
+- **A gauge MAP without its source** (the point left open above) is now
+  refused by name by `unsupported()`, with a test
+  (`test_gauge_map_without_its_source_is_refused`): no probe or generated
+  network gives one.
+- **Periods beside a gauge MAP or a reference gauge.** §2.4h says rule 2's
+  gauge rain and the reference fit's checked rain are the prepared
+  catchment rain "after … rain-source periods, before the CHIRPS infill".
+  `model.py` had read only the gauge's own days as gauge rain; written as
+  the text says, a period's series day is gauge rain and a period day the
+  CHIRPS fallback fills is not. `rain-source-gauge-map` shows both on unit
+  b (its own CHIRPS reads 9–11 mm, the catchment's 1–2.5): on the period's
+  days it runs on the alternative gauge × factor × 2, and in March 2014,
+  where that gauge is blank, on its own CHIRPS. `rain-source-reference`
+  shows the fit moving with the period's thirteen months and leaving its
+  two blank months out. Six mutants (the gauge alone, the fallback as
+  gauge rain, the gauge's own reading inside a period, each for rule 2 and
+  for the reference fit) are each caught. The two older rule 2 mutants on
+  the same line were moved onto its new text and are still caught.
+- **Fitted factors.** Written from §2.4e's formula and §2.4b's minimum
+  sample. Read from the text, not settled by it, and agreed by the engine
+  on the probes: the pooled ratio needs the same 90 days and 50 mm as a
+  month's own (`rain-source-fit-thin`, 83 shared days: no month has a
+  factor, the period stays, and its gauge readings are still never used);
+  a month's own ratio at exactly 90 shared days is fitted (April and June
+  of the reference era); the catchment side leaves out a low-vs-CHIRPS
+  year and another period's days. Eleven mutants, each caught.
+  Those four points, and the pooled sample at exactly 90 days, are pinned
+  since (same day, engine 1.126.x): §2.4e now states the pooled ratio's minimum
+  sample, the run window in a month without a factor (it doesn't follow
+  the alternative series there), a ratio of 0 (the period's: no factor;
+  the reference era's: 0.25), the trusted days when accumulations run as
+  recorded (the windows stay out) and a `provenance` on a fitted period
+  (the period is dropped; `model.py` had refused it by name and now drops
+  it too). The engine agreed with `model.py`'s reading on each of the five
+  new probes at its first run. Four of the behaviours were judged sound
+  before they were written down (the reasons are in §2.4e); the fifth, the
+  reference era's ratio of 0 giving 0.25, was not: it is written down as
+  what the engine does today, provisional, for the client's hydrologist to
+  confirm (§2.4e). Seven mutants, each caught, and an eighth since for the
+  pooled ratio's 50 mm alone (`rain-source-fit-pool-mm-under`).
+
 The random networks draw only usable lists. A unit's own gauge and a
 rainfall station run their §2.4c–d checks with the same setting; no probe
 pins that on its own (the dense networks reach it).
+
+**Keep-dry periods and listed accumulations** (2026-12-26). `model.py`'s
+first version, written from §2.4b–d, agreed with the engine on all 19 of
+the first `dated-*` probes. Trying the points the text leaves open on
+`runModel` then showed:
+
+- **Disagreement, open: the guard and a year without CHIRPS.** §2.4b leaves
+  "the water years of the kept days" out of the fit whole. The engine
+  counts only the kept days that have a CHIRPS reading
+  (`keptDryChirpsOver` in `rain.ts`), so a doubted run from August to
+  December 2014 whose CHIRPS is blank until 1 October leaves water year
+  2014 out and 2013 in. By the documentation the engine is wrong. It is
+  not changed here (it moves factors), so no probe holds it; `model.py`
+  keeps the documentation's reading
+  (`test_doubted_keep_dry_years`), and a case that reaches this will
+  disagree.
+- **Settled from `runModel`, not from the text**: "an earlier listed
+  window" is the earlier by date, not by its place in the list (`dated-listed`);
+  a kept day inside a listed window is spread, so the guard doesn't count
+  it (`dated-listed-in-keep-dry-guard`); a record too short for a
+  climatology has no usual annual rain, so the guard's limit is 50 mm
+  (`dated-keep-dry-short-record`). These three aren't independent evidence
+  that the engine is right, only pins.
+- **Open for the hydrologist, a pin and not evidence**: §2.4e doesn't say
+  whether the guard reaches a fitted rain-source period. The engine keeps a
+  doubted year in the catchment side of the period's fit, and
+  `dated-keep-dry-rain-source-fit` and its mutant pin that; if the answer
+  (#953) changes the engine, the probe changes with it.
+- **Not said, and agreed without a probe**: a negative reading adds nothing
+  to a listed window's total; a window whose last day is blank but which
+  holds another reading is spread; a window may run past either end of the
+  record.
+- **Not said, refused**: a listed window with no reading. The engine
+  ignores it with a warning, yet still skips a later window that overlaps
+  it, where a window skipped for overlapping bars nothing.
+- **A harness bug**: `model.py` read a negative CHIRPS value (−9999) as
+  rain on a gap day. §2.4b says it is no reading; the engine was right.
+  Probe `negative-chirps` and a mutant.

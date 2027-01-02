@@ -351,7 +351,7 @@ import worker kept scenario-op and fit-provenance code it never calls without
 it); the same test checks both.
 
 The `.xlsx` run export has a worker of its own
-(`lib/spreadsheet/export/export.worker.ts`, 19 KB gzip), so the workbook
+(`lib/spreadsheet/export/export.worker.ts`, 14 KB gzip), so the workbook
 code never lands in a page chunk. Nothing on a page imports it. The Download
 menu's "Workbook (.xlsx)" item dynamically imports a 0.5 KB runner
 (`lib/spreadsheet/export/runner.ts`), which starts the worker with
@@ -373,13 +373,23 @@ carries `auditNodeId`: the engine's plan (`verify/audit.ts`) laid out by
 `lib/spreadsheet/audit/`, the one workbook with formula cells, which SheetJS
 never wrote, so the writer's formula cells and its `fullCalcOnLoad` flag are
 pinned by `audit/auditWorkbook.test.ts` and `writer.formula.test.ts` rather
-than by the byte comparison (a workbook without formulas is unchanged); the
-engine's plan put the worker at 19 KB. The zip
+than by the byte comparison (a workbook without formulas is unchanged). That
+code (the plan, the network modules it reads and the layout, 29 KB gzip) is a
+chunk of its own, `workers/chunks/<hash>.js`: `export/job.ts` imports
+`audit/download.ts` dynamically, only for an audit request, so a plain run
+export never downloads it (until 2026-12-26 it was in the worker, 41 KB then). A
+split worker needs `worker.format: 'es'` in `vite.config.ts`, since Vite's
+default IIFE can't be split. A chunk that doesn't download comes back as the
+message `chunk-failed`, the runner rejects with `ExportChunkFailed`, and the
+Download menu shows the same reload message as for its own lazy import
+(`ChunkFailed`). The zip
 itself is written by `zip.ts` with the browser's
 `CompressionStream('deflate-raw')`, since SheetJS's own browser deflate made
 files ~2.5 times larger. The bundle guard gives spreadsheet workers
 (`export.worker` and the workbook import's `import.worker`) their own
-ceiling, apart from the calibration worker's; neither carries a spreadsheet
+ceiling, apart from the calibration worker's, and what they load on demand
+another (`largestSpreadsheetChunkKb`); it fails if the export worker stops
+loading the audit code on demand. Neither carries a spreadsheet
 library now, and the import worker is the larger.
 
 The in-browser b023 workbook import (WP-1.31) is built the same way:
@@ -2137,16 +2147,25 @@ For a source still fetched per feed (`FEED_FETCHER`, `jobs/transport.ts`):
   request's 120 s timeout still leaves the job's reserve of the Lambda's
   time, each reserve holds one such request at least, and no request (the
   other ECMWF copy's, a mid-step one and each CDS API call included) starts
-  with under its timeout plus 30 s left, so a host that hangs ends a run as
+  with under its timeout plus the job's `finish_s` left (30 s for one AWS
+  call that must follow, more for ECMWF and the CDS jobs; the table is in
+  `ingest/README.md`), so a host that hangs ends a run as
   `RetryLater`, never as a Lambda timeout. A body that trickles in under
   the per-read timeout has a deadline too: each attempt reads its body
   only until the invocation is down to what the job's reserve holds
   besides one request (and for one timeout at least), then ends as a body
   that ended early. A download reaches its file only by a rename once it
   is whole, so a failed one leaves nothing behind, and Earthdata Login's
-  token calls (IMERG) are gated on the same budget. Still outside: boto3's
-  calls (botocore's own timeouts) and a server that trickles its response
-  headers ([ingest/README.md](../ingest/README.md), the time bound).
+  token calls (IMERG) are gated on the same budget. The attempt's deadline
+  is over the response's status line and headers as well (2026-12-26): a
+  server that accepts the connection and trickles them is cut there, as a
+  connection that timed out, not left to the Lambda's timeout. The floor is
+  looked at with the request (the pacing pause counted), and a daily CHIRPS
+  run that loses its margin between getting CHC's slot and the listing
+  request ends `busy` with nothing asked, not as an error. Still outside:
+  boto3's calls (botocore's own timeouts), the name lookup, and the connect
+  and TLS handshake, which are bounded per socket operation only
+  ([ingest/README.md](../ingest/README.md), the time bound).
 
   In the per-feed fetch, an HTTP 429 or 503 is a `FeedThrottledError` (a
   `FeedUnavailableError`, `throttled` in the fetcher's log): the fetch fails

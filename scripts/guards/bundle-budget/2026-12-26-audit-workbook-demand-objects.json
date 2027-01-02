@@ -1,0 +1,4 @@
+{
+	"addKb": 4,
+	"why": "The audit workbook carries demand objects: each object's demand, the supply levels' sharing and the per-object return shares as formulas (packages/engine/src/verify/audit.ts), read from the engine's own demand-object, schedule and development modules (network/demandObjects.ts, demandSchedule.ts, development.ts), which the export worker now loads, plus the workbook's About row. A local build measured the total at 2623 KB against 2619 KB before it; the export worker is 39 KB."
+}

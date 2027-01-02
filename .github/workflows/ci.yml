@@ -98,6 +98,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The cores and memory this job got, and the vitest worker count the
+      # configs' cap gives for them (scripts/worker-cap.mjs), as one
+      # `runner-report:` log line; this job also writes it to the step summary
+      # (docs/testing.md § Memory).
+      - name: Runner cores and memory
+        run: node scripts/ci/runner_report.mjs --summary
+
       - name: Root scripts guard
         run: pnpm test:scripts
 
@@ -157,6 +164,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Runner cores and memory
+        run: node scripts/ci/runner_report.mjs
+
       - name: Unit tests west of UTC
         env:
           TEST_TZ: America/St_Johns
@@ -184,6 +194,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Runner cores and memory
+        run: node scripts/ci/runner_report.mjs
 
       # Postgres and MinIO from the tarballs e2e-build caches by
       # docker-compose.yml's pinned digests, so this job pulls nothing from a
@@ -356,6 +369,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Runner cores and memory
+        run: node scripts/ci/runner_report.mjs
 
       - name: Playwright version
         id: pw
@@ -655,6 +671,16 @@ jobs:
       - name: Agents and commands match the repo
         run: node scripts/guards/check_claude_tooling.mjs
 
+      # Here, not in workflow-lint: that job skips a docs-only PR, and the
+      # docs are where a second price for one interface endpoint gets written.
+      - name: One interface endpoint price in the docs
+        run: node scripts/guards/endpoint_price.mjs
+
+      # Here for the same reason: the tier totals are stated in the docs and
+      # in Terraform descriptions, and a docs-only PR is what changes them.
+      - name: The deployment tier totals are their line items' sums
+        run: node scripts/guards/tier_totals.mjs
+
   # Committed env files stay local-only; values are never printed
   # (estate standard: feohledger env-isolation.yml, threkir env-isolation).
   env-isolation:
@@ -792,6 +818,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Runner cores and memory
+        run: node scripts/ci/runner_report.mjs
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

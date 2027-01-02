@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+import awsclient
 import chirps_final
 import cloudwatch
 import lease
@@ -53,7 +54,7 @@ class RequestsFailed(RuntimeError):
 
 class OutOfTime(polite.RetryLater):
     """The invocation's time left is under what the next call to the CDS needs
-    (its timeout plus polite.MIN_FINISH_S): the call was not made. Nothing is
+    (its timeout plus CALLS_AFTER_REQUEST's time): the call was not made. Nothing is
     wrong upstream, so the run ends cleanly with `"stopped": "deadline"`
     (`_run`) and the next scheduled run goes on from the state object. A
     RetryLater still (polite.py, "The time bound"), for a caller outside a run."""
@@ -192,6 +193,25 @@ def write_state(mirror, product: str, st: dict) -> None:
 
 #: The CDS API session's timeout, per call (ecmwf-datastores-client's `timeout`).
 CDS_TIMEOUT_S = 60
+#: The AWS calls that must follow a call to the CDS started at its floor (polite.finish_s), for this loop and
+#: c3s_seasonal's: the state with the answer in it (a submit's id, a failed request), then, the next call not
+#: fitting, the state again as the run ends. A refusal's marker is one.
+CALLS_AFTER_REQUEST = 2
+#: What a submit's answer needs besides those calls' worst case: the request id must reach the state, or the next run
+#: submits the same request again (a duplicate job in the CDS queue). 1 s for the pacing pause before the call, about 2 s for the
+#: state's one small put (tens of milliseconds when S3 is well), and 7 s for a call that outlasts its timeout
+#: (CDS_TIMEOUT_S is per socket read, so an answer that dribbles in can).
+STATE_WRITE_S = 10.0
+#: No submit starts with less than this of the invocation left: the floor of every call to the CDS API (its timeout,
+#: then CALLS_AFTER_REQUEST AWS calls that can each start under the gate at their worst: 60 + 58 = 118 s), then
+#: STATE_WRITE_S: 128 s.
+SUBMIT_FLOOR_S = polite.least_reserve(CDS_TIMEOUT_S, CALLS_AFTER_REQUEST) + STATE_WRITE_S
+
+
+def submit_fits(budget: polite.Budget | None) -> bool:
+    """Whether a submit may start now (SUBMIT_FLOOR_S)."""
+    left = budget.remaining_s() if budget is not None else None
+    return left is None or left >= SUBMIT_FLOOR_S
 
 
 class LiveCds:
@@ -229,7 +249,7 @@ class LiveCds:
         # room to hang for its whole timeout and still end cleanly. Every
         # call goes through here (test_time_bounds.py reads the source).
         if self.budget is not None and not self.budget.fits(CDS_TIMEOUT_S):
-            raise OutOfTime(f"{CDS_URL} ({what}) was not asked: under {CDS_TIMEOUT_S + polite.MIN_FINISH_S:.0f} s of this invocation is left, and a call can hang for {CDS_TIMEOUT_S} s")
+            raise OutOfTime(f"{CDS_URL} ({what}) was not asked: under {CDS_TIMEOUT_S + self.budget.finish_s:.0f} s of this invocation is left, and a call can hang for {CDS_TIMEOUT_S} s")
         if self._last is not None and (wait := self._last + 1.0 - self.clock()) > 0:
             self.sleep(wait)
         self._last = self.clock()
@@ -244,6 +264,11 @@ class LiveCds:
             raise CdsError(f"the CDS answered HTTP {status} to {what}") from None
 
     def submit(self, dataset: str, request: dict) -> str:
+        # The one call whose answer must be saved for the run to be resumable (the request id): it starts only
+        # if the state write after it can still start inside the gate (SUBMIT_FLOOR_S). Else nothing is
+        # submitted and the run ends as any run out of time does; the next one submits.
+        if not submit_fits(self.budget):
+            raise OutOfTime(f"{CDS_URL} (submit) was not asked: {self.budget.remaining_s():.0f} s of this invocation is left, under the {SUBMIT_FLOOR_S:.0f} s a submit and the save of its request id need")
         out = self._call("submit", lambda: self.client.submit(dataset, request).request_id)
         if isinstance(out, KeyError):
             raise CdsError(f"the CDS has no dataset {dataset} (404)")
@@ -272,11 +297,13 @@ class LiveCds:
         results = self._call("results", lambda: self.client.get_results(request_id))
         if isinstance(results, KeyError):
             raise CdsError(f"request {request_id} has no results (404)")
-        # get_results may have taken its whole timeout: the time left is looked at again before the download
-        # starts. The client would refuse it too (a plain RetryLater); this says it was only the time.
-        timeout = getattr(self.http, "timeout", None)
-        if self.budget is not None and isinstance(timeout, (int, float)) and not self.budget.fits(timeout):
-            raise OutOfTime(f"{results.location} was not asked: under {polite.least_reserve(timeout):.0f} s of this invocation is left, and a request can hang for {timeout:.0f} s")
+        # The status and get_results calls may each have taken their whole timeout since the run last looked at its
+        # reserve, so it is looked at again before the download starts: the reserve is what holds one request that
+        # hangs, the gate on every AWS call after it and the write (the product's AFTER_DOWNLOAD_S), and a download
+        # started under it could end with too little left to save what it fetched. The request stays in flight and
+        # the next run collects it.
+        if self.budget is not None and not self.budget.allows(0.0):
+            raise OutOfTime(f"{results.location} was not asked: under the {self.budget.reserve_s:.0f} s a download and its write need of this invocation is left")
         res = self.http.get(results.location, dest=dest)
         if res.size is not None and res.size != results.content_length:
             raise CdsError(f"request {request_id}: downloaded {res.size} bytes of {results.content_length}")
@@ -288,9 +315,7 @@ def read_cds_key(arn: str, client=None, product: str = "era5l", runbook: str = "
     if not arn:
         raise RuntimeError(f"CDS_KEY_SECRET_ARN is not set: live {product} needs the CDS key's secret ({runbook})")
     if client is None:
-        import boto3
-
-        client = boto3.client("secretsmanager")
+        client = awsclient.client("secretsmanager")
     value = client.get_secret_value(SecretId=arn).get("SecretString") or ""
     value = value.strip()
     if not value:
@@ -459,6 +484,11 @@ def _run(spec: CdsProduct, mirror, mode, month, r: Run) -> dict:
             if rid:
                 log.info("%s: adopting the CDS request %s already queued for %s", product, rid, key)
         if rid is None:
+            if not submit_fits(r.budget):
+                # Looked at before the intent is written: an intent no submit follows is two writes more
+                # (it, and taking it back) than the time after a search holds (CALLS_AFTER_REQUEST).
+                stopped = out_of_time(OutOfTime(f"under the {SUBMIT_FLOOR_S:.0f} s a submit needs"), f"submitting {key}")
+                break
             before = (e["submittedAt"], e["purpose"])
             e.update(submittedAt=_iso(now), purpose=purpose)
             write_state(mirror, product, st)  # the intent, before the submit
@@ -535,13 +565,11 @@ def handle(spec: CdsProduct, event, context=None, s3_client=None, metrics=None, 
     if metrics is None:
         metrics = cloudwatch.CloudWatchSink() if live else cloudwatch.LocalSink()
 
-    def publish() -> int:
-        value = spec.lag_days(manifest.read(mirror, spec.product), today_d)
-        metrics.publish(spec.product, value)
-        return value
+    def publish() -> int | None:
+        return cloudwatch.publish_lag(spec.product, metrics, lambda: spec.lag_days(manifest.read(mirror, spec.product), today_d))
 
     try:
-        budget = chirps_final.Budget(context, spec.collect_reserve_s)
+        budget = chirps_final.Budget(context, spec.collect_reserve_s, CALLS_AFTER_REQUEST)
         if cds is None:
             if live:
                 cds = LazyLiveCds(
@@ -573,5 +601,5 @@ def handle(spec: CdsProduct, event, context=None, s3_client=None, metrics=None, 
 
 
 def _result(spec, ev, source, mirror, out, lag) -> dict:
-    m = manifest.read(mirror, spec.product)
+    m = cloudwatch.answer(spec.product, lambda: manifest.read(mirror, spec.product))
     return {"product": spec.product, "mode": ev["mode"], "source": source, "revision": m["revision"] if m else None, "finalThrough": m["finalThrough"] if m else None, "lagDays": lag, **out}

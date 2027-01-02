@@ -227,7 +227,9 @@ function waterBalance(input: ModelInput, out: ModelOutput, areaKm2: number | nul
 	}
 	const farmStorage = (t: number) => (t < 0 ? initialStorage + poolStart : hasPools ? fStorage![t]! + poolStorage[t]! : fStorage![t]!);
 
-	const row = (waterYear: number | null, from: number, to: number): WaterBalanceRow => {
+	// row's loop over a period's days, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects):
+	// row takes the tallies apart at once and builds the row that is kept in a frame with no day loop.
+	const tallyOver = (from: number, to: number) => {
 		let rainMm = 0;
 		let rainDays = 0;
 		let modelRainMm = 0;
@@ -265,6 +267,10 @@ function waterBalance(input: ModelInput, out: ModelOutput, areaKm2: number | nul
 				r.ex += exchange?.[t] ?? 0;
 			}
 		}
+		return { rainMm, rainDays, modelRainMm, r };
+	};
+	const row = (waterYear: number | null, from: number, to: number): WaterBalanceRow => {
+		const { rainMm, rainDays, modelRainMm, r } = tallyOver(from, to);
 		const opening = farmStorage(from - 1);
 		const closing = farmStorage(to);
 		const consumptive = r.supplied - r.ret;

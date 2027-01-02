@@ -281,13 +281,60 @@ def random_input(seed: int, dense: bool = False) -> dict:
     add_drought_restriction(random.Random(seed * 86028199 + 67), doc, start, days, dense)
     # CHIRPS fit ranges (§2.4b): its own stream, after every other, so no other draw moves.
     add_chirps_fit_ranges(random.Random(seed * 15485941 + 71), doc, start, days, dense)
-    add_rain_source_periods(random.Random(seed * 32452949 + 73), doc, start, days, dense)
+    # The fitted periods (§2.4e 'fit') draw from a stream of their own, so a network whose periods all keep fixed
+    # factors is the one the first stream alone drew.
+    add_rain_source_periods(random.Random(seed * 32452949 + 73), doc, start, days, dense, random.Random(seed * 49979711 + 79))
+    # Kept readings (§2.4d `keepReadings`): its own stream, after every other, so no other draw moves.
+    add_keep_readings(random.Random(seed * 67868021 + 83), doc, start, dense)
     # The EWR split by each unit's natural MAR (§2.5b) is every network's from engine 1.105.0 (issue #615): no
     # setting to draw any more (add_ewr_split's stream was the last, so no other draw moves).
     return doc
 
 
-def add_rain_source_periods(rng: random.Random, doc: dict, start: dt.date, days: int, dense: bool = False) -> None:
+def add_keep_readings(rng: random.Random, doc: dict, start: dt.date, dense: bool = False) -> None:
+    """A multi-day accumulation and, half the time, its reading kept
+    (docs/model.md §2.4d, `keepReadings`), in 8 % of the networks with a
+    catchment gauge and CHIRPS (20 % of the dense ones), from their own
+    stream. The first stream's accumulation writes zeros before its total,
+    which since engine 1.84.0 make no run, so this plants one the check can
+    detect: 3 to 7 blank days and then 25–90 mm on the gauge, with CHIRPS
+    dry on the reading day and either side of it and raining about the
+    total over the days before. Whether it is detected still turns on the
+    CHIRPS factors, the blank days round it and the lists. The kept period
+    is the reading day alone, a few days round it or its water year."""
+    c, h = doc["series"].get("rain_catchment_mm"), doc["series"].get("rain_chirps_mm")
+    if not c or not h or rng.random() >= (0.2 if dense else 0.08):
+        return
+    vals, ch = c["values"], h["values"]
+    first = dt.date.fromisoformat(c["startDate"])
+    off = (dt.date.fromisoformat(h["startDate"]) - first).days  # catchment index = CHIRPS index + off
+    lo, hi = max(30, off + 10), min(len(vals), off + len(ch)) - 30
+    if hi <= lo:
+        return
+    r = rng.randrange(lo, hi)
+    k = rng.randint(3, 7)
+    total = round(rng.uniform(25, 90), 1)
+    for j in range(r - k, r):
+        vals[j] = None
+    vals[r] = total
+    for j in (r - 1, r, r + 1):
+        ch[j - off] = 0.0
+    for j in range(r - k, r - 1):
+        ch[j - off] = round(total / (k - 1) * rng.uniform(0.8, 1.5), 2)
+    if rng.random() < 0.5:
+        return
+    d = first + dt.timedelta(days=r)
+    how = rng.random()
+    if how < 0.5:
+        period = {"start": d.isoformat(), "end": d.isoformat(), "reason": "synthetic"}
+    elif how < 0.8:
+        period = {"start": (d - dt.timedelta(days=rng.randint(0, 5))).isoformat(), "end": (d + dt.timedelta(days=rng.randint(0, 5))).isoformat(), "reason": "synthetic"}
+    else:
+        period = {"waterYear": d.year if d.month >= 10 else d.year - 1, "reason": "synthetic"}
+    doc["settings"]["zeroRainRuns"]["keepReadings"].append(period)
+
+
+def add_rain_source_periods(rng: random.Random, doc: dict, start: dt.date, days: int, dense: bool = False, fit_rng: random.Random | None = None) -> None:
     """Rain-source periods (docs/model.md §2.4e) in 25 % of the networks with
     a catchment gauge (60 % of the dense ones), from their own stream: an
     alternative gauge (`rain_catchment_alt_mm`, its own rain at its own
@@ -295,19 +342,24 @@ def add_rain_source_periods(rng: random.Random, doc: dict, start: dt.date, days:
     running past its end) and one or two periods that don't overlap, each
     with 12 fixed factors (Oct … Sep, 0.25–4) and their provenance. Some
     periods start before the alternative series or end after it, so their
-    days fall to CHIRPS, the forecast or nothing. Only what verify/ models:
-    no fitted period, named fallback or quantile map, and none beside the
-    catchment's station, a station that is the catchment gauge, a gauge MAP
-    (§2.4h rule 2) or a reference gauge."""
+    days fall to CHIRPS, the forecast or nothing. They are drawn beside
+    whatever per-unit rain the network has, a gauge MAP (§2.4h rule 2) and
+    a reference gauge included.
+
+    From `fit_rng`, a second stream (so the periods that keep fixed factors
+    are the ones `rng` alone drew): 30 % of the periods (45 % in the dense
+    networks) have fitted factors instead (`'fit'`, `fit_period`).
+
+    Only what verify/ models (`model.rain_source_unsupported`): no named
+    fallback, quantile map or gauge that reports to CHIRPS, no fitted period
+    with a provenance, and none beside the catchment's station or a station
+    that is the catchment gauge."""
     if "rain_catchment_mm" not in doc["series"] or rng.random() >= (0.6 if dense else 0.25):
         return
     s = doc["settings"]
     if ((s.get("rainStations") or {}).get("catchment") or {}).get("stationId"):
         return
     if any(v.get("isCatchmentGauge") for v in (doc.get("stations") or {}).values()):
-        return
-    ur = s.get("unitRain") or {}
-    if ur.get("gaugeMapMm") is not None or ur.get("reference"):
         return
     a0 = rng.randint(-60, max(1, days // 2))
     n = max(30, days - a0 + rng.choice([-200, -30, 0, 0, 45, 120]))
@@ -325,18 +377,64 @@ def add_rain_source_periods(rng: random.Random, doc: dict, start: dt.date, days:
         if at >= a0 + n + 60:
             break
         factors = [1.0] * 12 if rng.random() < 0.15 else [round(rng.uniform(0.25, 4) if rng.random() < 0.2 else rng.uniform(0.6, 1.6), 3) for _ in range(12)]
-        periods.append({
+        period = {
             "start": (start + dt.timedelta(days=at)).isoformat(),
             "end": (start + dt.timedelta(days=at + length - 1)).isoformat(),
             "series": "rain_catchment_alt_mm",
             "factors": factors,
             "provenance": {"source": "synthetic", "fittedFrom": "2001-01-01", "fittedTo": "2002-12-31", "method": "synthetic"},
             "reason": f"synthetic gauge move {k + 1}",
-        })
+        }
+        if fit_rng is not None and fit_rng.random() < (0.45 if dense else 0.3):
+            length = fit_period(fit_rng, doc, period, start, days, at, length)
+        periods.append(period)
         at += length + rng.randint(0, 400)
     if rng.random() < 0.5:
         periods.reverse()
     s["rainSource"] = periods
+
+
+def fit_period(rng: random.Random, doc: dict, period: dict, start: dt.date, days: int, at: int, length: int) -> int:
+    """Turn one rain-source period into a fitted one (§2.4e `'fit'`) and
+    return its length in days: `factors` 'fit', no provenance (the API takes
+    none on a fitted period), and a `fitReference` naming the reference
+    series and its era of one to four water years, mostly on the record,
+    now and then before it or past its end (no catchment side: no factor,
+    and every day of the period falls through). The reference is the
+    catchment's CHIRPS where the network has it, else, and in 35 % of the
+    others, `rain_reanalysis_mm`: rain of its own at its own level over the
+    record, starting up to 400 days before it, with a gap or two. Half of
+    the fitted periods are stretched to 2–4 years (the next period starts
+    after it), since a month's own ratio needs 90 shared days and a shorter
+    period only ever reaches the pooled one; a short one often has no
+    factor at all."""
+    if rng.random() < 0.5:
+        length = rng.randint(700, 1500)
+        period["end"] = (start + dt.timedelta(days=at + length - 1)).isoformat()
+    ref = "rain_chirps_mm"
+    if ref not in doc["series"] or rng.random() < 0.35:
+        ref = "rain_reanalysis_mm"
+        if ref not in doc["series"]:
+            r0 = -rng.randint(0, 400)
+            m = days - r0 + rng.choice([-120, 0, 0, 60])
+            scale = rng.uniform(0.6, 1.5)
+            re: list = [round(v * scale, 1) for v in _rain(rng, start + dt.timedelta(days=r0), m, rng.random() < 0.5)]
+            for _ in range(rng.randint(0, 2)):
+                g = rng.randrange(m)
+                for j in range(g, min(m, g + rng.randint(1, 40))):
+                    re[j] = None
+            doc["series"][ref] = {"startDate": (start + dt.timedelta(days=r0)).isoformat(), "values": re}
+
+    def wy(d: dt.date) -> int:
+        return d.year if d.month >= 10 else d.year - 1
+
+    first, last = wy(start), wy(start + dt.timedelta(days=days - 1))
+    y = rng.randint(first, last) + rng.choice([-2, 0, 0, 0, 0, 0, 0, 2])
+    period["factors"] = "fit"
+    period["fitReference"] = {"series": ref, "fromWaterYear": y, "toWaterYear": y + rng.choice([0, 1, 1, 2, 3])}
+    del period["provenance"]
+    period["reason"] = period["reason"].replace("move", "closed, fitted")
+    return length
 
 
 def add_chirps_fit_ranges(rng: random.Random, doc: dict, start: dt.date, days: int, dense: bool = False) -> None:

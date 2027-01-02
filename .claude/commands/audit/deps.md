@@ -58,8 +58,10 @@ dependency has something watching it.
 7. **Overrides.** Each entry under `overrides` in `pnpm-workspace.yaml` has a
    comment naming its advisory, a tight range, and is still needed (has
    upstream shipped the fix?).
-8. **Node.** `engines` (`>=24`), `.tool-versions`, the CI `node-version` and
-   the Lambda runtime in `infra/lambda.tf` (`nodejs24.x`) agree.
+8. **Node.** `engines` (`>=24.23.0`, the V8 fix of issue #973;
+   `scripts/guards/check_node_floor.mjs`), `.tool-versions` (one exact
+   release at or past it), the CI `node-version` (the 24 line) and the
+   Lambda runtime in `infra/lambda.tf` (`nodejs24.x`) agree.
 
 ## Report
 

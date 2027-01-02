@@ -1,8 +1,9 @@
 // One tracking issue per label, written by a workflow step through `gh`:
 // find the open one, open it when there is none, replace its text, comment,
 // close. Shared by the scripts that tell a person something waits on them
-// (disposable_domains_publish.mjs, renderer_deps_pin_issue.mjs), so none of
-// them can open a second issue for the same thing: every write goes to the
+// (disposable_domains_publish.mjs, renderer_deps_pin_issue.mjs,
+// renderer_apt_snapshot_issue.mjs), so none of them can open a second issue
+// for the same thing: every write goes to the
 // open issue that carries the label, and a new one is created only when
 // `open()` found none.
 //
@@ -98,6 +99,31 @@ export function trackingIssue({ repo, label, description, env = process.env, col
 		/** @param {number} issue @param {string} comment one line */
 		close(issue, comment) {
 			gh('issue', 'close', String(issue), '--comment', comment);
+		},
+		/**
+		 * The issue says this now: opened when none is open, else its title
+		 * and text replaced and `still` added as a comment (the edit alone
+		 * notifies nobody). Never a second issue.
+		 * @param {string} title @param {string} text
+		 * @param {string} still the comment on an issue that was already open
+		 * @returns {{ issue: number, opened: boolean }}
+		 */
+		keep(title, text, still) {
+			const existing = this.open();
+			if (existing === null) return { issue: this.create(title, text), opened: true };
+			this.edit(existing, title, text);
+			this.comment(existing, still);
+			return { issue: existing, opened: false };
+		},
+		/**
+		 * Nothing waits any more: the open issue is closed with `comment`.
+		 * @param {string} comment one line
+		 * @returns {number | null} the issue closed, null when none was open
+		 */
+		settle(comment) {
+			const existing = this.open();
+			if (existing !== null) this.close(existing, comment);
+			return existing;
 		},
 		/**
 		 * A failure a person should see: a comment on the open issue, else a

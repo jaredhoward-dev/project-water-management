@@ -1405,6 +1405,11 @@ export const CalibrationZones = z
 /** At most this many units' Parameters from: the model's node cap (model/validate.ts). */
 export const UNIT_PARAMS_FROM_MAX = 500;
 
+/** The most characters a project's settings may take as JSON: held by the schema, and by an import once it has put back what the schema didn't see. */
+const SETTINGS_MAX_CHARS = 64_000;
+export const SETTINGS_TOO_LARGE = 'settings too large';
+export const settingsFit = (settings: unknown): boolean => JSON.stringify(settings).length <= SETTINGS_MAX_CHARS;
+
 /**
  * Validates the known fields and drops any other key (zod's default strip),
  * so a body can't store what the schema doesn't name: an unknown key used to
@@ -1601,7 +1606,7 @@ export const SettingsPatch = z
 		referenceGauge: ReferenceGaugePatch
 	})
 	.partial()
-	.refine((s) => JSON.stringify(s).length <= 64_000, 'settings too large');
+	.refine(settingsFit, SETTINGS_TOO_LARGE);
 
 /**
  * A settings patch checked as a save checks it, before anything is stored

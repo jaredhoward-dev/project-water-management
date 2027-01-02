@@ -1,6 +1,7 @@
 // "Check reproduction" (roadmap WP-3.1, GET …/runs/:runId/reproduce): what the
 // answer says, in words. Pure, so it is unit-tested without the component.
 import type { Reproduction, ReproductionDifference } from '#lib/api/index.js';
+import { ApiError } from '#lib/api/client.js';
 import { fmtDay, fmtReading } from '#lib/format/number.js';
 
 /** How much a series differs: "by up to 12.50", and float noise below fmtReading's four decimals "by less than 0.0001", not an exponent ("2.00e-9" reads as a figure to check; #586 D10). */
@@ -16,8 +17,22 @@ export function differenceText(d: ReproductionDifference, nodeName: (id: string)
 	return `${where}${d.label} differs on ${days} from ${fmtDay(d.firstDate)}${d.maxAbsDiff === null ? '' : `, ${bySize(d.maxAbsDiff)}`}`;
 }
 
+export interface Headline {
+	text: string;
+	tone: 'ok' | 'warn' | 'error';
+}
+
+/**
+ * The headline when the server said it can't check a run right now (its Node
+ * is below the floor, issue #973: nothing was re-run, so no verdict either
+ * way), in the server's own words; null for any other failure.
+ */
+export function notCheckedHeadline(err: unknown): Headline | null {
+	return err instanceof ApiError && err.code === 'reproduce_node_below_floor' ? { text: `Not checked: ${err.message}.`, tone: 'warn' } : null;
+}
+
 /** The headline of an answer, and whether it is good news, bad news or neither. */
-export function reproductionHeadline(r: Reproduction): { text: string; tone: 'ok' | 'warn' | 'error' } {
+export function reproductionHeadline(r: Reproduction): Headline {
 	const engines = r.engineVersionThen === r.engineVersionNow ? `engine ${r.engineVersionNow}` : `engine ${r.engineVersionThen} then, ${r.engineVersionNow} now`;
 	switch (r.status) {
 		case 'identical':

@@ -278,11 +278,8 @@ export function recessionLawFlow(law: Pick<RecessionFit, 'a' | 'b'>, q0: number,
 /** Held-out segments: every HOLDOUT_EVERY-th in date order (indices 2, 5, 8 … of 0-based). */
 export const isHeldOut = (i: number) => i % HOLDOUT_EVERY === HOLDOUT_EVERY - 1;
 
-/** The skill of the simulated recessions (and of the other segments' law) on the held-out segments. */
-export function recessionHoldout(obsM3s: ArrayLike<number | null>, simM3s: ArrayLike<number>, segments: readonly RecessionSegment[]): RecessionHoldout {
-	const heldOut = segments.filter((_, i) => isHeldOut(i));
-	const fitting = segments.filter((_, i) => !isHeldOut(i));
-	const law = fitRecession(recessionPoints(obsM3s, fitting, RECESSION_DEFAULTS.dQdtMethod));
+/** The held-out recessions' days and squared log errors (the fitted law's and the model's): recessionHoldout's loop over their days, in its own function (the day-loop rule, engine-audit.md § Day loops and kept objects). */
+function holdoutErrorsOver(obsM3s: ArrayLike<number | null>, simM3s: ArrayLike<number>, heldOut: readonly RecessionSegment[], law: ReturnType<typeof fitRecession>) {
 	let days = 0;
 	let ssObs = 0;
 	let ssLaw = 0;
@@ -311,6 +308,15 @@ export function recessionHoldout(obsM3s: ArrayLike<number | null>, simM3s: Array
 			}
 		}
 	}
+	return { days, ssObs, ssLaw, modelSegments, modelDays, ssObsM, ssModel };
+}
+
+/** The skill of the simulated recessions (and of the other segments' law) on the held-out segments. */
+export function recessionHoldout(obsM3s: ArrayLike<number | null>, simM3s: ArrayLike<number>, segments: readonly RecessionSegment[]): RecessionHoldout {
+	const heldOut = segments.filter((_, i) => isHeldOut(i));
+	const fitting = segments.filter((_, i) => !isHeldOut(i));
+	const law = fitRecession(recessionPoints(obsM3s, fitting, RECESSION_DEFAULTS.dQdtMethod));
+	const { days, ssObs, ssLaw, modelSegments, modelDays, ssObsM, ssModel } = holdoutErrorsOver(obsM3s, simM3s, heldOut, law);
 	const finite = (v: number) => (Number.isFinite(v) ? v : null);
 	const lawSkill = law && ssObs > 0 ? finite(1 - ssLaw / ssObs) : null;
 	const modelSkill = ssObsM > 0 ? finite(1 - ssModel / ssObsM) : null;

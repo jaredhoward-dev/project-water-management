@@ -3,14 +3,26 @@
 // Checked: identical on an unchanged run, also after the live series is
 // re-uploaded; a changed stored output is reported as a difference; a run from
 // before stored inputs says it is not reproducible; a tampered input is
-// inconsistent, never "identical"; a stranger can't reproduce (a viewer can).
+// inconsistent, never "identical"; a stranger can't reproduce (a viewer can);
+// on a Node below the floor (issue #973) there is no verdict at all.
 import { ENGINE_VERSION } from '@water-management/engine';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildExamples } from '../../scripts/examples/catchments.js';
 import { importProjectData } from '../../scripts/import-project.js';
 import { asOwner, signUp } from '../__tests__/helpers.js';
 import { withUser } from '../db/tx.js';
 import { seriesHash } from './execute.js';
+
+// The server's Node, as the floor's check sees it: this runtime's own unless a test sets another.
+const server = vi.hoisted(() => ({ node: null as string | null }));
+vi.mock('../config/nodeVersion.js', async (orig) => {
+	const real = await orig<typeof import('../config/nodeVersion.js')>();
+	return { ...real, nodeCanRerun: (v: string) => real.nodeCanRerun(server.node ?? v), printableNode: (v: string) => real.printableNode(server.node ?? v) };
+});
+afterEach(() => {
+	server.node = null;
+	vi.restoreAllMocks();
+});
 
 type User = Awaited<ReturnType<typeof signUp>>;
 
@@ -48,6 +60,21 @@ describe('GET …/runs/:runId/reproduce', () => {
 		expect(runs.find((r) => r.id === runId)?.reproducible).toBe(true);
 	});
 
+	it('gives no verdict on a Node below the floor: a coded 503 and a warning, and still 404 for a stranger (issue #973)', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		server.node = '24.22.0';
+		const res = await reproduce(viewer);
+		expect(res.status).toBe(503);
+		expect(res.body).toEqual({ error: expect.stringContaining('it runs Node 24.22.0'), code: 'reproduce_node_below_floor' });
+		const lines = () => warn.mock.calls.map(([l]) => String(l)).filter((l) => l.includes('run_reproduce_node_below_floor'));
+		expect(lines().map((l) => JSON.parse(l) as unknown)).toEqual([expect.objectContaining({ projectId: pid, runId, node: '24.22.0', engine: ENGINE_VERSION })]);
+		expect((await reproduce(stranger)).status).toBe(404);
+		expect(lines()).toHaveLength(1);
+		// Positive control: the same run, the server past the floor again.
+		server.node = '24.23.0';
+		expect((await reproduce(viewer)).body.status).toBe('identical');
+	});
+
 	it('stays identical after the live series is re-uploaded with other values', async () => {
 		const rain = small.series.find((s) => s.kind === 'rain_catchment_mm')!;
 		const changed = rain.values.map((v, i) => (i === 10 ? (v ?? 0) + 5 : v));
@@ -78,6 +105,10 @@ describe('GET …/runs/:runId/reproduce', () => {
 			);
 			return rows[0]!.id;
 		});
+		// Nothing is computed for it, so it is said on a Node below the floor too (issue #973).
+		server.node = '24.22.0';
+		expect((await reproduce(viewer, legacy)).body.status).toBe('not_reproducible');
+		server.node = null;
 		const res = await reproduce(viewer, legacy);
 		expect(res.status).toBe(200);
 		expect(res.body).toMatchObject({ status: 'not_reproducible', identical: false, differences: [] });

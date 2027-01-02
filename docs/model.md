@@ -1294,6 +1294,14 @@ review of issue #4 phase 6.
   days), so CHIRPS putting that much rain on a "dry" run says it wasn't dry.
   The annual share scales the limit to the climate, so a semi-arid record
   isn't doubted on rain it would call ordinary.
+
+  *The engine's present behaviour on two points not settled above* (what it
+  does today, not a decision; the first is with the hydrologist,
+  [followups.md](./followups.md)): a kept day inside a listed accumulation
+  (§2.4d) is spread, not dry, so its CHIRPS isn't added up, and a run the
+  guard would doubt can stop being doubted when part of it is also listed as
+  an accumulation; and a record too short for a climatology has no usual
+  annual rain, so the limit is 50 mm.
 - **Minimum sample.** A month's own factor needs **90 shared days** (about
   three years of that month) and **50 mm of CHIRPS** on them, so a dry month
   with a few millimetres can't produce a wild ratio. A month short of either
@@ -2199,12 +2207,22 @@ missing. The hydrologist may move the limit (issue #90 Q31).
 - **Keep-dry periods** (zero-run mode `'missing'`) drop a detection whose
   days they touch, a set-aside reading included.
 - **`keepReadings`** keeps a set-aside reading as one day's rain: it runs as
-  recorded and counts in the CHIRPS fit (the warning goes). **`addAccumulations`**
+  recorded and counts in the CHIRPS fit (the warning goes). The blank days
+  before a kept reading are filled as any blank day is. **`addAccumulations`**
   spreads it over the days the modeller lists (e.g. the outage's days, when
   the station log says the gauge was simply not read): a listed window wins
   over a detection it overlaps. A listed window that touches a missing period
   is skipped (the missing period wins, as before), so to spread a reading
   over days listed as missing, take them off the missing list first.
+- **Listed windows: the engine's present behaviour** where this section is
+  otherwise silent (what it does today, not a decision). Listed windows are
+  taken in date order, whatever their order in the list, so the "earlier
+  listed window" that wins an overlap is the one that starts first. A window
+  skipped for an overlap bars nothing. A window with no catchment reading in
+  it is ignored with a warning, but a later window that overlaps it is still
+  skipped ([followups.md](./followups.md) § Verification). A negative reading
+  is no reading and adds nothing to a window's total. A window whose last day
+  is blank is still spread when it holds another reading.
 - **Mode `'asRecorded'`** leaves the reading on its day; it is still left out
   of the fit, and the run warns that the outage's rain may be counted twice.
 - **The cross-check** (`verify/model.py` `detect_accumulations`) states the
@@ -2340,9 +2358,102 @@ shared days and 50 mm of reference rain for a month's own ratio, else the
 pooled ratio over all months) and the result is clamped to 0.25–4. The
 catchment side uses only trusted days: outside every rain-source period, off
 the suspect days of §2.4b/§2.4c/§2.4d (listed missing, flagged zero runs
-not kept dry, accumulation windows), and outside the low-vs-CHIRPS years. A
-month with neither ratio has no factor, and its days fall through. **The
-reference must not contain the gauge.** CHIRPS v3 ingests in-catchment
+not kept dry, accumulation windows but a reading kept under
+`keepReadings`), and outside the low-vs-CHIRPS years. A
+month with neither ratio has no factor, and its days fall through. Four
+points of the fit (a fifth, the run window, is at the end of this section), each pinned by a test
+(`rainSourcePeriods.fitGaps.test.ts`) and a probe of the cross-check
+(`verify/probes.py` `rain_source_fit_gaps`):
+
+- **The pooled ratio needs the same sample as a month's own**: 90 shared
+  days and 50 mm of reference rain over all months together, on each side.
+  Exactly 90 days is enough. A period (or a reference era) with less has no
+  ratio on that side, so no month has a factor: the period stays, every
+  day of it falls through to its fallback, and the primary series' readings
+  there are still not used. A ratio from under three months of shared days
+  would say more about those weeks' storms than about the two gauges. The
+  50 mm holds on its own: 100 shared days on which the reference totals
+  49.9 mm have no pooled ratio, and exactly 50 mm is enough (a test; the
+  probes `rain-source-fit-pool-mm-under` and `-over` do the same at 101
+  days, 49.49 and 50.5 mm).
+- **A ratio of 0.** A month whose own sample is big enough and whose ratio
+  is 0 keeps that 0: the pooled ratio stands in for a sample that is too
+  small, not for one that reads nothing. When it is the period's side (the
+  alternative gauge recorded no rain over 90 days on which the reference
+  recorded at least 50 mm), there is nothing to divide by, so the month has
+  no factor and its days fall through: a gauge that reads nothing where the
+  reference rains is treated as not reading, where any factor would turn
+  its zeros into a dry month. When it is the reference era's side (the
+  primary series recorded none), the factor is 0, clamped to 0.25 like any
+  other factor below the range.
+
+  **Provisional 2026-12-26, to be confirmed by the client's hydrologist**
+  (the reference era's side only). What the engine does today: a month in
+  which the primary gauge recorded 0 mm on at least 90 trusted days of the
+  reference era, while the reference recorded at least 50 mm, gets the
+  factor 0.25, and the alternative gauge's rain in that month of the period
+  runs at a quarter. The two sides are not treated alike: the same evidence
+  about the alternative gauge is read as "the gauge was not reading" and
+  gives no factor, and here it is read as a ratio. No hydrological reason
+  for the difference is recorded; the engine was built this way and the
+  text and tests pin it as built. In the test's data every other month's
+  factor is 1.25 and that month's is 0.25, and the run's warning lists it
+  as "Mar 0.25", with nothing to say it was clamped from 0. The
+  alternative is to give such a month no factor, so its days fall through
+  to the fallback, as on the period's side. Changing it is a change to the
+  engine's results (an `ENGINE_VERSION` bump), so it waits for the answer.
+- **Accumulations run as recorded** (`accumulationMode: 'asRecorded'`,
+  §2.4d) change what the run does with a window's reading, not what the fit
+  trusts: a window's days are left out of the catchment side in either
+  mode, as they are left out of the §2.4b fit. The reading is several days'
+  rain on one day, and its blank days share no day with the reference, so
+  it would count against one day's reference rain. The one exception, in
+  either mode, is a reading the hydrologist confirms under `keepReadings`
+  (§2.4d): it is one day's rain, so it stays on its day and enters the
+  catchment side, as it enters the §2.4b fit (`fitExcludedWindows` in
+  `accumulation.ts` leaves out every window but a kept one).
+- **A `provenance` on a fitted period** is a contradiction (a fit records
+  its own windows; a provenance says someone fixed the factors), so the
+  period is not valid: the API refuses the settings (400), and the engine
+  drops that period with a warning ("provenance is for fixed factors; a
+  fit records its own; ignored"), as it drops any period it can't read. The
+  run then treats its days as if the period weren't listed: on the primary
+  series, which every fit reads there too. The other periods stay. A
+  `provenance: null` counts: the field is there.
+
+**What a save refuses, and what a run does with the same value.** The save
+and the run apply one check (`rainSourcePeriodError`; the API's schema calls
+`rainSourceError`, `backend/src/projects/settings.ts`), so every period a
+run would drop is refused when it is saved: `400` `invalid_settings` with
+the reason in `details` (path `settings.rainSource`, "Rain-source
+period 1 …"), and nothing is stored. That includes fixed
+factors without their `provenance` (or with a `fitReference`, or with a
+`provenance` whose contents are bad), period dates that are bad or reversed,
+a reason that is missing or too long, an invalid `quantileMap`, `'fit'`
+without its `fitReference` or with a `provenance`, a reference or fallback
+series outside the table's, a water-year range that is reversed or outside
+1800–2200, `gaugeInChirps` with CHIRPS as the fit reference or with no
+named fallback, a factor outside 0.25–4, an unknown field, a period that
+overlaps an earlier one in the list, a value that isn't a list and more
+than 100 periods. A value already stored (saved before a rule was added)
+is not re-checked when the project loads or when a save leaves `rainSource`
+out: the run drops the invalid period with "rain-source period *dates*
+*reason*; ignored" (of two that overlap, the later in the list; past 100,
+all after the first 100), keeps the others, and runs the dropped period's
+days on the primary series; sending the stored list back in a save is
+refused until the period is put right. Importing the project's download
+leaves the period out as the run does and names it in the import report
+([api.md § Import a project file](./api.md#import-a-project-file)). Two things the save does **not**
+check, because only the records can say and they can be uploaded later:
+whether the project has the period's series (without it every day falls
+through, and the period's warning says so), and whether the reference era
+or the reference series has shared days on the record (without them no
+month has a factor, the period stays and its days fall through, as for a
+sample under the minimum above). Tests:
+`backend/src/projects/settings.rainSourceRefusal.test.ts` and
+`packages/engine/src/rainSourcePeriods.refusals.test.ts`.
+
+**The reference must not contain the gauge.** CHIRPS v3 ingests in-catchment
 automatic stations once they report, so once `gaugeInChirps` is set, CHIRPS
 is refused as the reference (API 400; the engine drops the period with a
 warning): use a gauge-free reanalysis such as ERA5, stored as its own series
@@ -2377,7 +2488,10 @@ the primary series' readings inside a period are never used, so they don't
 (a primary record that ends inside a period, past the alternative series,
 CHIRPS and the forecast, leaves the run ending on the last of those); nor
 do the alternative series' days outside its periods, or a value below 0 in
-it.
+it, or its days in a month that has no factor (a fitted period short of its
+minimum sample, or a period ratio of 0): those days fall through, so the run ends on the last day
+the fallback, CHIRPS or the forecast gives rain, not on the alternative
+series' last reading.
 
 **Output.** `summary.rainSource` (null without periods) lists each period
 with its factors applied (calendar months), their origin (fixed with
@@ -7654,8 +7768,9 @@ networks. The fuzz generator gives a quarter of networks river sources on
 random demands (pumps from 0 to no limit, pools now and then, on units with
 a dam and without, under every supply rule), and every invariant holds on
 them (balance, self-checks, order invariance, resume, the water account);
-the scenario fuzz sets the fields too. The Excel audit workbook refuses a
-unit with a river abstraction, by name. The independent Python cross-check
+the scenario fuzz sets the fields too. The Excel audit workbook recomputes
+the abstractions and their pools as formulas ([api.md § Export](./api.md#export));
+it refuses, by name, a unit with a pool in a run saved before engine 1.86.0. The independent Python cross-check
 (`verify/model.py`, written from this section) models them too, and its
 generator puts the crops or demand objects on river pumps, with pools, in
 some networks; every daily series agrees.
@@ -10312,7 +10427,12 @@ at their mean, weighted by the line's R², with m = 1 + ⌈0.1·L·e^(−1/(γk)
 the k-th day and γ the segment's decay rate fitted in semilog space through
 its first day (γ < 0 → 0); it steps while i + m ≤ the segment's last day.
 `BN` (Brutsaert & Nieber 1977) takes Q(t − 1) − Q(t) at the pair's mean,
-`backwards` the same at Q(t) (Thomas et al. 2015). Points whose −dQ/dt is not
+`backwards` the same at Q(t) (Thomas et al. 2015). Both read a noisy
+recession slow, because the fit averages the logs of one-day falls that noise
+scatters: on synthetic 5 %/day recessions with 1, 2 and 4 % daily noise `BN`
+gave on average 0.95, 0.86 and 0.77 of the true rate over eight seeds (0.80,
+not 0.77, over 200), `ETS` 0.98–0.99
+(`analysis.bn.noise.test.ts`). No run uses either. Points whose −dQ/dt is not
 positive are dropped, as TOSSH does. One power law −dQ/dt = a·Q^b is fitted
 through every segment's points (TOSSH `fit_individual = false`, `fitting_type
 = 'linear'`): least squares of log(−dQ/dt) on log Q with each row multiplied
@@ -10494,7 +10614,7 @@ out, 365 days in stretches being the least; the low-flow slope by hand
 (a doubled flow has no slope bias, Q^0.4 −60 %, Q² +100 %; none where either
 curve is at the floor at Q95, a model that dries out or an intermittent river); the held-out skill by hand (1, 0, −3), pooled over the held-out
 days rather than averaged per segment, with the log RMSE and the law's score;
-no segments, nothing judged. `run.invariants.test.ts` checks on random
+no segments, nothing judged. `recession/analysis.noise.test.ts` checks the fit's weights on seeded noisy recessions, and `recession/segments.noise.test.ts` the segment detection on seeded noisy, quantised and gappy records. `run.invariants.test.ts` checks on random
 networks that both indices stay in [0, 1], Q70 ≥ Q95, the held-out count is
 a third of the segments, a skill never exceeds 1, and that removing the
 observed records leaves the simulated outflow bit-identical.
@@ -13161,7 +13281,22 @@ the unit at 0 m³ (docs/allocations.md § Importing). An allocation without
   `RunSummary.allocations` lists per source the water years the cap bound
   (`capReached`: use within 10⁻⁹ of the budget) and, per water year, the
   days the limit held use back (`limitBound`, engine ≥ 1.40.0; see the
-  licence conditions below).
+  licence conditions below). The use in `capReached` (`usedM3`, and the
+  figure compared with the budget) is the run's own count of the year, the
+  one the room was worked out from, as it stood when the water year closed
+  (engine ≥ 1.126.3, `network/simulate.ts` `allocationYearUsed`). Before, the
+  summary summed the year's use again from the supplied, groundwater and
+  transfer columns; the run adds a day's use in up to three steps and the
+  summary added it in one, so the two could differ by rounding: in the
+  random networks of `fuzz/capRunsOut.test.ts` by up to 5.6 × 10⁻⁹ m³
+  (7 × 10⁻¹⁴ of the budget) in 45 of 508 source-years, so `usedM3` could
+  read a few billionths of a m³ off the budget of a year the run had used
+  up exactly. Which years are listed changed in none of them (the 10⁻⁹
+  tolerance is ten thousand times wider than the difference); it could
+  only for a year whose use ended within that rounding of budget ×
+  (1 − 10⁻⁹), which a cap doesn't steer a run to. No erratum: no figure
+  changes beyond rounding. The one place the difference can be read is
+  the summary CSV's Used (m³) column, which prints every digit.
 
   **A dam beside the river under the cap** (engine ≥ 1.82.0, issue #513):
   the cap limits the unit's surface use as above, G − GW, its draws from
@@ -14725,6 +14860,9 @@ Tests: `outlook.test.ts` (*the season month by month*: the calendar and the
 days, the months adding up to the totals, a month's storage and EWR read
 from the member run's own series, the statistics' order, a lower level never
 asking for more in a month, null for old members and too few years),
+`outlook.months.test.ts` (each month's demand and supply by hand: a partial
+first and last month, month and year boundaries, February, a month with no
+demand, the level's percentiles),
 `outlook.invariants.test.ts` (on random networks: the months add up to the
 season and the EWR carried never exceeds the requirement).
 
@@ -15257,10 +15395,33 @@ carried from row to row, beside the model's numbers and a daily largest
 difference (`verify/audit.ts`, api.md § Export). The formulas come from one
 expression tree that renders to Excel text and evaluates in the engine;
 `verify/audit.test.ts` holds them to `runModel` on every supported farm of
-random networks, and the parameters are resolved by the same helpers as
+random networks (a river pump, a release rule, boreholes, river off-takes
+and demand objects among them), and the parameters are resolved by the same helpers as
 `checkWorkings` (`verify/workings.ts`). A dam's release rule (§2.7a item 3)
 is in the formulas (2026-12-25): X as written there, before irrigation, with
-G, P and U reading it. A farm with a feature the formulas
+G, P and U reading it. River off-takes (§2.6a) are in them too (2026-12-26):
+the volumes they move are inputs, as J is, and what a unit does with the
+water that arrives (used first, into the dam, flowing on) and its outflow
+after the off-takes from it are formulas. So are demand objects (§2.7f,
+2026-12-26): each object's demand from its month's amount, demand factor
+and schedule (inputs) and its basic-needs floor, D with them, G shared by
+supply level as `splitSupply` shares it, and T from each part's own return
+share. Under a full allocation's demand factor (§2.12a, 2026-12-26) the
+factor is an input column and the object's formula is the engine's own order:
+amount × schedule × the allocation's factor, then × its demand factor, never
+below MIN(floor, the scaled demand) while that factor is below 1; a run an
+engine before 1.70.0 saved, which scaled the object after its factor and
+floor, is refused by name. River abstractions beside the dam (§2.7j,
+2026-12-26) are in the formulas without pools: the dam side is asked for the
+dam-sourced demands only (two working columns stand where D and G do), and
+after it each abstraction takes from the flow past the dam above a
+pass-inflow release's target, by supply level, MIN(its demand, its pump),
+pro rata within a level short of flow, as `riverTakesDay` shares it; G is the
+dam side's plus the takes, T gains each take's return share, and U is the
+flow past less the takes, plus T. `river_take@` and `river_short@` are
+compared; `river_pump_limited@` is a diagnostic the formulas don't redo. A
+unit with a pool at an abstraction (storage carried from day to day, drawn
+after the flow and refilled last) is refused by name. A farm with a feature the formulas
 don't carry yet is refused by name (docs/followups.md § Verification).
 
 **The ordering rule (engine ≥ 0.26.1).** Floating-point addition is not

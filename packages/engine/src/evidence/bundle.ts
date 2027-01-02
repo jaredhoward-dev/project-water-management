@@ -343,6 +343,16 @@ export function bundleRainCredits(input: Pick<PackBundleInput, 'manifest' | 'bas
 	return out;
 }
 
+/**
+ * The oldest Node a bundle's README tells its reader to re-run on: the first Node 24 release with the V8 fix behind
+ * engine-audit.md V2 (issue #973; an older one can miscompile the day loops, so a re-run on it could differ from the
+ * stored results for no fault of the pack's). Equal to scripts/guards/check_node_floor.mjs's NODE_FLOOR, which the
+ * engine can't import (check_node_floor.test.mjs compares them); `pnpm reproduce:pack` refuses to re-run below it.
+ * In the README of packs issued from 2026-12-26: a bundle is built once, at issue, and stored under its own hash, so
+ * an earlier pack's README keeps its "Node 24" and its bytes.
+ */
+export const REPRODUCE_NODE_FLOOR = '24.23.0';
+
 function readme(m: PackManifest, index: Omit<PackBundleIndex, 'files'>, zipName: string, credits: readonly RainCredit[] = []): string {
 	const runs = RUNS.filter((r) => index.runs[r]).map((r) => `- ${r}: run \`${index.runs[r]!.runId}\`, engine ${index.runs[r]!.engineVersion}, results digest \`${index.runs[r]!.resultsSha256}\``);
 	const engines = [...new Set(RUNS.flatMap((r) => (index.runs[r] ? [index.runs[r]!.engineVersion] : [])))];
@@ -372,12 +382,14 @@ function readme(m: PackManifest, index: Omit<PackBundleIndex, 'files'>, zipName:
 		m.engine.build
 			? `Check out the build that made the manifest: \`git checkout ${m.engine.build}\`.`
 			: `Check out any commit whose \`packages/engine/src/version.ts\` sets \`ENGINE_VERSION = '${engines[0]}'\` (a change in the engine's behaviour always changes that version), for example the first one: \`git log --reverse --format=%H -S "ENGINE_VERSION = '${engines[0]}'" -- packages/engine/src/version.ts | head -1\`.`,
-		'Then, with Node 24 and pnpm 10, from the repository root (give the path to where you saved this bundle):',
+		`Then, with Node ${REPRODUCE_NODE_FLOOR} or a later Node 24, and pnpm 10, from the repository root (give the path to where you saved this bundle):`,
 		'',
 		'```',
 		'pnpm install --frozen-lockfile',
 		`pnpm reproduce:pack path/to/${zipName}`,
 		'```',
+		'',
+		`An older Node 24 can miscompile the model's day loops and give other figures, which would read as a mismatch that isn't one, so the command refuses to re-run on a Node below ${REPRODUCE_NODE_FLOOR}.`,
 		'',
 		'It checks that every file matches its hash in bundle.json, that manifest.json hashes to the manifest hash, that the inputs and stored results are the ones the manifest lists, and then re-runs each run from its stored inputs and compares the results digest. It exits non-zero on any mismatch.',
 		...(index.headline

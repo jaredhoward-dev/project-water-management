@@ -9,12 +9,11 @@
 // tag and digest, never an apt pin. So:
 //
 //   age    how many days old APT_SNAPSHOT is, against a limit (default 90).
-//          Always exits 0 on a readable Dockerfile: the verdict goes to stdout,
-//          to $GITHUB_OUTPUT (stale, age_days, snapshot) when set, and, when
-//          stale, to --body-file as the tracking issue's text.
+//          Always exits 0 on a readable Dockerfile: the verdict goes to stdout.
 //          The weekly workflow .github/workflows/renderer-apt-snapshot.yml
-//          opens (or updates) one `renderer-apt-snapshot` issue from it, and
-//          closes that issue once the snapshot is fresh again.
+//          opens (or updates) one `renderer-apt-snapshot` issue from the same
+//          verdict and `issueBody`, and closes that issue once the snapshot
+//          is fresh again (scripts/ci/renderer_apt_snapshot_issue.mjs).
 //
 //   bump   moves APT_SNAPSHOT (to today, 00:00 UTC, or the id given) and
 //          rewrites every pinned package's version to its candidate in that
@@ -34,7 +33,7 @@
 // Tests: node --test scripts/guards/renderer_apt_snapshot.test.mjs
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -230,11 +229,6 @@ function age(args) {
 		process.exit(1);
 	}
 	console.log(`APT_SNAPSHOT ${v.snapshot}: ${v.age} day${v.age === 1 ? '' : 's'} old (limit ${v.maxDays})${v.stale ? ' - STALE, run pnpm gen:renderer-apt' : ''}.`);
-	if (process.env.GITHUB_OUTPUT) {
-		appendFileSync(process.env.GITHUB_OUTPUT, `stale=${v.stale}\nage_days=${v.age}\nsnapshot=${v.snapshot}\n`);
-	}
-	const bodyFile = flag(args, '--body-file');
-	if (v.stale && bodyFile) writeFileSync(bodyFile, `${issueBody(v)}\n`);
 }
 
 function bump(args) {
@@ -273,7 +267,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	if (cmd === 'age') age(args);
 	else if (cmd === 'bump') bump(args);
 	else {
-		console.error('usage: renderer_apt_snapshot.mjs age [--max-days N] [--body-file F] | bump [<YYYYMMDDTHHMMSSZ>]');
+		console.error('usage: renderer_apt_snapshot.mjs age [--max-days N] | bump [<YYYYMMDDTHHMMSSZ>]');
 		process.exit(2);
 	}
 }

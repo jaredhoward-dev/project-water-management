@@ -20,11 +20,14 @@
 //
 // It also loads the map's reference datasets in production (docs/deployment.md
 // § Reference datasets): an event `{ "load": { kind, key, sha256, dataset,
-// source?, minOrder?, station?, originals?, upstreamVersion? } }` (from
+// source?, minOrder?, station?, originals?, upstreamVersion?,
+// originalsManifest?, originalsManifestSha256? } }` (from
 // .github/workflows/load-reference.yml)
 // runs no migration and no role sync; it reads one file from the private
 // reference bucket (REFERENCE_BUCKET, through the S3 endpoint), checks it
-// against the SHA-256 the operator gave, and replaces that dataset as the
+// against the SHA-256 the operator gave (and, when originalsManifest is
+// given, reads that manifest from reference/<kind>/ too and checks it
+// against originalsManifestSha256), and replaces that dataset as the
 // owner (geo/referenceLoad.ts, which refuses every kind docs/maps.md § Sources
 // doesn't mark allowed), or, for kind dws, writes one river gauge's DWS daily
 // flow into the gauge record store (deployment.md § DWS gauge records). It
@@ -61,7 +64,17 @@ import { CheckError, parseCheckRequest, runCheck, type CheckErrorCode, type Chec
 import { setOwnerBillingEnforced } from './billing/enforced.js';
 import { billingProvider } from './billing/provider.js';
 import { ownerActionCode, ownerActionReason, parseOwnerAction, runOwnerAction, type OwnerActionErrorCode, type OwnerActionResult } from './ops/ownerActions.js';
-import { LoadError, loadReferenceText, parseLoadRequest, readReferenceText, type LoadErrorCode, type LoadResult, type ReadObject } from './geo/referenceLoad.js';
+import {
+	LoadError,
+	loadReferenceText,
+	parseLoadRequest,
+	readReferenceText,
+	readTableOriginals,
+	type LoadErrorCode,
+	type LoadRequest,
+	type LoadResult,
+	type ReadObject
+} from './geo/referenceLoad.js';
 
 // Its runtime secret (the water_app password) once per cold start
 // (config/runtimeSecrets.ts), then refuse to start without its settings
@@ -243,18 +256,34 @@ const readFromReferenceBucket: ReadObject = async (key) => {
 	}
 };
 
+/**
+ * What a finished load writes to this function's log (CloudWatch): the file
+ * and its hash, what was recorded with it, and the file it replaced. Of an
+ * originals manifest it names the key, the approved SHA-256 and how many
+ * files it listed: never the manifest's contents or a file's key.
+ */
+export function loadLogLines(req: LoadRequest, result: LoadResult): string[] {
+	const lines = [`${req.kind}: ${result.written} row(s) loaded as "${req.dataset}" from ${req.key} (SHA-256 ${req.sha256})`];
+	if (req.originals || req.upstreamVersion) lines.push(`recorded with it: originals ${req.originals ?? 'not given'}, upstream version ${req.upstreamVersion ?? 'not given'}`);
+	if (req.originalsManifest) {
+		lines.push(`recorded with it: ${result.originalFiles ?? 0} original file(s) from the manifest ${req.originalsManifest} (SHA-256 ${req.originalsManifestSha256})`);
+	}
+	if (result.replaced) lines.push(`replaced the file loaded ${result.replaced.loadedAt}: ${result.replaced.key} (SHA-256 ${result.replaced.sha256})`);
+	return lines;
+}
+
 /** One reference-dataset load (docs/deployment.md § Reference datasets). */
 export async function loadReference(raw: unknown, context?: LogContext, read: ReadObject = readFromReferenceBucket): Promise<LoadResult> {
 	try {
 		const req = parseLoadRequest(raw);
+		// The originals manifest first (null when the load names none): a bad one stops the load before the dataset's file is downloaded.
+		const originals = await readTableOriginals(req, read);
 		const text = await readReferenceText(req, read);
 		const client = new pg.Client({ connectionString: ownerUrl(await readMasterSecret(requireEnv('MASTER_SECRET_ARN'))) });
 		await client.connect();
 		try {
-			const result = await loadReferenceText(client, req, text, (line) => console.log(line));
-			console.log(`${req.kind}: ${result.written} row(s) loaded as "${req.dataset}" from ${req.key} (SHA-256 ${req.sha256})`);
-			if (req.originals || req.upstreamVersion) console.log(`recorded with it: originals ${req.originals ?? 'not given'}, upstream version ${req.upstreamVersion ?? 'not given'}`);
-			if (result.replaced) console.log(`replaced the file loaded ${result.replaced.loadedAt}: ${result.replaced.key} (SHA-256 ${result.replaced.sha256})`);
+			const result = await loadReferenceText(client, req, text, (line) => console.log(line), originals);
+			for (const line of loadLogLines(req, result)) console.log(line);
 			return result;
 		} finally {
 			await client.end();
